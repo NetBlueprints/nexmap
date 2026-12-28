@@ -314,7 +314,7 @@ impl Preview {
         }
         let mut plan = match &self.source {
             Source::Table(table) => table.plan(document),
-            Source::Graph(graph) => graph.plan(),
+            Source::Graph(graph) => graph.plan(document),
             Source::Drawing(drawing) => drawing.plan(document),
             Source::Output(output) => output.plan(document),
         };

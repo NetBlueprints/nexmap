@@ -661,6 +661,24 @@ fn a_table_can_be_read_as_something_else(cx: &mut TestAppContext) {
     });
 }
 
+/// A title above the headings is passed over, and which line was taken can be changed.
+#[gpui_kit::test]
+fn the_line_with_the_headings_can_be_chosen(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, Document::new("Empty"));
+    let list = "Asset export;;\nMade on;12.11.2026;\nHostname;Category;IP Address\ncore;Switch;10.0.0.2\nedge;Firewall;10.0.0.1\n";
+    let view = bench.import(cx, Input::Text(list.into()));
+    let devices = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.review().unwrap().totals.devices);
+    assert_eq!(devices(cx), 2);
+    view.update(cx, |view, cx| view.set_heading_row(3, cx));
+    settle(cx);
+    assert_eq!(devices(cx), 0, "nothing says which column has the names");
+    view.update(cx, |view, cx| view.set_heading_row(2, cx));
+    settle(cx);
+    button(cx, "import-apply");
+    let names: Vec<String> = bench.design(cx).devices.iter().map(|d| d.name.clone()).collect();
+    assert_eq!(names, ["core", "edge"]);
+}
+
 #[gpui_kit::test]
 fn a_page_of_a_drawing_can_be_left_out(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, Document::new("Empty"));

@@ -11,7 +11,7 @@ use common::*;
 use nexmap_import::{
     Drawing, Format, ImportError, Preview, ShapeRole, Source, StencilChoice, read, read_text,
 };
-use nexmap_model::{Device, DeviceType, ObjectContent};
+use nexmap_model::{Device, DeviceType, Document, Link, ObjectContent};
 use vsdx::{Shape, Visio};
 
 fn error(text: &str) -> ImportError {
@@ -72,6 +72,56 @@ fn drawio_shapes_and_connectors_are_read() {
     assert_eq!(labels, [Some("uplink"), Some("10G")]);
     assert_eq!(preview.skipped, 1);
     assert!(said(&preview, "1 connector is not attached to a shape at both ends"));
+}
+
+/// What is drawn and is in the design already is one device, and an address below a name is its
+/// address and not a part of the name.
+#[test]
+fn drawio_shapes_that_are_there_already_get_the_links_and_the_address() {
+    let shape = |id: &str, label: &str| {
+        format!(
+            "<mxCell id=\"{id}\" value=\"{label}\" vertex=\"1\" parent=\"1\"><mxGeometry x=\"{}\" y=\"20\" width=\"80\" height=\"60\"/></mxCell>",
+            100 * id.len()
+        )
+    };
+    let wire = |id: &str, a: &str, b: &str| {
+        format!("<mxCell id=\"{id}\" edge=\"1\" parent=\"1\" source=\"{a}\" target=\"{b}\"/>")
+    };
+    let cells = [
+        shape("a", "&lt;b&gt;edge-1&lt;/b&gt;&lt;br&gt;10.0.0.1"),
+        shape("bb", "CORE-1&#10;10.0.0.2/24"),
+        shape("ccc", "nas-1"),
+        shape("dddd", "10.0.0.9"),
+        shape("eeeee", "switch-1 10.0.0.77"),
+        wire("x", "a", "bb"),
+        wire("y", "bb", "ccc"),
+        wire("z", "a", "ccc"),
+    ];
+    let file = format!(
+        "<mxGraphModel><root><mxCell id=\"0\"/><mxCell id=\"1\" parent=\"0\"/>{}</root></mxGraphModel>",
+        cells.concat()
+    );
+    let mut document = Document::new("There");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for (name, address) in [("edge-1", None), ("core-1", Some("10.0.0.2")), ("switch-1", Some("10.0.0.5"))] {
+        let own = Device::new(DeviceType::Switch, 0., 0., layer.clone());
+        let address = address.map(str::to_owned);
+        document.devices.insert(Device { id: name.into(), name: name.into(), management_ip: address, ..own });
+    }
+    document.links.insert(Link::new("core-1".into(), "edge-1".into(), layer));
+    let preview = nexmap_import::read_text(&file, &document).unwrap();
+    let totals = preview.totals();
+    assert_eq!((totals.devices, totals.links, totals.updates), (2, 2, 1), "{:#?}", preview.changes);
+    let conflict: Vec<_> = preview.changes.iter().filter(|c| !c.on).collect();
+    assert_eq!(conflict.len(), 1);
+    assert_eq!((conflict[0].from.as_deref(), conflict[0].to.as_str()), (Some("10.0.0.5"), "10.0.0.77"));
+    assert!(preview.notes.iter().any(|n| n.starts_with("3 devices are in your design already")));
+    preview.apply(&mut document);
+    let names: Vec<&str> = document.devices.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names, ["edge-1", "core-1", "switch-1", "nas-1", "10.0.0.9"]);
+    assert_eq!(document.devices.get("edge-1").unwrap().management_ip.as_deref(), Some("10.0.0.1"));
+    assert_eq!(document.links.len(), 3);
+    assert!(document.links.iter().skip(1).all(|l| ["edge-1", "core-1"].contains(&l.source_id.as_str())));
 }
 
 #[test]

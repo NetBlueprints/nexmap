@@ -2,14 +2,15 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nexmap_model::{CanvasObject, Device, DeviceType, Id, Link, ObjectContent, Rect, ShapeKind};
+use nexmap_model::{CanvasObject, Device, DeviceType, Document, Id, Link, ObjectContent, Rect, ShapeKind};
 
 use crate::{
     ImportError,
     csv::too_many_devices,
     kinds::{fit_look, type_from_label, type_from_stencil},
     limits,
-    preview::{Change, ORIGIN, Plan, grid, grid_from, new_device, next_grid_row},
+    names::{NameIndex, NameMatch},
+    preview::{Change, DeviceValue, Edit, Group, ORIGIN, Plan, grid, grid_from, new_device, next_grid_row},
     text::{Notes, count, pattern, short},
     visio::{ROOM, object_change, pixels, text_note, tightest},
     xml::{self, Node, Visit},
@@ -39,6 +40,8 @@ pub struct Graph {
     zones: Vec<(Frame, String, Rect)>,
     /// The file says where things stand.
     placed: bool,
+    /// What has the name of a device in the design is that device.
+    joins: bool,
 }
 
 impl Graph {
@@ -87,7 +90,7 @@ impl Graph {
         self.notes.add(line);
     }
 
-    pub(crate) fn plan(&self) -> Plan {
+    pub(crate) fn plan(&self, document: &Document) -> Plan {
         let skipped = self.skipped + self.cut_devices + self.cut_links;
         let mut plan = Plan { notes: self.notes.clone(), skipped, ..Plan::default() };
         if self.cut_devices > 0 {
@@ -98,8 +101,30 @@ impl Graph {
             plan.notes.add(format!("Only the first {links} are brought in."));
         }
         let device_id = |i: usize| format!("device|{i}");
+        let names = NameIndex::new(document.devices.iter().filter(|_| self.joins));
+        let known: Vec<Option<&Device>> = self
+            .devices
+            .iter()
+            .map(|d| if let NameMatch::Found(own) = names.find(&d.name) { Some(own) } else { None })
+            .collect();
         for (i, device) in self.devices.iter().enumerate() {
-            plan.changes.push(Change::device(device_id(i), device.clone()));
+            match known[i] {
+                Some(own) => plan.changes.extend(address_change(device_id(i), own, device)),
+                None => plan.changes.push(Change::device(device_id(i), device.clone())),
+            }
+        }
+        match known.iter().flatten().count() {
+            0 => {}
+            1 => plan.notes.add("1 device is in your design already, and gets the links."),
+            n => plan.notes.add(format!("{n} devices are in your design already, and get the links.")),
+        }
+        let end = |i: usize, own: &Id| known[i].map_or_else(|| own.clone(), |d| d.id.clone());
+        let mut linked: HashSet<(Id, Id)> = HashSet::new();
+        if self.joins {
+            let both = |l: &Link| {
+                [(l.source_id.clone(), l.target_id.clone()), (l.target_id.clone(), l.source_id.clone())]
+            };
+            linked.extend(document.links.iter().flat_map(both));
         }
         for (i, (kind, name, bounds)) in self.zones.iter().enumerate() {
             if *kind == Frame::Words {
@@ -116,13 +141,46 @@ impl Graph {
         }
         for (i, (from, to, link)) in self.links.iter().enumerate() {
             let (Some(a), Some(b)) = (self.devices.get(*from), self.devices.get(*to)) else { continue };
+            let mut link = link.clone();
+            (link.source_id, link.target_id) = (end(*from, &a.id), end(*to, &b.id));
+            // The two are joined in the design as they are here.
+            if linked.contains(&(link.source_id.clone(), link.target_id.clone())) {
+                continue;
+            }
+            let name = |i: usize, new: &Device| known[i].map_or(new.name.clone(), |d| d.name.clone());
             plan.changes.push(Change {
-                needs: vec![device_id(*from), device_id(*to)],
-                ..Change::link(format!("link|{i}"), link.clone(), &a.name, &b.name)
+                needs: [*from, *to].into_iter().filter(|i| known[*i].is_none()).map(device_id).collect(),
+                ..Change::link(format!("link|{i}"), link, &name(*from, a), &name(*to, b))
             });
         }
         plan
     }
+}
+
+/// The address that a drawing has for a device of the design.
+fn address_change(id: String, own: &Device, drawn: &Device) -> Option<Change> {
+    let new = drawn.management_ip.clone()?;
+    let old = own.management_ip.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    if old.is_some_and(|old| old.split('/').next() == new.split('/').next()) {
+        return None;
+    }
+    let group = if old.is_some() { Group::Conflict } else { Group::New };
+    let edit = Edit::SetDevice { id: own.id.clone(), value: DeviceValue::ManagementIp(new.clone()) };
+    let change = Change::new(id, group, own.name.clone(), "Management IP", new, edit);
+    Some(Change { from: old.map(str::to_owned), ..change })
+}
+
+/// A label is a name with an address below it, or only one of them.
+fn with_address(mut device: Device) -> Device {
+    if let Some((name, last)) = device.name.trim().rsplit_once(' ') {
+        let bare = last.trim_matches(['(', ')', '[', ']', ',']);
+        let host = bare.split('/').next().unwrap_or_default();
+        let name = name.trim_end_matches([' ', ',', '-', ':', '|']);
+        if host.parse::<std::net::IpAddr>().is_ok() && !name.is_empty() {
+            (device.management_ip, device.name) = (Some(host.to_owned()), name.to_owned());
+        }
+    }
+    device
 }
 
 fn labelled_device(label: Option<String>, index: usize) -> Device {
@@ -209,7 +267,7 @@ pub(crate) fn read_drawio(text: &str) -> Result<Graph, ImportError> {
         pages.push((String::new(), cells(&root)));
     }
 
-    let mut graph = Graph::default();
+    let mut graph = Graph { joins: true, ..Graph::default() };
     let several = pages.len() > 1;
     let (readable, empty): (Vec<_>, Vec<_>) = pages.into_iter().partition(|(_, cells)| !cells.is_empty());
     if readable.is_empty() {
@@ -395,7 +453,7 @@ fn read_page(cells: &[Cell<'_>], graph: &mut Graph) -> usize {
             zones.push((Frame::Words, label.clone(), bounds));
             continue;
         }
-        let mut device = labelled_device(cell.label.clone(), graph.devices.len());
+        let mut device = with_address(labelled_device(cell.label.clone(), graph.devices.len()));
         let stencil = cell.node.attr("style").and_then(stencil_name).unwrap_or_default();
         if device.device_type == DeviceType::Generic
             && let Some(kind) = type_from_stencil(&stencil)
