@@ -275,6 +275,50 @@ fn folders_on_a_file_server_are_needs() {
     assert_eq!(needs(&doc, "vaultwarden"), [""; 0]);
 }
 
+/// Films are under `/mnt/nas`, and nothing in the file says what that is.
+#[test]
+fn a_folder_under_a_mount_is_asked_about_and_a_need_once_somebody_says_so() {
+    let text = "services:\n  jellyfin:\n    image: jellyfin/jellyfin\n    volumes: ['/srv/jelly:/config', '/mnt/nas/films:/films', '/mnt/nas/music:/music']\n  sonarr:\n    image: x\n    volumes: ['/mnt/nas/films/new:/films']\n  plain:\n    image: x\n    volumes: ['/srv/own:/own', 'mnt:/mnt/nas']\n";
+    let compose = read_compose(text.as_bytes()).unwrap();
+    let every = |_: usize| true;
+    let mut doc = Document::new("Lab");
+    let dock = device(DeviceType::Server, "dock", "192.0.2.10", &mut doc);
+    assert!(compose.mounted(&doc, &every, None).is_empty(), "there is nothing it could be on");
+    let vault = device(DeviceType::Nas, "vault", "192.0.2.20", &mut doc);
+    share("films", &vault, &mut doc);
+    let asked = compose.mounted(&doc, &every, Some(&dock));
+    assert_eq!(asked.len(), 1);
+    assert_eq!((asked[0].place.as_str(), &asked[0].device), ("/mnt/nas", &vault));
+    assert_eq!(asked[0].used.iter().map(|u| u.0).collect::<Vec<_>>(), [0, 1]);
+    // Of one folder the whole way is named.
+    assert_eq!(compose.mounted(&doc, &|i| i == 1, None)[0].place, "/mnt/nas/films/new");
+    // On the file server itself, that is a disk of its own.
+    assert!(compose.mounted(&doc, &every, Some(&vault)).is_empty());
+
+    // Nobody has said so.
+    let on = Target::device(dock);
+    let mut silent = doc.clone();
+    compose.apply(&mut silent, &all(&compose), Some(&on));
+    assert_eq!(needs(&silent, "jellyfin"), [""; 0]);
+    // Somebody has. The share that is there is taken, and the device for what has none.
+    let mut said = doc.clone();
+    compose.apply_with(&mut said, &all(&compose), Some(&on), &asked);
+    assert_eq!(needs(&said, "jellyfin"), ["films", "vault"]);
+    assert_eq!((needs(&said, "sonarr"), needs(&said, "plain")), (vec!["films".to_owned()], vec![]));
+    // Said later of what is there already, and only once.
+    for _ in 0..2 {
+        compose.apply_with(&mut silent, &HashSet::new(), Some(&on), &asked);
+        assert_eq!(needs(&silent, "jellyfin"), ["films", "vault"]);
+    }
+
+    // With two file servers only the one of that name is asked about.
+    let nas = device(DeviceType::Nas, "NAS", "192.0.2.21", &mut doc);
+    assert_eq!(compose.mounted(&doc, &every, None)[0].device, nas);
+    doc.devices.remove(nas.as_str());
+    device(DeviceType::Nas, "attic", "192.0.2.22", &mut doc);
+    assert!(compose.mounted(&doc, &every, None).is_empty());
+}
+
 #[test]
 fn a_server_that_is_missing_is_said_and_joined_when_it_comes() {
     let compose = read_compose(STACK.as_bytes()).unwrap();

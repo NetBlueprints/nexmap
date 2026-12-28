@@ -7,6 +7,44 @@ use std::collections::{HashMap, HashSet};
 
 use crate::*;
 
+/// Systems that a machine is run by: with one of them by itself on a machine, the rest runs on it.
+pub const SYSTEMS: [&str; 19] = [
+    "proxmox-ve",
+    "vmware-esxi",
+    "hyper-v",
+    "xcp-ng",
+    "hypervisor",
+    "kvm-libvirt",
+    "incus",
+    "linux-server",
+    "windows-server",
+    "macos-server",
+    "nas",
+    "truenas",
+    "synology-dsm",
+    "qnap-qts",
+    "unraid",
+    "openmediavault",
+    "opnsense",
+    "pfsense",
+    "openwrt",
+];
+
+/// Whether others usually run on a kind, so that it is shown as a place for them also while
+/// it is empty.
+pub fn carries_others(kind: &str) -> bool {
+    SYSTEMS.contains(&kind)
+        || ["virtual-machine", "container", "docker", "podman", "kubernetes", "k3s"].contains(&kind)
+}
+
+/// How much runs in a design. Whoever says a number takes it from here: a machine inside a
+/// machine is a host, and what does something for somebody is a service.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub services: usize,
+    pub hosts: usize,
+}
+
 /// What runs where, worked out once for a design.
 pub struct Running<'a> {
     document: &'a Document,
@@ -68,6 +106,16 @@ impl<'a> Running<'a> {
     /// What runs straight on a service, such as the containers of a virtual machine.
     pub fn on_service(&self, service: &Id) -> &[&'a Service] {
         self.on_service.get(service).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether it is there for others to run on.
+    pub fn is_host(&self, service: &Service) -> bool {
+        !self.on_service(&service.id).is_empty() || service.kind.as_deref().is_some_and(carries_others)
+    }
+
+    pub fn tally(&self) -> Tally {
+        let hosts = self.document.services.iter().filter(|s| self.is_host(s)).count();
+        Tally { services: self.document.services.len() - hosts, hosts }
     }
 
     /// What runs on the internet, or nobody has said where.
@@ -223,6 +271,11 @@ impl GoesWith {
 }
 
 impl Document {
+    /// How many services and hosts there are. See [`Tally`].
+    pub fn tally(&self) -> Tally {
+        Running::new(self).tally()
+    }
+
     /// Whether a target is in the design. The internet always is.
     pub fn has(&self, target: &Target) -> bool {
         match target.kind {

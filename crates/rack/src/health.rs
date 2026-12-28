@@ -6,7 +6,7 @@ use nexmap_model::Device;
 
 use crate::{
     budget::RackBudget,
-    gear::{is_rack_ups, plural, positive},
+    gear::{carries_a_feed, is_rack_ups, plural, positive},
     power::{DarkReason, FeedBalance, RackPower, percent},
 };
 
@@ -66,6 +66,20 @@ fn whole(share: f64) -> u8 {
     if share < 1. { percent.min(99) } else { percent }
 }
 
+/// What there is to say about the cables of a rack.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cables {
+    /// Findings about cabling that touch the rack.
+    pub findings: usize,
+    pub cables: usize,
+    /// Those without a length.
+    pub unmeasured: usize,
+    /// Links of the diagram to gear in the rack, from gear in this one or another.
+    pub links: usize,
+    /// Those that no cable carries.
+    pub uncabled: usize,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Health {
     /// From 0 to 100.
@@ -94,21 +108,12 @@ impl Health {
         self.parts.iter().min_by(|a, b| a.score.total_cmp(&b.score)).map_or("", |p| &p.note)
     }
 
-    /// `findings` is how many cabling findings touch the rack. `cables` and
-    /// `unmeasured` count its cables, and those without a length.
-    pub fn new(
-        gear: &[&Device],
-        budget: &RackBudget,
-        power: &RackPower,
-        findings: usize,
-        cables: usize,
-        unmeasured: usize,
-    ) -> Self {
+    pub fn new(gear: &[&Device], budget: &RackBudget, power: &RackPower, cables: Cables) -> Self {
         let part = |part, (score, note): (f64, String)| PartScore { part, score, note };
         let parts = [
             part(Part::Capacity, capacity(budget)),
             part(Part::Redundancy, redundancy(gear, power)),
-            part(Part::Cabling, cabling(findings, cables, unmeasured)),
+            part(Part::Cabling, cabling(cables)),
         ];
         let faultless = parts.iter().all(|p| p.score >= 1.);
         let score = if faultless { 1. } else { parts.iter().map(|p| p.score).sum::<f64>() / 3. };
@@ -198,6 +203,14 @@ fn unsure(gear: &[&Device], power: &RackPower) -> Option<String> {
         return None;
     }
     let strips = power.strips.iter().filter(|s| s.load.rated.is_none() && s.outlets_used > 0).count();
+    let unsaid = gear.iter().filter(|d| is_rack_ups(d) && !carries_a_feed(d)).count();
+    if unsaid > 0 {
+        let (does, it) = if unsaid == 1 { ("does", "it") } else { ("do", "them") };
+        let who = plural(unsaid, "UPS unit");
+        return Some(format!(
+            "{who} {does} not say which feed is on {it}, so nothing counts as being there."
+        ));
+    }
     let ups = |d: &&&Device| is_rack_ups(d) && !power.ups.iter().any(|u| u.units.contains(&d.id));
     let ups = gear.iter().filter(ups).count();
     let sources = match (strips, ups) {
@@ -221,9 +234,21 @@ fn unsure(gear: &[&Device], power: &RackPower) -> Option<String> {
     }
 }
 
-fn cabling(findings: usize, cables: usize, unmeasured: usize) -> (f64, String) {
+fn cabling(of: Cables) -> (f64, String) {
+    let Cables { findings, cables, unmeasured, links, uncabled } = of;
+    let missing = uncabled as f64 / links.max(1) as f64;
+    let without = || {
+        format!(
+            "{} no cabling",
+            if uncabled == 1 { "1 link has".into() } else { format!("{uncabled} links have") }
+        )
+    };
     if findings > 0 {
-        ((1. - findings as f64 * 0.25).max(0.), format!("{} to review.", plural(findings, "cabling issue")))
+        let more = if uncabled > 0 { format!(", and {}", without()) } else { String::new() };
+        let score = (1. - findings as f64 * 0.25 - missing).max(0.);
+        (score, format!("{} to review{more}.", plural(findings, "cabling issue")))
+    } else if uncabled > 0 {
+        ((1. - missing).clamp(0., 1.), format!("{}.", without()))
     } else if unmeasured > 0 {
         let share = unmeasured as f64 / cables.max(1) as f64;
         ((1. - share * 0.4).clamp(0., 1.), format!("{} without a length.", plural(unmeasured, "cable")))
@@ -254,10 +279,11 @@ mod tests {
             ..racked(id, Server, ru, 1)
         }
     }
-    fn health(rack: &Rack, gear: &[Device], cabling: (usize, usize, usize)) -> Health {
+    fn health(rack: &Rack, gear: &[Device], (findings, cables, unmeasured): (usize, usize, usize)) -> Health {
         let gear: Vec<&Device> = gear.iter().collect();
         let (budget, power) = (rack_budget(rack, &gear), RackPower::new(rack, &gear));
-        Health::new(&gear, &budget, &power, cabling.0, cabling.1, cabling.2)
+        let cables = Cables { findings, cables, unmeasured, ..Default::default() };
+        Health::new(&gear, &budget, &power, cables)
     }
     fn r1() -> Rack {
         rack("r1", 42)
@@ -324,6 +350,17 @@ mod tests {
     }
 
     #[test]
+    fn links_without_a_cable_lower_the_cabling() {
+        let score = |findings, links, uncabled| {
+            cabling(Cables { findings, cables: 0, unmeasured: 0, links, uncabled })
+        };
+        assert_eq!(score(0, 5, 5), (0., "5 links have no cabling.".into()));
+        assert_eq!(score(0, 4, 1), (0.75, "1 link has no cabling.".into()));
+        assert_eq!(score(1, 4, 2), (0.25, "1 cabling issue to review, and 2 links have no cabling.".into()));
+        assert_eq!(score(0, 5, 0), (1., "Cabling is clean.".into()));
+    }
+
+    #[test]
     fn two_supplies_on_one_feed_are_a_risk_though_nobody_said_what_they_draw() {
         let supply = |id: &str| nexmap_model::DevicePart {
             id: id.into(),
@@ -365,6 +402,12 @@ mod tests {
         let mut gear: Vec<Device> = sources.into_iter().map(rated).collect();
         gear.push(healthy("s", 5));
         assert_eq!(health(&r1(), &gear, (0, 0, 0)).unsure, None);
+        let battery = Device { rated_watts: Some(900.), ..racked("u", Ups, 1, 2) };
+        let mut backed = vec![battery, healthy("s", 5)];
+        let words = "1 UPS unit does not say which feed is on it, so nothing counts as being there.";
+        assert_eq!(health(&r1(), &backed, (0, 0, 0)).unsure.as_deref(), Some(words));
+        backed[0].power_feed = Some(PowerFeed::A);
+        assert_eq!(health(&r1(), &backed, (0, 0, 0)).unsure, None);
         gear[2].watts = None;
         let words = "1 device does not say what it draws, so the load is higher than it seems.";
         assert_eq!(health(&r1(), &gear, (0, 0, 0)).unsure.as_deref(), Some(words));

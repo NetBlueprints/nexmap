@@ -11,7 +11,7 @@ use common::*;
 use nexmap_import::{
     Drawing, Format, ImportError, Preview, ShapeRole, Source, StencilChoice, read, read_text,
 };
-use nexmap_model::{Device, DeviceType, ObjectContent};
+use nexmap_model::{Device, DeviceType, Document, Link, ObjectContent};
 use vsdx::{Shape, Visio};
 
 fn error(text: &str) -> ImportError {
@@ -74,6 +74,56 @@ fn drawio_shapes_and_connectors_are_read() {
     assert!(said(&preview, "1 connector is not attached to a shape at both ends"));
 }
 
+/// What is drawn and is in the design already is one device, and an address below a name is its
+/// address and not a part of the name.
+#[test]
+fn drawio_shapes_that_are_there_already_get_the_links_and_the_address() {
+    let shape = |id: &str, label: &str| {
+        format!(
+            "<mxCell id=\"{id}\" value=\"{label}\" vertex=\"1\" parent=\"1\"><mxGeometry x=\"{}\" y=\"20\" width=\"80\" height=\"60\"/></mxCell>",
+            100 * id.len()
+        )
+    };
+    let wire = |id: &str, a: &str, b: &str| {
+        format!("<mxCell id=\"{id}\" edge=\"1\" parent=\"1\" source=\"{a}\" target=\"{b}\"/>")
+    };
+    let cells = [
+        shape("a", "&lt;b&gt;edge-1&lt;/b&gt;&lt;br&gt;10.0.0.1"),
+        shape("bb", "CORE-1&#10;10.0.0.2/24"),
+        shape("ccc", "nas-1"),
+        shape("dddd", "10.0.0.9"),
+        shape("eeeee", "switch-1 10.0.0.77"),
+        wire("x", "a", "bb"),
+        wire("y", "bb", "ccc"),
+        wire("z", "a", "ccc"),
+    ];
+    let file = format!(
+        "<mxGraphModel><root><mxCell id=\"0\"/><mxCell id=\"1\" parent=\"0\"/>{}</root></mxGraphModel>",
+        cells.concat()
+    );
+    let mut document = Document::new("There");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for (name, address) in [("edge-1", None), ("core-1", Some("10.0.0.2")), ("switch-1", Some("10.0.0.5"))] {
+        let own = Device::new(DeviceType::Switch, 0., 0., layer.clone());
+        let address = address.map(str::to_owned);
+        document.devices.insert(Device { id: name.into(), name: name.into(), management_ip: address, ..own });
+    }
+    document.links.insert(Link::new("core-1".into(), "edge-1".into(), layer));
+    let preview = nexmap_import::read_text(&file, &document).unwrap();
+    let totals = preview.totals();
+    assert_eq!((totals.devices, totals.links, totals.updates), (2, 2, 1), "{:#?}", preview.changes);
+    let conflict: Vec<_> = preview.changes.iter().filter(|c| !c.on).collect();
+    assert_eq!(conflict.len(), 1);
+    assert_eq!((conflict[0].from.as_deref(), conflict[0].to.as_str()), (Some("10.0.0.5"), "10.0.0.77"));
+    assert!(preview.notes.iter().any(|n| n.starts_with("3 devices are in your design already")));
+    preview.apply(&mut document);
+    let names: Vec<&str> = document.devices.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names, ["edge-1", "core-1", "switch-1", "nas-1", "10.0.0.9"]);
+    assert_eq!(document.devices.get("edge-1").unwrap().management_ip.as_deref(), Some("10.0.0.1"));
+    assert_eq!(document.links.len(), 3);
+    assert!(document.links.iter().skip(1).all(|l| ["edge-1", "core-1"].contains(&l.source_id.as_str())));
+}
+
 #[test]
 fn drawio_pages_reuse_ids_without_being_mixed_up() {
     // Page B's second connector points at id 9, which only page A has.
@@ -110,6 +160,7 @@ fn drawio_shapes_stay_where_they_stand() {
             shape("a", "Router", "1", 300, 0),
             shape("b", "Switch", "1", 300, 120),
             hall.to_owned(),
+            r#"<mxCell id="t" value="The old mill" style="text;html=1;" vertex="1" parent="1"><mxGeometry x="0" y="0" width="200" height="30" as="geometry"/></mxCell>"#.to_owned(),
             shape("c", "Printer", "h", 20, 40),
             shape("d", "Camera", "h", 300, 40),
             r#"<mxCell id="e" edge="1" source="a" target="b"/>"#.to_owned(),
@@ -128,7 +179,10 @@ fn drawio_shapes_stay_where_they_stand() {
     assert!(at("Bridge").1 > at("Printer").1 + 100., "the next page is below the first");
     // The frame is a zone round what it holds, and no device.
     assert!(preview.changes.iter().any(|c| c.label == "Zone: Hall"));
-    let zone = doc.objects.iter().next().unwrap().bounds();
+    // Words by themselves are a note, and no device.
+    assert!(preview.changes.iter().any(|c| c.label == "Note: The old mill"));
+    let zone =
+        doc.objects.iter().find(|o| matches!(o.content, ObjectContent::Shape { .. })).unwrap().bounds();
     for name in ["Printer", "Camera"] {
         let device = named(&doc, name).bounds();
         assert!(zone.x < device.x && zone.x + zone.width > device.x + device.width, "{name}");

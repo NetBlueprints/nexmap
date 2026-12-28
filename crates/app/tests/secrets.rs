@@ -7,6 +7,7 @@ use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
 
 use gpui_kit::{
     AppContext as _, ClipboardItem, Entity, TestAppContext, VisualTestContext, component::Root, px, size,
+    test::TestWindowExt as _,
 };
 use nexmap_app::{
     editor::{self, Session},
@@ -371,6 +372,128 @@ fn a_note_on_the_drawing_says_so_too(cx: &mut TestAppContext) {
     }
 }
 
+/// Whichever way a note is left, it is said, and once it was seen and gone back to it is not.
+#[gpui_kit::test]
+fn every_way_out_of_a_note_says_so(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, design());
+    let other = bench.store.update(cx, |store, _| {
+        store.now(|l| {
+            Ok(l.create_project(Document::new("Other"), &NewProject::default())?.project.id().clone())
+        })
+    });
+    let other = other.unwrap();
+    cx.update(|window, _| window.activate_window());
+    settle(cx);
+    let choose = |cx: &mut VisualTestContext, id: Option<&Id>| {
+        let session = bench.shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).session.clone());
+        session.update(cx, |s, cx| s.select(id.into_iter().cloned().collect(), false, cx));
+        settle(cx);
+    };
+    for way in ["panel", "Tab", "Ctrl+S", "library", "another project", "Escape", "closing"] {
+        let session = bench.shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).session.clone());
+        let said = Rc::new(RefCell::new(0));
+        let _heard = cx.update(|_, cx| {
+            let said = said.clone();
+            cx.subscribe(&session, move |_, event: &editor::Event, _| {
+                if let editor::Event::Notice(notice) = event {
+                    *said.borrow_mut() += usize::from(notice.text.contains("looks like a password"));
+                }
+            })
+        });
+        let at = gpui_kit::point(px(650.), px(300.));
+        cx.simulate_mouse_move(at, None, Default::default());
+        cx.simulate_keystrokes("t");
+        cx.simulate_click(at, Default::default());
+        settle(cx);
+        cx.simulate_input(&format!("{} password: hunter2", way.replace(' ', "")));
+        settle(cx);
+        let ids: Vec<Id> = session.read_with(cx, |s, _| s.document().objects.ids().cloned().collect());
+        let note = ids.last().unwrap().clone();
+        match way {
+            "panel" => cx.simulate_click(gpui_kit::point(px(1330.), px(250.)), Default::default()),
+            "Tab" => cx.simulate_keystrokes("tab"),
+            "Ctrl+S" => cx.simulate_keystrokes("secondary-s"),
+            "library" => cx.simulate_keystrokes("secondary-shift-h"),
+            "another project" => {
+                let id = other.clone();
+                bench.shell.update_in(cx, |s, window, cx| s.open_project(id, Then::Show, window, cx));
+            }
+            "closing" => {
+                // Its window goes, and with it what this could look at.
+                cx.simulate_close();
+                assert_eq!(*said.borrow(), 1, "{way}: said once");
+                return;
+            }
+            _ => cx.simulate_keystrokes("escape"),
+        }
+        settle(cx);
+        settle(cx);
+        assert_eq!(*said.borrow(), 1, "{way}: said once");
+        if ["library", "another project"].contains(&way) {
+            let id = bench.project.clone();
+            bench.shell.update_in(cx, |s, window, cx| s.open_project(id, Then::Show, window, cx));
+            settle(cx);
+            settle(cx);
+        }
+        choose(cx, None);
+        choose(cx, Some(&note));
+        assert!(cx.debug_bounds("secret-hint").is_some(), "{way}: nothing beside the note");
+        // Gone back to and left again: it was seen.
+        click(cx, "writer-Text");
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        assert!(cx.debug_bounds("secret-hint").is_none(), "{way}: once is enough");
+        let session = bench.shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).session.clone());
+        session.update(cx, |s, cx| {
+            s.edit("Clean", cx, |d| {
+                d.objects.remove(note.as_str());
+            })
+        });
+        settle(cx);
+    }
+}
+
+/// A note takes all of a paste or none of it, and says so.
+#[gpui_kit::test]
+fn a_paste_too_long_for_a_note_is_refused_whole(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, design());
+    cx.update(|window, _| window.activate_window());
+    let said = Rc::new(RefCell::new(String::new()));
+    let _heard = cx.update(|_, cx| {
+        let said = said.clone();
+        cx.subscribe(&bench.session, move |_, event: &editor::Event, _| {
+            if let editor::Event::Notice(notice) = event {
+                *said.borrow_mut() = notice.text.to_string();
+            }
+        })
+    });
+    let at = gpui_kit::point(px(650.), px(300.));
+    for (lines, all) in [(2_000, true), (20_000, false)] {
+        cx.simulate_mouse_move(at, None, Default::default());
+        cx.simulate_keystrokes("t");
+        cx.simulate_click(at, Default::default());
+        settle(cx);
+        cx.simulate_input("Before ");
+        let long = "a line of words\n".repeat(lines);
+        cx.write_to_clipboard(ClipboardItem::new_string(long.clone()));
+        cx.simulate_keystrokes("secondary-v");
+        cx.simulate_input("after");
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        let text = bench.session.read_with(cx, |s, _| {
+            nexmap_model::to_json(s.document()).unwrap().matches("a line of words").count()
+        });
+        assert_eq!(text, if all { lines } else { 0 });
+        assert_eq!(said.borrow().contains("nothing was pasted"), !all);
+        assert!(
+            bench
+                .session
+                .read_with(cx, |s, _| nexmap_model::to_json(s.document()).unwrap().contains("Before"))
+        );
+        bench.edit(cx, |d| d.objects.retain(|_| false));
+    }
+}
+
 #[gpui_kit::test]
 fn a_paste_into_a_note_is_never_cut(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, design());
@@ -537,4 +660,163 @@ fn an_export_says_what_it_holds(cx: &mut TestAppContext) {
     settle(cx);
     assert!(cx.debug_bounds("export-secrets").is_some());
     assert_eq!(bench.session.read_with(cx, |s, _| s.document().clone()), document);
+}
+
+/// What is typed in the export window itself is looked at as well: while it is typed, once it is
+/// written, and again before there is a file.
+#[gpui_kit::test]
+fn what_is_typed_while_exporting_is_looked_through_before_the_file_is_written(cx: &mut TestAppContext) {
+    let field = format!("{}88", "Tulpenfeld");
+    for (words, secret) in
+        [(format!("admin / {field}"), field.as_str()), (format!("Router password: {MARK}"), MARK)]
+    {
+        let mut home = nexmap_running::examples::home();
+        for id in home.devices.ids().cloned().collect::<Vec<_>>() {
+            home.devices.update(id.as_str(), |d| d.notes = None);
+        }
+        let (bench, cx) = open(cx, home);
+        bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+        settle(cx);
+        cx.simulate_keystrokes("secondary-shift-2");
+        settle(cx);
+        cx.update(|window, cx| window.dispatch_action(Box::new(nexmap_app::editor::Export), cx));
+        wait(cx, 1);
+        assert!(cx.debug_bounds("export-secrets").is_none());
+        click(cx, "export-help");
+        cx.simulate_input("Call Marie, 555 0100");
+        settle(cx);
+        assert!(cx.debug_bounds("export-help-secret").is_none(), "a telephone number is none");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input(&words);
+        settle(cx);
+        assert!(cx.debug_bounds("export-help-secret").is_some(), "said while it is typed");
+        // Written and exported in one go.
+        let transfer = bench.shell.read_with(cx, |s, _| s.transfer().clone());
+        let view = transfer.read_with(cx, |t, _| t.export_window().cloned()).unwrap();
+        cx.update(|window, cx| {
+            window.dispatch_keystroke(gpui_kit::Keystroke::parse("enter").unwrap(), cx);
+        });
+        view.update(cx, |view, cx| view.save(cx));
+        wait(cx, 1);
+        assert!(!cx.did_prompt_for_new_path(), "nobody has seen the warning yet");
+        assert!(cx.debug_bounds("export-held").is_some(), "it says that nothing is saved yet");
+        assert!(cx.debug_bounds("export-secrets").is_some());
+        assert!(cx.debug_bounds("export-help-secret").is_some());
+        let holds = |cx: &mut VisualTestContext| {
+            let choices = view.read_with(cx, |v, _| v.choices().clone());
+            let document = bench.session.read_with(cx, |s, _| s.document().clone());
+            let leave_secrets = Some(choices.leaves_secrets());
+            let page = Choices { kind: Kind::Documentation, leave_secrets, ..choices };
+            let made = transfer::make_as(&document, &page).unwrap();
+            String::from_utf8_lossy(&made.bytes).contains(secret)
+        };
+        assert!(holds(cx));
+        let row = cx.debug_bounds("leave-secrets").unwrap();
+        cx.simulate_click(gpui_kit::point(row.right() - px(8.), row.center().y), Default::default());
+        settle(cx);
+        assert!(!holds(cx), "it can be left out");
+        assert!(cx.debug_bounds("export-help-secret").is_none());
+        view.update(cx, |view, cx| view.save(cx));
+        wait(cx, 1);
+        assert!(cx.did_prompt_for_new_path(), "asked again, with the warning on screen");
+        assert!(cx.debug_bounds("export-held").is_none());
+        cx.simulate_new_path_selection(|_| None);
+        settle(cx);
+    }
+}
+
+/// The example at home with nothing in its notes, and the window that exports its sheet.
+fn exporting_a_sheet(cx: &mut TestAppContext) -> (Bench, &mut VisualTestContext) {
+    let mut home = nexmap_running::examples::home();
+    for id in home.devices.ids().cloned().collect::<Vec<_>>() {
+        home.devices.update(id.as_str(), |d| d.notes = None);
+    }
+    let (bench, cx) = open(cx, home);
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    cx.simulate_keystrokes("secondary-shift-2");
+    settle(cx);
+    export_again(cx);
+    (bench, cx)
+}
+
+fn export_again(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.dispatch_action(Box::new(nexmap_app::editor::Export), cx));
+    wait(cx, 1);
+}
+
+fn notes(bench: &Bench, cx: &mut VisualTestContext) -> Vec<String> {
+    let all = |s: &Session| s.document().devices.iter().filter_map(|d| d.notes.clone()).collect();
+    bench.session.read_with(cx, |s, _| all(s))
+}
+
+/// Nobody presses Enter in a field that stands beside a button for saving.
+#[gpui_kit::test]
+fn what_stands_in_the_field_is_in_the_file(cx: &mut TestAppContext) {
+    let (bench, cx) = exporting_a_sheet(cx);
+    click(cx, "export-help");
+    cx.simulate_input("Call Marie, 555 0100");
+    settle(cx);
+    assert!(notes(&bench, cx).is_empty());
+    let save = cx.update(|window, _| window.find("export-save").bounds()).center();
+    cx.simulate_click(save, Default::default());
+    wait(cx, 1);
+    assert_eq!(notes(&bench, cx), ["If something goes wrong: Call Marie, 555 0100"]);
+    assert!(cx.debug_bounds("export-help-done").is_some());
+    let transfer = bench.shell.read_with(cx, |s, _| s.transfer().clone());
+    let view = transfer.read_with(cx, |t, _| t.export_window().cloned()).unwrap();
+    let choices = view.read_with(cx, |v, _| v.choices().clone());
+    let document = bench.session.read_with(cx, |s, _| s.document().clone());
+    let wanted = transfer::make_as(&document, &choices).unwrap();
+    assert!(cx.did_prompt_for_new_path(), "one press is enough");
+    let path = bench.places.data.join("Sheet.pdf");
+    let to = path.clone();
+    cx.simulate_new_path_selection(|_| Some(to));
+    wait(cx, 1);
+    assert!(std::fs::read(&path).unwrap() == wanted.bytes, "the file is that of the design with it");
+    bench.session.update(cx, |s, cx| s.undo(cx));
+    settle(cx);
+    assert!(notes(&bench, cx).is_empty(), "one step to take back");
+}
+
+/// Neither is it lost when the window closes, whichever way, and what looks like a password in it
+/// is still held up before there is a file.
+#[gpui_kit::test]
+fn what_stands_in_the_field_is_not_lost_with_the_window(cx: &mut TestAppContext) {
+    for way in ["escape", "export-close", "export-password", "save", "library"] {
+        let (bench, cx) = exporting_a_sheet(cx);
+        click(cx, "export-help");
+        cx.simulate_input(&format!("Router password: {MARK}"));
+        settle(cx);
+        match way {
+            "escape" => cx.simulate_keystrokes("escape"),
+            "save" => {
+                cx.simulate_keystrokes("secondary-enter");
+                wait(cx, 1);
+                assert!(!cx.did_prompt_for_new_path(), "the warning comes first");
+                assert!(cx.debug_bounds("export-secrets").is_some());
+                cx.simulate_keystrokes("escape");
+            }
+            "export-password" => click(cx, "export-password"),
+            // The design is left with the window still open over it.
+            "library" => bench.shell.update_in(cx, |s, window, cx| s.go_home(window, cx)),
+            name => {
+                let at = cx.update(|window, _| window.find(name).bounds()).center();
+                cx.simulate_click(at, Default::default());
+            }
+        }
+        settle(cx);
+        let wanted = format!("If something goes wrong: Router password: {MARK}");
+        assert_eq!(notes(&bench, cx), [wanted], "{way}");
+        if way == "library" {
+            continue;
+        }
+        if way == "export-password" {
+            cx.simulate_keystrokes("escape");
+            settle(cx);
+        }
+        export_again(cx);
+        assert!(cx.debug_bounds("export-help-done").is_some(), "{way}");
+        assert!(cx.debug_bounds("export-secrets").is_some(), "{way}");
+    }
 }

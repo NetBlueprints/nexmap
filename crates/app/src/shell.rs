@@ -49,7 +49,7 @@ use crate::{
     running::{
         Face, IsCompose, RunningEvent, RunningView, TypeIn, TypedIn, TypedView, forget_unfinished,
         is_unfinished,
-        plan::{ComposeAdded, ComposeView, looks_like_compose},
+        plan::{ComposeAdded, ComposeView, looks_like_compose, mark_of},
     },
     sandbox,
     settings::{self, PROFILE},
@@ -106,6 +106,8 @@ pub(crate) struct Design {
     logo: Box<Followed>,
     /// Made here and not opened from somewhere, so someone new may be shown round in it.
     pub begun_here: bool,
+    /// Something has been done in it since it was opened, so nobody is shown round by itself.
+    pub worked_in: bool,
     /// What comes back once this one, a sample to try things on, is done with.
     pub behind: Option<Box<Stage>>,
     _events: Vec<Subscription>,
@@ -152,6 +154,8 @@ pub struct Shell {
     pub(crate) stage: Stage,
     /// What is open over the stage.
     pub(crate) front: Front,
+    /// The Compose file that was added last, by its number.
+    pub(crate) composed: Option<u64>,
     /// The opening is over, so files can be opened.
     pub(crate) ready: bool,
     /// Files the system asked for before then.
@@ -259,6 +263,7 @@ impl Shell {
         Self {
             stage: Stage::Starting,
             front: Front::default(),
+            composed: None,
             ready: false,
             waiting: Vec::new(),
             opening: None,
@@ -323,6 +328,7 @@ impl Shell {
         Self {
             stage,
             front: Front::default(),
+            composed: None,
             ready: false,
             waiting: Vec::new(),
             opening: None,
@@ -363,6 +369,7 @@ impl Shell {
             design.diagram.update(cx, |diagram, cx| diagram.start_lesson(window, cx));
         }
         self.tell_sides(cx);
+        self.expect_tour(cx);
         match Store::global(cx) {
             Some(store) => self.put_in_file(None, store, window, cx),
             None => warn(
@@ -1326,7 +1333,12 @@ impl Shell {
                 &session,
                 window,
                 |this, session, event: &editor::Event, window, cx| match event {
-                    editor::Event::Edited => this.tell_sides(cx),
+                    editor::Event::Edited => {
+                        if let Stage::Design(design) = &mut this.stage {
+                            design.worked_in = true;
+                        }
+                        this.tell_sides(cx);
+                    }
                     editor::Event::Going { gone, words, rules } => {
                         ask_going(session.clone(), gone.clone(), words, *rules, window, cx);
                     }
@@ -1378,6 +1390,7 @@ impl Shell {
             given_up: None,
             logo: Box::default(),
             begun_here: false,
+            worked_in: false,
             behind: None,
             _events: events,
         }));
@@ -1458,6 +1471,7 @@ impl Shell {
         }
         self.note_side(cx);
         self.tell_sides(cx);
+        self.expect_tour(cx);
         self.show_state(window, cx);
         cx.notify();
     }
@@ -1502,6 +1516,8 @@ impl Shell {
         let view = cx.new(|cx| ComposeView::new(session, on, window, cx));
         self.show_compose(&view, window, cx);
         let pasted = cx.read_from_clipboard().and_then(|c| c.text()).filter(|t| looks_like_compose(t));
+        // One that has just been added is done with, though it is still on the clipboard.
+        let pasted = pasted.filter(|t| self.composed.is_none() || mark_of(t) != self.composed);
         view.update(cx, |view, cx| match (file, pasted) {
             (Some(file), _) => view.read_file(file, cx),
             // What was copied to be pasted here saves a step.
@@ -1518,7 +1534,8 @@ impl Shell {
     fn show_compose(&mut self, view: &Entity<ComposeView>, window: &mut Window, cx: &mut Context<Self>) {
         let events = vec![
             self.dismisses(view, window, cx),
-            cx.subscribe_in(view, window, |this, _, ComposeAdded(made), window, cx| {
+            cx.subscribe_in(view, window, |this, view, ComposeAdded(made), window, cx| {
+                this.composed = view.read(cx).mark(cx);
                 this.uncover(window, cx);
                 this.turn_to(Side::Services, window, cx);
                 if let Some(running) = this.running() {
@@ -1618,7 +1635,6 @@ impl Shell {
         if let Some(racks) = &design.racks {
             racks.update(cx, |racks, cx| racks.set_alone(alone == Some(Side::Racks), cx));
         }
-        self.expect_tour(cx);
     }
 
     /// Goes to the other side because the person wants something there. From now on the
@@ -1965,6 +1981,7 @@ impl Shell {
                 if let Some(racks) = &design.racks {
                     racks.update(cx, |racks, cx| racks.keep_typed(window, cx));
                 }
+                self.transfer.update(cx, |transfer, cx| transfer.keep_typed(cx));
             }
             Stage::Home { view, .. } => view.update(cx, |home, cx| home.keep_typed(window, cx)),
             _ => {}

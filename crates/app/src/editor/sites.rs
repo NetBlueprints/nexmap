@@ -139,6 +139,8 @@ pub struct Overview {
     pub level: Level,
     known: Option<Rc<Known>>,
     search: Entity<InputState>,
+    /// Has the keyboard while there is no site to look for.
+    focus: FocusHandle,
     /// The groups that match what is typed.
     listed: Vec<usize>,
     /// The one that is chosen, by its key.
@@ -156,7 +158,9 @@ impl EventEmitter<OverviewEvent> for Overview {}
 
 impl Focusable for Overview {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.search.focus_handle(cx)
+        // Without a site there is no field, and what is not there hears no key.
+        let split = sites::split(self.session.read(cx).document(), self.level);
+        if split.places() > 0 { self.search.focus_handle(cx) } else { self.focus.clone() }
     }
 }
 
@@ -187,6 +191,7 @@ impl Overview {
             level: Level::default(),
             known: None,
             search,
+            focus: cx.focus_handle(),
             listed: Vec::new(),
             at: None,
             viewport: Viewport::default(),
@@ -902,6 +907,13 @@ impl Render for Overview {
         div()
             .id("overview")
             .key_context("SitesOverview")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.emit(OverviewEvent::Close);
+                    cx.stop_propagation();
+                }
+            }))
             .role(Role::Region)
             .aria_label("Overview of the sites")
             .absolute()

@@ -361,6 +361,11 @@ impl Session {
         cx.emit(Event::Reveal(ids));
     }
 
+    /// Has something said as it is.
+    pub fn say(&self, notice: Notice, cx: &mut Context<Self>) {
+        cx.emit(Event::Notice(notice));
+    }
+
     /// Says that something was done.
     pub fn notice(&self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         cx.emit(Event::Notice(Notice::done(text)));

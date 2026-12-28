@@ -49,15 +49,7 @@ const STATES: [(Lifecycle, &str); 4] = [
 const MOST: usize = 7;
 
 fn minutes(end: f32) -> String {
-    if end <= 0. {
-        "at once".into()
-    } else if end < 1. {
-        "1 min".into()
-    } else if end >= 90. {
-        format!("{:.1} h", end / 60.)
-    } else {
-        format!("{end:.0} min")
-    }
+    if end <= 0. { "at once".into() } else { nexmap_running::lasts::short(end) }
 }
 
 fn count(n: usize, one: &str, many: &str) -> String {
@@ -182,6 +174,19 @@ impl Plan {
 
     fn is_open(&self, name: &'static str) -> bool {
         !self.shut.contains(name)
+    }
+
+    /// The rest of a list that shows its first few, as a button that opens it in place.
+    fn rest(&self, name: &'static str, left: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        (left > 0).then(|| {
+            Button::new(SharedString::from(format!("plan-rest-{name}")))
+                .debug_selector(move || format!("plan-rest-{name}"))
+                .ghost()
+                .small()
+                .label(format!("Show {left} more"))
+                .on_click(cx.listener(move |this, _, _, cx| this.show_whole(name, cx)))
+                .into_any_element()
+        })
     }
 
     fn plus(
@@ -1911,6 +1916,7 @@ impl Plan {
                 let (time, on) = (moment.minute, ask.minute == moment.minute);
                 let past = time <= ask.minute;
                 let words = match (moment.services, moment.machines) {
+                    (0, 0) if time <= 0. && !ask.cut.is_empty() => format!("{} cut off", ask.cut.len()),
                     (0, 0) => "nothing else".to_owned(),
                     (0, machines) => count(machines, "machine", "machines"),
                     (services, _) => count(services, "service", "services"),
@@ -1948,8 +1954,7 @@ impl Plan {
                     }))
             })
             .collect();
-        let (now, later, on) = ask.count(&design);
-        let gone = now + later;
+        let (_, _, on) = ask.count(&design);
         let goes_on = div()
             .h(px(30.))
             .flex()
@@ -1968,15 +1973,16 @@ impl Plan {
             .iter()
             .enumerate()
             .filter(|(i, t)| matches!(t.is, Is::People(_)) && !ask.is_broken(*i))
-            .map(|(i, _)| (ask.end(i), i))
+            // Whoever is cut off notices at once.
+            .map(|(i, _)| (if ask.cut_people.contains(&i) { 0. } else { ask.end(i) }, i))
             .collect();
         people.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let noticing: u32 = people
             .iter()
-            .filter(|p| p.0.is_finite())
+            .filter(|p| ask.notices(p.1))
             .map(|p| if let Is::People(n) = things[p.1].is { n } else { 0 })
             .sum();
-        let everybody = !people.is_empty() && people.iter().all(|p| p.0.is_finite());
+        let everybody = !people.is_empty() && people.iter().all(|p| ask.notices(p.1));
         let rows: Vec<_> = people
             .iter()
             .take(12)
@@ -1995,6 +2001,7 @@ impl Plan {
                 let missed: Vec<String> =
                     ask.missed(&design, *i).iter().map(|m| things[*m].name.to_string()).collect();
                 let lost = match missed.as_slice() {
+                    [] if ask.cut_people.contains(i) => "Is cut off.".to_owned(),
                     [] => "Cannot go on.".to_owned(),
                     [one] => format!("Without {one}."),
                     [all @ .., last] => format!("Without {} and {last}.", all.join(", ")),
@@ -2026,10 +2033,11 @@ impl Plan {
 
         let circle = ask.circle_words(&design);
         let back = ask.back(&design);
-        let more = back.len().saturating_sub(6);
+        let shown = self.first_of("back", back.len(), 6);
+        let more = back.len() - shown;
         let back: Vec<_> = back
             .iter()
-            .take(6)
+            .take(shown)
             .enumerate()
             .map(|(n, i)| {
                 let on = design.machine(*i);
@@ -2049,17 +2057,13 @@ impl Plan {
                     .child(self.link(*i, aside, window, cx))
             })
             .collect();
-        let with = if ask.at.len() == 1 { "it" } else { "them" };
-        let missing = design.missing();
-        let said = match (gone, &missing) {
-            (0, None) => "Nothing else stops.".to_owned(),
-            (0, Some(_)) => "Nothing else stops, as far as is written down.".to_owned(),
-            (1, None) => format!("One service stops with {with}."),
-            (1, Some(_)) => format!("At least one service stops with {with}."),
-            (n, None) => format!("{n} services stop with {with}."),
-            (n, Some(_)) => format!("At least {n} services stop with {with}."),
-        };
-        let said = missing.map_or(said.clone(), |why| format!("{said} {why}"));
+        let shown = self.first_of("cut", ask.cut.len(), 8);
+        let cut: Vec<_> = ask.cut[..shown]
+            .iter()
+            .map(|i| div().flex().child(self.link(*i, things[*i].address.to_string(), window, cx)))
+            .collect();
+        let cut_more = self.rest("cut", ask.cut.len() - shown, cx);
+        let said = ask.sentence(&design);
         let who = match noticing {
             _ if people.is_empty() => "Nobody in this design uses anything yet.".to_owned(),
             0 => "Nobody notices.".into(),
@@ -2142,6 +2146,19 @@ impl Plan {
                     .gap_0p5()
                     .when(self.is_open("when"), |el| el.children(moments).child(goes_on)),
             )
+            .when(!cut.is_empty(), |el| {
+                let open = self.is_open("cut");
+                let title = format!("Cut off, {}", ask.cut.len());
+                el.child(self.section("cut", title, cx).gap_0p5().when(open, |el| {
+                    el.child(
+                        div()
+                            .pb_1()
+                            .child(Self::quiet("They run, and have no way to the rest any more.", cx)),
+                    )
+                    .children(cut)
+                    .children(cut_more)
+                }))
+            })
             .when(!rows.is_empty(), |el| {
                 let open = self.is_open("notices");
                 el.child(self.section("notices", "Who notices", cx).when(open, |el| el.children(rows)))
@@ -2154,9 +2171,7 @@ impl Plan {
                 let open = self.is_open("back");
                 el.child(self.section("back", "Bring back in this order", cx).gap_0p5().when(open, |el| {
                     el.children(back)
-                        .when(more > 0, |el| {
-                            el.child(div().pt_1().child(Self::quiet(format!("and {more} more"), cx)))
-                        })
+                        .children(self.rest("back", more, cx))
                         .children(circle.map(|words| div().pt_1().child(Self::quiet(words, cx))))
                 }))
             })

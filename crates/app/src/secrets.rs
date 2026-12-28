@@ -2,6 +2,7 @@
 //! gets a quiet line under it. What is pasted or imported is left out until it is ticked.
 
 use std::{
+    cell::RefCell,
     collections::HashSet,
     hash::{DefaultHasher, Hash as _, Hasher as _},
     rc::Rc,
@@ -22,7 +23,9 @@ use crate::{assets::icon, theme::MONO};
 struct Lines {
     /// To be told under the field.
     waits: HashSet<u64>,
-    /// Told once, which is enough.
+    /// They stood under a field, for somebody to see.
+    shown: RefCell<HashSet<u64>>,
+    /// Seen, and then the field was gone back to. Once is enough.
     told: HashSet<u64>,
     /// They came with a paste, so a doubt counts as well.
     pasted: HashSet<u64>,
@@ -36,7 +39,8 @@ fn mark(text: &str, secret: &Secret) -> u64 {
     hasher.finish()
 }
 
-/// A field with this text was left. It is judged now, and never while somebody types.
+/// A field with this text was left. It is judged now, and never while somebody types. It may be
+/// said more than once for the same leaving, as when a design is saved from within a note.
 pub fn left_field(text: &str, cx: &mut App) {
     let has_pasted = cx.try_global::<Lines>().is_some_and(|l| !l.pasted.is_empty());
     let mut all: HashSet<u64> = secrets(text, Care::Plain).iter().map(|own| mark(text, own)).collect();
@@ -50,12 +54,33 @@ pub fn left_field(text: &str, cx: &mut App) {
     }
     let lines = cx.default_global::<Lines>();
     for own in all {
-        if lines.waits.remove(&own) {
-            lines.told.insert(own);
-        } else if !lines.told.contains(&own) {
+        if !lines.told.contains(&own) {
             lines.waits.insert(own);
         }
     }
+}
+
+/// A field with this text is gone to. What stood under it has been seen, and is not said again.
+pub fn came_to(text: &str, cx: &mut App) {
+    if cx.try_global::<Lines>().is_none_or(|l| l.waits.is_empty()) {
+        return;
+    }
+    let all: Vec<u64> = secrets(text, Care::Strict).iter().map(|own| mark(text, own)).collect();
+    let lines = cx.default_global::<Lines>();
+    for own in all {
+        if lines.shown.borrow_mut().remove(&own) && lines.waits.remove(&own) {
+            lines.told.insert(own);
+        }
+    }
+}
+
+/// What is to be told of this text, where it is now shown.
+pub fn showing(text: &str, cx: &App) -> Vec<Secret> {
+    let found = waiting(text, cx);
+    if let Some(lines) = cx.try_global::<Lines>().filter(|_| !found.is_empty()) {
+        lines.shown.borrow_mut().extend(found.iter().map(|own| mark(text, own)));
+    }
+    found
 }
 
 /// What is to be told of this text.
@@ -81,7 +106,7 @@ pub fn hint(
     cx: &App,
     take: impl Fn(String, &mut Window, &mut App) + 'static,
 ) -> Option<Div> {
-    let found = waiting(text, cx);
+    let found = showing(text, cx);
     if found.is_empty() {
         return None;
     }

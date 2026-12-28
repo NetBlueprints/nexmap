@@ -2,6 +2,7 @@
 
 use nexmap_model::DeviceType;
 
+use crate::cut::Ways;
 use crate::net::{Kind, Net, Node, State, Upset};
 
 /// Seconds between two steps of something going out, and between two things of one step.
@@ -44,6 +45,10 @@ pub struct Tale {
     pub again: bool,
     /// Everything has come back, and this is that.
     pub waking: bool,
+    /// Devices that run on and are cut off, and people who notice only that. See
+    /// [`Self::and_cut`].
+    pub cut: Vec<usize>,
+    pub cut_people: Vec<usize>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -69,7 +74,27 @@ impl Tale {
             batteries: Vec::new(),
             again: false,
             waking: false,
+            cut: Vec::new(),
+            cut_people: Vec::new(),
         }
+    }
+
+    /// The same, with what is cut off by it, as everywhere else.
+    pub fn and_cut(mut self, net: &Net, ways: &Ways) -> Self {
+        let down = net.nodes.iter().zip(&self.state.up).filter(|(_, up)| !**up);
+        let leads = self.upset.pulled.iter().filter_map(|l| net.leads.get(*l)).filter(|l| !l.power);
+        let links = leads.filter_map(|l| l.id.clone()).collect();
+        let cut = ways.without(down.filter_map(|(n, _)| n.device.as_ref()), &links);
+        let is_cut = |n: &Node| n.device.as_ref().is_some_and(|d| cut.devices.contains(d));
+        self.cut = (0..net.nodes.len()).filter(|i| is_cut(&net.nodes[*i])).collect();
+        let people = net.people.iter().filter(|p| cut.people.contains(&p.id)).map(|p| p.node);
+        self.cut_people = people.filter(|n| self.state.up[*n]).collect();
+        self
+    }
+
+    /// Whether somebody goes on as if nothing had happened.
+    pub fn goes_on(&self, person: usize, clock: f32) -> bool {
+        self.level(person, clock) > 0.5 && (clock < ARRIVES || !self.cut_people.contains(&person))
     }
 
     /// Something happens now. The clock starts again at zero.
@@ -113,7 +138,17 @@ impl Tale {
             .into_iter()
             .filter_map(|ups| Some((ups, net.minutes_of(ups, loads[ups])?, wait)))
             .collect();
-        Self { mishap, upset, state, turns, batteries, again: false, waking: false }
+        Self {
+            mishap,
+            upset,
+            state,
+            turns,
+            batteries,
+            again: false,
+            waking: false,
+            cut: Vec::new(),
+            cut_people: Vec::new(),
+        }
     }
 
     /// Puts everything back, and lets it wake in the order that works.
@@ -242,11 +277,12 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
         .filter(|(_, n)| matches!(n.kind, Kind::Gear { .. } | Kind::Ups { .. }))
         .map(|(i, _)| lower(*i))
         .collect();
-    let services = stopped.iter().filter(|(_, n)| matches!(n.kind, Kind::Service(_))).count();
+    let services = stopped.iter().filter(|(i, _)| net.counts_as_service(*i)).count();
     let people = stopped.iter().filter(|(_, n)| matches!(n.kind, Kind::Person(_))).count();
     let mut then = Vec::new();
     for (ups, _, _) in &tale.batteries {
-        let minutes = tale.left(*ups, clock).unwrap_or(0.).ceil() as usize;
+        let minutes = tale.left(*ups, clock).unwrap_or(0.);
+        let minutes = crate::lasts::whole(minutes);
         then.push(format!(
             "{} holds for {} more {}.",
             capital(&lower(*ups)),
@@ -256,9 +292,20 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
     }
     let with = |n: usize| format!("{} {}", count(n), if n == 1 { "service" } else { "services" });
     // Where nobody is written down, the things say who would notice.
-    let offline = offline_words(net, tale).filter(|_| people == 0 && clock >= ARRIVES);
+    let offline = || offline_words(net, tale).filter(|_| people == 0 && clock >= ARRIVES);
+    let offline = cut_words(net, tale).filter(|_| clock >= ARRIVES).or_else(offline);
+    let hosts: Vec<String> = stopped
+        .iter()
+        .filter(|(i, n)| matches!(n.kind, Kind::Service(_)) && !net.counts_as_service(*i))
+        .map(|(i, _)| lower(*i))
+        .collect();
     match (gear.len(), services) {
-        (0, 0) if people == 0 && tale.batteries.is_empty() && offline.is_some() => {}
+        (0, 0) if (1..=3).contains(&hosts.len()) => then.push(format!(
+            "{} {}.",
+            capital(&list(&hosts)),
+            if hosts.len() == 1 { "stops" } else { "stop" }
+        )),
+        (0, 0) if tale.batteries.is_empty() && offline.is_some() => {}
         (0, 0) if people == 0 && tale.batteries.is_empty() => then.push("Nothing has stopped yet.".into()),
         (0, 0) if people > 0 && mishap == Mishap::Digger => then.push("Everything inside goes on.".into()),
         (0, 0) if people > 0 => then.push("Nothing else stops.".into()),
@@ -279,6 +326,24 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
     }
     then.extend(offline);
     Words { what, then: then.join(" ") }
+}
+
+/// "The till and the camera are cut off." When the line itself is gone, all of it is, and that
+/// says nothing.
+fn cut_words(net: &Net, tale: &Tale) -> Option<String> {
+    if tale.upset.broken.iter().any(|n| net.nodes.get(*n).is_some_and(|n| n.kind == Kind::Line)) {
+        return None;
+    }
+    let names: Vec<String> = tale.cut.iter().map(|i| named(&net.nodes[*i].name)).collect();
+    Some(match names.len() {
+        0 => return None,
+        1 => format!("{} is cut off.", capital(&names[0])),
+        2..=4 => format!("{} are cut off.", capital(&list(&names))),
+        n => {
+            let more = [names[..3].to_vec(), vec![format!("{} more", count(n - 3))]].concat();
+            format!("{} devices are cut off: {}.", capital(&count(n)), list(&more))
+        }
+    })
 }
 
 /// "The till, two computers and the camera are offline."
@@ -350,8 +415,7 @@ fn woken(net: &Net, tale: &Tale) -> String {
         .filter(|n| matches!(n.kind, Kind::Gear { .. } | Kind::Ups { .. } | Kind::Line))
         .map(|n| named(&n.name))
         .collect();
-    let services =
-        back.iter().filter_map(|(_, i)| of(*i)).filter(|n| matches!(n.kind, Kind::Service(_))).count();
+    let services = back.iter().filter(|(_, i)| net.counts_as_service(*i)).count();
     let first = match gear.len() {
         0 => return "Whoever noticed goes on where they were.".into(),
         1..=3 => list(&gear),
@@ -376,13 +440,24 @@ fn lowered(name: &str) -> String {
     }
 }
 
-/// A name as it stands in a sentence. One with a number is a name of its own.
+/// A name as it stands in a sentence. "Router" only says what it is, so that is the router. What
+/// somebody has called their own, such as "my phone", stands as it is written.
 fn named(name: &str) -> String {
-    if name.contains(|c: char| c.is_ascii_digit()) {
-        name.to_owned()
-    } else {
-        format!("the {}", lowered(name))
-    }
+    const WHERE: &[&str] = &[
+        "study", "office", "kitchen", "hall", "attic", "living", "room", "bedroom", "garage", "basement",
+        "cellar", "garden", "front", "back", "main", "core", "spare", "old", "new", "guest", "shop",
+    ];
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let is_word = |text: &str| crate::typed::device_word(text).is_some();
+    // "Study PC", and not "Jonas phone".
+    let placed = match words.as_slice() {
+        [first @ .., last] => {
+            is_word(last) && first.iter().all(|w| WHERE.contains(&w.to_lowercase().as_str()))
+        }
+        [] => false,
+    };
+    let says_what = !name.contains(|c: char| c.is_ascii_digit()) && (placed || is_word(name));
+    if says_what { format!("the {}", lowered(name)) } else { name.to_owned() }
 }
 
 /// Something that would have helped.
@@ -411,9 +486,9 @@ pub fn advice(net: &Net, tale: &Tale) -> Option<Advice> {
     // Only worth saying when it would have gone on.
     let tried = net.moved(device, ups);
     // Without a word about what it draws, nobody can say how long.
-    let minutes = tried.minutes(ups, &tale.upset).map(f32::floor).filter(|m| *m >= 1.);
+    let minutes = tried.minutes(ups, &tale.upset).filter(|m| *m >= 1.).map(crate::lasts::whole);
     let lasts = match minutes {
-        Some(1.) => ", for one minute without power".to_owned(),
+        Some(1) => ", for one minute without power".to_owned(),
         Some(minutes) => format!(", for {minutes} minutes without power"),
         None => " for a while without power".into(),
     };

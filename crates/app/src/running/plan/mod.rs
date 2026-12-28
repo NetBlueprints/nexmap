@@ -21,7 +21,7 @@ mod slide;
 mod stage;
 mod view;
 
-pub use compose::{ComposeAdded, ComposeView, looks_like_compose};
+pub use compose::{ComposeAdded, ComposeView, looks_like_compose, mark_of};
 pub use menu::confirm;
 pub use own::Pictures;
 pub use screen::{afloat, symbol};

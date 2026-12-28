@@ -370,8 +370,66 @@ fn words(name: &str) -> Vec<String> {
     out
 }
 
+/// Whether a text may announce something: each name and each command that does has one of these in
+/// it, by its first three letters. Few names have, and there are many of them. Of letters that
+/// are not in ASCII it says nothing.
+pub fn may_announce(name: &str) -> bool {
+    let mut last = [0; 3];
+    for c in name.bytes() {
+        last = [last[1], last[2], c.to_ascii_lowercase()];
+        let known = matches!(
+            &last,
+            b"adg"
+                | b"aut"
+                | b"aws"
+                | b"bas"
+                | b"bea"
+                | b"cip"
+                | b"cla"
+                | b"cod"
+                | b"com"
+                | b"con"
+                | b"coo"
+                | b"cre"
+                | b"has"
+                | b"hes"
+                | b"kat"
+                | b"ken"
+                | b"key"
+                | b"loz"
+                | b"luk"
+                | b"mdp"
+                | b"p/w"
+                | b"par"
+                | b"pas"
+                | b"phr"
+                | b"pin"
+                | b"psk"
+                | b"psw"
+                | b"sal"
+                | b"sec"
+                | b"sen"
+                | b"snm"
+                | b"tex"
+                | b"tok"
+                | b"wac"
+                | b"wep"
+                | b"wpa"
+                | b"zug"
+        );
+        if known || last[1..] == *b"pw" {
+            return true;
+        }
+    }
+    false
+}
+
 /// What a name announces, if it announces a secret.
 pub fn name_of(name: &str) -> Option<Name> {
+    if name.is_ascii() && !may_announce(name) { None } else { judge(name) }
+}
+
+fn judge(name: &str) -> Option<Name> {
     let name = name.trim().trim_matches(['"', '\'', '`', '*', '[', '{', '(', '<', '-', '•', '#']);
     if name.is_empty() || name.len() > 400 {
         return None;
@@ -685,6 +743,91 @@ pub fn is_odd(word: &str) -> bool {
     word.split([':', '-']).any(|p| p.len() != 2) || word.len() < 14
 }
 
+/// What a word says about signing in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Account {
+    /// Whoever looks after something: what follows is no name any more.
+    Who,
+    /// What follows may be the name of somebody.
+    Field,
+    /// The same, and the name may stand right after it, as in "login mira:x".
+    Verb,
+}
+
+pub fn account(word: &str) -> Option<Account> {
+    let word = word.trim_end_matches([':', '/']);
+    // Most words are longer or shorter than these, which costs nothing to see.
+    if !(4..=14).contains(&word.len()) {
+        return None;
+    }
+    match word.to_lowercase().as_str() {
+        "admin" | "root" | "administrator" | "administrador" | "administrateur" | "amministratore"
+        | "beheerder" | "superuser" | "sysadmin" => Some(Account::Who),
+        "user" | "username" | "account" | "benutzer" | "benutzername" | "nutzer" | "usuario" | "usuário"
+        | "utilisateur" | "utente" | "gebruiker" | "konto" => Some(Account::Field),
+        "login" | "log-in" | "sign-in" | "signin" => Some(Account::Verb),
+        _ => None,
+    }
+}
+
+/// Whether the one word after an account is more than a word, and no address, port, path,
+/// version or date. `sure` asks for more: capitals and figures, or a sign that no name has.
+pub fn is_told(value: &str, sure: bool) -> bool {
+    let has = |of: fn(char) -> bool| value.chars().any(of);
+    let is_sign = |c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_' | '.' | ',' | '@' | '\'' | '’');
+    if !is_odd(value) || !has(char::is_alphabetic) || has(|c| matches!(c, '/' | '\\' | '<' | '>' | '|')) {
+        return false;
+    }
+    if sure && !(has(char::is_uppercase) && has(char::is_lowercase) && has(char::is_numeric) || has(is_sign))
+    {
+        return false;
+    }
+    let figure = |c: char| c.is_ascii_digit();
+    // "nas:8080", "fe80::1"
+    if value.rsplit_once(':').is_some_and(|(_, port)| !port.is_empty() && port.chars().all(figure))
+        || value.parse::<std::net::Ipv6Addr>().is_ok()
+    {
+        return false;
+    }
+    // "robin2@mail.example", "nas2.lan"
+    let place = value.rsplit_once('@').map_or(value, |(_, place)| place);
+    if let Some((first, last)) = place.rsplit_once('.')
+        && last.len() > 1
+        && last.chars().all(|c| c.is_ascii_lowercase())
+        && !first.is_empty()
+        && first.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))
+    {
+        return false;
+    }
+    // "v2.4b1", "7.4.2-rc1"
+    let bare = value.trim_start_matches(['v', 'V']);
+    if bare.starts_with(figure) && bare.contains('.') && !has(is_sign) {
+        return false;
+    }
+    // "27Dec2026", and "server2", "vlan10" or "sda1", as things are called
+    let word = value.trim_matches(|c: char| figure(c) || matches!(c, '-' | '.')).to_lowercase();
+    let count = value.chars().filter(|c| figure(*c)).count();
+    let is_month = count >= 4
+        && word.len() >= 3
+        && ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec", "okt", "dez"]
+            .iter()
+            .any(|m| word.starts_with(m))
+        && word.len() <= 9
+        && bare.starts_with(figure);
+    let is_thing = count <= 4
+        && value.ends_with(figure)
+        && (THINGS.contains(&word.as_str()) || word.len() == 3 && word.starts_with("sd"));
+    !is_month && !is_thing
+}
+
+/// What is called by a word and a number.
+const THINGS: [&str; 44] = [
+    "vlan", "port", "lan", "wan", "eth", "ens", "eno", "enp", "bond", "sw", "switch", "ap", "pc", "nas",
+    "srv", "server", "host", "node", "rack", "room", "floor", "level", "tier", "stage", "team", "group",
+    "web", "db", "vm", "ct", "lxc", "win", "windows", "debian", "ubuntu", "ipv", "iso", "raid", "tls",
+    "http", "smb", "nfs", "user", "admin",
+];
+
 /// Names of one word that are plain enough with a word after them that nobody says.
 pub fn is_plain_weak(name: &str) -> bool {
     matches!(name.to_lowercase().as_str(), "pass" | "authorization" | "cookie")
@@ -893,4 +1036,44 @@ pub fn is_shape(word: &str) -> Option<&'static str> {
         return Some("a token, …");
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The quick answer is never another one than the slow one.
+    #[test]
+    fn a_quick_no_is_a_no() {
+        assert!(KEYWORDS.iter().all(|w| !w.is_ascii() || may_announce(w)));
+        let lists = [PASSWORD, ABROAD, JOINED, KEYS, LOOSE_KEYS, HARMLESS, KEYWORDS, FILL, CONFIG];
+        let mut parts: Vec<&str> = lists.into_iter().flatten().copied().collect();
+        parts.extend(["authorization", "cookie", "account", "community", "wpa", "wep", "luks", "snmp"]);
+        parts.extend(["pin", "phrase", "codes", "seed", "recovery", "backup", "auth", "salt", "base"]);
+        parts.extend(["hash", "schl\u{fc}ssel", "core", "Gi1/0/12", "host", "7", "p", "w", "X", "Key", "PW"]);
+        let signs = ["", " ", "_", "-", ".", "/", " for ", " of ", "(", "2"];
+        let (mut seen, mut turn) = (0, 0);
+        let mut check = |name: &str| {
+            assert_eq!(name_of(name), judge(name), "{name}");
+            seen += usize::from(name_of(name).is_some());
+        };
+        for a in &parts {
+            check(a);
+            check(&a.to_uppercase());
+            for b in &parts {
+                turn += 1;
+                check(&format!("{a}{}{b}", signs[turn % signs.len()]));
+            }
+        }
+        // Two and three letters of any kind.
+        let all = "abcdefghijklmnopqrstuvwxyzPWKEY/_- 2";
+        for a in all.chars() {
+            for b in all.chars() {
+                for c in all.chars() {
+                    check(&String::from_iter([a, b, c]));
+                }
+            }
+        }
+        assert!(seen > 3_000, "{seen}");
+    }
 }

@@ -130,6 +130,8 @@ pub struct Plan {
     pub(super) open: HashSet<&'static str>,
     /// Sections of the panel that are closed.
     pub(super) shut: HashSet<&'static str>,
+    /// Lists of which all is shown, and not the first few.
+    pub(super) whole: HashSet<&'static str>,
     pub(super) library_open: Option<bool>,
     pub(super) panel_open: Option<bool>,
     pub(super) weights: Rc<Weights>,
@@ -236,6 +238,7 @@ impl Plan {
             found_at: usize::MAX,
             open: HashSet::new(),
             shut: HashSet::new(),
+            whole: HashSet::new(),
             library_open: None,
             panel_open: None,
             weights: Rc::default(),
@@ -276,7 +279,7 @@ impl Plan {
         self.hover = None;
         if let Some(ask) = &self.ask {
             let minute = ask.minute;
-            self.ask = Ask::new(&self.design, &ask.broken).map(|ask| Ask { minute, ..ask });
+            self.ask = Ask::whole(&self.design, &ask.broken).map(|ask| Ask { minute, ..ask });
         }
         if let Some(adding) = &self.adding
             && self.design.at(&adding.on).is_none()
@@ -473,7 +476,8 @@ impl Plan {
 
     pub(super) fn ask_keys(&mut self, keys: Vec<Key>, cx: &mut Context<Self>) {
         (self.adding, self.picking) = (None, None);
-        self.ask = Ask::new(&self.design, &keys);
+        self.ask = Ask::whole(&self.design, &keys);
+        self.whole.clear();
         if self.ask.is_some() {
             self.panel_scroll.set_offset(Point::default());
             self.picked = keys;
@@ -547,6 +551,11 @@ impl Plan {
     }
 
     /// Says what was done, with a way to undo it.
+    /// What was said last, while it is there to read.
+    pub fn told(&self) -> Option<SharedString> {
+        self.said.as_ref().map(|s| s.text.clone())
+    }
+
     pub(super) fn say_done(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.say(text, Tone::Good, cx);
         let now = self.session.read(cx).editor().revision();
@@ -558,6 +567,24 @@ impl Plan {
     pub(super) fn refuse(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         audio::play(Sound::Error, cx);
         self.say(text, Tone::Warning, cx);
+    }
+
+    /// Shows all of a list, and not only its first few.
+    pub fn show_whole(&mut self, list: &'static str, cx: &mut Context<Self>) {
+        self.whole.insert(list);
+        cx.notify();
+    }
+
+    /// How much there is to bring back, and how much of it the panel shows. Used by tests.
+    pub fn to_bring_back(&self) -> (usize, usize) {
+        let all = self.ask.as_ref().map_or(0, |a| a.back(&self.design).len());
+        (all, self.first_of("back", all, 6))
+    }
+
+    /// How many of a list are shown: the first few, or all of them.
+    pub(super) fn first_of(&self, list: &str, all: usize, few: usize) -> usize {
+        // One more takes no more room than to say that there is one.
+        if self.whole.contains(list) || all <= few + 1 { all } else { few }
     }
 
     /// What is said at the foot of the drawing. Used by tests.
@@ -864,7 +891,12 @@ impl Plan {
         cx: &mut Context<Self>,
     ) {
         let names: Vec<SharedString> = self.picked.iter().map(|k| self.name_of(k)).collect();
-        let before = self.document(cx).services.len();
+        let chosen = |d: &Document| {
+            let running = nexmap_model::Running::new(d);
+            d.services.iter().filter(|s| services.contains(&s.id) && !running.is_host(s)).count()
+        };
+        let document = self.document(cx);
+        let (before, own) = (document.tally(), chosen(document));
         let done = self.change("Delete", cx, |document| {
             document.remove_services(services);
             if !devices.is_empty() {
@@ -877,12 +909,16 @@ impl Plan {
             return;
         }
         audio::play(Sound::Delete, cx);
-        let more = before.saturating_sub(self.document(cx).services.len()).saturating_sub(services.len());
+        // The virtual machine or the engine that they ran in is not one of the services.
+        let after = self.document(cx).tally();
+        let more = before.services.saturating_sub(after.services + own);
+        let hosts = before.hosts > after.hosts && services.is_empty();
         let what = match names.as_slice() {
             [one] => one.to_string(),
             many => format!("{} things", many.len()),
         };
         let with = match more {
+            0 if hosts => ", and what ran there".into(),
             0 => String::new(),
             1 => ", and a service that ran there".into(),
             n => format!(", and {n} services that ran there"),

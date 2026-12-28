@@ -622,6 +622,46 @@ fn the_name_of_a_rack_still_being_typed_is_saved_with_the_rest(cx: &mut TestAppC
     assert!(saved.racks.iter().any(|rack| rack.name == "Rack nine"));
 }
 
+/// The field takes no more letters than a name may have, and a longer one from a file is whole.
+#[gpui_kit::test]
+fn a_long_name_stops_while_it_is_typed_and_is_never_cut(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, rooms::empty_room()));
+    bench.go(&id, Then::Show, cx);
+    let racks = bench.racks(cx);
+    let first = |cx: &mut VisualTestContext| bench.document(cx).racks.at(0).unwrap().name.clone();
+    let rename = |typed: &str, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| racks.update(cx, |racks, cx| racks.rename(window, cx)));
+        settle(cx);
+        cx.simulate_input(typed);
+        press(cx, "enter");
+    };
+    // As a person types, a letter at a time.
+    cx.update(|window, cx| racks.update(cx, |racks, cx| racks.rename(window, cx)));
+    settle(cx);
+    for _ in 0..130 {
+        cx.simulate_input("n");
+    }
+    press(cx, "enter");
+    assert_eq!(first(cx), "n".repeat(120));
+    let long = "A very long name from a file, ".repeat(6).trim_end().to_owned();
+    let rack = bench.document(cx).racks.ids().next().cloned().unwrap();
+    let project = bench.shell.read_with(cx, |shell, _| shell.project().cloned()).unwrap();
+    let session = project.read_with(cx, |project, _| project.session.clone());
+    session.update(cx, |s, cx| {
+        s.edit("Import", cx, |d| {
+            d.racks.update(rack.as_str(), |r| r.name = long.clone());
+        })
+    });
+    settle(cx);
+    cx.update(|window, cx| racks.update(cx, |racks, cx| racks.rename(window, cx)));
+    settle(cx);
+    press(cx, "enter");
+    assert_eq!(first(cx), long, "opened and left alone");
+    rename("Short", cx);
+    assert_eq!(first(cx), "Short");
+}
+
 #[gpui_kit::test]
 fn a_task_still_being_renamed_keeps_its_new_name_when_the_library_is_left(cx: &mut TestAppContext) {
     let mut id = Id::default();
@@ -649,4 +689,30 @@ fn a_task_still_being_renamed_keeps_its_new_name_when_the_library_is_left(cx: &m
     bench.go(&id, Then::Show, cx);
     let tasks = bench.store.read_with(cx, |store, _| store.now(|l| l.tasks(&id))).unwrap();
     assert_eq!(tasks[0].title, "Order cables");
+}
+
+#[gpui_kit::test]
+fn a_long_note_in_the_racks_is_kept_to_its_end_and_the_cursor_stays(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let mut design = server_room();
+    let device = design.devices.iter().find(|d| d.rack_id.is_some()).unwrap().id.clone();
+    let long = "Ask at the desk for the key. ".repeat(60).trim_end().to_owned();
+    design.devices.update(device.as_str(), |d| d.notes = Some(long.clone()));
+    let (bench, cx) = open(cx, |l| id = add(l, design));
+    bench.go(&id, Then::Show, cx);
+    let racks = bench.racks(cx);
+    racks.update(cx, |racks, cx| racks.reveal(&device, cx));
+    settle(cx);
+    cx.update(|window, cx| racks.update(cx, |racks, cx| racks.enter_notes(window, cx)));
+    settle(cx);
+    press(cx, "home");
+    for word in ["Mind ", "the step. "] {
+        cx.simulate_input(word);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        settle(cx);
+    }
+    press(cx, "secondary-s");
+    let saved = in_the_file(&bench, cx);
+    let notes = saved.devices.get(device.as_str()).unwrap().notes.clone().unwrap();
+    assert_eq!(notes, format!("Mind the step. {long}"));
 }

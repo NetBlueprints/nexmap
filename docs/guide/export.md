@@ -92,15 +92,15 @@ If your design has [rules](rules.md), they follow with whether each is kept.
 
 ### Interactive page
 
-One web page that anyone can open, pan, zoom and search, without NexMap and without a connection. Click a device to see its address, model and links. Serial numbers, notes and prices are not in it.
+One web page that anyone can open, pan, zoom and search, without NexMap and without a connection. Click a device to see its address, model and links. Serial numbers, notes and prices are not in it, and neither is what to do [if something goes wrong](sheet.md#if-something-goes-wrong): the page is made to be passed around, and telephone numbers are not.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/phone-dark.webp"><img src="images/phone-light.webp" alt="The page on a phone, three times: the top of the sheet, a search that finds a service and the machine it runs on, and a list where ten services are struck through because the file server is off"></picture>
 
-The page also has the [sheet](sheet.md) in one column, and shows it first on a phone. Find a name, an address or a port at the top. Tap anything, and then **What stops without it?** to see on the same page what goes with it. It all works without a connection. Without **Names and labels**, or if you export only a part, the sheet is left out.
+The page also has the [sheet](sheet.md) in one column, and shows it first on a phone. Find a name, an address or a port at the top. Tap anything, and then **What stops without it?** to see on the same page what goes with it, and in which order to bring it back. It all works without a connection. Print it from the browser and you get what you see, in colour and without the buttons: the drawing on one page, or the sheet in three columns. Without **Names and labels**, or if you export only a part, the sheet is left out.
 
 ### Documentation
 
-The design as built: the [sheet](#sheet) as a drawing, inventory, what runs here, addresses, ports, racks, rules and findings. As a web page, which also prints well, or as Markdown for a wiki.
+The design as built: the [sheet](#sheet) as a drawing, inventory, what runs here and in which order to start it after a power cut, addresses, ports, racks, rules and findings. As a web page, which also prints well, or as Markdown for a wiki.
 
 ### Install packet
 
@@ -110,7 +110,7 @@ For the person at the rack: the drawing of each rack, room by room if you use [r
 
 ### Lines that look like passwords
 
-If your design holds lines that look like passwords, the export window says how many, and where, and can show all of them. **Leave them out of this export** is on for the interactive page, the documentation and the safe copy, and off for the rest. Your project stays as it is. It looks as closely as for an import, so an ordinary line may be among them. If the project has a password of its own, the project file in a package goes along whole. NexMap [cannot recognise every one](privacy.md#passwords-in-a-design), so look a page over before you share it.
+If your design holds lines that look like passwords, the export window says how many, and where, and can show all of them. **Leave them out of this export** is on for the interactive page, the documentation and the safe copy, and off for the rest. Your project stays as it is. What you write in the export window itself, such as what to do if something goes wrong, is looked at while you type, and everything once more before a file is written. If that finds something new, NexMap shows it first and says beside the buttons that nothing is saved yet. Look at it, then save again. It looks as closely as for an import, so an ordinary line may be among them. If the project has a password of its own, the project file in a package goes along whole. NexMap [cannot recognise every one](privacy.md#passwords-in-a-design), so look a page over before you share it.
 
 ### Lists for a spreadsheet
 
@@ -154,7 +154,7 @@ The same design without its identity: see [Save a safe copy](passwords.md#save-a
 
 ## While a large file is made
 
-Choose **Leave it to run** and carry on. A card at the edge of the window shows how far it is, and says when it is done. **Show in folder** takes you to the file. **Stop** throws it away.
+Choose **Leave it to run** and carry on. A card at the edge of the window shows how far it is, and says when it is done. While the export window is open, a finished file waits: its card is there when you close the window. **Show in folder** takes you to the file. **Stop** throws it away.
 
 If a file could not be saved, the message says why. NexMap never replaces a file that it did not ask you about.
 

@@ -10,7 +10,9 @@ use std::{
     rc::Rc,
 };
 
-use nexmap_model::{Care, Document, Id, Need, Protocol, Service, ServicePort, Target, hidden, secrets};
+use nexmap_model::{
+    Care, Device, DeviceType, Document, Id, Need, Protocol, Service, ServicePort, Target, hidden, secrets,
+};
 use nexmap_services::{Kind, of_image};
 use saphyr_parser::{Event, Parser};
 
@@ -47,6 +49,18 @@ pub struct FarFolder {
     pub host: String,
     /// The last part of the way to it, as "media".
     pub share: String,
+}
+
+/// Folders under the same place of a machine, such as `/mnt/nas`, where the folders of another
+/// one are often put. The file does not say so, so somebody is asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mounted {
+    /// The folder, or what several have in common.
+    pub place: String,
+    /// The services that use it, by their place in [`Compose::services`], with their folders.
+    pub used: Vec<(usize, Vec<String>)>,
+    /// Where they may be.
+    pub device: Id,
 }
 
 /// One service of the file.
@@ -909,6 +923,17 @@ impl Compose {
     /// One that is there already is not added again. It gets the ports and the needs that it
     /// does not have.
     pub fn apply(&self, document: &mut Document, chosen: &HashSet<usize>, on: Option<&Target>) -> Vec<Id> {
+        self.apply_with(document, chosen, on, &[])
+    }
+
+    /// The same, where somebody has said of these folders that they are on that device.
+    pub fn apply_with(
+        &self,
+        document: &mut Document,
+        chosen: &HashSet<usize>,
+        on: Option<&Target>,
+        mounted: &[Mounted],
+    ) -> Vec<Id> {
         let on = on.filter(|t| document.has(t));
         let there = self.there(document);
         let ids: Vec<Id> = there.iter().map(|t| t.clone().unwrap_or_else(Id::new)).collect();
@@ -948,7 +973,13 @@ impl Compose {
                 suggested: from.kind.map(|_| "kind".to_owned()).into_iter().collect(),
                 runs_on: on.cloned().into_iter().collect(),
                 ports: from.ports.iter().map(port).collect(),
-                needs: from.needs.iter().map(need).chain(far_needs(document, &from.far)).collect(),
+                needs: from
+                    .needs
+                    .iter()
+                    .map(need)
+                    .chain(far_needs(document, &from.far))
+                    .chain(mounted_needs(document, mounted, i))
+                    .collect(),
                 data: some(&from.folders),
                 network: some(&from.networks),
                 image: from.image.clone(),
@@ -981,6 +1012,48 @@ impl Compose {
             });
         }
         out
+    }
+
+    /// Folders under `/mnt` and the like that may be on the file server of the design, for the
+    /// services in `of`. With several of those only the one that is called like the folder is
+    /// asked about, and never the machine `on` which they run.
+    pub fn mounted(&self, document: &Document, of: &dyn Fn(usize) -> bool, on: Option<&Id>) -> Vec<Mounted> {
+        let servers: Vec<&Device> = document
+            .devices
+            .iter()
+            .filter(|d| matches!(d.device_type, DeviceType::Nas | DeviceType::Storage))
+            .collect();
+        let mut groups: Vec<Mounted> = Vec::new();
+        for (i, service) in self.services.iter().enumerate().filter(|(i, _)| of(*i)) {
+            for from in service.folders.iter().filter_map(|f| Some(f.split_once(" → ")?.0)) {
+                let Some((base, parts)) = under_mount(from) else { continue };
+                // The file says itself where that one is.
+                if service.far.iter().any(|f| parts.contains(&f.share.as_str())) {
+                    continue;
+                }
+                let named = servers.iter().find(|d| d.name.trim().eq_ignore_ascii_case(parts[0]));
+                let only = servers.first().filter(|_| servers.len() == 1);
+                let Some(device) = named.or(only).filter(|d| Some(&d.id) != on) else { continue };
+                let place = format!("{base}{}", parts[0]);
+                let at = groups.iter().position(|g| g.place == place).unwrap_or_else(|| {
+                    groups.push(Mounted { place, used: Vec::new(), device: device.id.clone() });
+                    groups.len() - 1
+                });
+                let used = &mut groups[at].used;
+                match used.last_mut().filter(|u| u.0 == i) {
+                    Some((_, folders)) if folders.iter().any(|f| f == from) => {}
+                    Some((_, folders)) => folders.push(from.to_owned()),
+                    None => used.push((i, vec![from.to_owned()])),
+                }
+            }
+        }
+        for group in &mut groups {
+            let mut all = group.used.iter().flat_map(|(_, folders)| folders);
+            if let Some(first) = all.next().filter(|first| all.all(|f| f == *first)) {
+                group.place = first.clone();
+            }
+        }
+        groups
     }
 
     /// For each service the one of the design that it is, if it has been added before.
@@ -1028,6 +1101,33 @@ impl Compose {
         out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         out
     }
+}
+
+/// The place where other disks are put into a system, and the parts of the way below it.
+fn under_mount(folder: &str) -> Option<(&'static str, Vec<&str>)> {
+    let base = ["/mnt/", "/media/", "/net/"].into_iter().find(|base| folder.starts_with(base))?;
+    let parts: Vec<&str> = folder[base.len()..].split('/').filter(|p| !p.is_empty()).collect();
+    (!parts.is_empty()).then_some((base, parts))
+}
+
+/// The needs of one service for folders that somebody has placed: the share on the way there,
+/// or the device.
+fn mounted_needs(document: &Document, mounted: &[Mounted], service: usize) -> Vec<Need> {
+    let mut targets: Vec<Target> = Vec::new();
+    for group in mounted {
+        for folder in group.used.iter().filter(|u| u.0 == service).flat_map(|(_, folders)| folders) {
+            let parts = under_mount(folder).map(|(_, parts)| parts).unwrap_or_default();
+            let shares = parts.iter().map(|p| document.share_on(&group.device, p));
+            let target = shares
+                .into_iter()
+                .find(|t| t.service_id().is_some())
+                .unwrap_or_else(|| Target::device(group.device.clone()));
+            if !targets.contains(&target) {
+                targets.push(target);
+            }
+        }
+    }
+    targets.into_iter().map(|t| Need::new([t])).collect()
 }
 
 /// What a service needs of other machines: each share, or the machine by its address while it

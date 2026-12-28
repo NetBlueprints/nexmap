@@ -7,6 +7,7 @@
 
 mod design;
 mod names;
+mod quiet;
 
 use std::ops::Range;
 
@@ -35,6 +36,13 @@ pub struct Secret {
 
 /// Finds what looks like a secret, in the order of the text.
 pub fn secrets(text: &str, care: Care) -> Vec<Secret> {
+    if quiet::says_nothing(text) {
+        return Vec::new();
+    }
+    search(text, care)
+}
+
+fn search(text: &str, care: Care) -> Vec<Secret> {
     if has_tags(text) {
         return in_page(text, care);
     }
@@ -55,7 +63,9 @@ pub fn without(text: &str, found: &[Secret]) -> String {
 pub fn hidden(text: &str) -> String {
     // Most names are a few plain words, and there are many of them.
     let signs = [':', '=', '@', '\t', '|', ';', '<', '$', '：'];
-    if !text.contains(signs) && !text.split_whitespace().any(|w| is_odd(w) || names::is_mixed(w)) {
+    if quiet::says_nothing(text)
+        || !text.contains(signs) && !text.split_whitespace().any(|w| is_odd(w) || names::is_mixed(w))
+    {
         return text.to_owned();
     }
     let mut out = String::with_capacity(text.len());
@@ -582,15 +592,23 @@ impl<'a> Reader<'a> {
                 return None;
             }
             let begins = format!("--{} …", clip(name));
-            return match value {
-                Some(value) => (!self.is_nothing(value)).then(|| Hit::word(word.at, word.end(), begins)),
+            let (at, own) = match value {
+                Some(value) => (i, value),
                 None => {
                     // In a list of a file each word has its quotes.
-                    let next = all[i + 1..].iter().take(NEAR).find(|w| names::has_words(w.text))?;
-                    (!next.core().starts_with("--") && !self.is_nothing(next.core()))
-                        .then(|| Hit::word(word.at, next.end(), begins))
+                    let at = i + 1 + all[i + 1..].iter().take(NEAR).position(|w| names::has_words(w.text))?;
+                    (at, all[at].text)
                 }
             };
+            let bare = own.trim_matches(is_mark);
+            if value.is_none() && bare.starts_with("--") || self.is_nothing(bare) {
+                return None;
+            }
+            // One in quotes ends with them.
+            let is_quoted = own.starts_with(['"', '\'']);
+            let (to, begins) =
+                if is_quoted { (all[at].end(), begins) } else { self.value_end(all, at, end, true, begins) };
+            return Some(Hit { from: word.at, to, begins, goes_on: false });
         }
         if self.is_strict() {
             if let Some(hit) = short_option(all, i) {
@@ -627,11 +645,45 @@ impl<'a> Reader<'a> {
         if let Some(hit) = self.named(all, since, i, end) {
             return Some(hit);
         }
+        if self.is_strict()
+            && let Some(hit) = self.signs_in(all, i, end)
+        {
+            return Some(hit);
+        }
         // "password - x" has something between them, and "password x" may be anything.
         let parted = all
             .get(i + 1)
             .is_some_and(|w| matches!(w.text, "-" | "–" | "->" | "→" | "=>" | "=") && all.len() == i + 3);
         if self.is_strict() || config || parted { self.spoken(all, i, end, config, indented) } else { None }
+    }
+
+    /// "admin / x", "root: x" and "login mira:x": somebody's name for signing in, and one word
+    /// after it that looks like nothing else.
+    fn signs_in(&self, all: &[Word<'a>], i: usize, end: usize) -> Option<Hit> {
+        use names::Account::{Field, Verb, Who};
+        let whose = names::account(all[i].core())?;
+        let ends = all[i].text.ends_with([':', '/', ',', ';', '.']);
+        let from = i + usize::from(whose == Verb && !ends && !all.get(i + 1)?.text.starts_with([':', '/']));
+        let (name, sign, value, at) = halves(all, from)?;
+        let is_name = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_');
+        if name.is_empty() || !name.chars().all(is_name) {
+            return None;
+        }
+        // "user: Mira82" has the name there, and "docker login reg/films2" the place of an image.
+        let joined = at == from;
+        let sure = match whose {
+            Who => false,
+            Verb if from > i => joined != (sign == ':'),
+            Field | Verb => joined || sign == ':',
+        };
+        let is_secret =
+            |w: &Word| matches!(name_of(w.core()), Some(Name::Strong | Name::Setting | Name::Weak));
+        if !names::is_told(value, sure) || sure && all[at + 1..].iter().take(FAR).any(is_secret) {
+            return None;
+        }
+        let begins = format!("{} …", clip(self.text[all[i].at..all[at].end()].split(value).next()?.trim()));
+        let (to, begins) = self.value_end(all, at, end, true, begins);
+        Some(Hit { from: all[i].at, to, begins, goes_on: false })
     }
 
     fn is_nothing(&self, value: &str) -> bool {
@@ -703,7 +755,7 @@ impl<'a> Reader<'a> {
         all: &[Word<'a>],
         first: usize,
         end: usize,
-        one: bool,
+        mut one: bool,
         begins: String,
     ) -> (usize, String) {
         let mut at = first;
@@ -711,9 +763,8 @@ impl<'a> Reader<'a> {
         while all[at].text.ends_with([',', ';']) {
             let Some(next) = all.get(at + 1) else { return (end, tell_more(begins, more, true)) };
             let joined = next.at == all[at].end();
-            if one && !joined {
-                return (all[at].end(), tell_more(begins, more, false));
-            }
+            // A command has no commas between its words, so this is a list.
+            one &= joined;
             if is_fact(&all[at + 1..]) {
                 // The comma stays with what is before it.
                 return (next.at, tell_more(begins, more, false));
@@ -793,9 +844,12 @@ impl<'a> Reader<'a> {
             )
             && let Some(at) = all[i + 1..].iter().take(4).position(|w| is_odd(w.core()))
             && at > 0
+            // "user: joe, password: x" says itself which is which.
+            && !all[i + 1..i + 1 + at].iter().any(|w| w.text.ends_with([':', '=']))
         {
             let begins = format!("{}: …", clip(head));
-            return Some(Hit { from: word.at, to: end.max(all[i + 1 + at].end()), begins, goes_on: false });
+            let (to, begins) = self.value_end(all, i + 1 + at, end, false, begins);
+            return Some(Hit { from: word.at, to, begins, goes_on: false });
         }
         // RouterOS calls a community by its name.
         if head == "name" && all[0].text == "/snmp" && self.is_strict() {
@@ -934,10 +988,12 @@ impl<'a> Reader<'a> {
         let core = clipped(all[i].core()).trim_end_matches([':', '=', '-']);
         let lower = core.to_lowercase();
         let before = i.checked_sub(1).map(|b| clipped(all[b].core()).to_lowercase()).unwrap_or_default();
-        let own = name_of(&lower);
         // "RSA token 300123456" is a thing that somebody has.
-        let kind = name_of(&format!("{before} {lower}"));
-        let first = names::KEYWORDS.contains(&lower.as_str()) && (kind != Some(Name::Weak) || own == kind)
+        let is_thing = || {
+            let kind = name_of(&format!("{before} {lower}"));
+            kind == Some(Name::Weak) && name_of(&lower) != kind
+        };
+        let first = names::KEYWORDS.contains(&lower.as_str()) && !is_thing()
             || lower == "key" && (config || indented && i == 0 || names::is_key_kind(&before))
             || lower == "community" && before.starts_with("snmp")
             || config
@@ -945,7 +1001,7 @@ impl<'a> Reader<'a> {
                     lower.as_str(),
                     "md5" | "sha" | "sha1" | "aes" | "priv" | "auth" | "phash" | "2c"
                 )
-            || lower.contains(['-', '_']) && matches!(own, Some(Name::Strong | Name::Setting));
+            || lower.contains(['-', '_']) && matches!(name_of(&lower), Some(Name::Strong | Name::Setting));
         if !first || all[i].text.ends_with([',', ';', '.', ':', '=']) {
             return None;
         }
@@ -1194,6 +1250,22 @@ fn short_option(all: &[Word], i: usize) -> Option<Hit> {
         None
     }?;
     Some(Hit::word(all[i].at, to, format!("{} …", &option[..2])))
+}
+
+/// A name and what follows it after a colon or a stroke, close together or apart, and the word
+/// that the latter ends in.
+fn halves<'a>(all: &[Word<'a>], i: usize) -> Option<(&'a str, char, &'a str, usize)> {
+    let word = all.get(i)?.text.trim_start_matches(is_mark);
+    let (name, sign, rest, at) = match word.find([':', '/']) {
+        Some(n) => (&word[..n], word[n..].chars().next()?, &word[n + 1..], i),
+        None => {
+            let next = all.get(i + 1)?.text;
+            let sign = next.chars().next().filter(|c| matches!(c, ':' | '/'))?;
+            (word, sign, &next[1..], i + 1)
+        }
+    };
+    let (value, at) = if rest.is_empty() { (all.get(at + 1)?.text, at + 1) } else { (rest, at) };
+    Some((name.trim_matches(is_mark), sign, value.trim_matches(is_mark), at))
 }
 
 /// Whether more settings follow in the same word, as in `a=x,b=y`.

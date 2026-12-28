@@ -23,6 +23,8 @@ pub struct Service {
     pub name: String,
     pub look: Look,
     pub node: usize,
+    /// It is there for others to run on, and does not count as a service.
+    pub host: bool,
     /// The machine it is on in the end, when that is known.
     pub machine: Option<usize>,
 }
@@ -296,6 +298,7 @@ impl Net {
                 sort: Some(device.device_type.clone()),
             });
         }
+        let running = nexmap_model::Running::new(document);
         for service in document.services.iter() {
             let node = net.nodes.len();
             net.by_service.insert(service.id.clone(), node);
@@ -310,6 +313,7 @@ impl Net {
                 name: service.name.clone(),
                 look: look_of_kind(service.kind.as_deref(), service.group.as_deref()),
                 node,
+                host: running.is_host(service),
                 machine: None,
             });
         }
@@ -359,6 +363,11 @@ impl Net {
     /// The first node of that name. Names may be there more than once.
     pub fn named(&self, name: &str) -> Option<usize> {
         self.nodes.iter().position(|n| n.name == name)
+    }
+
+    /// Whether a node counts as a service. What others run on is a host, as everywhere.
+    pub fn counts_as_service(&self, node: usize) -> bool {
+        matches!(self.nodes.get(node).map(|n| &n.kind), Some(Kind::Service(i)) if !self.services[*i].host)
     }
 
     /// Whether anything is plugged into a node.

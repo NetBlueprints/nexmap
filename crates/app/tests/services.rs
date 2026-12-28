@@ -446,6 +446,30 @@ fn the_sheet_draws_itself_follows_the_design_and_says_what_stops(cx: &mut TestAp
     assert_eq!(bench.picked(cx), ["Our photos"]);
 }
 
+/// The panel shows the first of a long order, and the rest where one asks for it.
+#[gpui_kit::test]
+fn the_whole_order_to_bring_things_back_opens_in_its_place(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, sizes::lab());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    press(cx, "w");
+    settle(cx);
+    let plan = bench.plan(cx);
+    let (all, _) = cx.update(|_, cx| plan.read(cx).to_bring_back());
+    assert!(all > 6, "{all}");
+    let shown = |cx: &mut VisualTestContext| cx.update(|_, cx| plan.read(cx).to_bring_back().1);
+    assert_eq!(shown(cx), 6);
+    plan.update(cx, |p, cx| p.show_whole("back", cx));
+    settle(cx);
+    assert_eq!(shown(cx), all);
+    assert!(bounds(cx, "plan-rest-back").is_none(), "nothing is left to open");
+    // Another question begins with the first few again.
+    press(cx, "escape");
+    press(cx, "w");
+    settle(cx);
+    assert_eq!(shown(cx), 6);
+}
+
 /// A whole small lab, by the keyboard alone, with the step in and out of a list.
 #[gpui_kit::test]
 fn a_lab_is_typed_as_a_list(cx: &mut TestAppContext) {
@@ -731,8 +755,12 @@ fn containers_go_to_a_server_and_never_to_a_firewall(cx: &mut TestAppContext) {
     let dock = made.devices.iter().find(|d| d.name == "dock").unwrap();
     assert_eq!(made.services.len(), 16);
     assert!(made.services.iter().all(|s| s.runs_on[0].device_id() == Some(&dock.id)));
-    // The same file again, and nothing is doubled.
+    // It is done with, though it is still on the clipboard.
     let view = again(&bench, cx);
+    assert!(view.read_with(cx, |v, _| v.seen()).is_none(), "the window opens empty");
+    // The same file again, and nothing is doubled.
+    press(cx, "secondary-v");
+    settle(cx);
     assert_eq!(view.read_with(cx, |v, _| v.new_ones()), 0);
     click(cx, "compose-add");
     assert!(bench.document(cx) == made);
@@ -1011,6 +1039,96 @@ fn the_wheel_does_the_same_over_the_plan_as_over_the_diagram(cx: &mut TestAppCon
     assert_ne!(close(cx), all, "as it was chosen");
 }
 
+/// Nobody has to click into the field first.
+#[gpui_kit::test]
+fn a_compose_file_is_pasted_as_the_window_opens(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, lab(&[(DeviceType::Server, "dock", "192.0.2.10")]));
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("nothing of the kind".into()));
+    bench.shell.update_in(cx, |s, window, cx| s.open_compose(None, None, window, cx));
+    settle(cx);
+    let view = bench.shell.read_with(cx, |s, _| s.on_top::<nexmap_app::running::plan::ComposeView>());
+    let view = view.expect("the window");
+    cx.write_to_clipboard(ClipboardItem::new_string(COMPOSE.into()));
+    press(cx, "secondary-v");
+    settle(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.new_ones()), 2);
+    // Tab leaves the field as it is, and Escape closes the window.
+    press(cx, "tab");
+    settle(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.new_ones()), 2);
+    press(cx, "escape");
+    settle(cx);
+    assert!(cx.debug_bounds("compose-add").is_none());
+    // With a file there is no field, and the keyboard is still in the window.
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("stack.yml");
+    std::fs::write(&file, STACK).unwrap();
+    bench.shell.update_in(cx, |s, window, cx| s.open_compose(None, Some(file), window, cx));
+    settle(cx);
+    settle(cx);
+    assert!(cx.debug_bounds("compose-add").is_some() && cx.debug_bounds("compose-text").is_none());
+    press(cx, "escape");
+    settle(cx);
+    assert!(cx.debug_bounds("compose-add").is_none());
+}
+
+/// However long the list is.
+#[gpui_kit::test]
+fn what_a_compose_file_leaves_open_is_seen_before_it_is_added(cx: &mut TestAppContext) {
+    let design = lab(&[(DeviceType::Server, "dock", "192.0.2.10"), (DeviceType::Nas, "vault", "192.0.2.20")]);
+    let (bench, cx) = open(cx, design);
+    let mut text = "services:\n".to_owned();
+    for i in 0..40 {
+        text +=
+            &format!("  films-{i}:\n    image: jellyfin/jellyfin\n    volumes: ['/mnt/nas/films:/films']\n");
+    }
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+    bench.shell.update_in(cx, |s, window, cx| s.open_compose(None, None, window, cx));
+    settle(cx);
+    settle(cx);
+    let question = cx.debug_bounds("compose-elsewhere-0").unwrap();
+    assert!(question.bottom() < cx.debug_bounds("compose-add").unwrap().top(), "{question:?}");
+}
+
+#[gpui_kit::test]
+fn a_folder_under_a_mount_is_only_on_the_nas_when_somebody_says_so(cx: &mut TestAppContext) {
+    let text =
+        "services:\n  jellyfin:\n    image: jellyfin/jellyfin\n    volumes: ['/mnt/nas/films:/films']\n";
+    let design = lab(&[(DeviceType::Server, "dock", "192.0.2.10"), (DeviceType::Nas, "vault", "192.0.2.20")]);
+    let (bench, cx) = open(cx, design);
+    let id = |bench: &Bench, cx: &mut VisualTestContext, name: &str| {
+        bench.document(cx).devices.iter().find(|d| d.name == name).unwrap().id.clone()
+    };
+    let (dock, vault) = (id(&bench, cx, "dock"), id(&bench, cx, "vault"));
+    for told in [false, true] {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
+        let on = Some(Target::device(dock.clone()));
+        bench.shell.update_in(cx, |s, window, cx| s.open_compose(on, None, window, cx));
+        settle(cx);
+        settle(cx);
+        if told {
+            // The same one a second time is not there by itself.
+            assert!(cx.debug_bounds("compose-elsewhere-0").is_none());
+            press(cx, "secondary-v");
+            settle(cx);
+        }
+        assert!(cx.debug_bounds("compose-elsewhere-0").is_some(), "it is asked");
+        if told {
+            // Of what is there already, too.
+            click(cx, "compose-elsewhere-0");
+        }
+        click(cx, "compose-add");
+        settle(cx);
+        let document = bench.document(cx);
+        assert_eq!(document.services.len(), 1);
+        let needs: Vec<_> =
+            document.services.at(0).unwrap().needs.iter().flat_map(|n| n.any_of.clone()).collect();
+        assert_eq!(needs, if told { vec![Target::device(vault.clone())] } else { vec![] });
+    }
+}
+
 #[gpui_kit::test]
 fn a_compose_file_can_be_dropped_on_the_field(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, lab(&[(DeviceType::Server, "dock", "192.0.2.10")]));
@@ -1104,4 +1222,32 @@ fn the_addresses_of_an_example_are_offered_to_go_before_it_is_printed(cx: &mut T
     press(cx, "escape");
     press(cx, "secondary-z");
     assert!(count(&bench.document(cx)) > 3, "one step to take back");
+}
+
+/// The foot of the plan, what is said after deleting, and what a safe copy leaves out say the
+/// same number. The engine that everything runs in is a host, and none of the services.
+#[gpui_kit::test]
+fn every_place_says_the_same_number_of_services(cx: &mut TestAppContext) {
+    let mut design = Document::new("Flat");
+    drop(nexmap_running::typed::enter(
+        &mut design,
+        "Router\n mini: server, Proxmox VE\n  Films\n  Photos\n  Recipes\n pi: server, docker\n  Names\n  Door\n",
+    ));
+    let tally = design.tally();
+    assert_eq!((tally.services, tally.hosts), (5, 2), "{:?}", design.services);
+    let safe = nexmap_plan::redact::redact(&design, Default::default()).dropped;
+    assert_eq!((safe.services, safe.hosts), (5, 2));
+    let (bench, cx) = open(cx, design);
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    let plan = bench.plan(cx);
+    assert_eq!(cx.update(|_, cx| plan.read(cx).counted(cx)), "5 services \u{b7} 2 hosts \u{b7} 3 devices");
+    let at = bench.at(cx, "mini");
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    press(cx, "delete");
+    click(cx, "confirm-go");
+    let told = cx.update(|_, cx| plan.read(cx).told()).unwrap();
+    assert_eq!(told, "Deleted mini, and 3 services that ran there.");
+    assert_eq!(cx.update(|_, cx| plan.read(cx).counted(cx)), "2 services \u{b7} 1 host \u{b7} 2 devices");
 }

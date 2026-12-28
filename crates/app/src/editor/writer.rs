@@ -27,7 +27,7 @@ use super::{
     fields::icon_button,
     notes::{self, Laid},
     rich::{Kind, Prose},
-    session::{Event, Session},
+    session::{Event, Notice, Session},
 };
 use crate::secrets;
 use crate::ui::eyebrow;
@@ -36,7 +36,7 @@ actions!(writer, [Bold, Italic, Underline, InlineCode]);
 
 /// Undo steps kept while one piece of text is edited.
 const MOST_STEPS: usize = 200;
-/// The most text that goes in at once, in bytes.
+/// The most text that goes in at once, in bytes. More would make each letter after it wait.
 const MOST_PASTED: usize = 200_000;
 
 /// The last text copied, to paste it with its formatting. Other apps see only words.
@@ -62,6 +62,15 @@ pub enum WriterEvent {
     /// The keyboard went elsewhere.
     Left,
     Escaped,
+    /// What was pasted is too much for a note, so none of it is in.
+    TooMuch,
+}
+
+/// None of a paste went in, and why.
+pub fn too_much() -> Notice {
+    let words =
+        "That is too long for a note, so nothing was pasted. Keep it as a file, and write here where it is.";
+    Notice::refused(words)
 }
 
 /// Which formatting the text can keep.
@@ -110,7 +119,7 @@ pub struct Writer {
     focus: FocusHandle,
     /// Holds the text and its buttons, so going from one to the other is not leaving.
     frame: FocusHandle,
-    _leaving: Subscription,
+    _frame: [Subscription; 2],
 }
 
 impl EventEmitter<WriterEvent> for Writer {}
@@ -212,6 +221,7 @@ impl Writer {
             cx.emit(WriterEvent::Left);
             cx.notify();
         });
+        let coming = cx.on_focus_in(&frame, window, |this, _, cx| secrets::came_to(&this.prose.text(), cx));
         Self {
             opened: prose.clone(),
             prose,
@@ -230,7 +240,7 @@ impl Writer {
             ink: None,
             focus: cx.focus_handle().tab_stop(true),
             frame,
-            _leaving: leaving,
+            _frame: [leaving, coming],
         }
     }
 
@@ -460,8 +470,10 @@ impl Writer {
 
     fn paste(&mut self, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return };
-        let text = &text[..text.floor_char_boundary(MOST_PASTED)];
-        let ours = COPIED.lock().ok().and_then(|c| c.clone()).filter(|(words, _)| words == text);
+        if text.len() > MOST_PASTED {
+            return cx.emit(WriterEvent::TooMuch);
+        }
+        let ours = COPIED.lock().ok().and_then(|c| c.clone()).filter(|(words, _)| *words == text);
         match ours {
             Some((_, blocks)) => {
                 self.remember(false);
@@ -473,7 +485,7 @@ impl Writer {
             }
             None => {
                 secrets::pasted(cx);
-                self.put(self.range(), text, cx);
+                self.put(self.range(), &text, cx);
             }
         }
     }
@@ -987,6 +999,7 @@ impl ProseField {
                 this.reload(true, window, cx);
             }
             WriterEvent::Escaped => window.blur(cx),
+            WriterEvent::TooMuch => this.session.update(cx, |session, cx| session.say(too_much(), cx)),
         });
         let edits = cx.subscribe_in(&session, window, |this, _, event, window, cx| {
             if matches!(event, Event::Edited) {
@@ -1037,7 +1050,7 @@ impl Render for ProseField {
         let writer = self.writer.read(cx);
         let (frame, used) = (writer.frame().clone(), writer.is_in_use(window, cx));
         let (text, writer) = (writer.prose.text(), self.writer.downgrade());
-        let count = if used { 0 } else { secrets::waiting(&text, cx).len() };
+        let count = if used { 0 } else { secrets::showing(&text, cx).len() };
         let told = (count > 0).then(|| {
             secrets::line("take-out", count, cx, move |_, cx| {
                 let _ = writer.update(cx, |writer, cx| writer.take_out_secrets(cx));

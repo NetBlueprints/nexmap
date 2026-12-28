@@ -1454,7 +1454,7 @@ fn labels(
     let Some(report) = work.and_then(|w| w.analysis.rack(rack.id.as_str())) else { return };
     if wide > 56. {
         let line = Style { mono: true, align: TextAlign::Center, most: wide + 20., ..style(10., c.muted) };
-        let text = if wide > 130. {
+        let text = if wide > 130. && report.budget.watts > 0. {
             format!("{}/{}U · {}", report.budget.used, report.budget.height, kilowatts(report.budget.watts))
         } else {
             format!("{}/{}U", report.budget.used, report.budget.height)
@@ -1468,8 +1468,8 @@ fn labels(
         let text = text + &notes;
         pen.text(&text, foot + point(px(0.), px(36.)), line);
     }
-    if wide < 48. {
-        // Those of neighbours would run into each other.
+    if wide < 48. || report.budget.used == 0 {
+        // Those of neighbours would run into each other, and an empty rack has none.
         return;
     }
     // Health as signal strength, with the number beside it.

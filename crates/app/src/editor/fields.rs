@@ -814,7 +814,10 @@ impl FieldInput {
                 secrets::left_field(&self.input.value(cx), cx);
                 self.reload(true, window, cx);
             }
-            InputEvent::Focus => cx.notify(),
+            InputEvent::Focus => {
+                secrets::came_to(&self.input.value(cx), cx);
+                cx.notify();
+            }
         }
     }
 
@@ -1100,7 +1103,7 @@ impl RenderOnce for LongChooser {
         let list = open.read(cx).as_ref().map(|(picker, _)| {
             deferred(
                 anchored()
-                    .anchor(Anchor::TopLeft)
+                    .anchor(Anchor::TopRight)
                     .snap_to_window_with_margin(px(8.))
                     .child(div().pt(px(4.)).child(picker.clone())),
             )
@@ -1146,7 +1149,7 @@ impl RenderOnce for LongChooser {
                     cx.notify();
                 });
             }))
-            .child(div().absolute().top_full().left_0().children(list))
+            .child(div().absolute().top_full().right_0().children(list))
     }
 }
 

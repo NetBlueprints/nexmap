@@ -7,7 +7,7 @@ use gpui_kit::*;
 use nexmap_model::{DeviceType, Id, PortRef};
 use nexmap_rack::{
     Feed, Side as Face,
-    placement::{Slot, mount_new, unplaced},
+    placement::{Slot, mount_new},
 };
 
 use super::{DIAGRAM, Facts, MOTION, RACKS, SERVICES, Tour, TourCard, TourEvent, unlike_ports};
@@ -22,8 +22,6 @@ use crate::{
 
 /// Long enough to see the first design before anything is said about it.
 const PAUSE: Duration = Duration::from_millis(900);
-/// The same while gear waits to be put in the rack. Whoever is doing that comes first.
-const PLACING: Duration = Duration::from_secs(6);
 
 /// What has a use for the keyboard of its own.
 const DEEPER: [&str; 4] = ["Input", "PopupMenu", "Overlay", "Dialog"];
@@ -32,7 +30,7 @@ const DEEPER: [&str; 4] = ["Input", "PopupMenu", "Overlay", "Dialog"];
 #[derive(Default)]
 pub(crate) struct Touring {
     card: Option<Entity<TourCard>>,
-    /// Time to begin, as soon as nothing is in front.
+    /// Time to begin, unless something is in front.
     due: bool,
     coming: Option<Task<()>>,
     _events: Vec<Subscription>,
@@ -51,11 +49,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<Entity<TourCard>> {
         super::turn(cx);
-        if self.front.touring.due && !self.is_in_use(window, cx) {
-            self.front.touring.due = false;
-            if let Some(tour) = self.tour_wanted(cx) {
-                motion::next_in(window, cx, |this, window, cx| this.begin_tour(tour, window, cx));
-            }
+        // What does not begin now does not begin later: that would be in the middle of something.
+        if std::mem::take(&mut self.front.touring.due)
+            && !self.is_in_use(window, cx)
+            && let Some(tour) = self.tour_wanted(cx)
+        {
+            motion::next_in(window, cx, |this, window, cx| this.begin_tour(tour, window, cx));
         }
         let card = self.front.touring.card.clone()?;
         let facts = self.facts(cx);
@@ -148,6 +147,7 @@ impl Shell {
             Side::Services => document.services.len() < 8,
         };
         let unwanted = !design.begun_here
+            || design.worked_in
             || design.behind.is_some()
             || empty
             || design.diagram.read(cx).lesson_step(cx).is_some()
@@ -155,36 +155,28 @@ impl Shell {
         (!unwanted && !settings::with(cx, |s| s.tours.contains(tour.key))).then_some(tour)
     }
 
-    /// Has the tour for what is on screen come in a moment, if there is one to come.
+    /// Has the tour for what is on screen come in a moment, if there is one to come. Only as
+    /// something opens: whoever has done anything by then is at work, and is left alone.
     pub(crate) fn expect_tour(&mut self, cx: &mut Context<Self>) {
-        let waits = self.front.touring.due || self.front.touring.coming.is_some();
-        if waits || self.tour_wanted(cx).is_none() {
+        (self.front.touring.due, self.front.touring.coming) = (false, None);
+        if self.tour_wanted(cx).is_none() {
             return;
         }
+        let before = self.doing(cx);
         self.front.touring.coming = Some(cx.spawn(async move |this, cx| {
-            // Not while the hands are full, nor right after they have done something.
-            let mut before = None;
-            loop {
-                let looked = this.update(cx, |this, cx| {
-                    let facts = this.facts(cx);
-                    let Stage::Design(design) = &this.stage else { return (false, None, PAUSE) };
-                    let waits = design.showing == Side::Racks
-                        && !unplaced(design.session.read(cx).document()).is_empty();
-                    let work = (facts.devices, facts.racked, facts.links, facts.cables);
-                    (hands_full(design, cx), Some(work), if waits { PLACING } else { PAUSE })
-                });
-                let Ok((busy, work, pause)) = looked else { return };
-                if !busy && before == Some(work) {
-                    break;
-                }
-                before = Some(work);
-                cx.background_executor().timer(pause).await;
-            }
+            cx.background_executor().timer(PAUSE).await;
             let _ = this.update(cx, |this, cx| {
-                (this.front.touring.due, this.front.touring.coming) = (true, None);
+                this.front.touring.coming = None;
+                this.front.touring.due = this.doing(cx) == before;
                 cx.notify();
             });
         }));
+    }
+
+    /// What shows that somebody has begun: what is chosen, and whether the hands are full.
+    fn doing(&self, cx: &App) -> Option<(usize, bool, bool)> {
+        let Stage::Design(design) = &self.stage else { return None };
+        Some((self.facts(cx).selected, hands_full(design, cx), design.worked_in))
     }
 
     /// Begins a tour of the design on screen.

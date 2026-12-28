@@ -333,7 +333,12 @@ impl ExportWindow {
         let name = nexmap_engine::topology::display_name(device);
         let own = if *written {
             let words = format!("What to do, and whom to call, is on it. It stands in the notes of {name}.");
-            quiet(words, cx).debug_selector(|| "export-help-done".into())
+            div()
+                .debug_selector(|| "export-help-done".into())
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(quiet(words, cx))
         } else {
             div()
                 .debug_selector(|| "export-help".into())
@@ -353,6 +358,15 @@ impl ExportWindow {
                         .on_click(cx.listener(|this, _, _, cx| this.write_help(cx))),
                 )
         };
+        // Said where it is typed, as it is typed.
+        let own = own.when(self.help_secret && !self.choices.leaves_secrets(), |el| {
+            let words = "This looks like it has a password in it. Whoever sees the sheet can read it.";
+            el.child(div().debug_selector(|| "export-help-secret".into()).w_full().child(remark(
+                Tone::Warning,
+                words,
+                cx,
+            )))
+        });
         Some(field("If something goes wrong", own, cx).into_any_element())
     }
 

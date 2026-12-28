@@ -6,7 +6,7 @@
 use crate::{
     ImportError,
     archive::Archive,
-    csv::Table,
+    csv::{self, Table},
     limits,
     text::{count, tidy},
     visio::Parts,
@@ -51,16 +51,10 @@ pub(crate) fn read(archive: Archive<'_>) -> Result<Table, ImportError> {
             }
             if cells.iter().any(|c| !c.trim().is_empty()) {
                 rows.push(cells);
-                // The headings, and one more than the limit to know whether any were left out.
-                if rows.len() > limits::MAX_ROWS + 1 {
+                if rows.len() >= csv::MOST_READ {
                     break;
                 }
             }
-        }
-        // Lists often have their name above the headings.
-        let filled = |row: &Vec<String>| row.iter().filter(|c| !c.trim().is_empty()).count();
-        while rows.len() > 1 && filled(&rows[0]) == 1 && filled(&rows[1]) > 1 {
-            rows.remove(0);
         }
         if rows.is_empty() {
             continue;

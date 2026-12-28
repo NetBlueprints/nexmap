@@ -37,12 +37,22 @@ Your whole network on one page, what runs on it, and what helps most.
 - Point at a line to see it on the drawing. **Add it** does it in one step, and **Make a task** keeps it for
   later. What costs nothing is marked, and it says so when nothing would help.
 
-### Your lists come in as they are
+### Your lists and drawings come in as they are
 
 - **Excel workbooks** (`.xlsx`) can be imported as they are, and more names of columns are known, such as
   "Asset name", "Make/Model", "Building" and "Remarks". A long list comes in order, site by site.
+- **A draw.io file** keeps its places. A frame round other shapes becomes a zone, and a title a note.
 - **A list of cables** whose ports are not in the design yet becomes links, or makes the ports, in one press.
+- **Open a file** takes any file that can be imported, and says what the others are.
 - **A small shop** is a new way to begin: router, till, computers, printer, camera and Wi-Fi, without addresses.
+
+### Passwords stay out
+
+- **Lines that look like passwords** are left out of what you bring in, and named, so that you can keep them.
+- What you type or paste yourself is never changed. A quiet line says so when it looks like a password.
+- **Before you export**, it says where such lines are, and can leave them out.
+- NexMap finds many, and not all, and earlier versions of a project keep what was in them. Look a page over
+  before you share it.
 
 ### What next
 
@@ -57,23 +67,26 @@ Your whole network on one page, what runs on it, and what helps most.
 - **Choose how much moves** under **Settings**, **Sound and motion**: **Follow my system**, **Full**, **Subtle**,
   which only fades, or **Off**. **Allow** is now called **Full**, and **Reduce** is called **Subtle**.
 
+### Smaller things
+
+- Type part of a name to find the type of a device, or anything else in a long list.
+- **Tidy up** says when **Arrange in rows** would help more.
+- The interactive page prints well: the drawing on one page, in colour and without its buttons.
+- The search for devices knows more words, such as fibre modem, coordinator, hypervisor and dock.
+- Moving about with hundreds of devices selected is twice as fast.
+
 ### Fixed
 
-- **A console, a screen cable or a USB cable is no way for the network.** A path went over it, and what
-  stops was worked out as if the network did.
-- **Colour by VLAN** uses the colours that the VLANs have in their list.
-- The IP plan, **Suggest** and the documentation count the addresses of virtual machines and other
-  services as in use.
+- **A console, a screen cable or a USB cable is no way for the network.** What stops was worked out as if it were.
 - A device with a link of the type PoE stops with the switch that feeds it.
+- **Colour by VLAN** uses the colours that the VLANs have in their list.
 - **Add a subnet** offers one for the first VLAN that has none, numbered like the others.
-- The search for devices knows more words, such as fibre modem, coordinator, hypervisor and dock.
-- **Lines that look like passwords** are left out of a list or a file that you bring in, and named so that you
-  can keep them. What you type or paste into a note of yours is never changed: a quiet line says so when it
-  looks like one, and the export window can leave such lines out. NexMap finds many and not all, and
-  earlier versions keep what was in them, so look a page over before you share it.
+- Japanese, Chinese and Korean in a PDF or a picture have the letters that your system shows them in.
 - "DHCP" as an address is no fault any more.
-- In an empty library, the third way to start no longer runs out of a window of usual size.
-- Moving about with hundreds of devices selected is two times as fast.
+- The list of materials has no column for prices when nothing has one.
+- Escape always closes the import window and the overview of sites.
+- The name of a rack, a room or an organisation is never cut: a longer one from a file stays whole.
+- A paste that is too long for a note is refused, and no longer cut without a word.
 
 ## 0.6.1
 
@@ -87,6 +100,8 @@ What you type in the racks is kept, also when you save or close in the middle of
   goes with the rest, and names and notes are also stored whenever you stop typing for a moment.
 - The same went for a name typed on the diagram itself, for the name of a rack or a room typed where it stands,
   and for a task being renamed in the library.
+- **A note of more than 500 letters lost its end** when it was changed in the details of a rack, a room or gear, also
+  when it had been written on the diagram. It stays whole now.
 
 ## 0.6.0
 

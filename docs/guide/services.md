@@ -75,9 +75,10 @@ Choose something and then **What stops without it?**, or run **What stops if…?
 
 - What stops turns red, and so does the way there.
 - **When** says what stops at once and what stops when a battery is empty. Press a line to see that moment.
+- **Cut off** names what still runs but has no way to the rest, such as everything behind a switch. Only if nothing stops and nothing is cut off does it say **Nothing else stops**.
 - **Who notices** says for each team what they miss.
 - **What would help** has one piece of advice.
-- **Bring back in this order** is for afterwards. What others wait for comes first, and nothing before what it needs, whether or not the way between them is drawn. If services need each other all round, it says so. The [sheet](sheet.md) and the interactive page take their order from here.
+- **Bring back in this order** is for afterwards. What others wait for comes first, and nothing before what it needs, whether or not the way between them is drawn. **Show more** opens the whole order. If services need each other all round, it says so. The [sheet](sheet.md) and the interactive page take their order from here.
 
 **Put it back**, or <kbd>Esc</kbd>, ends it. Asking changes nothing in the design.
 
@@ -139,12 +140,13 @@ The details of a service have a place for what is usually in one person's head:
 
 Run **Paste a Compose file**, or choose **Compose file** in the library, and paste the text, choose the file or drop it. **Import** takes it too, and opens the same window.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/servicescompose-dark.webp"><img src="images/servicescompose-light.webp" alt="A Compose file was read: four services with their ports and needs, each with a box to tick, and the machine they run on"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/servicescompose-dark.webp"><img src="images/servicescompose-light.webp" alt="A Compose file was read: four services with their ports and needs, each with a box to tick, the machine they run on, and a question whether a folder is on the NAS"></picture>
 
 NexMap shows what it found before anything is added. Untick what you do not want, and say what they run on. If there is one server or one Docker, or the file names a server in its remarks, that is chosen. Its environment, secrets, labels and command options are not read.
 
 - **Folders on a file server** become needs. If a volume is on `192.0.2.20`, the service needs the share of that name on the device with that address. If there is no such device, NexMap says so and joins them once you add it.
-- **The same file again** doubles nothing. What is new in it is added.
+- **A folder such as `/mnt/nas/films`** may be on your NAS, but the file does not say so. NexMap asks: *jellyfin uses /mnt/nas/films. Is that on vault?* Tick it, and the service needs the share of that name, or the NAS. With several file servers it asks about the one that is called like the folder.
+- **The same file again** doubles nothing. What is new in it is added. Once a file is added, the window opens empty the next time, also while that file is still on the clipboard.
 - A part of a file is enough, also with other words before it or with its spaces gone. Pasted into [Type in what there is](typing.md), it opens here.
 
 ## Pictures of your own

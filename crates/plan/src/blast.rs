@@ -132,9 +132,30 @@ impl StressTest {
         self.lose(failed, &self.neighbours, target)
     }
 
+    /// The same with these links gone as well.
+    pub fn without<'a>(
+        &self,
+        failed: impl IntoIterator<Item = &'a Id>,
+        links: &HashSet<Id>,
+        target: &Target,
+    ) -> Blast {
+        if links.is_empty() {
+            return self.fail(failed, target);
+        }
+        let mut blast = self.lose(failed, &self.left_without(links), target);
+        let cut = self.wires.iter().filter(|w| links.contains(&w.id)).map(|w| &w.id);
+        blast.dead_links.extend(cut.cloned());
+        blast.rerouted.retain(|id| !links.contains(id));
+        blast
+    }
+
     /// The same with these links gone and every device up: a cable that is cut, or all of a
     /// port channel.
     pub fn cut(&self, links: &HashSet<Id>, target: &Target) -> Blast {
+        self.without([], links, target)
+    }
+
+    fn left_without(&self, links: &HashSet<Id>) -> Vec<Vec<Edge>> {
         // Two devices stay joined by whatever link is left between them.
         let mut left: HashMap<(usize, usize), Option<usize>> = HashMap::new();
         let pair = |w: &Wire| w.source.zip(w.target).map(|(a, b)| (a.min(b), a.max(b)));
@@ -156,11 +177,7 @@ impl StressTest {
                 });
             }
         }
-        let mut blast = self.lose([], &neighbours, target);
-        let cut = self.wires.iter().filter(|w| links.contains(&w.id)).map(|w| &w.id);
-        blast.dead_links.extend(cut.cloned());
-        blast.rerouted.retain(|id| !links.contains(id));
-        blast
+        neighbours
     }
 
     /// What is lost when these devices are down and what is left is joined like this.

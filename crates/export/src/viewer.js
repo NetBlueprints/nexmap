@@ -166,10 +166,31 @@
     each('cut', function (n) { return cut.indexOf(n.getAttribute('data-t')) >= 0; });
     each('gone', function (n) { return n.getAttribute('data-t') === id; });
     said.textContent = found.textContent;
+    order(list('data-back'));
     bar.classList.add('asked');
     bar.hidden = false;
     ask.hidden = true;
     back.hidden = false;
+  }
+  // Everything to bring back, in its order, where one asks for it.
+  function order(all) {
+    if (all.length < 2) return;
+    var more = document.createElement('button');
+    more.type = 'button';
+    more.textContent = 'Show the order for all ' + all.length;
+    more.addEventListener('click', function () {
+      var rows = document.createElement('ol');
+      all.forEach(function (id) {
+        var own = sheet.querySelector('#answers [data-n="' + Number(id) + '"]');
+        var row = document.createElement('li');
+        row.textContent = own ? own.textContent : '';
+        rows.appendChild(row);
+      });
+      said.replaceChild(rows, more);
+      rows.tabIndex = -1;
+      rows.focus();
+    });
+    said.appendChild(more);
   }
   function read(on) {
     reading = on;
@@ -264,6 +285,12 @@
     else if (e.key === '/') { e.preventDefault(); search.focus(); }
     else if (e.key === 'Escape') show(null, false);
   });
+  // On paper all of the drawing is shown, however close one was.
+  document.body.classList.toggle('wide', home.w > home.h);
+  window.addEventListener('beforeprint', function () {
+    svg.setAttribute('viewBox', home.x + ' ' + home.y + ' ' + home.w + ' ' + home.h);
+  });
+  window.addEventListener('afterprint', draw);
   // On a phone one reads. A drawing is for a wide window.
   if (sheet && window.innerWidth < 760) read(true);
 })();

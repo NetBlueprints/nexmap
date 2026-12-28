@@ -27,7 +27,7 @@ use crate::{
     overlay::{self, Dismissed},
     pictures, sandbox,
     store::Store,
-    ui::{Tone, eyebrow},
+    ui::{Tone, eyebrow, name_field, put_name},
 };
 
 /// Projects looked into for a logo to use here, those opened last first.
@@ -152,9 +152,11 @@ fn files_named(text: &str) -> Vec<PathBuf> {
 impl LogoView {
     pub fn new(whose: Whose, logos: Logos, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let organisation = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Shown in the foot of pages and in documents")
-                .default_value(logos.organisation.clone())
+            name_field(
+                InputState::new(window, cx)
+                    .placeholder("Shown in the foot of pages and in documents")
+                    .default_value(logos.organisation.clone()),
+            )
         });
         let events = vec![cx.subscribe(&organisation, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
@@ -234,7 +236,7 @@ impl LogoView {
         self.said = [None, None];
         audio::play(if how == How::Redone { Sound::Place } else { Sound::Undo }, cx);
         let name = self.logos.organisation.clone();
-        self.organisation.update(cx, |input, cx| input.set_value(name, window, cx));
+        put_name(&self.organisation, name, window, cx);
         cx.emit(LogoChanged { label, logos: self.logos.clone(), how });
         cx.notify();
     }
@@ -264,7 +266,7 @@ impl LogoView {
     }
 
     fn typed(&self, cx: &App) -> String {
-        self.organisation.read(cx).value().trim().chars().take(120).collect()
+        self.organisation.read(cx).value().trim().to_owned()
     }
 
     /// Puts a name in the field, as if it were typed.
@@ -473,7 +475,7 @@ impl LogoView {
         self.others = Others::Closed;
         let name = logos.organisation.clone();
         self.change("Logo of another project", LogoSide::Light, |own| *own = logos, cx);
-        self.organisation.update(cx, |input, cx| input.set_value(name, window, cx));
+        put_name(&self.organisation, name, window, cx);
     }
 
     fn render_side(

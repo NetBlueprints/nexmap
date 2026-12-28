@@ -30,7 +30,7 @@ use crate::{
     assets::icon,
     audio::{self, Sound},
     theme::{MONO, Signal},
-    ui::eyebrow,
+    ui::{eyebrow, name_field},
 };
 
 /// With fewer rooms than this there is nothing to search.
@@ -63,7 +63,7 @@ pub(super) fn is_larger(place: &Location) -> bool {
 
 impl Home {
     pub fn new(inside: Option<Id>, window: &mut Window, cx: &mut Context<RackDesigner>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Head office"));
+        let name = cx.new(|cx| name_field(InputState::new(window, cx).placeholder("Head office")));
         let events = cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => match &this.dialog {
                 Some(Dialog::Area(_)) => this.make_area(window, cx),
@@ -78,7 +78,7 @@ impl Home {
 
     /// The new place to make, if there is one with a name.
     pub fn made(&self, cx: &App) -> Option<Location> {
-        let name: String = self.name.read(cx).value().trim().chars().take(120).collect();
+        let name = self.name.read(cx).value().trim().to_owned();
         let kind = self.new.clone().filter(|_| !name.is_empty())?;
         Some(Location { parent_id: self.inside.clone(), ..Location::new(name, kind) })
     }

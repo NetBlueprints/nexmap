@@ -137,12 +137,16 @@ impl Drawer {
             cx.new(|cx| InputState::new(window, cx).placeholder("Add a milestone, then press Enter"));
         let mut events = vec![
             cx.subscribe(&client, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Focus) {
+                    secrets::came_to(&this.client.read(cx).value(), cx);
+                }
                 if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
                     secrets::left_field(&this.client.read(cx).value(), cx);
                     this.keep_words(cx);
                 }
             }),
             cx.subscribe(&notes, |this, _, event: &InputEvent, cx| match event {
+                InputEvent::Focus => secrets::came_to(&this.notes.read(cx).value(), cx),
                 InputEvent::Blur => {
                     secrets::left_field(&this.notes.read(cx).value(), cx);
                     this.keep_words(cx);
@@ -469,6 +473,7 @@ impl Drawer {
     }
 
     fn rename_task(&mut self, task: Task, window: &mut Window, cx: &mut Context<Self>) {
+        secrets::came_to(&task.title, cx);
         let input = cx.new(|cx| InputState::new(window, cx).default_value(task.title.clone()));
         input.update(cx, |input, cx| input.focus(window, cx));
         let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {

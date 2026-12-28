@@ -910,8 +910,7 @@ impl SheetView {
                 |(i, m)| {
                     let words = match m.minute {
                         m if m <= 0. => "At once".to_owned(),
-                        m if m >= 90. => format!("After {:.0} h", m / 60.),
-                        m => format!("After {m:.0} min"),
+                        m => format!("After {}", nexmap_running::lasts::short(m)),
                     };
                     Button::new(("sheet-moment", i))
                         .outline()

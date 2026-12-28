@@ -44,26 +44,124 @@ fn is_last_resort(family: &str) -> bool {
     family.to_lowercase().replace([' ', '.', '-'], "").starts_with("lastresort")
 }
 
+/// The languages that share letters and draw them differently, each with fonts of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Tongue {
+    Japanese,
+    Korean,
+    /// As in mainland China.
+    Simplified,
+    /// As in Taiwan and Hong Kong.
+    Traditional,
+    Other,
+}
+
+impl Tongue {
+    /// The language that a text is in, by letters that no other has. Without any of those it
+    /// is that of the system, and otherwise Chinese, as most such texts are.
+    fn of(text: &str, system: Option<&str>) -> Self {
+        let mut shared = false;
+        for c in text.chars().map(u32::from) {
+            match c {
+                0x3040..=0x30ff | 0x31f0..=0x31ff | 0xff66..=0xff9d => return Self::Japanese,
+                0x1100..=0x11ff | 0x3130..=0x318f | 0xac00..=0xd7af => return Self::Korean,
+                0x3100..=0x312f | 0x31a0..=0x31bf => return Self::Traditional,
+                0x2e80..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xffef | 0x20000..=0x3ffff => shared = true,
+                _ => {}
+            }
+        }
+        if !shared {
+            return Self::Other;
+        }
+        let system = system.unwrap_or_default().to_lowercase().replace('_', "-");
+        match system.split(['-', '.']).next() {
+            Some("ja") => Self::Japanese,
+            Some("ko") => Self::Korean,
+            Some("zh") if ["tw", "hk", "mo", "hant"].iter().any(|t| system.contains(t)) => Self::Traditional,
+            _ => Self::Simplified,
+        }
+    }
+
+    /// What systems themselves show this language in, the best first.
+    fn fonts(self) -> &'static [&'static str] {
+        match self {
+            Self::Japanese => &[
+                "Yu Gothic UI",
+                "Hiragino Sans",
+                "Noto Sans CJK JP",
+                "Noto Sans JP",
+                "Meiryo UI",
+                "Meiryo",
+                "Yu Gothic",
+                "Source Han Sans JP",
+                "Source Han Sans",
+                "IPAexGothic",
+                "MS PGothic",
+            ],
+            Self::Korean => &[
+                "Malgun Gothic",
+                "Apple SD Gothic Neo",
+                "Noto Sans CJK KR",
+                "Noto Sans KR",
+                "Source Han Sans KR",
+                "NanumGothic",
+            ],
+            Self::Simplified => &[
+                "Microsoft YaHei UI",
+                "PingFang SC",
+                "Noto Sans CJK SC",
+                "Noto Sans SC",
+                "Microsoft YaHei",
+                "Source Han Sans SC",
+                "WenQuanYi Micro Hei",
+            ],
+            Self::Traditional => &[
+                "Microsoft JhengHei UI",
+                "PingFang TC",
+                "Noto Sans CJK TC",
+                "Noto Sans TC",
+                "Microsoft JhengHei",
+                "Source Han Sans TC",
+            ],
+            Self::Other => &["Segoe UI", "Leelawadee UI", "Nirmala UI", "Ebrima", "Gadugi"],
+        }
+    }
+}
+
+fn system_language() -> Option<&'static str> {
+    static KNOWN: OnceLock<Option<String>> = OnceLock::new();
+    KNOWN.get_or_init(sys_locale::get_locale).as_deref()
+}
+
+/// How well a family suits a language by its name: the lowest is best.
+fn suits(name: &str, tongue: Tongue) -> (usize, bool, bool) {
+    let known = tongue.fonts().iter().position(|f| f.eq_ignore_ascii_case(name));
+    // Strokes with feet are thin on a small label.
+    let feet = ["Serif", "Ming", "Mincho", "Song", "SimSun", "Batang", "Gungsuh", "Kai"];
+    let has_feet = feet.iter().any(|w| name.contains(w)) && !name.contains("Sans");
+    (known.unwrap_or(usize::MAX), has_feet, !name.contains("Sans"))
+}
+
 /// The typeface of the system that suits a letter best, found once for each letter.
-fn choose(c: char, font: Font) -> Option<fontdb::ID> {
-    type Chosen = HashMap<(char, u16), Option<fontdb::ID>>;
+fn choose(c: char, font: Font, tongue: Tongue) -> Option<fontdb::ID> {
+    type Chosen = HashMap<(char, u16, Tongue), Option<fontdb::ID>>;
     static CHOSEN: OnceLock<Mutex<Chosen>> = OnceLock::new();
     let chosen = CHOSEN.get_or_init(Mutex::default);
-    let known = chosen.lock().unwrap_or_else(PoisonError::into_inner).get(&(c, font.weight())).copied();
+    let known =
+        chosen.lock().unwrap_or_else(PoisonError::into_inner).get(&(c, font.weight(), tongue)).copied();
     if let Some(known) = known {
         return known;
     }
     let db = fonts::database(false);
     let rank = |face: &fontdb::FaceInfo| {
         let name = family(face);
-        let plain = |word: &str| !name.contains(word);
         (
             // Fonts whose name begins with a dot are for the system's own use.
             name.starts_with('.'),
             // Neither a letter in the style of an emoji, nor the other way round.
             name.contains("Emoji") != is_emoji(c),
             face.style != fontdb::Style::Normal,
-            plain("Sans"),
+            suits(name, tongue),
             face.monospaced,
             face.stretch != fontdb::Stretch::Normal,
             // Variants for special uses have longer names than the family itself.
@@ -77,7 +175,7 @@ fn choose(c: char, font: Font) -> Option<fontdb::ID> {
         .filter(|face| !is_last_resort(family(face)) && has(&db, face.id, c))
         .min_by_key(|face| rank(face));
     let found = found.map(|face| face.id);
-    chosen.lock().unwrap_or_else(PoisonError::into_inner).insert((c, font.weight()), found);
+    chosen.lock().unwrap_or_else(PoisonError::into_inner).insert((c, font.weight(), tongue), found);
     found
 }
 
@@ -99,6 +197,7 @@ struct Piece {
 fn pieces(text: &str, stretch: Range<usize>, font: Font) -> Vec<Piece> {
     let db = fonts::database(false);
     let mut out: Vec<Piece> = Vec::new();
+    let tongue = Tongue::of(text, system_language());
     let whole = text.get(stretch.clone()).unwrap_or_default();
     for (at, cluster) in whole.grapheme_indices(true) {
         let seen = || cluster.chars().filter(|c| !is_unseen(*c));
@@ -109,7 +208,7 @@ fn pieces(text: &str, stretch: Range<usize>, font: Font) -> Vec<Piece> {
         } else if let Some(before) = before.filter(|face| all(*face)) {
             Some(before)
         } else {
-            seen().find(|c| font.glyph(*c).is_none()).and_then(|c| choose(c, font))
+            seen().find(|c| font.glyph(*c).is_none()).and_then(|c| choose(c, font, tongue))
         };
         let from = stretch.start + at;
         match out.last_mut().filter(|last| last.face == face) {
@@ -271,6 +370,46 @@ mod tests {
         "日本 🧿\u{10fffd} हिन्दी",
         "plain",
     ];
+
+    /// What Windows has, and what it shows each language in itself.
+    #[test]
+    fn a_language_is_set_in_what_the_system_shows_it_in() {
+        let windows = [
+            "SimSun",
+            "NSimSun",
+            "MS Gothic",
+            "MS PGothic",
+            "Yu Gothic",
+            "Yu Gothic UI",
+            "Yu Mincho",
+            "Meiryo",
+            "Malgun Gothic",
+            "Microsoft YaHei",
+            "Microsoft YaHei UI",
+            "Microsoft JhengHei UI",
+            "MingLiU-ExtB",
+            "Microsoft Sans Serif",
+            "Segoe UI",
+        ];
+        let best = |text: &str, system: &str| {
+            let tongue = Tongue::of(text, Some(system));
+            *windows.iter().min_by_key(|name| (suits(name, tongue), name.len())).unwrap()
+        };
+        for (text, system, wanted) in [
+            ("会議室のプリンター", "en-US", "Yu Gothic UI"),
+            ("会議室", "ja-JP", "Yu Gothic UI"),
+            ("会议室", "en-US", "Microsoft YaHei UI"),
+            ("會議室", "zh_TW.UTF-8", "Microsoft JhengHei UI"),
+            ("회의실 會議室", "de-DE", "Malgun Gothic"),
+            ("חדר ישיבות", "en-US", "Segoe UI"),
+        ] {
+            assert_eq!(best(text, system), wanted, "{text}");
+        }
+        // Without any of those, letters without feet all the same.
+        let rest = ["Song", "SomeMincho", "A Font With A Very Long Name"];
+        let plain = rest.iter().min_by_key(|name| (suits(name, Tongue::Japanese), name.len()));
+        assert_eq!(plain, Some(&"A Font With A Very Long Name"));
+    }
 
     /// Every letter that some font has is in a piece whose font has it.
     #[test]

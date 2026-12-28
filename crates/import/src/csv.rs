@@ -402,6 +402,8 @@ fn guess_columns(kind: TableKind, headings: &[String]) -> HashMap<Field, usize> 
 pub struct Table {
     kind: TableKind,
     delimiter: char,
+    /// What stands above the headings, such as a title and a date.
+    above: Vec<Vec<String>>,
     headings: Vec<String>,
     rows: Vec<Vec<String>>,
     columns: HashMap<Field, usize>,
@@ -416,34 +418,77 @@ pub struct Table {
 
 impl Table {
     pub(crate) fn read(text: &str) -> Result<Self, ImportError> {
-        let delimiter = detect_delimiter(text);
-        // One more than the limit, to know whether anything was left out.
-        Self::from_cells(split_cells(text, delimiter, limits::MAX_ROWS + 2), delimiter)
+        let first = detect_delimiter(text);
+        // A title has none of the signs that part the cells below it, or others.
+        let has_headings = |d: &char| {
+            let head = split_cells(text, *d, HEAD);
+            head.get(heading_row(&head)).is_some_and(|row| names_enough(row))
+        };
+        let delimiter = [first, ',', ';', '\t'].into_iter().find(has_headings);
+        let delimiter = delimiter.unwrap_or_else(|| {
+            let parted = text.lines().take(HEAD).find(|l| l.contains([',', ';', '\t']));
+            parted.map_or(first, detect_delimiter)
+        });
+        Self::from_cells(split_cells(text, delimiter, MOST_READ), delimiter)
     }
 
-    /// A table from its rows, the headings first.
+    /// A table from its rows, with its headings somewhere among the first of them.
     pub(crate) fn from_cells(mut cells: Vec<Vec<String>>, delimiter: char) -> Result<Self, ImportError> {
         if cells.is_empty() {
             return Err(ImportError::NoHeadings);
         }
-        let headings: Vec<String> = cells.remove(0).iter().map(|h| tidy(h, limits::MAX_NAME)).collect();
-        let cut = cells.len() > limits::MAX_ROWS;
-        cells.truncate(limits::MAX_ROWS);
+        let row = heading_row(&cells);
+        let cut = cells.len() - row - 1 > limits::MAX_ROWS;
+        cells.truncate(row + 1 + limits::MAX_ROWS);
         // Exports put a quote mark before what a spreadsheet would take for a formula.
         cells.iter_mut().flatten().filter(|c| c.contains('\'')).for_each(|c| *c = read_cell(c.trim_start()));
-        let kind = TableKind::detect(&headings);
-        let columns = guess_columns(kind, &headings);
-        Ok(Self {
-            kind,
+        let mut table = Self {
+            kind: TableKind::Devices,
             delimiter,
-            headings,
-            rows: cells,
-            columns,
+            above: Vec::new(),
+            headings: Vec::new(),
+            rows: Vec::new(),
+            columns: HashMap::new(),
             cut,
             make_ports: false,
             keep_secrets: false,
             note: None,
-        })
+        };
+        table.begin_at(cells, row);
+        Ok(table)
+    }
+
+    /// Takes one of the rows for the headings. What is above it is no part of the table.
+    fn begin_at(&mut self, mut cells: Vec<Vec<String>>, row: usize) {
+        let rows = cells.split_off((row + 1).min(cells.len()));
+        self.headings = cells.pop().unwrap_or_default();
+        self.headings.iter_mut().for_each(|h| *h = tidy(h, limits::MAX_NAME));
+        self.above = cells;
+        self.rows = rows;
+        self.kind = TableKind::detect(&self.headings);
+        self.columns = guess_columns(self.kind, &self.headings);
+    }
+
+    /// Which row holds the headings, counted from nought.
+    pub fn heading_row(&self) -> usize {
+        self.above.len()
+    }
+
+    /// Reads the headings from another of the first rows, and matches all afresh.
+    pub fn set_heading_row(&mut self, row: usize) {
+        if row == self.heading_row() || row >= self.first_rows().len() {
+            return;
+        }
+        let mut cells = std::mem::take(&mut self.above);
+        cells.push(std::mem::take(&mut self.headings));
+        cells.append(&mut self.rows);
+        self.begin_at(cells, row);
+    }
+
+    /// The first rows as they are in the file, among which are the headings.
+    pub fn first_rows(&self) -> Vec<&[String]> {
+        let above = self.above.iter().chain([&self.headings]).chain(&self.rows);
+        above.take(HEAD).map(Vec::as_slice).collect()
     }
 
     /// A table made from the ports in a file of another kind.
@@ -455,6 +500,7 @@ impl Table {
         Self {
             kind,
             delimiter: ',',
+            above: Vec::new(),
             headings,
             rows,
             columns,
@@ -1281,7 +1327,59 @@ fn vlan_number(text: &str) -> Option<i64> {
 /// Whether the first line looks like headings of a table.
 pub(crate) fn looks_like_table(text: &str) -> bool {
     let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
-    !text.contains('\0') && line.contains([',', ';', '\t'])
+    let has_title = || {
+        let mut lines = text.lines().filter(|l| !l.trim().is_empty()).skip(1).take(HEAD);
+        lines.any(|l| l.contains([',', ';', '\t'])) && Table::read(text).is_ok_and(|t| t.heading_row() > 0)
+    };
+    !text.contains('\0') && (line.contains([',', ';', '\t']) || has_title())
+}
+
+/// So many rows at the top may hold the headings, below a title and a date.
+const HEAD: usize = 20;
+/// One more than the limit, to know whether anything was left out.
+pub(crate) const MOST_READ: usize = limits::MAX_ROWS + 1 + HEAD;
+
+fn is_blank(row: &[String]) -> bool {
+    row.iter().all(|c| c.trim().is_empty())
+}
+
+/// How many cells of a row are the name of a column that some table has.
+fn known_headings(row: &[String]) -> usize {
+    let is_known = |cell: &&String| {
+        let key = heading_key(cell);
+        let of = |kind: &TableKind| kind.headings().iter().any(|(_, names)| names.contains(&key.as_str()));
+        !key.is_empty() && (PLACES.contains(&key.as_str()) || TableKind::ALL.iter().any(of))
+    };
+    row.iter().take(limits::MAX_COLUMNS).filter(is_known).count()
+}
+
+/// Whether a row names all the columns that its kind of table cannot do without.
+fn names_enough(row: &[String]) -> bool {
+    let kind = TableKind::detect(row);
+    let columns = guess_columns(kind, row);
+    kind.required().iter().all(|f| columns.contains_key(f))
+}
+
+/// The row with the headings: the first, unless one below it is much more like them.
+fn heading_row(rows: &[Vec<String>]) -> usize {
+    let Some(top) = rows.first() else { return 0 };
+    let least = if names_enough(top) { known_headings(top) + 2 } else { 2 };
+    let better = rows.iter().enumerate().take(HEAD).skip(1);
+    // Of several that are as good the first one wins, as the rest are rows of the table.
+    let best = better
+        .map(|(i, row)| (known_headings(row), i))
+        .filter(|(count, i)| *count >= least && names_enough(&rows[*i]))
+        .max_by_key(|(count, i)| (*count, usize::MAX - i));
+    if let Some((_, row)) = best {
+        return row;
+    }
+    // Lists often have their name above the headings, whatever those are called.
+    let filled = |row: &Vec<String>| row.iter().filter(|c| !c.trim().is_empty()).count();
+    let title = |row: &Vec<String>| filled(row) == 1 && known_headings(row) == 0;
+    match rows.iter().take(HEAD).position(|row| !title(row)) {
+        Some(at) if filled(&rows[at]) > 1 => at,
+        _ => 0,
+    }
 }
 
 fn detect_delimiter(text: &str) -> char {
@@ -1318,7 +1416,7 @@ fn split_cells(text: &str, delimiter: char, max_rows: usize) -> Vec<Vec<String>>
     };
     let end_row = |rows: &mut Vec<Vec<String>>, row: &mut Vec<String>| {
         let row = std::mem::take(row);
-        if row.iter().any(|c| !c.trim().is_empty()) {
+        if !is_blank(&row) {
             rows.push(row);
         }
     };
@@ -1410,5 +1508,41 @@ mod tests {
         for bad in ["VLAN-ten", "n/a", "10.5", "1e1", "0x10", "-5", "99999999999999999999"] {
             assert_eq!(vlan_number(bad), None, "{bad}");
         }
+    }
+
+    /// Lists often have their name, a date and an empty line above the headings.
+    #[test]
+    fn the_headings_are_found_below_a_title() {
+        let head = "Asset Tag;Hostname;Category;IP Address;Building\n";
+        let rows = "A-1;core;Switch;10.0.0.2;Main\nA-2;edge;Firewall;10.0.0.1;Main\n";
+        for (above, row) in [
+            ("", 0),
+            ("Asset export\n", 1),
+            ("Asset export;;;;\nMade with a tool v4.2;12.11.2026;;;\n;;;;\n", 2),
+            ("Asset export, all of it\nMade on 12.11.2026\n\n", 2),
+            ("Name: HQ;;;;\nDate;12.11.2026;;;\n", 2),
+        ] {
+            let table = Table::read(&format!("{above}{head}{rows}")).unwrap();
+            assert_eq!((table.heading_row(), table.delimiter()), (row, ';'), "{above:?}");
+            assert_eq!((table.headings()[1].as_str(), table.rows().len()), ("Hostname", 2));
+            assert_eq!((table.kind(), table.missing_column()), (TableKind::Devices, None));
+            assert_eq!(table.first_rows().len(), row + 3);
+        }
+        // Headings that are there are not left for a row that has the names of columns in it.
+        for text in ["name,type,notes\nswitch,port,model\n", "name\nport\nvlan\n", "Gerät;Typ\nsw;switch\n"]
+        {
+            assert_eq!(Table::read(text).unwrap().heading_row(), 0, "{text}");
+        }
+        // Unknown headings below a title are found by their number.
+        assert_eq!(Table::read("Our list\nGerät;Typ;Ort\nsw;x;y\n").unwrap().heading_row(), 1);
+        // Another row can be chosen, and the first choice again.
+        let mut table = Table::read(&format!("Asset export\n{head}{rows}")).unwrap();
+        let before = (table.headings().to_vec(), table.rows().to_vec());
+        table.set_heading_row(0);
+        assert_eq!((table.headings()[0].as_str(), table.rows().len()), ("Asset export", 3));
+        table.set_heading_row(99);
+        assert_eq!(table.heading_row(), 0);
+        table.set_heading_row(1);
+        assert_eq!((table.headings().to_vec(), table.rows().to_vec()), before);
     }
 }

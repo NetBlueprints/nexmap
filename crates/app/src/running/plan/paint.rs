@@ -439,7 +439,7 @@ fn inks(scene: &Scene, thing: usize, pen: &Pen) -> (Hsla, Hsla, Hsla) {
 }
 
 pub fn minutes(end: f32) -> SharedString {
-    if end >= 90. { format!("{:.0} h", end / 60.).into() } else { format!("{end:.0} min").into() }
+    nexmap_running::lasts::short(end).into()
 }
 
 fn row(scene: &Scene, spot: &Spot, pen: &mut Pen) {

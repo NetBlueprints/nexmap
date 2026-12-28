@@ -353,6 +353,7 @@ impl TypedView {
             What::Network => icon(Icon::Vlan).size(px(16.)).text_color(muted).into_any_element(),
             What::Chain => icon(Icon::Connect).size(px(16.)).text_color(muted).into_any_element(),
             What::Known => icon(Icon::Power).size(px(16.)).text_color(muted).into_any_element(),
+            What::Beside => icon(Icon::Note).size(px(16.)).text_color(muted).into_any_element(),
             What::Todo => icon(Icon::Tasks).size(px(16.)).text_color(muted).into_any_element(),
         };
         let said = told.said.join(" · ");
@@ -374,7 +375,7 @@ impl TypedView {
                             .gap_2()
                             .items_baseline()
                             .child(div().text_sm().min_w_0().truncate().child(told.name.clone()))
-                            .when(!told.is_new, |el| {
+                            .when(!told.is_new && told.what != What::Beside, |el| {
                                 el.child(div().flex_none().text_xs().text_color(muted).child("there already"))
                             }),
                     )

@@ -246,6 +246,8 @@ pub struct Preview {
     pub withheld: Vec<Withheld>,
     /// Changes that are nothing but a password.
     rows_left_out: HashSet<String>,
+    /// Changes with something in them that looks like a password. No other is searched again.
+    suspects: HashSet<String>,
     /// The layer new objects go on. `None`, or a layer that is gone, means the
     /// first layer.
     pub layer: Option<Id>,
@@ -292,6 +294,7 @@ impl Preview {
             missing_ports: 0,
             withheld: Vec::new(),
             rows_left_out: HashSet::new(),
+            suspects: HashSet::new(),
             layer: None,
             choices: HashMap::new(),
         };
@@ -311,7 +314,7 @@ impl Preview {
         }
         let mut plan = match &self.source {
             Source::Table(table) => table.plan(document),
-            Source::Graph(graph) => graph.plan(),
+            Source::Graph(graph) => graph.plan(document),
             Source::Drawing(drawing) => drawing.plan(document),
             Source::Output(output) => output.plan(document),
         };
@@ -366,6 +369,7 @@ impl Preview {
             }
         }
         self.rows_left_out.clear();
+        self.suspects.clear();
         for change in &mut plan.changes {
             // "Wi-Fi password" in one column and the password in another is all about that.
             if let Some(name) = change.edits.iter().find_map(keeps_one) {
@@ -381,22 +385,29 @@ impl Preview {
                 continue;
             }
             let clean = |text: &str| hidden(text);
-            let at = match change.id.strip_prefix("row|") {
+            // Most have none, so this is only asked for one that has.
+            let at = || match change.id.strip_prefix("row|") {
                 Some(row) => format!("Row {row}"),
                 None => {
                     Some(clean(&change.label)).filter(|t| !t.is_empty()).unwrap_or(change.section.clone())
                 }
             };
+            let place = |edit: &Edit| match edit {
+                Edit::AddPort { port, .. } => clean(&port.name),
+                // "Row 12" says more than a name in a list, and a name more than "New device".
+                Edit::AddDevice(own) if !at().starts_with("Row ") && !clean(&own.name).is_empty() => {
+                    clean(&own.name)
+                }
+                _ => at(),
+            };
             for (n, edit) in change.edits.iter().enumerate() {
-                let at = match edit {
-                    Edit::AddPort { port, .. } => clean(&port.name),
-                    // "Row 12" says more than a name in a list, and a name more than "New device".
-                    Edit::AddDevice(own) if !at.starts_with("Row ") && !clean(&own.name).is_empty() => {
-                        clean(&own.name)
-                    }
-                    _ => at.clone(),
-                };
-                for found in found_in(edit) {
+                let all = found_in(edit);
+                if all.is_empty() {
+                    continue;
+                }
+                self.suspects.insert(change.id.clone());
+                let at = place(edit);
+                for found in all {
                     let line = if found.is_long {
                         format!(", line {}", found.secret.line + 1)
                     } else {
@@ -465,7 +476,6 @@ impl Preview {
         let layer = self.target_layer(document);
         // What looks like a password stays out, unless somebody has ticked it.
         let kept: HashSet<&str> = self.withheld.iter().filter(|w| w.keep).map(|w| w.id.as_str()).collect();
-        let suspect = !self.withheld.is_empty();
         let edits: Vec<Vec<Cow<Edit>>> = chosen
             .iter()
             .map(|change| {
@@ -477,7 +487,8 @@ impl Preview {
                 };
                 let own = change.edits.iter().enumerate();
                 // A row that is kept is kept as it is.
-                let suspect = suspect && !kept.contains(format!("{}|row", change.id).as_str());
+                let suspect = self.suspects.contains(&change.id)
+                    && !kept.contains(format!("{}|row", change.id).as_str());
                 own.map(|(n, edit)| match suspect.then(|| clear((n, edit))).flatten() {
                     Some(clean) => Cow::Owned(clean),
                     None => Cow::Borrowed(edit),
@@ -526,6 +537,9 @@ impl Preview {
 fn keeps_one(edit: &Edit) -> Option<String> {
     let Edit::AddDevice(own) = edit else { return None };
     let name = tidy(&own.name, 60);
+    if !is_secret_name(&name) {
+        return None;
+    }
     let fields = [
         &own.notes,
         &own.model,
@@ -541,9 +555,8 @@ fn keeps_one(edit: &Edit) -> Option<String> {
     let row = fields.into_iter().flatten().map(|t| t.replace(['\t', '\n'], " "));
     let row: Vec<String> = std::iter::once(name.clone()).chain(row).collect();
     // One with the password in the name itself is a thing all the same, and only loses that.
-    let is_one = is_secret_name(&name)
-        && secrets(&own.name, Care::Strict).is_empty()
-        && !secrets(&row.join("\t"), Care::Strict).is_empty();
+    let is_one =
+        secrets(&own.name, Care::Strict).is_empty() && !secrets(&row.join("\t"), Care::Strict).is_empty();
     is_one.then_some(name)
 }
 

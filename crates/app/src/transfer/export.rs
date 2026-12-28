@@ -25,7 +25,7 @@ use nexmap_running::plan::Arranged;
 
 use super::{
     Close, Go, addresses,
-    bits::{Frame, filling, key, mono, notes, nothing, quiet, working},
+    bits::{Frame, filling, key, mono, notes, nothing, quiet, remark, working},
     formats::{self, Choices, Drawn, GROUPS, Kind, Picture, Reach, Sealed, Shown, View},
     save::{self, guard},
 };
@@ -109,6 +109,14 @@ pub struct ExportWindow {
     pub(super) help_field: Option<Entity<InputState>>,
     /// Where something in the design looks like a password.
     pub(super) secrets: Vec<SharedString>,
+    /// The design as it is now has been looked through for them.
+    looked: bool,
+    /// A file was asked for, and waits for that.
+    waits: bool,
+    /// It was not made, as something in it looks like a password and nobody had been told.
+    held: bool,
+    /// What is typed here looks like a password, before it is written and after.
+    pub(super) help_secret: bool,
     /// All of them are shown, and not only the first.
     pub(super) all_secrets: bool,
     /// How many pages the Sheet has on each paper, as far as it is known.
@@ -119,13 +127,13 @@ pub struct ExportWindow {
     decoded: Vec<Arc<Image>>,
     /// Counts changes, so an answer to an old one is known.
     round: u64,
+    /// Counts what was changed in the design from here.
+    changes: u64,
     /// Another page is wanted than the one a view is being made of.
     turned: bool,
     /// A view is being made. Changes meanwhile wait for it, so at most one runs.
     busy: bool,
     made: Made,
-    /// What the engine had to say that has been on screen. It is no reason to wait again.
-    told: HashSet<String>,
     /// Whether the project's file has a password. `None` when it has no file.
     pub(super) protected: Option<bool>,
     /// The device whose configuration is shown.
@@ -203,15 +211,19 @@ impl ExportWindow {
             help: None,
             help_field: None,
             secrets: Vec::new(),
+            looked: false,
+            waits: false,
+            held: false,
+            help_secret: false,
             all_secrets: false,
             sheet_pages: Vec::new(),
             drawn: None,
             decoded: Vec::new(),
             round: 0,
+            changes: 0,
             turned: false,
             busy: false,
             made: Made::Nothing,
-            told: HashSet::new(),
             protected: None,
             config: start.device,
             sheet: Rc::default(),
@@ -234,20 +246,58 @@ impl ExportWindow {
         }
         this.is_example = !templates::example_addresses(&this.design).0.is_empty();
         let design = this.design.clone();
-        let found = cx.background_spawn(async move {
-            let help = nexmap_export::onesheet::help(&design);
-            (design.secrets(Care::Strict).iter().map(|p| p.to_string().into()).collect(), help)
-        });
+        let help = cx.background_spawn(async move { nexmap_export::onesheet::help(&design) });
         cx.spawn(async move |this, cx| {
-            let (found, help): (Vec<SharedString>, _) = found.await;
+            let help = help.await;
             let _ = this.update(cx, |this, cx| {
-                (this.secrets, this.help) = (found, help);
+                this.help = help;
                 cx.notify();
             });
         })
         .detach();
+        this.look_for_secrets(cx);
         this.refresh(cx);
         this
+    }
+
+    /// Changes the design that is taken away. All of it is looked through again, as no file
+    /// may be written with a password in it that nobody was told of.
+    fn alter(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Document)) {
+        change(&mut self.design);
+        self.looked = false;
+        self.changes += 1;
+        // A file that was asked for is made again, with this in it.
+        self.waits |= matches!(self.made, Made::Making { asked: true, .. });
+        self.look_for_secrets(cx);
+        self.view = None;
+        self.refresh(cx);
+    }
+
+    fn look_for_secrets(&mut self, cx: &mut Context<Self>) {
+        let (design, changes) = (self.design.clone(), self.changes);
+        let found = cx.background_spawn(async move {
+            design.secrets(Care::Strict).iter().map(|p| p.to_string().into()).collect::<Vec<SharedString>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let _ = this.update(cx, |this, cx| {
+                if changes != this.changes {
+                    return;
+                }
+                let is_news = found.iter().any(|own| !this.secrets.contains(own));
+                (this.secrets, this.looked) = (found, true);
+                // Whoever has asked for the file reads it first, and asks again.
+                if std::mem::take(&mut this.waits) {
+                    if is_news {
+                        this.held = true;
+                    } else {
+                        this.save(cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Finds out whether the project is protected. Its file then goes into a
@@ -373,9 +423,6 @@ impl ExportWindow {
                 }
                 this.busy = false;
                 let empty = matches!(view, Ok(View::Nothing(..)) | Err(_));
-                if let Ok(View::Pages { notes, .. }) = &view {
-                    this.told.extend(notes.iter().cloned());
-                }
                 if let Ok(View::Picture { papers, .. }) = &view
                     && !papers.is_empty()
                 {
@@ -434,11 +481,10 @@ impl ExportWindow {
                 }
                 match made {
                     Ok(file) => {
-                        // Anything worth knowing is read before the save dialog hides it.
-                        let ask = asked && file.notes.iter().all(|note| this.told.contains(note));
-                        this.told.extend(file.notes.iter().cloned());
+                        // What the file has to say is no reason to wait. It is here while the
+                        // system asks where to, and with the news that it is saved.
                         this.made = Made::Ready(file);
-                        if ask {
+                        if asked {
                             this.save(cx);
                         }
                     }
@@ -456,9 +502,16 @@ impl ExportWindow {
 
     /// Saves the file, making it first if need be.
     pub fn save(&mut self, cx: &mut Context<Self>) {
+        // What stands in the field counts, also when nobody has pressed Enter.
+        self.write_help(cx);
         if self.is_empty() {
             return;
         }
+        if !self.looked {
+            self.waits = true;
+            return;
+        }
+        self.held = false;
         match &mut self.made {
             Made::Ready(file) => {
                 let (file, stay) = (file.clone(), self.choices.kind == Kind::Configs);
@@ -501,11 +554,9 @@ impl ExportWindow {
 
     /// Takes the example's addresses out, here and in the design.
     pub fn take_out_examples(&mut self, cx: &mut Context<Self>) {
-        templates::take_out_examples(&mut self.design);
         self.is_example = false;
         cx.emit(ExportEvent::TakeOutExamples);
-        self.view = None;
-        self.refresh(cx);
+        self.alter(cx, templates::take_out_examples);
     }
 
     /// A field for what to do when something goes wrong.
@@ -513,12 +564,15 @@ impl ExportWindow {
         if self.help_field.is_some() {
             return;
         }
-        let field = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Restart the router. Then call Marie, 555 0100")
-        });
+        let field = cx.new(|cx| InputState::new(window, cx).placeholder("Such as: call Marie, 555 0100"));
         self._own.push(cx.subscribe(&field, |this, _, event: &InputEvent, cx| match event {
             InputEvent::PressEnter { .. } => this.write_help(cx),
-            InputEvent::Change => cx.notify(),
+            InputEvent::Change => {
+                let typed = this.help_field.as_ref().map(|f| f.read(cx).value());
+                this.help_secret =
+                    typed.is_some_and(|words| nexmap_export::onesheet::help_looks_secret(&words));
+                cx.notify();
+            }
             _ => {}
         }));
         self.help_field = Some(field);
@@ -526,15 +580,25 @@ impl ExportWindow {
 
     /// Writes it on the Sheet, here and in the design.
     pub(super) fn write_help(&mut self, cx: &mut Context<Self>) {
-        let words = self.help_field.as_ref().map(|f| f.read(cx).value().trim().to_owned());
-        let (Some(words), Some((id, false))) = (words.filter(|w| !w.is_empty()), self.help.clone()) else {
-            return;
-        };
-        nexmap_export::onesheet::write_help(&mut self.design, &id, &words);
-        self.help = Some((id.clone(), true));
-        cx.emit(ExportEvent::WriteHelp(id, words.into()));
-        self.view = None;
-        self.refresh(cx);
+        let Some(typed) = self.take_typed(cx) else { return };
+        self.write(&typed, cx);
+        cx.emit(ExportEvent::WriteHelp(typed.0, typed.1));
+    }
+
+    /// Here alone, and not in the design it came from.
+    pub(super) fn write(&mut self, (id, words): &(Id, SharedString), cx: &mut Context<Self>) {
+        self.alter(cx, |design| nexmap_export::onesheet::write_help(design, id, words));
+    }
+
+    /// What stands in the field and is not in the design yet, and for whose notes it is. It is
+    /// given once: whoever takes it writes it.
+    pub(super) fn take_typed(&mut self, cx: &App) -> Option<(Id, SharedString)> {
+        let words = self.help_field.as_ref()?.read(cx).value().trim().to_owned();
+        let (id, is_written) = self.help.as_mut()?;
+        if words.is_empty() || std::mem::replace(is_written, true) {
+            return None;
+        }
+        Some((id.clone(), words.into()))
     }
 
     fn is_empty(&self) -> bool {
@@ -812,7 +876,26 @@ impl ExportWindow {
             }
             _ => String::new(),
         };
-        let about = quiet(about, cx);
+        let ready = matches!(self.made, Made::Ready(_));
+        let verb = match (self.choices.kind, ready || !self.choices.is_heavy(&self.design)) {
+            (Kind::Configs, _) => "Save all…",
+            (_, true) => "Save as…",
+            (_, false) => "Make and save…",
+        };
+        let about = if self.held {
+            let words = format!(
+                "Nothing is saved yet: something in it looks like a password. See Passwords, beside the preview. Then press {} again.",
+                verb.trim_end_matches('…')
+            );
+            div()
+                .id("export-held")
+                .debug_selector(|| "export-held".into())
+                .role(Role::Alert)
+                .aria_label(words.clone())
+                .child(remark(Tone::Warning, words, cx))
+        } else {
+            div().id("export-about").child(quiet(about, cx))
+        };
         let row = div().w_full().flex().items_center().gap_2().child(about.flex_1().min_w_0());
         if asked {
             return row
@@ -822,19 +905,16 @@ impl ExportWindow {
                         .label("Stop")
                         .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                 )
-                .child(
-                    Button::new("export-leave")
-                        .primary()
-                        .label("Leave it to run")
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ExportEvent::Close))),
-                );
+                .child(Button::new("export-leave").primary().label("Leave it to run").on_click(
+                    cx.listener(|_, event: &ClickEvent, _, cx| {
+                        // It comes up where the button for saving was. The second half of a
+                        // double-click on that is not meant for it.
+                        if event.click_count() < 2 {
+                            cx.emit(ExportEvent::Close);
+                        }
+                    }),
+                ));
         }
-        let ready = matches!(self.made, Made::Ready(_));
-        let verb = match (self.choices.kind, ready || !self.choices.is_heavy(&self.design)) {
-            (Kind::Configs, _) => "Save all…",
-            (_, true) => "Save as…",
-            (_, false) => "Make and save…",
-        };
         row.child(
             Button::new("export-close")
                 .outline()
@@ -921,6 +1001,12 @@ impl Render for ExportWindow {
 
 #[cfg(feature = "frames")]
 impl ExportWindow {
+    /// The designs of the pictures are made from the examples, and stand for somebody's own.
+    pub(super) fn as_ones_own(&mut self, cx: &mut Context<Self>) {
+        self.is_example = false;
+        cx.notify();
+    }
+
     /// Stands still where a long job is under way, for a picture of it.
     pub(super) fn pretend_making(&mut self, cx: &mut Context<Self>) {
         let progress = Arc::new(Progress::default());

@@ -19,6 +19,7 @@ use nexmap_model::{
 };
 use nexmap_rack::{
     Fleet, Side, Width, areas,
+    budget::power_words,
     catalogue::{RACK_KINDS, RackKind},
     gear::{is_cable_manager, is_full_depth, is_pdu, is_rack_ups, needs_power_cord, passes_through},
     models::{Model, apply_model, models_for},
@@ -38,7 +39,7 @@ use crate::{
     assets::icon,
     audio::{self, Sound},
     theme::MONO,
-    ui::{Tone, eyebrow},
+    ui::{Tone, eyebrow, name_field, put_name},
     watch,
 };
 
@@ -64,6 +65,13 @@ pub enum Target {
     Area(Option<Id>),
     /// A note has fields of its own, as its text runs over several lines.
     Note(Id),
+}
+
+impl Target {
+    /// Whether this field is the name of a room or a rack.
+    fn names(&self, field: Field) -> bool {
+        field == Field::AreaName || field == Field::Name && matches!(self, Self::Rack(_))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +176,7 @@ fn length(text: &str, unit: LengthUnit) -> Result<Option<f64>, String> {
 
 fn words(text: &str) -> Option<String> {
     let text = text.trim();
-    (!text.is_empty()).then(|| text.chars().take(500).collect())
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// Counts a tag up: "A-0099" gives "A-0100". A tag without a number gets one.
@@ -333,8 +341,11 @@ impl RackDesigner {
                     };
                     let value = known.clone();
                     let hint = hint.to_owned();
-                    let input =
-                        cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value));
+                    let is_name = target.names(field);
+                    let input = cx.new(|cx| {
+                        let input = InputState::new(window, cx).placeholder(hint).default_value(value);
+                        if is_name { name_field(input) } else { input }
+                    });
                     let events = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| match event {
                         InputEvent::Blur | InputEvent::PressEnter { .. } => this.keep_fields(cx),
                         InputEvent::Change if field.is_words() => this.keep_soon(cx),
@@ -348,13 +359,16 @@ impl RackDesigner {
         }
         for i in 0..self.fields.entries.len() {
             let now = self.stored(&self.fields.target, self.fields.entries[i].field);
+            let is_name = self.fields.target.names(self.fields.entries[i].field);
             let entry = &mut self.fields.entries[i];
             if entry.known != now {
                 // Somebody is still at it, and a space at the end is on its way to a next word.
                 let typing = entry.input.read(cx).focus_handle(cx).is_focused(window)
                     && entry.input.read(cx).value().trim() == now.as_str();
                 entry.known = now.clone();
-                if !typing {
+                if !typing && is_name {
+                    put_name(&entry.input, now, window, cx);
+                } else if !typing {
                     entry.input.update(cx, |input, cx| input.set_value(now, window, cx));
                 }
             }
@@ -371,7 +385,16 @@ impl RackDesigner {
 
     /// Puts the cursor in the name field on show. Used by tests.
     pub fn enter_name(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(entry) = self.fields.entries.iter().find(|e| e.field == Field::Name) {
+        self.enter(Field::Name, window, cx);
+    }
+
+    /// Puts the cursor in the notes on show. Used by tests.
+    pub fn enter_notes(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.enter(Field::Notes, window, cx);
+    }
+
+    fn enter(&self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(entry) = self.fields.entries.iter().find(|e| e.field == field) {
             entry.input.update(cx, |input, cx| input.focus(window, cx));
         }
     }
@@ -503,7 +526,7 @@ impl RackDesigner {
                 }
                 self.edit("Edit room", cx, |d| {
                     d.locations.update(id.as_str(), |l| match field {
-                        Field::AreaName => l.name = value.trim().chars().take(120).collect(),
+                        Field::AreaName => l.name = value.trim().to_owned(),
                         _ => l.notes = words(value),
                     });
                 });
@@ -748,10 +771,6 @@ impl RackDesigner {
         if let Some(report) = &report {
             let budget = &report.budget;
             let share = |used: f64, most: Option<f64>| most.filter(|m| *m > 0.).map(|m| used / m);
-            let of = |used: String, most: Option<String>| match most {
-                Some(most) => format!("{used} / {most}"),
-                None => used,
-            };
             let tone = |over: bool, share: Option<f64>| match share {
                 _ if over => Tone::Bad,
                 Some(share) if share > 0.8 => Tone::Warning,
@@ -770,23 +789,20 @@ impl RackDesigner {
                     ))
                     .child(meter(
                         "Power",
-                        of(kilowatts(budget.watts), budget.max_watts.map(kilowatts)),
+                        budget.power_words().replace(" of ", " / "),
                         watts,
                         tone(budget.over_watts(), watts),
                         cx,
                     ))
                     .child(meter(
                         "Weight",
-                        of(
-                            format!("{:.0} kg", budget.weight_kg),
-                            budget.max_weight_kg.map(|w| format!("{w:.0} kg")),
-                        ),
+                        budget.weight_words().replace(" of ", " / "),
                         weight,
                         tone(budget.over_weight(), weight),
                         cx,
                     )),
             );
-            page = page.child(self.render_health(&report.health, cx));
+            page = page.child(self.render_health(report, cx));
         }
         page.child(self.render_whereabouts(id, cx))
             .child(
@@ -1646,8 +1662,12 @@ impl RackDesigner {
             .child(
                 section("Together", cx)
                     .child(fact("Space", format!("{units}U"), cx))
-                    .child(fact("Power", kilowatts(watts), cx))
-                    .child(fact("Weight", format!("{weight:.1} kg"), cx)),
+                    .child(fact("Power", power_words(watts, devices.len(), None), cx))
+                    .child(fact(
+                        "Weight",
+                        if weight > 0. { format!("{weight:.1} kg") } else { "not known".into() },
+                        cx,
+                    )),
             )
             .child(section("Power feed", cx).child(self.feed_choice(ids.to_vec(), feed, true, cx)))
             .child(

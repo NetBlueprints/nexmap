@@ -17,7 +17,13 @@ fn draw_every_size() {
     let only = std::env::var("ONLY").unwrap_or_default();
     for (name, make) in nexmap_running::sizes::ALL {
         if name.contains(&only) {
-            draw_to(&make(), &folder, name);
+            let mut document = make();
+            // With a note of so many letters for a bad day.
+            let letters = std::env::var("NOTE").ok().and_then(|n| n.parse().ok());
+            if let (Some(letters), Some((id, _))) = (letters, super::help(&document)) {
+                document.devices.update(id.as_str(), |d| d.notes = Some(long_note(letters)));
+            }
+            draw_to(&document, &folder, name);
         }
     }
 }
@@ -76,38 +82,43 @@ fn meet(a: &Rect, b: &Rect, by: f64) -> bool {
         && b.y + b.height > a.y + by
 }
 
+/// Words that lie on others or leave the page.
+fn misplaced(name: &str, made: &Made, faults: &mut Vec<String>) {
+    let paper = made.options.paper;
+    for (n, page) in made.sheet.pages.iter().enumerate() {
+        let (w, h) = (made.sheet.size.0 / page.scale, made.sheet.size.1 / page.scale);
+        let mut all: Vec<(Rect, &str)> = page
+            .marks
+            .iter()
+            .filter_map(|m| match &m.shape {
+                Shape::Text { text, .. } => Some((room_of(&m.shape)?, text.as_str())),
+                _ => None,
+            })
+            .collect();
+        for (room, text) in &all {
+            let whole = room.x >= 0. && room.x + room.width <= w && room.y >= 0. && room.y + room.height <= h;
+            if !whole {
+                faults.push(format!("{name} {paper:?} page {}: “{text}” leaves the page", n + 1));
+            }
+        }
+        all.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
+        for (i, (a, first)) in all.iter().enumerate() {
+            for (b, second) in all[i + 1..].iter().take_while(|(b, _)| b.y < a.y + a.height) {
+                if meet(a, b, 0.8) {
+                    faults.push(format!("{name} {paper:?} page {}: “{first}” and “{second}”", n + 1));
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn no_words_lie_on_others_and_none_leave_the_page_in_any_size() {
     let mut faults = Vec::new();
     for (name, make) in nexmap_running::sizes::ALL {
         for paper in PAPERS {
             let made = laid(&make(), paper);
-            for (n, page) in made.sheet.pages.iter().enumerate() {
-                let (w, h) = (made.sheet.size.0 / page.scale, made.sheet.size.1 / page.scale);
-                let mut all: Vec<(Rect, &str)> = page
-                    .marks
-                    .iter()
-                    .filter_map(|m| match &m.shape {
-                        Shape::Text { text, .. } => Some((room_of(&m.shape)?, text.as_str())),
-                        _ => None,
-                    })
-                    .collect();
-                for (room, text) in &all {
-                    let whole =
-                        room.x >= 0. && room.x + room.width <= w && room.y >= 0. && room.y + room.height <= h;
-                    if !whole {
-                        faults.push(format!("{name} {paper:?} page {}: “{text}” leaves the page", n + 1));
-                    }
-                }
-                all.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
-                for (i, (a, first)) in all.iter().enumerate() {
-                    for (b, second) in all[i + 1..].iter().take_while(|(b, _)| b.y < a.y + a.height) {
-                        if meet(a, b, 0.8) {
-                            faults.push(format!("{name} {paper:?} page {}: “{first}” and “{second}”", n + 1));
-                        }
-                    }
-                }
-            }
+            misplaced(name, &made, &mut faults);
         }
     }
     assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults[..faults.len().min(60)].join("\n"));
@@ -467,7 +478,20 @@ fn one_number_for_one_device() {
         for toll in &made.tolls.all {
             let id = made.facts.design.things[toll.thing].key.device().unwrap();
             let lost = test.fail([id], &Target::default()).isolated.len();
-            assert_eq!(toll.cut, lost, "{name}: the sheet and the stress test");
+            // The foot, and what one is told who presses it.
+            let asked = Stops::new(&made.facts, &[made.facts.design.things[toll.thing].key.clone()]).unwrap();
+            let (now, later, _) = asked.ask.count(&made.facts.design);
+            assert_eq!((toll.services, toll.cut), (now + later, asked.ask.cut.len()), "{name}: the foot");
+            let dark = asked.ask.dark(&made.facts.design);
+            assert_eq!(toll.dark, dark, "{name}: the foot and the Plan");
+            let said = toll.count_words();
+            assert_eq!(said.contains("stop"), now + later + dark > 0 || toll.cut == 0, "{name}: {said}");
+            assert_eq!(said.contains("cut off"), toll.cut > 0, "{name}: {said}");
+            // What takes no other gear with it is a question of the cables alone.
+            let dark = |g: &read::Gear| g.id != *id && g.thing.is_some_and(|t| asked.ask.end(t) <= 0.);
+            if !made.facts.gear.iter().any(dark) {
+                assert_eq!(toll.cut, lost, "{name}: the sheet and the stress test");
+            }
             assert_eq!(points.get(id).copied().unwrap_or(0), lost, "{name}: Health and the stress test");
             // And the card that is called by it.
             for (part, count) in made.facts.parts.iter().zip(&made.tolls.parts) {
@@ -564,13 +588,72 @@ fn what_is_written_from_the_export_window_stands_on_the_sheet() {
     assert!(words.contains(&"3".to_owned()) && words.contains(&"devices".to_owned()), "{words:?}");
 }
 
-/// Every text on the first page.
-fn written_on(made: &Made) -> Vec<String> {
-    let texts = made.sheet.pages[0].marks.iter().filter_map(|m| match &m.shape {
+/// The export window says that it is on it, so it is, on the first page and whatever the size.
+#[test]
+fn what_the_export_window_promises_is_on_the_pages_of_every_size() {
+    let (mut one, mut many, mut faults) = (0, 0, Vec::new());
+    for (name, make) in nexmap_running::sizes::ALL {
+        let mut document = make();
+        let Some((id, _)) = super::help(&document) else { continue };
+        super::write_help(&mut document, &id, "Restart the blue box, then call Marie");
+        assert_eq!(super::help(&document), Some((id, true)), "{name}");
+        for paper in [Paper::A3, Paper::A4, Paper::Letter] {
+            for addresses in [true, false] {
+                let options =
+                    SheetOptions { paper, addresses, author: "Robin".into(), ..SheetOptions::default() };
+                let made = super::made(&document, &options);
+                let pages: Vec<Vec<String>> = made.sheet.pages.iter().map(texts_of).collect();
+                let count = pages.len();
+                (one, many) = (one + usize::from(count == 1), many + usize::from(count > 1));
+                let mut need = |good: bool, what: &str| {
+                    if !good {
+                        faults
+                            .push(format!("{name} {paper:?}, addresses {addresses}, {count} pages: {what}"));
+                    }
+                };
+                let first = pages[0].join(" ");
+                need(first.contains("IF SOMETHING GOES WRONG"), "the heading");
+                need(first.contains("Restart the blue box, then call Marie"), "what to do");
+                let all: String = pages.concat().join(" ");
+                need(all.matches("Restart the blue box").count() == 1, "it stands there once");
+                need(pages.iter().all(|p| p.iter().any(|t| t.contains("Robin"))), "who made it");
+                let last = format!("Page {count} of {count}");
+                need(count == 1 || pages[count - 1].contains(&last), "the number of pages");
+                let listed = document.devices.iter().filter_map(|d| d.management_ip.as_deref());
+                let listed = listed.filter(|a| parse_host(a).is_some()).count();
+                need(
+                    !addresses || listed == 0 || all.to_uppercase().contains("FIND AN ADDRESS"),
+                    "the addresses",
+                );
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults.join("\n"));
+    assert!(one > 5 && many > 5, "{one} of one page and {many} of more");
+}
+
+#[test]
+fn a_note_that_stands_nowhere_else_is_not_taken_from_its_device() {
+    use nexmap_model::DeviceType;
+    let kinds = [(DeviceType::Isp, "Internet"), (DeviceType::Router, "box"), (DeviceType::Switch, "sw")];
+    let mut document = joined(&kinds, &[("Internet", "box"), ("box", "sw")]);
+    document.devices.update("box", |d| d.notes = Some("If it hangs, restart it".into()));
+    document.devices.update("sw", |d| d.notes = Some("When in doubt, ask Marie".into()));
+    let words = written_on(&laid(&document, Paper::A4)).join(" ");
+    assert!(words.contains("If it hangs") && words.contains("When in doubt"), "{words}");
+}
+
+fn texts_of(page: &PageOf) -> Vec<String> {
+    let texts = page.marks.iter().filter_map(|m| match &m.shape {
         Shape::Text { text, .. } => Some(text.to_string()),
         _ => None,
     });
     texts.collect()
+}
+
+/// Every text on the first page.
+fn written_on(made: &Made) -> Vec<String> {
+    texts_of(&made.sheet.pages[0])
 }
 
 #[test]
@@ -595,4 +678,146 @@ fn a_server_on_the_line_itself_is_joined_to_something() {
         (names(&made.facts.bands), names(&made.facts.loose)),
         (vec!["one".into()], vec!["two".into()])
     );
+}
+
+/// The panel of the plan shows it by and by. On paper and on the page to send it is whole.
+#[test]
+fn the_order_to_bring_things_back_is_whole_where_it_is_given_away() {
+    let document = nexmap_running::sizes::lab();
+    let design = nexmap_running::plan::Design::new(&document);
+    let ask = nexmap_running::plan::Ask::new(&design, &[nexmap_running::plan::Key::Mains]).unwrap();
+    let names: Vec<String> = ask.back(&design).iter().map(|i| design.things[*i].name.to_string()).collect();
+    assert!(names.len() > 12, "{names:?}");
+    let words = String::from_utf8(crate::document::markdown(&document, "2026-12-27").bytes).unwrap();
+    let own = &words[words.find("After a power cut").expect("the heading")..];
+    let mut from = 0;
+    for (n, name) in names.iter().enumerate() {
+        let row = format!("| {} | {name} |", n + 1);
+        let at = own[from..].find(&row).unwrap_or_else(|| panic!("{row} in its place"));
+        from += at;
+    }
+    let page = super::column(&document).html;
+    let answers = &page[page.find("id=\"answers\"").unwrap()..];
+    let orders: Vec<Vec<&str>> = answers
+        .split("data-back=\"")
+        .skip(1)
+        .map(|a| a[..a.find('"').unwrap()].split(' ').collect())
+        .collect();
+    let longest = orders.iter().map(Vec::len).max();
+    assert!(longest > Some(12), "{longest:?}");
+    for id in orders.iter().flatten().filter(|id| !id.is_empty()) {
+        let name = format!(
+            "<i data-n=\"{id}\">{}</i>",
+            super::phone::e(&design.things[id.parse::<usize>().unwrap()].name)
+        );
+        assert!(answers.contains(&name), "{name}");
+    }
+}
+
+/// The install packet and the sheet know the same of a battery in a rack: nothing until
+/// somebody says which feed it carries, and then everything that is on that feed.
+#[test]
+fn what_is_on_a_battery_is_the_same_on_the_sheet_as_in_the_racks() {
+    use nexmap_model::{DeviceType, PowerFeed, Rack};
+    use nexmap_rack::schedules::{Scope, power_source_rows};
+    let kinds = [(DeviceType::Router, "box"), (DeviceType::Switch, "sw"), (DeviceType::Ups, "battery")];
+    let mut document = joined(&kinds, &[("box", "sw")]);
+    let rack = Rack::new("R1", 24);
+    let rack_id = rack.id.clone();
+    document.racks.insert(rack);
+    for (n, (_, name)) in kinds.iter().enumerate() {
+        document.devices.update(name, |d| {
+            (d.rack_id, d.ru, d.watts) = (Some(rack_id.clone()), Some(1 + 3 * n as i32), Some(100.));
+        });
+    }
+    document.devices.update("battery", |d| (d.watts, d.rated_watts) = (None, Some(1000.)));
+    let nothing = "nothing is written down as being on it";
+    let read = |document: &Document| {
+        let rows = power_source_rows(document, Scope::All);
+        (
+            rows.iter().map(|r| r.load.clone()).collect::<Vec<_>>(),
+            written_on(&laid(document, Paper::A3)).join(" "),
+        )
+    };
+    let (rows, words) = read(&document);
+    assert!(rows.is_empty() && words.contains(nothing), "{rows:?} {words}");
+    document.devices.update("battery", |d| d.power_feed = Some(PowerFeed::A));
+    let (rows, words) = read(&document);
+    assert!(rows.len() == 1 && rows[0].starts_with("0.20 kW"), "{rows:?}");
+    assert!(!words.contains(nothing) && words.contains("box, sw"), "{words}");
+    assert!(words.contains("are on a UPS 2"), "{words}");
+}
+
+/// Words that are each unlike the others, so that none can be missing unseen.
+fn long_note(letters: usize) -> String {
+    let mut out = String::from("If the internet is gone, call Ines, 0555 0100, or Piotr.");
+    for n in 0.. {
+        if out.chars().count() >= letters {
+            break;
+        }
+        out += &match n {
+            4 => format!(" {}", "Donaudampfschifffahrt".repeat(6)),
+            n if n % 9 == 8 => format!("\nStep {n}: "),
+            n => format!(" word{n}"),
+        };
+    }
+    out.chars().take(letters).collect::<String>().trim().to_owned()
+}
+
+#[test]
+fn a_note_for_a_bad_day_is_printed_to_the_last_letter() {
+    let (mut faults, mut on_more) = (Vec::new(), 0);
+    for (name, make) in nexmap_running::sizes::ALL {
+        let bare = make();
+        let Some((id, _)) = super::help(&bare) else { continue };
+        for letters in [60, 300, 1_000, 3_000, 20_000] {
+            // The largest of all take their time, and are laid out alike.
+            if letters == 3_000 && bare.devices.len() > 400 {
+                continue;
+            }
+            let note = long_note(letters);
+            let mut document = bare.clone();
+            document.devices.update(id.as_str(), |d| d.notes = Some(note.clone()));
+            for paper in [Paper::A3, Paper::A4, Paper::Letter] {
+                let made = laid(&document, paper);
+                let what = format!("{name} {paper:?} {letters} letters");
+                misplaced(&what, &made, &mut faults);
+                let plain = |t: &str| t.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+                let (whole, mut from, mut pages) = (plain(&note), 0, Vec::new());
+                for (n, page) in made.sheet.pages.iter().enumerate() {
+                    let mut here = false;
+                    let end = made.sheet.size.1 / page.scale - lay::MARGIN;
+                    for mark in &page.marks {
+                        let Shape::Text { text, at, .. } = &mark.shape else { continue };
+                        let text = plain(text);
+                        if from < whole.len() && !text.is_empty() && whole[from..].starts_with(&text) {
+                            from += text.len();
+                            here = true;
+                            if at.y > end {
+                                faults.push(format!("{what}: below the page"));
+                            }
+                        }
+                    }
+                    if here {
+                        pages.push(n);
+                    }
+                }
+                if from < whole.len() {
+                    faults.push(format!("{what}: {from} of {} letters, on {pages:?}", whole.len()));
+                }
+                if pages.first() != Some(&0) || letters <= 3_000 && pages.len() > 1 {
+                    faults.push(format!("{what}: on pages {pages:?}"));
+                }
+                if pages.len() > 1 {
+                    on_more += 1;
+                    let first = texts_of(&made.sheet.pages[0]);
+                    if !first.contains(&"This continues on page 2.".to_owned()) {
+                        faults.push(format!("{what}: the first page does not say that there is more"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(on_more > 5, "{on_more}");
+    assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults[..faults.len().min(40)].join("\n"));
 }

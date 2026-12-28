@@ -2,7 +2,7 @@
 //! that is quick to draw.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
 };
@@ -108,9 +108,24 @@ pub struct Column {
 #[derive(Clone, Debug)]
 pub enum Controls {
     None,
-    Table { kind: TableKind, headings: Vec<SharedString>, columns: Vec<Column>, unused: Vec<String> },
-    Drawing { pages: Vec<PageCard>, stencils: Vec<Stencil>, with_notes: bool },
-    Output { commands: Vec<&'static str>, speakers: Vec<Speaker> },
+    Table {
+        kind: TableKind,
+        /// The first rows of the file, and which of them holds the headings.
+        first: Vec<SharedString>,
+        heading_row: usize,
+        headings: Vec<SharedString>,
+        columns: Vec<Column>,
+        unused: Vec<String>,
+    },
+    Drawing {
+        pages: Vec<PageCard>,
+        stencils: Vec<Stencil>,
+        with_notes: bool,
+    },
+    Output {
+        commands: Vec<&'static str>,
+        speakers: Vec<Speaker>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -229,6 +244,26 @@ fn samples_of(table: &nexmap_import::Table, field: Field) -> String {
     table.samples(field).iter().map(|s| hidden(s)).collect::<Vec<_>>().join(", ")
 }
 
+/// Each row as one line of a menu: "Asset Tag \u{b7} Hostname \u{b7} Category". What stands below a
+/// word such as "Password" is not shown, whichever row has the headings.
+fn in_short(rows: &[&[String]]) -> Vec<SharedString> {
+    let mut covered: HashSet<usize> = HashSet::new();
+    let line = |row: &&[String]| {
+        let filled = row.iter().enumerate().filter(|(_, c)| !c.trim().is_empty());
+        let cells: Vec<&str> =
+            filled.map(|(i, c)| if covered.contains(&i) { "\u{2026}" } else { c.trim() }).take(8).collect();
+        let all = hidden(&cells.join(" \u{b7} "));
+        let named = row.iter().enumerate().filter(|(_, c)| nexmap_model::is_secret_name(c));
+        covered.extend(named.map(|(i, _)| i));
+        let mut out: String = all.chars().take(56).collect();
+        if out.len() < all.len() {
+            out.push('\u{2026}');
+        }
+        out.into()
+    };
+    rows.iter().map(line).collect()
+}
+
 fn controls(preview: &Preview, design: &Document) -> Controls {
     match &preview.source {
         Source::Graph(_) => Controls::None,
@@ -252,6 +287,8 @@ fn controls(preview: &Preview, design: &Document) -> Controls {
             });
             Controls::Table {
                 kind: table.kind(),
+                first: in_short(&table.first_rows()),
+                heading_row: table.heading_row(),
                 headings: headings.collect(),
                 columns,
                 unused: table.unused_columns().into_iter().map(hidden).collect(),

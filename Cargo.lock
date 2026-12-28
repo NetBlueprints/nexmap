@@ -4811,6 +4811,7 @@ dependencies = [
  "resvg",
  "serde_json",
  "sha2",
+ "sys-locale",
  "thiserror 2.0.24",
  "ttf-parser",
  "unicode-bidi",

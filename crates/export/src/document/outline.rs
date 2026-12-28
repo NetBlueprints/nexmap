@@ -16,7 +16,13 @@ use nexmap_engine::{
 };
 use nexmap_model::{Device, DeviceType, Document, Id, Rack, Subnet};
 use nexmap_plan::colour::parse_vlan_list;
-use nexmap_rack::{Fleet, areas, budget::rack_budget, mounting, power::kilowatts, schedules::Scope};
+use nexmap_rack::{
+    Fleet, areas,
+    budget::{power_words, rack_budget},
+    mounting,
+    power::kilowatts,
+    schedules::Scope,
+};
 
 use crate::{
     Stamp,
@@ -228,7 +234,7 @@ fn rack_summary(document: &Document) -> Section {
         (document.devices.len().to_string(), "Devices".into()),
         (document.rack_cables.len().to_string(), "Cables".into()),
         (format!("{used} of {height}"), "Units used".into()),
-        (kilowatts(watts), "Power".into()),
+        (power_words(watts, budgets.iter().map(|b| b.gear).sum(), None), "Power".into()),
     ];
     section
 }
@@ -441,6 +447,14 @@ fn running(document: &Document) -> Option<Section> {
         section.sections.push(Section {
             table: Table::new(&["Who", "How many", "Uses"], people),
             ..Section::new("Who uses it")
+        });
+    }
+    let back = services::after_a_power_cut(document);
+    if back.len() > 1 {
+        section.sections.push(Section {
+            intro: "Start these in this order. What others wait for comes first, and nothing before what it needs.".into(),
+            table: Table::new(&["Order", "Start", "On"], back),
+            ..Section::new("After a power cut")
         });
     }
     let heavy = services::heaviest(document, 10);

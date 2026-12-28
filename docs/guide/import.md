@@ -58,7 +58,7 @@ Not read: colours, shapes' own looks, macros and embedded objects. Older `.vsd` 
 
 ### draw.io
 
-Every page's shapes become devices, and stand as they do in draw.io, only with room for their names. A frame that holds other shapes becomes a zone. All pages are joined in one drawing, one below the other. Connectors that are not attached at both ends are left out. If NexMap finds no shapes, the file is probably compressed. In draw.io, turn off **File**, **Properties**, **Compressed**, and save it again.
+Every page's shapes become devices, and stand as they do in draw.io, only with room for their names. A frame that holds other shapes becomes a zone, and words by themselves a note. All pages are joined in one drawing, one below the other. Connectors that are not attached at both ends are left out. A shape with the name of a device in your design is that device: it is not added again, and gets the links that it does not have. An address below a name becomes the address. If your design has another one, that is a **Conflict**, and is not ticked. If NexMap finds no shapes, the file is probably compressed. In draw.io, turn off **File**, **Properties**, **Compressed**, and save it again.
 
 ### Nmap
 
@@ -92,6 +92,7 @@ A simple form for your own scripts:
 | --- | --- |
 | NexMap does not recognise this file | Check that it is one of the kinds above. |
 | The table has no headings | Put a line with the names of the columns on top. |
+| The names of the columns were taken from the wrong line | Choose the right one under **The names of the columns are in**. |
 | This is 34 MB. Imports can be up to 20 MB | Split the file. |
 | This is a NexMap project | Choose **Open the project**. |
 | Nothing new in it | Your design has all of it already. |

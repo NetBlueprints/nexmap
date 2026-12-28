@@ -20,7 +20,7 @@ use nexmap_app::{
     present::Step,
     rack,
     settings::{self, Section, SettingsView, Wheel, keymap},
-    shell::{self, Shell, Side},
+    shell::{self, Shell, Side, Then},
     store::Store,
 };
 use nexmap_library::{Library, Places};
@@ -49,6 +49,7 @@ fn open(cx: &mut TestAppContext, fill: impl FnOnce(&mut Library)) -> (Bench, &mu
         home::init(cx);
         rack::init(cx);
         shell::init(cx);
+        nexmap_app::transfer::init(cx);
         Store::init(places, cx).unwrap()
     });
     let slot = Rc::new(RefCell::new(None));
@@ -313,6 +314,99 @@ fn no_two_usual_shortcuts_clash(cx: &mut TestAppContext) {
         Command::all().filter_map(clash).collect()
     });
     assert_eq!(clashes, Vec::<String>::new());
+}
+
+/// Whichever way one comes back to a drawing, the next key is for it.
+#[gpui_kit::test]
+fn a_drawing_has_the_keyboard_after_every_way_back(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    cx.update(|window, _| window.activate_window());
+    let mut plain = office();
+    nexmap_rack::templates::template("office-idf-12u").unwrap().add_to(&mut plain).unwrap();
+    let mut placed = plain.clone();
+    let place = nexmap_model::Location::new("Head office", nexmap_model::LocationKind::Site);
+    let first = placed.devices.ids().next().cloned().unwrap();
+    placed.devices.update(first.as_str(), |d| d.location_id = Some(place.id.clone()));
+    placed.locations.insert(place);
+    // One without a place shows another overview, with nothing to look for in it.
+    for design in [plain, placed] {
+        let session = bench.draw(design, cx);
+        let id = bench.shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).id().clone());
+        let act = |cx: &mut VisualTestContext, action: Box<dyn gpui_kit::Action>| {
+            cx.update(|window, cx| window.dispatch_action(action, cx));
+            settle(cx);
+        };
+        type Way = (&'static str, fn(&mut VisualTestContext));
+        let ways: [Way; 3] = [
+            ("overview, its button", |cx| click(cx, "overview-close")),
+            ("overview, Escape", |cx| press(cx, "escape")),
+            ("overview, a click in it and Escape", |cx| {
+                cx.simulate_click(point(px(700.), px(700.)), Modifiers::default());
+                press(cx, "escape");
+            }),
+        ];
+        let check = |way: &str, cx: &mut VisualTestContext| {
+            settle(cx);
+            let has = cx.update(|window, cx| bench.shell.read(cx).drawing_has_keys(window, cx));
+            assert!(has, "{way}: the drawing has no keyboard");
+            press(cx, "t");
+            let tool = session.read_with(cx, |s, _| s.tool);
+            assert_eq!(tool, nexmap_app::editor::Tool::Note, "{way}: the key did nothing");
+            press(cx, "escape");
+        };
+        for (way, back) in &ways {
+            act(cx, Box::new(nexmap_app::editor::ShowSites));
+            assert!(bounds(cx, "overview-close").is_some(), "{way}");
+            back(cx);
+            assert!(bounds(cx, "overview-close").is_none(), "{way}: it is still open");
+            check(way, cx);
+        }
+        for side in [Side::Racks, Side::Services] {
+            bench.shell.update_in(cx, |s, window, cx| s.turn_to(side, window, cx));
+            settle(cx);
+            // There too, once something in front has closed.
+            let has = cx.update(|window, cx| bench.shell.read(cx).drawing_has_keys(window, cx));
+            let stack = cx.update(|window, _| format!("{:?}", window.context_stack()));
+            assert!(has, "{side:?} by itself: {stack}");
+            for keys in ["secondary-e", "secondary-,", "secondary-k", "f1", "f5"] {
+                press(cx, keys);
+                press(cx, "escape");
+                cx.executor().advance_clock(Duration::from_secs(1));
+                settle(cx);
+                let has = cx.update(|window, cx| bench.shell.read(cx).drawing_has_keys(window, cx));
+                let open =
+                    bench.shell.read_with(cx, |s, cx| (s.transfer().read(cx).is_open(), s.is_covered()));
+                let stack = cx.update(|window, _| format!("{:?}", window.context_stack()));
+                assert!(has, "{side:?} after {keys}, still open: {open:?}, {stack}");
+            }
+            press(cx, "secondary-shift-d");
+            check("from the other side", cx);
+        }
+        for keys in ["secondary-e", "secondary-i", "secondary-,", "secondary-k", "secondary-n", "f1", "f5"] {
+            press(cx, keys);
+            press(cx, "escape");
+            cx.executor().advance_clock(Duration::from_secs(1));
+            check(keys, cx);
+        }
+        for action in [
+            Box::new(nexmap_app::running::TypeIn) as Box<dyn gpui_kit::Action>,
+            Box::new(nexmap_app::running::ReadCompose),
+            Box::new(nexmap_app::keys::ShowHistory),
+        ] {
+            let way = action.name();
+            act(cx, action);
+            press(cx, "escape");
+            bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Diagram, window, cx));
+            check(way, cx);
+        }
+        press(cx, "secondary-shift-h");
+        let again = id.clone();
+        bench.shell.update_in(cx, |s, window, cx| s.open_project(again, Then::Show, window, cx));
+        settle(cx);
+        settle(cx);
+        let has = cx.update(|window, cx| bench.shell.read(cx).drawing_has_keys(window, cx));
+        assert!(has, "from the library");
+    }
 }
 
 #[gpui_kit::test]

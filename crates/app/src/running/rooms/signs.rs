@@ -51,7 +51,7 @@ pub fn display(
     if level > 0.5 {
         shapes.push(Shape::new(face(0.1, 0.12, 0.9, 0.2), Tone::Muted).clear(0.4));
         shapes.push(Shape::new(face(0.1, 0.12, 0.1 + 0.8 * share, 0.2), tone));
-        let text = format!("{}", minutes.ceil() as u32);
+        let text = format!("{}", nexmap_running::lasts::whole(minutes));
         let (long, tall) = (u[0].hypot(u[1]), v[0].hypot(v[1]).max(1e-3));
         let unit = 0.74 * tall / long;
         let wide = write(&text, Face::Mono, 9., |_| {}) * unit;

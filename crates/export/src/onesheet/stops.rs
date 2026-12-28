@@ -1,20 +1,23 @@
 //! What stops, on the Sheet: worked out as everywhere else, by the services and what they need
 //! and by the way the network goes, and said in a line.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use nexmap_model::Id;
-use nexmap_plan::blast::{StressTest, Target};
-use nexmap_running::plan::{Ask, Is, Key};
+use nexmap_running::{
+    cut::Ways,
+    plan::{Ask, Is, Key},
+};
 
 use super::read::Facts;
-use crate::names::{few, plural, plural_as};
+use crate::names::{few, plural_as};
 
 /// What goes with one piece of gear.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Toll {
     pub thing: usize,
     pub services: usize,
+    /// Devices that stop with it, as those on a UPS do.
+    pub dark: usize,
     /// Devices that lose their way out or each other.
     pub cut: usize,
     /// Which, by the names of some.
@@ -25,12 +28,22 @@ pub struct Toll {
 
 impl Toll {
     pub fn count_words(&self) -> String {
-        if self.services > 0 { format!("{} stop", self.services) } else { format!("{} cut off", self.cut) }
+        // Where no service stops, the devices that do are counted.
+        both(if self.services > 0 { self.services } else { self.dark }, self.cut)
     }
 
     pub fn share(&self, of: &Tolls) -> f64 {
         let part = |n: usize, all: usize| if all == 0 { 0. } else { (n as f64 / all as f64).min(1.) };
         if self.services > 0 { part(self.services, of.services) } else { part(self.cut, of.devices) }
+    }
+}
+
+/// "7 stop, 8 cut off"
+fn both(stop: usize, cut: usize) -> String {
+    match (stop, cut) {
+        (n, 0) => format!("{n} stop"),
+        (0, n) => format!("{n} cut off"),
+        (n, cut) => format!("{n} stop, {cut} cut off"),
     }
 }
 
@@ -48,11 +61,7 @@ pub struct Wide {
 
 impl Wide {
     pub fn count_words(&self) -> String {
-        match (self.services, self.cut) {
-            (0, 0) => "0 stop".into(),
-            (0, n) => format!("{n} cut off"),
-            (n, _) => format!("{n} stop"),
-        }
+        both(self.services, self.cut)
     }
 }
 
@@ -77,15 +86,18 @@ impl Tolls {
     /// Asks about all the gear that anything could hang on.
     pub fn new(f: &Facts) -> Self {
         let design = &f.design;
-        let known: Vec<(usize, usize)> = {
+        let ways = design.document.as_ref().map(Ways::new);
+        let known: HashMap<usize, (usize, usize, Vec<usize>)> = {
             let gear = f.gear.iter().filter(|g| {
                 g.services > 0 || f.batteries.iter().any(|b| f.gear[b.gear].id == g.id) || !g.down.is_empty()
             });
             let things = gear.filter_map(|g| g.thing);
             let count = |thing: usize| {
                 let ask = Ask::new(design, &[design.things[thing].key.clone()])?;
+                let ask = ways.as_ref().map_or(ask.clone(), |w| ask.and_cut(design, w));
                 let (now, later, _) = ask.count(design);
-                Some((thing, now + later))
+                let gone = ask.cut.iter().filter_map(|t| f.at(design.things[*t].key.device()?));
+                Some((thing, (now + later, ask.dark(design), gone.collect())))
             };
             things.filter_map(count).collect()
         };
@@ -93,24 +105,18 @@ impl Tolls {
             services: design.count(|is| *is == Is::Service),
             devices: f.gear.len(),
             missing: design.missing(),
-            most: known.iter().map(|w| w.1).max().unwrap_or(0),
+            most: known.values().map(|w| w.0).max().unwrap_or(0),
             ..Self::default()
         };
-        let test = design.document.as_ref().map(StressTest::new);
         let lines: HashSet<usize> = f.ways.iter().flat_map(|w| w.chain.clone()).collect();
         for (i, own) in f.gear.iter().enumerate() {
             let Some(thing) = own.thing.filter(|_| !lines.contains(&i)) else { continue };
-            let services = known.iter().find(|w| w.0 == thing).map_or(0, |w| w.1);
-            let mut gone: Vec<usize> = test
-                .as_ref()
-                .filter(|_| !own.down.is_empty())
-                .map(|t| cut_off(t, &own.id).iter().filter_map(|id| f.at(id)).collect())
-                .unwrap_or_default();
+            let (services, dark, mut gone) = known.get(&thing).cloned().unwrap_or_default();
             gone.sort_unstable();
             // What takes one thing with it says little. One of three is much, though.
             let many = services > 1 || gone.len() > 1;
             if many || (services == 1 && out.services < 6) {
-                out.all.push(Toll { thing, services, cut: gone.len(), words: String::new(), gone });
+                out.all.push(Toll { thing, services, dark, cut: gone.len(), words: String::new(), gone });
             }
         }
         let share: Vec<f64> = out.all.iter().map(|t| t.share(&out)).collect();
@@ -122,7 +128,7 @@ impl Tolls {
             toll.words = words_of(f, toll);
         }
         out.all = all;
-        out.widen(f, test.as_ref());
+        out.widen(f, ways.as_ref());
         out
     }
 
@@ -133,21 +139,14 @@ impl Tolls {
     }
 
     /// What fails together, where it says more than each thing alone.
-    fn widen(&mut self, f: &Facts, test: Option<&StressTest>) {
+    fn widen(&mut self, f: &Facts, ways: Option<&Ways>) {
         let design = &f.design;
         let ask = |things: &[usize]| -> (usize, usize) {
             let keys: Vec<Key> = things.iter().map(|t| design.things[*t].key.clone()).collect();
-            let services = Ask::new(design, &keys).map_or(0, |a| {
-                let (now, later, _) = a.count(design);
-                now + later
-            });
-            let ids: Vec<&Id> = keys.iter().filter_map(Key::device).collect();
-            let passes = |id: &&Id| f.at(id).is_some_and(|g| !f.gear[g].down.is_empty());
-            let cut = test.filter(|_| ids.iter().any(passes)).map_or(0, |t| {
-                let gone = t.fail(ids.iter().copied(), &Target::default()).isolated;
-                gone.iter().filter(|id| f.at(id).is_some() && !ids.contains(id)).count()
-            });
-            (services, cut)
+            let Some(ask) = Ask::new(design, &keys) else { return (0, 0) };
+            let ask = ways.map_or(ask.clone(), |w| ask.and_cut(design, w));
+            let (now, later, _) = ask.count(design);
+            (now + later, ask.cut.len())
         };
         let things = |part: &super::read::Part| -> Vec<usize> {
             part.gear.iter().filter_map(|g| f.gear[*g].thing).collect()
@@ -174,8 +173,7 @@ impl Tolls {
         if let Some((pair, count)) = pairs.max_by_key(|(_, c)| (c.0, c.1)).filter(|(_, c)| c.0 + c.1 > 1) {
             let words = match count {
                 (0, _) => "Each stands in for the other, so both have to go.".into(),
-                (_, 0) => "Both have to go for that.".into(),
-                (_, n) => format!("Both have to go for that. {n} devices are cut off"),
+                _ => "Both have to go for that.".into(),
             };
             self.wide.push(made(pair.name.clone(), pair.things.clone(), count, words));
         }
@@ -206,16 +204,11 @@ impl Tolls {
     }
 }
 
-fn cut_off(test: &StressTest, id: &Id) -> HashSet<Id> {
-    test.fail([id], &Target::default()).isolated
-}
-
 fn words_of(f: &Facts, toll: &Toll) -> String {
     let design = &f.design;
-    let cut = match toll.cut {
+    let dark = match toll.dark {
         0 => String::new(),
-        1 => "1 device is cut off".to_owned(),
-        n => format!("{n} devices are cut off"),
+        n => plural_as(n, "device stops with it", "devices stop with it"),
     };
     if toll.services == 0 {
         // All that there is needs no list.
@@ -223,9 +216,10 @@ fn words_of(f: &Facts, toll: &Toll) -> String {
         if toll.gone.len() > 4 && toll.gone.len() + 1 + lines.len() >= f.gear.len() {
             return "Everything else here.".into();
         }
-        return f.those(&toll.gone);
+        let gone = f.those(&toll.gone);
+        return if dark.is_empty() { gone } else { format!("{dark}. Cut off: {gone}") };
     }
-    let Some(ask) = Ask::new(design, &[design.things[toll.thing].key.clone()]) else { return cut };
+    let Some(ask) = Ask::new(design, &[design.things[toll.thing].key.clone()]) else { return dark };
     // Those that most others need are named first.
     let mut lost: Vec<usize> = (0..design.things.len())
         .filter(|i| design.things[*i].is == Is::Service && !ask.is_broken(*i) && ask.end(*i).is_finite())
@@ -233,8 +227,8 @@ fn words_of(f: &Facts, toll: &Toll) -> String {
     lost.sort_by_key(|i| (std::cmp::Reverse(design.users(*i).len()), *i));
     let names: Vec<String> = lost.iter().map(|i| design.things[*i].name.to_string()).collect();
     let mut out = few(&names, 4);
-    if !cut.is_empty() {
-        out += &format!(". {cut}");
+    if !dark.is_empty() {
+        out += &format!(". {}", plural_as(toll.dark, "device stops too", "devices stop too"));
     }
     out
 }
@@ -268,8 +262,7 @@ pub fn cut_words(f: &Facts, battery: usize) -> String {
     let dark = |g: &usize| f.gear[*g].thing.is_some_and(|t| ask.end(t) <= 0.) && !on.contains(g);
     let gone: Vec<usize> = through.into_iter().filter(dark).collect();
     let lasts = match own.minutes {
-        Some(m) if m >= 90. => format!(" for about {:.0} hours", m / 60.),
-        Some(m) => format!(" for about {}", plural(m as usize, "minute")),
+        Some(m) => format!(" for about {}", nexmap_running::lasts::long(m)),
         None => String::new(),
     };
     let some = |all: &[usize]| list(&all.iter().map(name).collect::<Vec<_>>(), 4);
@@ -325,25 +318,13 @@ pub struct Stops {
     pub ask: Ask,
     /// What all that fails is called together, such as a rack or a feed.
     pub called: Option<String>,
-    cut: HashSet<usize>,
 }
 
 impl Stops {
     /// `None` when none of it is there any more.
     pub fn new(f: &Facts, broken: &[Key]) -> Option<Self> {
         let design = &f.design;
-        let ask = Ask::new(design, broken)?;
-        // What stops with it passes nothing on either.
-        let gone: Vec<&Id> = f
-            .gear
-            .iter()
-            .filter(|g| g.thing.is_some_and(|t| ask.is_broken(t) || ask.end(t) <= 0.))
-            .map(|g| &g.id)
-            .collect();
-        let test = design.document.as_ref().filter(|_| !gone.is_empty()).map(StressTest::new);
-        let isolated = test.map(|t| t.fail(gone, &Target::default()).isolated).unwrap_or_default();
-        let cut = isolated.iter().filter_map(|id| f.gear[f.at(id)?].thing).collect();
-        Some(Self { ask, called: None, cut })
+        Some(Self { ask: Ask::whole(design, broken)?, called: None })
     }
 
     pub fn state(&self, thing: usize) -> State {
@@ -353,7 +334,7 @@ impl Stops {
         match self.ask.end(thing) {
             end if end <= self.ask.minute => State::Off,
             end if end.is_finite() => State::Later(end),
-            _ if self.cut.contains(&thing) => State::Cut,
+            _ if self.ask.cut.contains(&thing) => State::Cut,
             _ => State::On,
         }
     }
@@ -383,14 +364,14 @@ impl Stops {
             g.thing.is_some_and(|t| !self.ask.is_broken(t) && self.ask.end(t) <= self.ask.minute)
         };
         let gone = f.gear.iter().filter(stops).count();
-        let cut = plural_as(self.cut.len(), "device is", "devices are");
-        parts.extend(match (gone, self.cut.len()) {
+        let cut = plural_as(self.ask.cut.len(), "device is", "devices are");
+        parts.extend(match (gone, self.ask.cut.len()) {
             (0, 0) => None,
             (0, _) => Some(format!("{cut} cut off.")),
             (n, 0) => Some(format!("{} with it.", plural_as(n, "device stops", "devices stop"))),
             (n, _) => {
                 let first = plural_as(n, "device stops", "devices stop");
-                Some(format!("{first} with it, and {} cut off.", plural_as(self.cut.len(), "is", "are")))
+                Some(format!("{first} with it, and {} cut off.", plural_as(self.ask.cut.len(), "is", "are")))
             }
         });
         let mut order: Vec<String> = if self.ask.at.iter().any(|i| design.things[*i].key == Key::Internet) {

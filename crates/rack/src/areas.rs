@@ -230,6 +230,8 @@ pub struct AreaRow {
     pub on_wall: usize,
     pub used: i32,
     pub height: i32,
+    /// How many devices are in them.
+    pub gear: usize,
     pub watts: f64,
     pub weight_kg: f64,
     /// Cables to other areas, and how many of those have no length.
@@ -259,6 +261,7 @@ pub fn area_rows(document: &Document) -> Vec<AreaRow> {
                 row.on_wall += usize::from(on_wall(rack));
                 row.used += budget.used;
                 row.height += budget.height;
+                row.gear += budget.gear;
                 row.watts += budget.watts;
                 row.weight_kg += budget.weight_kg;
             }

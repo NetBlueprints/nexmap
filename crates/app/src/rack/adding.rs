@@ -27,7 +27,7 @@ use super::{
 use crate::{
     audio::{self, Sound},
     theme::MONO,
-    ui::{Tone, eyebrow},
+    ui::{Tone, eyebrow, name_field},
 };
 
 /// The most racks added at once.
@@ -110,7 +110,7 @@ impl RackDesigner {
         cx: &mut Context<Self>,
     ) {
         let field = |hint: &'static str, window: &mut Window, cx: &mut Context<Self>| {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+            let input = cx.new(|cx| name_field(InputState::new(window, cx).placeholder(hint)));
             let events = cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -131,9 +131,9 @@ impl RackDesigner {
             let names = vec![next_name(self.document())];
             return Wanted { place: self.room_in_view(), new: None, names, named: false, then: None };
         };
-        let typed: String = form.name.read(cx).value().trim().chars().take(120).collect();
+        let typed = form.name.read(cx).value().trim().to_owned();
         let first = if typed.is_empty() { next_name(self.document()) } else { typed.clone() };
-        let new: String = form.room.read(cx).value().trim().chars().take(120).collect();
+        let new = form.room.read(cx).value().trim().to_owned();
         let (place, new) = match &form.to {
             Where::Room(id) => (Some(id.clone()), None),
             Where::New => (None, Some(if new.is_empty() { self.free_room_name() } else { new })),

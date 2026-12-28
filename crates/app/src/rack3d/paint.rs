@@ -1225,8 +1225,11 @@ impl<'a> Artist<'a> {
         if scale * small < 5.5 {
             return;
         }
-        let text =
-            format!("{}/{}U · {}", report.budget.used, report.budget.height, kilowatts(report.budget.watts));
+        let budget = &report.budget;
+        let mut text = format!("{}/{}U", budget.used, budget.height);
+        if budget.watts > 0. {
+            text += &format!(" · {}", kilowatts(budget.watts));
+        }
         let wide = write(&text, Pen::Mono, 100., |_| {}) * small;
         let at = v3(end - across.x * wide, base, b.min.z);
         self.words(self.c.muted, &[Word { text, at, across, down, size: small, most: 1e4, pen: Pen::Mono }]);

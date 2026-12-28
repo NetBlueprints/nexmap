@@ -12,7 +12,7 @@ use nexmap_art::{Cmd, Detail, Look, Rgb, Theme, model, service::symbol};
 use nexmap_images::OpenPicture;
 use nexmap_model::{Document, Id, Picture, Point, Rect, Running, Service, Target, TargetKind};
 use nexmap_running::plan::{
-    Arranged, Design, Is, Key, PAGE, Part, Sheet, Spot, Weights, heading, kind_name, lay, lay_some,
+    Arranged, Ask, Design, Is, Key, PAGE, Part, Sheet, Spot, Weights, heading, kind_name, lay, lay_some,
     purpose_of,
 };
 use nexmap_services::find;
@@ -333,7 +333,7 @@ impl Pen<'_> {
         if let Is::Power(Some(lasts)) = own.is
             && lasts.is_finite()
         {
-            let lasts = Text::new(from, mid + 3.5, 9.6, format!("{lasts:.0} min"))
+            let lasts = Text::new(from, mid + 3.5, 9.6, nexmap_running::lasts::short(lasts))
                 .font(Font::Mono)
                 .colour(self.muted);
             from += lasts.width() + 8.;
@@ -921,6 +921,18 @@ pub(crate) fn people(document: &Document) -> Vec<Vec<String>> {
         vec![p.name.clone(), many, names.all(&uses)]
     });
     rows.filter(|r| !r[2].is_empty()).collect()
+}
+
+/// Everything to start again once the power is back, in its order, and what each is on.
+pub(crate) fn after_a_power_cut(document: &Document) -> Vec<Vec<String>> {
+    let design = Design::new(document);
+    let Some(ask) = Ask::new(&design, &[Key::Mains]) else { return Vec::new() };
+    let row = |(n, at): (usize, usize)| {
+        let on = design.machine(at);
+        let on = if on == at { String::new() } else { design.things[on].name.to_string() };
+        vec![(n + 1).to_string(), design.things[at].name.to_string(), on]
+    };
+    ask.back(&design).into_iter().enumerate().map(row).collect()
 }
 
 /// What takes the most with it, the worst first.

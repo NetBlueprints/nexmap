@@ -933,6 +933,22 @@ fn a_design_with_gear_gets_the_empty_racks_first(cx: &mut TestAppContext) {
     assert!(!first(Document::new("New"), cx));
 }
 
+#[gpui_kit::test]
+fn an_empty_rack_has_no_score(cx: &mut TestAppContext) {
+    for gear in [false, true] {
+        let mut document = design();
+        if !gear {
+            document.devices.retain(|_| false);
+            document.rack_cables.retain(|_| false);
+        }
+        let (_, _, _, cx) = open(document, cx);
+        let tab = cx.debug_bounds("rack-inspector-tab-Suggestions").expect("the suggestions").center();
+        cx.simulate_click(tab, Default::default());
+        settle(cx);
+        assert_eq!(cx.debug_bounds("rack-health-none").is_none(), gear);
+    }
+}
+
 /// A switch with ports, and a server and a firewall as they come from the diagram.
 fn drawn() -> Document {
     let mut document = design();

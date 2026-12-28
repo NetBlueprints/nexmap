@@ -625,7 +625,7 @@ pub(crate) fn pixels(value: f64) -> f64 {
     value.round().clamp(-MAX_COORD, MAX_COORD)
 }
 
-fn text_note(x: f64, y: f64, width: f64, text: &str) -> CanvasObject {
+pub(crate) fn text_note(x: f64, y: f64, width: f64, text: &str) -> CanvasObject {
     let mut note = CanvasObject::text(pixels(x), pixels(y), "", Id::from(""));
     note.width = pixels(width);
     if let ObjectContent::Text { blocks, .. } = &mut note.content {

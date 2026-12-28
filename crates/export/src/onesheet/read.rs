@@ -107,6 +107,9 @@ pub struct Gear {
     pub made: String,
     /// The first lines that somebody wrote about it.
     pub notes: Vec<String>,
+    /// What to do when something goes wrong, whole and in the lines it was written in, from
+    /// where the notes begin to say it. With how many of [`Self::notes`] stand before that.
+    pub help: Option<(usize, String)>,
     /// Where it stands, by its number in [`Facts::places`].
     pub place: usize,
     pub nets: Vec<usize>,
@@ -118,6 +121,36 @@ pub struct Gear {
     pub down: Vec<usize>,
     /// How many services run on it, however deep.
     pub services: usize,
+}
+
+/// Whether a note says what to do, and not only what something is.
+fn is_help(note: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "call",
+        "ring",
+        "phone",
+        "unplug",
+        "restart",
+        "reboot",
+        "gone",
+        "if",
+        "when",
+        "help",
+        "support",
+        "contact",
+        "ask",
+        "then",
+        "hotline",
+        "emergency",
+        "first",
+    ];
+    let words: Vec<String> =
+        note.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    // A telephone number is there to be called: "Marie, 0800 000 111".
+    let digits = |n: &str| n.chars().filter(char::is_ascii_digit).count();
+    let number =
+        note.split(|c: char| !c.is_ascii_digit() && !" +-/()".contains(c)).any(|part| digits(part) >= 7);
+    number || words.len() > 2 && words.iter().filter(|w| WORDS.contains(&w.as_str())).count() > 0
 }
 
 impl Gear {
@@ -539,7 +572,11 @@ impl Facts {
             let host = some(&device.hostname);
             let notes = device.notes.as_deref().unwrap_or_default().lines().map(str::trim);
             let notes = notes.filter(|l| *l != host && *l != system);
-            let notes = std::iter::once(system.as_str()).chain(notes);
+            let written: Vec<&str> = notes.filter(|l| !l.is_empty()).collect();
+            let before = usize::from(!system.is_empty());
+            let help = written.iter().position(|l| is_help(l));
+            let help = help.map(|at| (before + at, written[at..].join("\n")));
+            let notes = std::iter::once(system.as_str()).chain(written);
             let inside = device
                 .hardware
                 .iter()
@@ -567,6 +604,7 @@ impl Facts {
                 pools: pools.collect(),
                 wifi: wifi.collect(),
                 host: host.clone(),
+                help,
                 notes: notes.filter(|l| !l.is_empty()).take(2).map(|l| names::short(l, 120)).collect(),
                 place: place_of(device),
                 nets: own,

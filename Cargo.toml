@@ -50,6 +50,19 @@ debug = false
 [profile.ci.package."*"]
 opt-level = 0
 
+# These take the largest pictures apart in the tests, which takes many times as long without.
+[profile.ci.package.nexmap-images]
+opt-level = 2
+
+[profile.ci.package.png]
+opt-level = 2
+
+[profile.ci.package.fdeflate]
+opt-level = 2
+
+[profile.ci.package.miniz_oxide]
+opt-level = 2
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

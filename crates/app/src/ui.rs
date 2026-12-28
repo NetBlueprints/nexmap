@@ -1,6 +1,10 @@
 //! Small pieces shared by every screen, from the Signal design language.
 
-use gpui_kit::{component::ActiveTheme as _, prelude::FluentBuilder as _, *};
+use gpui_kit::{
+    component::{ActiveTheme as _, input::InputState},
+    prelude::FluentBuilder as _,
+    *,
+};
 use nexmap_art::Icon;
 
 use crate::{
@@ -17,6 +21,28 @@ pub fn draws_without_a_card(window: &Window) -> bool {
         let known = ["microsoft basic", "warp", "llvmpipe", "lavapipe", "swiftshader", "softpipe"];
         gpu.is_software_emulated || known.iter().any(|one| name.contains(one))
     })
+}
+
+/// How long the name of a room, a rack or an organisation may get while somebody types it.
+pub const LONGEST_NAME: usize = 120;
+
+fn fits(name: &str, _: &mut App) -> bool {
+    name.chars().count() <= LONGEST_NAME
+}
+
+/// A field for such a name. It takes no more letters than fit, so that one sees where it ends. A
+/// longer name from a file stays as it is.
+pub fn name_field(field: InputState) -> InputState {
+    field.validate(fits)
+}
+
+/// Puts a name there that nobody has typed, however long it is.
+pub fn put_name(field: &Entity<InputState>, name: String, window: &mut Window, cx: &mut App) {
+    field.update(cx, |field, cx| {
+        field.set_validator(|_, _| true, cx);
+        field.set_value(name, window, cx);
+        field.set_validator(fits, cx);
+    });
 }
 
 /// The voice of the interface: names a section, column or field.

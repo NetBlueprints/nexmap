@@ -5,7 +5,7 @@ use std::fmt;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use super::{Care, Secret, is_secret_name, names, secrets, without};
+use super::{Care, Secret, is_secret_name, names, quiet::is_quiet, secrets, without};
 use crate::{Document, Entities, Entity, load::is_reference};
 
 /// Something in a field that looks like a password.
@@ -39,7 +39,7 @@ impl fmt::Display for Place {
 }
 
 /// Fields that a person writes anything in.
-fn is_free(name: &str) -> bool {
+pub(super) fn is_free(name: &str) -> bool {
     matches!(
         name,
         "notes"
@@ -204,6 +204,10 @@ fn look(value: &mut Value, care: Care, mut keep: impl FnMut(Found) -> bool) {
 
 /// What looks like a password in any text of a thing.
 pub fn secrets_in<T: Serialize>(own: &T, care: Care) -> Vec<Found> {
+    if is_quiet(own) { Vec::new() } else { search_in(own, care) }
+}
+
+pub(super) fn search_in<T: Serialize>(own: &T, care: Care) -> Vec<Found> {
     let mut found = Vec::new();
     if let Ok(mut value) = serde_json::to_value(own) {
         look(&mut value, care, |own| {
@@ -221,6 +225,9 @@ pub fn clear<T: Serialize + DeserializeOwned>(
     care: Care,
     mut keep: impl FnMut(&Found) -> bool,
 ) -> Option<T> {
+    if is_quiet(own) {
+        return None;
+    }
     let mut value = serde_json::to_value(own).ok()?;
     let mut any = false;
     look(&mut value, care, |own| {

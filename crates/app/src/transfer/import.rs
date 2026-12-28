@@ -950,7 +950,7 @@ impl ImportWindow {
         );
         out = match &review.controls {
             Controls::None => out,
-            Controls::Table { kind, headings, columns, unused } => {
+            Controls::Table { kind, first, heading_row, headings, columns, unused } => {
                 let kinds = [
                     (TableKind::Devices, "Devices"),
                     (TableKind::Links, "Links"),
@@ -968,6 +968,7 @@ impl ImportWindow {
                         segments("import-kind", "What the rows are", &kinds, *kind, cx, choose).flex_wrap(),
                     ),
                 )
+                .child(self.render_heading_row(first, *heading_row, cx))
                 .child(self.render_columns(headings, columns, cx))
                 .when(!unused.is_empty(), |el| {
                     let named: Vec<&str> = unused.iter().take(12).map(String::as_str).collect();
@@ -1065,6 +1066,38 @@ impl ImportWindow {
             },
             cx,
         );
+    }
+
+    /// Takes another of the first rows for the headings.
+    pub fn set_heading_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.adjust(
+            move |preview| {
+                if let Source::Table(table) = &mut preview.source {
+                    table.set_heading_row(row);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn render_heading_row(&self, first: &[SharedString], row: usize, cx: &Context<Self>) -> Div {
+        let picks: Vec<(usize, SharedString)> = first.iter().cloned().enumerate().collect();
+        let this = cx.entity().downgrade();
+        let choose = move |row: usize, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.set_heading_row(row, cx));
+        };
+        let above = match row {
+            0 => None,
+            1 => Some("The line above it is left out.".to_owned()),
+            n => Some(format!("The {n} lines above it are left out.")),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(eyebrow("The names of the columns are in", cx))
+            .child(menu("import-heading-row", "The line with the names of the columns", &row, picks, choose))
+            .children(above.map(|words| quiet(words, cx)))
     }
 
     /// Reads a field from another column, or from none.

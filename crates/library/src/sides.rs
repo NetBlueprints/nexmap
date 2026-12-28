@@ -39,12 +39,15 @@ impl Shape {
                 }
             }
         }
+        // Where only hosts are written down, those are what there is.
+        let tally = document.tally();
+        let services = if tally.services > 0 { tally.services } else { tally.hosts };
         let units = taken.values().flatten().filter(|used| **used).count();
         Self {
             network: Self::has_network(document),
             racks: Self::has_racks(document),
             units: u32::try_from(units).unwrap_or(u32::MAX),
-            services: u32::try_from(document.services.len()).unwrap_or(u32::MAX),
+            services: u32::try_from(services).unwrap_or(u32::MAX),
         }
     }
 
