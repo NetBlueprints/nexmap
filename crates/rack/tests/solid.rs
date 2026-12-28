@@ -272,6 +272,57 @@ fn a_plug_stands_straight_out_of_its_port_and_its_cable_starts_at_its_end() {
     }
 }
 
+/// The straight stretches of a cable that run along an axis, longer than a hand's width.
+fn straights(points: &[V3]) -> Vec<(usize, V3, V3)> {
+    let pairs = points.windows(2).filter(|p| (p[1] - p[0]).length() > 100.);
+    pairs
+        .filter_map(|p| {
+            let axis = (0..3).find(|a| (p[1] - p[0]).unit().on(*a).abs() > 0.999)?;
+            Some((axis, p[0], p[1]))
+        })
+        .collect()
+}
+
+#[test]
+fn cables_that_go_the_same_way_lie_beside_each_other() {
+    let room = Room::new(&hall(), None);
+    let all: Vec<_> = room
+        .cords
+        .iter()
+        .enumerate()
+        .flat_map(|(i, c)| straights(&c.points).into_iter().map(move |s| (i, s)))
+        .collect();
+    let (mut beside, mut inside) = (0, 0);
+    for (i, (axis, a, b)) in &all {
+        for (j, (other, c, d)) in &all {
+            let (from, to) = (a.on(*axis).min(b.on(*axis)), a.on(*axis).max(b.on(*axis)));
+            let long = to.min(c.on(*axis).max(d.on(*axis))) - from.max(c.on(*axis).min(d.on(*axis)));
+            if i < j && axis == other && long > 60. {
+                let apart = (*a - *c).with(*axis, 0.).length();
+                beside += usize::from(apart < 40.);
+                // Past the gear there is room for a few only, and nobody looks there.
+                inside += usize::from(apart < 5.5 && *axis < 2);
+            }
+        }
+    }
+    assert!(beside > 100 && inside == 0, "{inside} of {beside}");
+}
+
+/// Somebody who plugs in one more cable must find all the others where they were.
+#[test]
+fn a_new_cable_moves_no_other() {
+    let mut document = hall();
+    let before = Room::new(&document, None);
+    connect(&mut document, port("a-sw", 20), port("a-panel", 20), "#2563eb", LengthUnit::Feet).unwrap();
+    connect(&mut document, port("a-sw", 21), port("c-sw", 20), "#2563eb", LengthUnit::Feet).unwrap();
+    let after = Room::new(&document, None);
+    assert_eq!(after.cords.len(), before.cords.len() + 2);
+    for cord in &before.cords {
+        let same = after.cords.iter().find(|c| c.id == cord.id).unwrap();
+        assert_eq!(same.points, cord.points);
+    }
+}
+
 #[test]
 fn cables_stay_out_of_the_gear() {
     let room = Room::new(&hall(), None);

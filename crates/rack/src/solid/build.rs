@@ -162,6 +162,10 @@ impl Piece for Thing {
         if self.is_loose() { CORD_LAYER_MM } else { f32::INFINITY }
     }
 
+    fn count(&self) -> usize {
+        if let Self::Cords(lines) = self { lines.len() } else { 1 }
+    }
+
     fn cuts(&self, axis: usize, at: f32) -> usize {
         match self {
             Self::Cords(lines) => lines.iter().map(|l| l.cuts(axis, at)).sum(),
@@ -505,7 +509,7 @@ fn block(bounds: Box3, stuff: Stuff) -> Thing {
 }
 
 /// Whether hoops stand out from a cable manager. A duct has a lid and a bar is bare.
-fn has_rings(device: &Device) -> bool {
+pub(super) fn has_rings(device: &Device) -> bool {
     is_cable_manager(device) && !matches!(device.look.as_deref(), Some("duct" | "lacing"))
 }
 
@@ -672,8 +676,11 @@ impl Room {
                     let Some(pieces) = pieces.get_mut(home) else { continue };
                     let mut line = line;
                     if let Some(turn) = room.racks.get(home).and_then(|r| r.turn) {
-                        let points = line.points.iter_mut().chain(line.lead.iter_mut().flatten());
+                        let points =
+                            line.points.iter_mut().chain(line.lead.iter_mut().flatten().map(|l| &mut l.at));
                         points.for_each(|p| *p = turn.upright(*p));
+                        line.lead.iter_mut().flatten().for_each(|l| l.out = turn.way_into(l.out));
+                        line.main = (turn.upright(line.main.0), turn.way_into(line.main.1));
                         line.ways.iter_mut().for_each(|w| *w = turn.way_into(*w));
                     }
                     match pieces.last_mut() {
@@ -1283,6 +1290,15 @@ fn rails(plan: &Plan, things: &mut Vec<Thing>) {
     things.push(Thing::Sheet(Sheet { axis: 2, positive: true, area, art: Art::Numbers { units } }));
 }
 
+/// Half the width of a ring.
+pub(super) const RING_HALF: f32 = 4.;
+
+/// Where the rings of a level manager are along it.
+pub(super) fn ring_places(b: &Box3) -> [f32; 5] {
+    let step = (b.max.x - b.min.x) / 5.;
+    [0.5, 1.5, 2.5, 3.5, 4.5].map(|i| b.min.x + step * i)
+}
+
 /// The rings that hold cables in front of a manager. `base` is the plane the
 /// cables stand out from.
 fn rings(unit: &Unit, base: f32, things: &mut Vec<Thing>) {
@@ -1306,11 +1322,9 @@ fn rings(unit: &Unit, base: f32, things: &mut Vec<Thing>) {
             ring((low, high), y, [((low, low + 2.), y), ((high - 2., high), y)]);
         }
     } else {
-        let step = (b.max.x - b.min.x) / 5.;
         let (low, high) = (b.min.y + 3., b.max.y - 3.);
-        for i in 0..5 {
-            let x = b.min.x + step * (i as f32 + 0.5);
-            let x = (x - 4., x + 4.);
+        for x in ring_places(&b) {
+            let x = (x - RING_HALF, x + RING_HALF);
             ring(x, (low, high), [(x, (low, low + 2.)), (x, (high - 2., high))]);
         }
     }

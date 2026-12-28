@@ -105,6 +105,11 @@ pub trait Piece: Sized {
         f32::INFINITY
     }
 
+    /// How many loose pieces it is.
+    fn count(&self) -> usize {
+        1
+    }
+
     /// How many cuts a plane would make through it.
     fn cuts(&self, axis: usize, at: f32) -> usize {
         let b = self.bounds();
@@ -333,8 +338,9 @@ fn layer_plane<T: Piece>(pieces: &[T]) -> Option<Plane> {
     let thick = pieces.iter().map(Piece::layer).fold(f32::INFINITY, f32::min);
     let all = pieces.iter().map(Piece::bounds).reduce(|a, b| a.with(&b))?;
     let size = all.max - all.min;
-    let axis = (0..3).min_by(|a, b| size.on(*a).total_cmp(&size.on(*b)))?;
-    if !thick.is_finite() || size.on(axis) <= thick * 1.3 {
+    // Always by depth first, so that two cables are over each other the same way all along.
+    let axis = 2;
+    if !thick.is_finite() || size.on(axis) <= thick * 0.9 {
         return None;
     }
     // Near the middle, but between two layers and not through one.
@@ -344,6 +350,8 @@ fn layer_plane<T: Piece>(pieces: &[T]) -> Option<Plane> {
         .filter(|at| *at > all.min.on(axis) + SLACK && *at < all.max.on(axis) - SLACK)
         .map(|at| (pieces.iter().map(|p| p.cuts(axis, at)).sum::<usize>(), at))
         .min_by(|a, b| a.0.cmp(&b.0).then((a.1 - middle).abs().total_cmp(&(b.1 - middle).abs())))
+        // Two layers are always kept apart. What only passes through a single one stays whole.
+        .filter(|(cuts, _)| size.on(axis) > thick * 1.3 || *cuts < pieces.iter().map(Piece::count).sum())
         .map(|(_, at)| Plane { axis, at, ties_above: true })
 }
 

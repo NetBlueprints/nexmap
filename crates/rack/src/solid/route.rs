@@ -6,7 +6,11 @@ use std::collections::HashMap;
 use nexmap_engine::fit::cable::Family;
 use nexmap_model::{Id, PortRef, RackCable};
 
-use super::{Box3, Piece, Plug, PortPlace, RackSolid, V3, build::Unit, v3};
+use super::{
+    Box3, Piece, Plug, PortPlace, RackSolid, V3,
+    build::{RING_HALF, Unit, has_rings, ring_places},
+    v3,
+};
 use crate::{
     Fleet,
     cable_look::form,
@@ -28,8 +32,11 @@ const STRAIGHT: f32 = 2.;
 const FIRST_LAYER: f32 = 44.;
 const LAYER: f32 = 6.;
 const LAYERS: usize = 6;
-/// Lanes across a side channel.
-const LANES: usize = 7;
+/// Lanes across a side channel, inside the arms of its rings: where the first is, and how many.
+const FIRST_LANE: f32 = 14.5;
+const LANES: usize = 6;
+/// What a ring takes of its manager's height, above and below.
+const RING_MM: f32 = 5.;
 /// How tightly a cable turns.
 const BEND: f32 = 34.;
 const STEPS: usize = 2;
@@ -52,7 +59,18 @@ pub struct Line {
     pub from: f32,
     /// Where the cable came from and where it goes on, a little beyond its ends, when it was
     /// cut there. Pieces that reach into each other show no seam.
-    pub lead: [Option<V3>; 2],
+    pub lead: [Option<Lead>; 2],
+    /// The longest straight stretch of the whole cable: a point of it, and its way. It says
+    /// which of two is in front where they lie side by side, the same all along.
+    pub main: (V3, V3),
+}
+
+/// Where a cable goes on beyond a cut.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lead {
+    pub at: V3,
+    /// Square to the plane of the cut, towards the other side of it.
+    pub out: V3,
 }
 
 /// A whole cable.
@@ -104,6 +122,7 @@ impl Line {
             lead,
             ..self
         };
+        let across = V3::default().with(axis, 1.);
         let first_way = self.ways.first().copied().unwrap_or_default();
         let (mut own, mut from, mut run) = ((vec![first], vec![first_way]), self.from, self.from);
         let mut lead = self.lead[0];
@@ -130,10 +149,12 @@ impl Line {
                 own.1.push(way);
                 let beyond =
                     if t + near < 1. { on(t + near) } else { walk(cut, self.points[i + 1..].iter(), far) };
-                let done =
-                    piece(std::mem::replace(&mut own, (vec![cut], vec![way])), from, [lead, Some(beyond)]);
+                let out = across * if under { 1. } else { -1. };
+                let ends = [lead, Some(Lead { at: beyond, out })];
+                let done = piece(std::mem::replace(&mut own, (vec![cut], vec![way])), from, ends);
                 let back = self.points[..=i].iter().rev();
-                lead = Some(if t > near { on(t - near) } else { walk(cut, back, far) });
+                let at = if t > near { on(t - near) } else { walk(cut, back, far) };
+                lead = Some(Lead { at, out: out * -1. });
                 if under {
                     below.push(done)
                 } else {
@@ -194,10 +215,10 @@ impl Piece for Lines {
     }
 }
 
-/// Height of a cable's lane in the tray, above the tray's floor.
-fn tray_lane(count: usize) -> f32 {
-    5. + (count % 5) as f32 * LAYER
-}
+/// How far from the bottom or the top of a rack cables go round the gear.
+const ROUND: f32 = 53.;
+/// Where [`Beds`] keeps the cables over the racks.
+const OVERHEAD: usize = usize::MAX;
 
 /// How far above the tray's floor cables cross from the front to the rear.
 pub(super) const TRAY_CROSSING: f32 = 58.;
@@ -205,10 +226,71 @@ pub(super) const TRAY_CROSSING: f32 = 58.;
 struct End<'a> {
     place: PortPlace,
     unit: &'a Unit,
-    exit: f32,
+    /// The heights where it can leave the gear.
+    exits: Vec<f32>,
     manager: Option<&'a Id>,
+    /// The rings it must not go through: where they are, and between which heights they are open.
+    rings: Option<([f32; 5], (f32, f32))>,
     /// Whether its vertical manager is on the left, seen from the front.
     channel: Option<bool>,
+}
+
+/// A straight stretch of cable that has its place.
+#[derive(Clone, Copy)]
+struct Bed {
+    from: V3,
+    to: V3,
+    radius: f32,
+}
+
+/// The cables of each rack that have their place, so that the next one lies beside them.
+#[derive(Default)]
+struct Beds(HashMap<usize, Vec<Bed>>);
+
+impl Bed {
+    /// How much two run through each other.
+    fn meets(&self, o: &Self) -> f32 {
+        /// Two that cross count as if they did so for this long.
+        const CROSSING: f32 = 40.;
+        let both = self.radius + o.radius;
+        let beyond = |axis: usize| {
+            let ends = |b: &Self| (b.from.on(axis).min(b.to.on(axis)), b.from.on(axis).max(b.to.on(axis)));
+            let ((a, b), (c, d)) = (ends(self), ends(o));
+            a >= d + both || c >= b + both
+        };
+        if (0..3).any(beyond) {
+            return 0.;
+        }
+        let (u, v, between) = (self.to - self.from, o.to - o.from, o.from - self.from);
+        let (long, way) = (u.length(), u.unit());
+        if way.cross(v.unit()).length() < 0.1 {
+            let (a, b) = (between.dot(way), (o.to - self.from).dot(way));
+            let shared = a.max(b).min(long) - a.min(b).max(0.);
+            return (both - (between - way * a).length()).max(0.) * shared.max(0.);
+        }
+        // Where the two are closest to each other.
+        let (uu, uv, vv) = (u.dot(u), u.dot(v), v.dot(v));
+        let along = |by: V3, on: V3, size: f32| (by.dot(on) / size.max(1e-6)).clamp(0., 1.);
+        let s = (between.dot(u) * vv - between.dot(v) * uv) / (uu * vv - uv * uv).max(1e-6);
+        let t = along(u * s.clamp(0., 1.) - between, v, vv);
+        let s = along(between + v * t, u, uu);
+        (both - (between + v * t - u * s).length()).max(0.) * CROSSING
+    }
+}
+
+impl Beds {
+    fn crowd(&self, rack: usize, bed: &Bed) -> f32 {
+        self.0.get(&rack).map_or(0., |all| all.iter().map(|o| bed.meets(o)).sum())
+    }
+
+    fn put(&mut self, rack: usize, bed: Bed) {
+        self.0.entry(rack).or_default().push(bed);
+    }
+}
+
+/// The one that costs least, and what it costs. Of equals it is the first.
+fn cheapest<T>(all: impl IntoIterator<Item = T>, cost: impl Fn(&T) -> f32) -> Option<(f32, T)> {
+    all.into_iter().map(|one| (cost(&one), one)).min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
 /// Works out the way of every cable with both ends in a rack.
@@ -221,33 +303,49 @@ pub(super) fn routes(
 ) -> Vec<(Cord, Vec<Line>)> {
     let managers = Managers::new(fleet);
     let by_id: HashMap<&Id, &Unit> = units.iter().map(|u| (&u.id, u)).collect();
-    // How many cables have gone down each side channel, and into each manager.
-    let mut channels: HashMap<(usize, Side, bool), usize> = HashMap::new();
-    let mut level: HashMap<&Id, usize> = HashMap::new();
-    let mut overhead = 0usize;
-    let mut out = Vec::new();
 
-    let end = |at: &PortRef, index: usize| -> Option<End> {
+    let end = |at: &PortRef| -> Option<End> {
         let place = *ports.get(at)?;
         let unit = *by_id.get(&at.device_id)?;
         let device = fleet.device(&at.device_id)?;
-        let stagger = (index % 7) as f32 - 3.;
         // The managers on the other side of the rack hold nothing from here.
         let own = unit.slot.side == place.side;
         let [flat, upright] = if own { managers.beside(device) } else { [None, None] };
         let manager = flat.and_then(|m| by_id.get(&m.id));
-        let exit = match manager {
-            Some(m) => m.body.middle().y + stagger * 2.6,
+        let exits = match manager {
+            _ if unit.slot.fixing == Fixing::Rail => vec![place.at.y],
+            Some(m) => {
+                let room = (m.body.max.y - m.body.min.y) / 2. - RING_MM - CABLE_MM;
+                let count = (room / LAYER).floor().max(0.) as i32;
+                (-count..=count).map(|i| m.body.middle().y + i as f32 * LAYER).collect()
+            }
             // Just under the unit, or a hand's width under the port on a tall one.
-            None => unit.body.min.y.max(place.at.y - 34.) + stagger * 0.7,
+            None => [0., LAYER].map(|by| unit.body.min.y.max(place.at.y - 34.) - by).to_vec(),
         };
         let channel = upright.map(|m| (Slot::of(m).channel() == Width::Left) == (place.side == Side::Front));
-        Some(End { place, unit, exit, manager: manager.map(|m| &m.id), channel })
+        let rings = flat
+            .filter(|m| has_rings(m))
+            .and(manager)
+            .map(|m| (ring_places(&m.body), (m.body.min.y + RING_MM, m.body.max.y - RING_MM)));
+        Some(End { place, unit, exits, manager: manager.map(|m| &m.id), rings, channel })
     };
 
-    let cables: Vec<&RackCable> = fleet.document.rack_cables.iter().collect();
-    for (index, cable) in cables.into_iter().enumerate() {
-        let (Some(a), Some(b)) = (end(&cable.a_end, index), end(&cable.b_end, index)) else { continue };
+    let mut cables: Vec<(usize, &RackCable, [End; 2], Family, f32)> = Vec::new();
+    for (index, cable) in fleet.document.rack_cables.iter().enumerate() {
+        let (Some(a), Some(b)) = (end(&cable.a_end), end(&cable.b_end)) else { continue };
+        let family = facts(fleet.document, cable).map_or(Family::Unknown, |f| f.family());
+        // As thick as its kind is, and no thicker than what it goes into.
+        let narrow = [&a, &b].map(|e| e.place.seat.width.min(e.place.seat.height));
+        let radius =
+            (CABLE_MM * form(family).width.min(THICKEST) as f32).min(narrow[0].min(narrow[1]) * 0.46);
+        cables.push((index, cable, [a, b], family, radius));
+    }
+    // The thick ones lie down first, and of each kind the oldest. So a new cable finds a place
+    // beside the others, and they stay where they are.
+    cables.sort_by(|a, b| b.4.total_cmp(&a.4));
+    let mut beds = Beds::default();
+    let mut out = Vec::with_capacity(cables.len());
+    for (index, cable, [a, b], family, radius) in cables {
         let on_rail = |e: &End| e.unit.slot.fixing == Fixing::Rail;
         let near_left =
             |e: &End| racks.get(e.place.rack).is_none_or(|r| e.place.at.x < (r.own.min.x + r.own.max.x) / 2.);
@@ -255,74 +353,167 @@ pub(super) fn routes(
         let same_side = a.place.side == b.place.side;
         let shares = a.manager.is_some() && a.manager == b.manager;
         let own = a.unit.id == b.unit.id && !on_rail(&a);
-        let family = facts(fleet.document, cable).map_or(Family::Unknown, |f| f.family());
-        // As thick as its kind is, and no thicker than what it goes into.
-        let narrow = [&a, &b].map(|e| e.place.seat.width.min(e.place.seat.height));
-        let radius =
-            (CABLE_MM * form(family).width.min(THICKEST) as f32).min(narrow[0].min(narrow[1]) * 0.46);
         let plugs = [&a, &b].map(|e| Plug::new(family, &e.place.seat, radius));
         // A thick cable with a long plug needs more room to turn, and has fewer layers to go to.
         let need = plugs[0].long.max(plugs[1].long) + STRAIGHT + radius * 3.;
         let least = (((need - FIRST_LAYER) / LAYER).ceil().max(0.) as usize).min(LAYERS - 1);
-        let layer_at = |layer: usize| FIRST_LAYER + (least + layer % (LAYERS - least)) as f32 * LAYER;
+        let layers = least..LAYERS;
+        let layer_at = |layer: usize| FIRST_LAYER + layer as f32 * LAYER;
         let depth = |e: &End, layer: usize| {
             let base = racks.get(e.place.rack).map_or(0., |r| if e.place.out > 0. { 0. } else { r.rear });
             base + e.place.out * layer_at(layer)
         };
-        // From the port out to its layer, and along to where it leaves the gear.
-        let leave = |e: &End, z: f32, x: f32| -> Vec<V3> {
+        // With little height to turn in, it slants down on its way along instead. And from
+        // an upper row it goes down between the ports of the lower one.
+        let slant = |e: &End, y: f32, x: f32| {
             let at = e.place.at;
-            let y = if on_rail(e) { at.y } else { e.exit };
-            // With little height to turn in, it slants down on its way along instead. And from
-            // an upper row it goes down between the ports of the lower one.
             let between = if e.place.seat.latch > 0. { e.place.seat.width + 2. } else { 0. };
             let along = (BEND - (at.y - y).abs()).max(between).min((x - at.x).abs() * 0.5);
-            let along = along * (x - at.x).signum();
-            vec![at, v3(at.x, at.y, z), v3(at.x + along, y, z), v3(x, y, z)]
+            let to = (x - at.x).signum();
+            let Some((places, (low, high))) = e.rings else { return along * to };
+            // It comes in beside a ring and not through its arm, where it may have begun to turn.
+            let (drop, inside) = ((at.y - y).abs(), if at.y > y { high - y } else { y - low });
+            let enters = |along: f32| {
+                let steep = (drop * drop + along * along).sqrt().max(1.);
+                let bend = BEND.min(steep / 2.);
+                let left = (inside / (drop / steep * bend).max(1e-3)).sqrt();
+                let turned = if left < 1. {
+                    bend * (1. - left).powi(2) - along / steep * bend * left * left
+                } else {
+                    -along / drop.max(1.) * inside
+                };
+                at.x + (along + turned) * to
+            };
+            let free =
+                |along: &f32| places.iter().all(|r| (enters(*along) - r).abs() > RING_HALF + radius + 1.);
+            (0..12).map(|i| along + i as f32 * 2.).find(free).unwrap_or(along) * to
         };
+        // From the port out to its layer, and along to where it leaves the gear.
+        let leave = |e: &End, y: f32, z: f32, x: f32| -> Vec<V3> {
+            let at = e.place.at;
+            vec![at, v3(at.x, at.y, z), v3(at.x + slant(e, y, x), y, z), v3(x, y, z)]
+        };
+        let bed = |(from, to): (V3, V3)| Bed { from, to, radius };
+        // The same as what it takes up in front of the gear.
+        let takes = |e: &End, y: f32, z: f32, x: f32| {
+            let (at, along) = (e.place.at, slant(e, y, x));
+            let (over, down) = (v3(at.x, at.y, z), v3(at.x + along, y, z));
+            // Its plug is where no other cable goes.
+            let end = v3(at.x, at.y, at.z + e.place.out * (FIRST_LAYER - radius));
+            [(end, over), (over, down), (down, v3(x, y, z))].map(bed)
+        };
+        // A free place is as good as another, but the nearest looks best.
+        let leaving = |beds: &Beds, e: &End, y: f32, z: f32, x: f32| {
+            let crowd: f32 = takes(e, y, z, x).iter().map(|bed| beds.crowd(e.place.rack, bed)).sum();
+            crowd + (y - e.place.at.y).abs() * 0.02
+        };
+        let deeper = |layer: usize| layer as f32 * 0.3;
         // From the rack as it is built to the room.
         let out_of = |e: &End, p: V3| racks.get(e.place.rack).map_or(p, |r| r.out(p));
         let hangs = |e: &End| racks.get(e.place.rack).is_some_and(|r| r.turn.is_some());
         let mut points;
         if same_rack && same_side && (shares || own) {
-            let count = level.entry(a.manager.unwrap_or(&a.unit.id)).or_default();
-            let z = depth(&a, *count);
-            *count += 1;
-            points = leave(&a, z, b.place.at.x);
-            let mut back = leave(&b, z, a.place.at.x);
+            let ((xa, xb), rack) = ((a.place.at.x, b.place.at.x), a.place.rack);
+            let ways =
+                layers.flat_map(|layer| a.exits.iter().zip(&b.exits).map(move |(ya, yb)| (layer, *ya, *yb)));
+            let taken = |(layer, ya, yb): (usize, f32, f32)| {
+                let z = depth(&a, layer);
+                let ([out_a, down_a, _], [out_b, down_b, _]) = (takes(&a, ya, z, xb), takes(&b, yb, z, xa));
+                [out_a, down_a, out_b, down_b, bed((v3(xa, ya, z), v3(xb, ya, z)))]
+            };
+            let cost = |way: &(usize, f32, f32)| {
+                let near = (way.1 - a.place.at.y).abs().min((way.2 - b.place.at.y).abs());
+                let crowd: f32 = taken(*way).iter().map(|bed| beds.crowd(rack, bed)).sum();
+                crowd + near * 0.02 + deeper(way.0)
+            };
+            let Some((_, way)) = cheapest(ways, cost) else { continue };
+            taken(way).into_iter().for_each(|bed| beds.put(rack, bed));
+            let (layer, ya, yb) = way;
+            let z = depth(&a, layer);
+            points = leave(&a, ya, z, xb);
+            let mut back = leave(&b, yb, z, xa);
             // Both name the same level stretch.
             back.pop();
             points.pop();
             points.extend(back.into_iter().rev());
         } else {
-            let mut lane = |e: &End, left: bool| {
-                let count = channels.entry((e.place.rack, e.place.side, left)).or_default();
-                let (x, layer) = (11. + (*count % LANES) as f32 * LAYER, *count / LANES + *count % LANES);
-                *count += 1;
+            // Where the lanes of a side channel are, the outer one first.
+            let lanes = |e: &End, left: bool| {
                 let whole = racks.get(e.place.rack).map(|r| (r.own.min.x, r.own.max.x));
                 let (low, high) = whole.unwrap_or_default();
-                (if left { low + x } else { high - x }, layer)
+                let lane = |i: usize| FIRST_LANE + i as f32 * LAYER;
+                (0..LANES).map(|i| if left { low + lane(i) } else { high - lane(i) }).collect::<Vec<_>>()
+            };
+            // Finds a layer, a height for each end and a lane for some ends that share a lane.
+            // Each goes along it to one of some heights, or else straight to the other end.
+            let mut settle = |ends: &[&End], xs: &[f32], upto: &[f32]| {
+                let first = ends.first()?;
+                let (rack, middle) = (first.place.rack, *xs.get(LANES / 2)?);
+                let along = |ys: &[f32], layer: usize, x: f32, to: f32| -> Vec<Bed> {
+                    let ends = ends.iter().map(|e| depth(e, layer)).zip(ys);
+                    let mut all: Vec<Bed> = ends.map(|(z, y)| bed((v3(x, *y, z), v3(x, to, z)))).collect();
+                    if let ([a, b], false) = (&all[..], upto.is_empty()) {
+                        all.push(bed((a.to, b.to)));
+                    }
+                    all
+                };
+                let ways = layers.clone().filter_map(|layer| {
+                    let mut cost = deeper(layer);
+                    let mut ys = Vec::with_capacity(2);
+                    for e in ends {
+                        let z = depth(e, layer);
+                        let of = |y: &f32| leaving(&beds, e, *y, z, middle);
+                        let (more, y) = cheapest(e.exits.iter().copied(), of)?;
+                        cost += more;
+                        ys.push(y);
+                    }
+                    let to = if upto.is_empty() { &ys[ys.len() - 1..] } else { upto };
+                    let places = to.iter().enumerate().flat_map(|(row, to)| {
+                        xs.iter().enumerate().map(move |(i, x)| ((row + i) as f32 * 0.1, *x, *to))
+                    });
+                    let of = |(far, x, to): &(f32, f32, f32)| {
+                        far + along(&ys, layer, *x, *to).iter().map(|bed| beds.crowd(rack, bed)).sum::<f32>()
+                    };
+                    let (more, (_, x, to)) = cheapest(places, of)?;
+                    Some((cost + more, layer, ys, x, to))
+                });
+                let (_, layer, ys, x, to) = ways.min_by(|a, b| a.0.total_cmp(&b.0))?;
+                for (e, y) in ends.iter().zip(&ys) {
+                    takes(e, *y, depth(e, layer), x).into_iter().for_each(|bed| beds.put(rack, bed));
+                }
+                along(&ys, layer, x, to).into_iter().for_each(|bed| beds.put(rack, bed));
+                Some((layer, ys, x, to))
             };
             let left_a =
                 a.channel.or(b.channel.filter(|_| same_rack && same_side)).unwrap_or_else(|| near_left(&a));
-            let (xa, layer) = lane(&a, left_a);
-            let za = depth(&a, layer);
-            points = leave(&a, za, xa);
+            let xs = lanes(&a, left_a);
             if same_rack {
-                let zb = if same_side { za } else { depth(&b, layer) };
-                if !same_side && let Some(rack) = racks.get(a.place.rack) {
-                    // Round the gear, under the lowest unit or over the highest.
+                // Round the gear, under the lowest unit or over the highest.
+                let mut round = Vec::new();
+                if let Some(rack) = racks.get(a.place.rack).filter(|_| !same_side) {
                     let (low, top) = (rack.own.min.y, rack.own.max.y);
-                    let high = a.exit + b.exit > low + top;
-                    let y = 53. + (layer % 3) as f32 * 2.5;
-                    let y = if high { top - y } else { low + y };
-                    points.extend([v3(xa, y, za), v3(xa, y, zb)]);
+                    if a.exits[0] + b.exits[0] > low + top {
+                        round.push(top - ROUND);
+                    } else {
+                        round.extend([0., 1., 2.].map(|row| low + ROUND - row * LAYER));
+                    }
                 }
-                points.extend(leave(&b, zb, xa).into_iter().rev());
+                let Some((layer, ys, x, y)) = settle(&[&a, &b], &xs, &round) else { continue };
+                let [ya, yb] = ys[..] else { continue };
+                let (za, zb) = (depth(&a, layer), depth(&b, layer));
+                points = leave(&a, ya, za, x);
+                if !same_side {
+                    points.extend([v3(x, y, za), v3(x, y, zb)]);
+                }
+                points.extend(leave(&b, yb, zb, x).into_iter().rev());
             } else {
-                let (xb, layer_b) = lane(&b, b.channel.unwrap_or_else(|| near_left(&b)));
+                let Some((layer, ys, xa, _)) = settle(&[&a], &xs, &[tray]) else { continue };
+                let za = depth(&a, layer);
+                points = leave(&a, ys[0], za, xa);
+                let xs = lanes(&b, b.channel.unwrap_or_else(|| near_left(&b)));
+                let Some((layer_b, ys, xb, _)) = settle(&[&b], &xs, &[tray]) else { continue };
                 let mut zb = depth(&b, layer_b);
-                let mut far = leave(&b, zb, xb);
+                let mut far = leave(&b, ys[0], zb, xb);
                 let (mut xa, mut za, mut xb) = (xa, za, xb);
                 // From a bracket the cable comes out to the front of the row first.
                 for (e, way, x, z, layer) in
@@ -344,12 +535,21 @@ pub(super) fn routes(
                     (false, true) => a.place.side == Side::Front,
                     (false, false) => same_side,
                 };
-                let y = tray + tray_lane(overhead);
-                overhead += 1;
+                // Beside the others over there, and clear of those that come up.
+                let ups = |y: f32| [(xa, za), (xb, zb)].map(|(x, z)| bed((v3(x, tray, z), v3(x, y, z))));
+                let across = |y: f32| bed((v3(xa, y, za), v3(xb, y, za)));
+                let of = |y: &f32| {
+                    let [up, down] = ups(*y);
+                    [across(*y), up, down].iter().map(|bed| beds.crowd(OVERHEAD, bed)).sum::<f32>()
+                        + (y - tray) * 0.01
+                };
+                let heights = (0..LANES).map(|i| tray + 5. + i as f32 * LAYER);
+                let y = cheapest(heights, of).map_or(tray, |(_, y)| y);
+                ups(y).into_iter().chain([across(y)]).for_each(|bed| beds.put(OVERHEAD, bed));
                 points.extend([v3(xa, y, za), v3(xb, y, za)]);
                 if (za - zb).abs() > 0.1 {
                     // Changes layer, or side, above the others.
-                    let over = tray + TRAY_CROSSING + (overhead % 4) as f32 * LAYER;
+                    let over = tray + TRAY_CROSSING + (layer_b % 4) as f32 * LAYER;
                     if same_side {
                         points.pop();
                         points.extend([v3(xb - (xb - xa).signum() * 60., y, za), v3(xb, y, zb)]);
@@ -365,7 +565,10 @@ pub(super) fn routes(
         }
         let (points, ways) = rounded(&points, [plugs[0].long + STRAIGHT, plugs[1].long + STRAIGHT]);
         let length = points.windows(2).map(|p| (p[1] - p[0]).length()).sum();
-        let cord = out.len() as u32;
+        let cord = 0;
+        let long = |p: &&[V3]| (p[1] - p[0]).length();
+        let main = points.windows(2).max_by(|a, b| long(a).total_cmp(&long(b)));
+        let main = main.map(|p| (p[0], (p[1] - p[0]).unit())).unwrap_or_default();
         // The rest of it begins inside its plugs.
         let mut open = points.clone();
         let (first, last) = (plugs[0].long - INSIDE, plugs[1].long - INSIDE);
@@ -382,15 +585,22 @@ pub(super) fn routes(
                 .map(|far| out_of(end, end.place.at + v3(0., 0., end.place.out * far)))
                 .to_vec(),
             radius: plug.reach,
+            main,
             from: (from - plug.long).max(0.),
             plug: Some(plug),
             lead: [None; 2],
         });
-        let line = Line { cord, points: open, ways, radius, plug: None, from: first, lead: [None; 2] };
-        let lines = std::iter::once(line).chain(ends).collect();
-        out.push((Cord { id: cable.id.clone(), colour: cable.color.clone(), family, points, length }, lines));
+        let line = Line { cord, points: open, ways, radius, plug: None, from: first, lead: [None; 2], main };
+        let lines: Vec<Line> = std::iter::once(line).chain(ends).collect();
+        let whole = Cord { id: cable.id.clone(), colour: cable.color.clone(), family, points, length };
+        out.push((index, whole, lines));
     }
-    out
+    // Back in the order of the design.
+    out.sort_by_key(|(index, ..)| *index);
+    for (cord, (.., lines)) in (0u32..).zip(&mut out) {
+        lines.iter_mut().for_each(|line| line.cord = cord);
+    }
+    out.into_iter().map(|(_, cord, lines)| (cord, lines)).collect()
 }
 
 /// Takes so much off the start of a cable, which is straight for longer than that.
@@ -456,7 +666,16 @@ mod tests {
 
     fn line(points: Vec<V3>) -> Line {
         let ways = vec![V3::default(); points.len()];
-        Line { cord: 0, points, ways, radius: 3., plug: None, from: 0., lead: [None; 2] }
+        Line {
+            cord: 0,
+            points,
+            ways,
+            radius: 3.,
+            plug: None,
+            from: 0.,
+            lead: [None; 2],
+            main: Default::default(),
+        }
     }
 
     fn length(l: &Line) -> f32 {
@@ -482,6 +701,22 @@ mod tests {
     fn a_cable_that_touches_a_plane_is_not_cut() {
         let (below, above) = Lines(vec![line(vec![v3(4., 0., 0.), v3(9., 0., 0.)])]).split(0, 4.);
         assert!(below.is_none() && above.is_some_and(|l| l.0.len() == 1));
+    }
+
+    #[test]
+    fn two_cables_meet_where_they_touch() {
+        let bed = |from: V3, to: V3| Bed { from, to, radius: 3. };
+        let one = bed(v3(0., 0., 0.), v3(100., 0., 0.));
+        // Beside each other they just touch, and halfway into each other for ninety millimetres
+        // they do not.
+        assert_eq!(one.meets(&bed(v3(0., 6., 0.), v3(100., 6., 0.))), 0.);
+        let half = one.meets(&bed(v3(140., 0., 3.), v3(10., 0., 3.)));
+        assert!((half - 270.).abs() < 0.1, "{half}");
+        // Crossing in one place counts for less than that.
+        let across = one.meets(&bed(v3(50., -50., 3.), v3(50., 50., 3.)));
+        assert!(across > 0. && across < half, "{across}");
+        assert_eq!(one.meets(&bed(v3(50., 20., 0.), v3(50., 90., 0.))), 0.);
+        assert_eq!(one.meets(&bed(v3(50., -50., 7.), v3(50., 50., 7.))), 0.);
     }
 
     #[test]

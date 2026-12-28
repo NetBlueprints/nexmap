@@ -101,10 +101,10 @@ struct Run {
     /// Its points.
     from: usize,
     to: usize,
-    lead: [bool; 2],
-    /// How far it is from the eye, when it is on its way out of a socket. Cables that lie
-    /// in front of the gear pass through each other in places, and keep one order all along.
-    far: Option<f32>,
+    lead: [Joint; 2],
+    /// How far it is from the eye, for a slice of cables that lie side by side. Those on their
+    /// way out of a socket are over the others.
+    far: f32,
     /// How far the layer is that it lies in, in front of the gear.
     layer: f32,
 }
@@ -139,17 +139,28 @@ impl Run {
     }
 }
 
-/// Points along a cable, and whether the first and the last of them are part of the pieces
-/// beside it.
+/// How a piece of a cable ends.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Joint {
+    None,
+    /// It goes on in a piece that is nearer, so it reaches a little under that.
+    Under,
+    /// It goes on in one that is farther, and as good as stops there. Where it reaches over
+    /// that, it shows on whatever else is over it.
+    Over,
+}
+
+/// Points along a cable. The first and the last of them are part of the pieces beside it,
+/// where there are any.
 #[derive(Clone, Copy)]
 pub(super) struct Stretch<'s> {
     pub spots: &'s [Spot],
-    pub lead: [bool; 2],
+    pub lead: [Joint; 2],
 }
 
 impl<'s> From<&'s [Spot]> for Stretch<'s> {
     fn from(spots: &'s [Spot]) -> Self {
-        Self { spots, lead: [false; 2] }
+        Self { spots, lead: [Joint::None; 2] }
     }
 }
 
@@ -163,7 +174,7 @@ impl Stretch<'_> {
         };
         let way = |a: &Spot, b: &Spot| unit((b.at.0 - a.at.0, b.at.1 - a.at.1));
         let (was, way) = if end == 0 { (way(a, b), b.way) } else { (b.way, way(b, c)) };
-        (self.lead[end] && was.0 * way.0 + was.1 * way.1 < 0.94).then_some((b.at, (was, way)))
+        (self.lead[end] == Joint::Under && was.0 * way.0 + was.1 * way.1 < 0.94).then_some((b.at, (was, way)))
     }
 }
 
@@ -281,18 +292,27 @@ impl<'a> Artist<'a> {
                 }
                 if !last.as_ref().is_some_and(|before| before.open) {
                     let from = spots.len();
+                    let mut lead = [Joint::None; 2];
                     match &last {
                         // It comes out from behind something.
                         Some(hidden) => spots.push(self.spot(hidden.line, hidden.looked, hidden.way)),
-                        None => spots.extend(self.lead(line, 0)),
+                        None => lead[0] = self.lead(line, 0, &mut spots),
                     }
-                    let lead = [last.is_none() && spots.len() > from, false];
                     let (cord, before, layer) = (line.cord, line.from, f32::INFINITY);
-                    drawn.push(Run { cord, before, own: 0., from, to: from, lead, far: None, layer });
+                    drawn.push(Run {
+                        cord,
+                        before,
+                        own: 0.,
+                        from,
+                        to: from,
+                        lead,
+                        far: f32::INFINITY,
+                        layer,
+                    });
                 }
                 let Some(run) = drawn.last_mut() else { continue };
                 run.layer = run.layer.min((self.frame.eye.z - point.z).abs());
-                let from = run.from + usize::from(run.lead[0]);
+                let from = run.from + usize::from(run.lead[0] != Joint::None);
                 // Bends need fewer points when they are small.
                 let step = if line.radius * self.frame.scale_at(looked.z) < 1. { 3. } else { 1.8 };
                 let at = self.frame.place(looked);
@@ -318,8 +338,13 @@ impl<'a> Artist<'a> {
             if let [first, .., last] = points[..]
                 && !whole
             {
-                let way = (last - first).unit();
-                run.far = (way.z.abs() > 0.7).then(|| (first.lerp(last, 0.5) - self.frame.eye).length());
+                let to = |p: V3| p - self.frame.eye;
+                run.far = if (last - first).unit().z.abs() > 0.7 {
+                    to(first.lerp(last, 0.5)).length()
+                } else {
+                    let (at, way) = (to(line.main.0), line.main.1);
+                    1e6 + (at - way * at.dot(way)).length()
+                };
             }
         }
         self.end(&mut drawn, &mut spots, last);
@@ -354,14 +379,14 @@ impl<'a> Artist<'a> {
     /// Ends the last run where its cable was seen last.
     fn end(&self, drawn: &mut [Run], spots: &mut Vec<Spot>, tail: Option<Tail>) {
         let (Some(run), Some(tail)) = (drawn.last_mut(), tail.filter(|t| t.open)) else { return };
-        let from = run.from + usize::from(run.lead[0]);
+        let from = run.from + usize::from(run.lead[0] != Joint::None);
         if tail.skipped {
             add(spots, from, self.spot(tail.line, tail.looked, tail.way));
         }
         let whole = tail.line.points.last().is_some_and(|p| (*p - tail.at).length() < 0.5);
-        let end = self.lead(tail.line, 1).filter(|_| whole);
-        run.lead[1] = end.is_some();
-        spots.extend(end);
+        if whole {
+            run.lead[1] = self.lead(tail.line, 1, spots);
+        }
         run.to = spots.len();
     }
 
@@ -375,13 +400,17 @@ impl<'a> Artist<'a> {
         Spot { at: self.frame.place(p), half, way }
     }
 
-    /// The point where a cable goes on beyond an end that was cut. In a thin one no seam shows.
-    fn lead(&self, line: &Line, end: usize) -> Option<Spot> {
-        let lead = line.lead[end]?;
-        let p = self.frame.look(lead);
+    /// Adds the point where a cable goes on beyond an end that was cut. In a thin one no seam
+    /// shows.
+    fn lead(&self, line: &Line, end: usize, spots: &mut Vec<Spot>) -> Joint {
         let from = if end == 0 { line.points.first() } else { line.points.last() };
-        let way = if end == 0 { *from? - lead } else { lead - *from? };
-        (p.z >= NEAR && line.radius * self.frame.scale_at(p.z) > EDGED).then(|| self.spot(line, p, way))
+        let (Some(lead), Some(from)) = (line.lead[end], from.copied()) else { return Joint::None };
+        let p = self.frame.look(lead.at);
+        if p.z < NEAR || line.radius * self.frame.scale_at(p.z) <= EDGED {
+            return Joint::None;
+        }
+        spots.push(self.spot(line, p, if end == 0 { from - lead.at } else { lead.at - from }));
+        if (self.frame.eye - from).dot(lead.out) > 0. { Joint::Under } else { Joint::Over }
     }
 
     fn kind(&self, cord: u32) -> (Family, Shown) {
@@ -424,7 +453,7 @@ impl<'a> Artist<'a> {
             // What is over what does not show in thin lines, and one colour is quicker.
             true if thin => 0.,
             true => r.layer,
-            false => r.far.unwrap_or(f32::INFINITY),
+            false => r.far,
         };
         rest.sort_by_cached_key(|r| {
             let far =
@@ -529,8 +558,8 @@ impl<'a> Artist<'a> {
         // enough, and more would show on a cable in front.
         let turns = [cable.turn(0), cable.turn(1)];
         let whole = turns.map(|t| t.is_some() && lap > 1.);
-        let from = usize::from(lead[0] && !whole[0]);
-        let to = all - usize::from(lead[1] && !whole[1]);
+        let from = usize::from(lead[0] != Joint::None && !whole[0]);
+        let to = all - usize::from(lead[1] != Joint::None && !whole[1]);
         let Some(spots) = spots.get(from..to).filter(|s| s.len() > 1) else { return };
         let (count, mut gentle) = (spots.len(), true);
         let offset = |way: P2, half: f32| match across {
@@ -538,6 +567,12 @@ impl<'a> Artist<'a> {
             // The same place whichever way the cable runs, and it does not jump in a bend.
             Across::Lit => (way.0 * LIGHT.1 - way.1 * LIGHT.0) * 0.4 * half,
         };
+        let laps = lead.map(|joint| match joint {
+            Joint::Under => lap,
+            // Enough to close the seam, and only inside its darker edge.
+            Joint::Over => (lap - 0.5).clamp(0., 0.3),
+            Joint::None => 0.,
+        });
         // Its middle, and from there its two sides, each with the point it bends towards.
         let mut line = std::mem::take(&mut self.line);
         let (mut left, mut right) = std::mem::take(&mut self.sides);
@@ -547,8 +582,8 @@ impl<'a> Artist<'a> {
         let mut last: Option<(&Spot, [P2; 3])> = None;
         for (i, spot) in spots.iter().enumerate() {
             let over = match i {
-                0 if lead[0] && !whole[0] => -lap,
-                _ if i == count - 1 && lead[1] && !whole[1] => lap,
+                0 if !whole[0] => -laps[0],
+                _ if i == count - 1 && !whole[1] => laps[1],
                 _ => 0.,
             };
             let (way, normal) = (spot.way, (-spot.way.1, spot.way.0));
