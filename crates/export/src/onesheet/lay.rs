@@ -1348,7 +1348,7 @@ impl<'a> Lay<'a> {
         }
         let mut y = 26. + rows as f64 * BODY.step();
         if !is_all {
-            let words = format!("This goes on on page {}.", next + 1);
+            let words = format!("This continues on page {}.", next + 1);
             b.text_end(w, y, &words, w, NAME, None);
             y += BODY.step();
         }
@@ -2682,5 +2682,5 @@ pub fn lay(f: &Facts, paper: (f64, f64), o: &SheetOptions, tolls: &Tolls, logo: 
             super::PageOf { marks: page.marks, spots: page.spots, scale, used: used * scale }
         })
         .collect();
-    Sheet { pages: made, groups: lay.groups, size: paper }
+    Sheet { pages: made, before: lay.over, groups: lay.groups, size: paper }
 }

@@ -25,7 +25,7 @@ use nexmap_running::plan::Arranged;
 
 use super::{
     Close, Go, addresses,
-    bits::{Frame, filling, key, mono, notes, nothing, quiet, working},
+    bits::{Frame, filling, key, mono, notes, nothing, quiet, remark, working},
     formats::{self, Choices, Drawn, GROUPS, Kind, Picture, Reach, Sealed, Shown, View},
     save::{self, guard},
 };
@@ -113,6 +113,8 @@ pub struct ExportWindow {
     looked: bool,
     /// A file was asked for, and waits for that.
     waits: bool,
+    /// It was not made, as something in it looks like a password and nobody had been told.
+    held: bool,
     /// What is typed here looks like a password, before it is written and after.
     pub(super) help_secret: bool,
     /// All of them are shown, and not only the first.
@@ -132,8 +134,6 @@ pub struct ExportWindow {
     /// A view is being made. Changes meanwhile wait for it, so at most one runs.
     busy: bool,
     made: Made,
-    /// What the engine had to say that has been on screen. It is no reason to wait again.
-    told: HashSet<String>,
     /// Whether the project's file has a password. `None` when it has no file.
     pub(super) protected: Option<bool>,
     /// The device whose configuration is shown.
@@ -213,6 +213,7 @@ impl ExportWindow {
             secrets: Vec::new(),
             looked: false,
             waits: false,
+            held: false,
             help_secret: false,
             all_secrets: false,
             sheet_pages: Vec::new(),
@@ -223,7 +224,6 @@ impl ExportWindow {
             turned: false,
             busy: false,
             made: Made::Nothing,
-            told: HashSet::new(),
             protected: None,
             config: start.device,
             sheet: Rc::default(),
@@ -287,8 +287,12 @@ impl ExportWindow {
                 let is_news = found.iter().any(|own| !this.secrets.contains(own));
                 (this.secrets, this.looked) = (found, true);
                 // Whoever has asked for the file reads it first, and asks again.
-                if std::mem::take(&mut this.waits) && !is_news {
-                    this.save(cx);
+                if std::mem::take(&mut this.waits) {
+                    if is_news {
+                        this.held = true;
+                    } else {
+                        this.save(cx);
+                    }
                 }
                 cx.notify();
             });
@@ -419,9 +423,6 @@ impl ExportWindow {
                 }
                 this.busy = false;
                 let empty = matches!(view, Ok(View::Nothing(..)) | Err(_));
-                if let Ok(View::Pages { notes, .. }) = &view {
-                    this.told.extend(notes.iter().cloned());
-                }
                 if let Ok(View::Picture { papers, .. }) = &view
                     && !papers.is_empty()
                 {
@@ -480,11 +481,10 @@ impl ExportWindow {
                 }
                 match made {
                     Ok(file) => {
-                        // Anything worth knowing is read before the save dialog hides it.
-                        let ask = asked && file.notes.iter().all(|note| this.told.contains(note));
-                        this.told.extend(file.notes.iter().cloned());
+                        // What the file has to say is no reason to wait. It is here while the
+                        // system asks where to, and with the news that it is saved.
                         this.made = Made::Ready(file);
-                        if ask {
+                        if asked {
                             this.save(cx);
                         }
                     }
@@ -511,6 +511,7 @@ impl ExportWindow {
             self.waits = true;
             return;
         }
+        self.held = false;
         match &mut self.made {
             Made::Ready(file) => {
                 let (file, stay) = (file.clone(), self.choices.kind == Kind::Configs);
@@ -875,7 +876,26 @@ impl ExportWindow {
             }
             _ => String::new(),
         };
-        let about = quiet(about, cx);
+        let ready = matches!(self.made, Made::Ready(_));
+        let verb = match (self.choices.kind, ready || !self.choices.is_heavy(&self.design)) {
+            (Kind::Configs, _) => "Save all…",
+            (_, true) => "Save as…",
+            (_, false) => "Make and save…",
+        };
+        let about = if self.held {
+            let words = format!(
+                "Nothing is saved yet: something in it looks like a password. See Passwords, beside the preview. Then press {} again.",
+                verb.trim_end_matches('…')
+            );
+            div()
+                .id("export-held")
+                .debug_selector(|| "export-held".into())
+                .role(Role::Alert)
+                .aria_label(words.clone())
+                .child(remark(Tone::Warning, words, cx))
+        } else {
+            div().id("export-about").child(quiet(about, cx))
+        };
         let row = div().w_full().flex().items_center().gap_2().child(about.flex_1().min_w_0());
         if asked {
             return row
@@ -885,19 +905,16 @@ impl ExportWindow {
                         .label("Stop")
                         .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                 )
-                .child(
-                    Button::new("export-leave")
-                        .primary()
-                        .label("Leave it to run")
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ExportEvent::Close))),
-                );
+                .child(Button::new("export-leave").primary().label("Leave it to run").on_click(
+                    cx.listener(|_, event: &ClickEvent, _, cx| {
+                        // It comes up where the button for saving was. The second half of a
+                        // double-click on that is not meant for it.
+                        if event.click_count() < 2 {
+                            cx.emit(ExportEvent::Close);
+                        }
+                    }),
+                ));
         }
-        let ready = matches!(self.made, Made::Ready(_));
-        let verb = match (self.choices.kind, ready || !self.choices.is_heavy(&self.design)) {
-            (Kind::Configs, _) => "Save all…",
-            (_, true) => "Save as…",
-            (_, false) => "Make and save…",
-        };
         row.child(
             Button::new("export-close")
                 .outline()

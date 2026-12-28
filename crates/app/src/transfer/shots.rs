@@ -327,7 +327,10 @@ pub fn shots() -> Vec<Shot> {
             notes: vec!["2 link labels were left out for lack of room.".into()],
         };
         t.failed("There is not enough space for it. Nothing was written.".into(), file.into(), cx);
-        t.say(Card::Saved(PathBuf::from("/files/Documents/Harbour House.pdf")), cx);
+        t.say(
+            Card::Saved { path: PathBuf::from("/files/Documents/Harbour House.pdf"), notes: Vec::new() },
+            cx,
+        );
     });
     shots
 }

@@ -16,7 +16,10 @@ use nexmap_app::{
     project::{Project, SaveState},
     shell::{Shell, Side},
     store::Store,
-    transfer::{Drawn, ExportWindow, ImportWindow, Input, Kind, Picture, Reach, StockPick, Transfer, View},
+    transfer::{
+        Drawn, ExportWindow, ImportWindow, Input, Kind, Picture, RackPicture, Reach, StockPick, Transfer,
+        View,
+    },
 };
 use nexmap_import::{Field, Group, TableKind, Target};
 use nexmap_library::{Library, Mode, Places};
@@ -419,6 +422,105 @@ fn a_package_waits_to_be_asked_for_and_can_be_left_to_run(cx: &mut TestAppContex
     bench.answer(cx, "All.zip");
     assert!(fs::read(bench.out("All.zip")).unwrap().starts_with(b"PK"));
     assert!(transfer.read_with(cx, |t, _| t.news().iter().all(|n| n.starts_with("Saved"))));
+}
+
+/// The window that exports, on the picture of a sheet that has several pages.
+fn sheet_picture(bench: &Bench, cx: &mut VisualTestContext, picture: RackPicture) -> Entity<ExportWindow> {
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Sheet);
+    view.update(cx, |view, cx| view.set(cx, |c| c.rack_picture = picture));
+    view
+}
+
+/// What there is to know about a file is no reason to press twice, and it can be read afterwards.
+#[gpui_kit::test]
+fn one_press_saves_a_picture_that_is_not_ready_yet(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, nexmap_running::sizes::office());
+    for (picture, name) in [(RackPicture::Png, "Sheet.png"), (RackPicture::Svg, "Sheet.svg")] {
+        // Pressed in the same turn, so the picture is still being made.
+        press(cx, "secondary-e");
+        let view = bench.choose(cx, Kind::Sheet);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| view.set(cx, |c| c.rack_picture = picture));
+            assert!(view.read(cx).file().is_none());
+            window.click("export-save", cx);
+        });
+        settle(cx);
+        assert!(cx.debug_bounds("export-facts").is_some(), "it is said while the system asks");
+        bench.answer(cx, name);
+        assert!(bench.out(name).exists() && !bench.is_open(cx));
+        cx.executor().advance_clock(std::time::Duration::from_secs(60));
+        settle(cx);
+        let news = bench.news(cx);
+        assert!(news.starts_with("Saved") && news.contains("is the first of"), "{news}");
+    }
+    press(cx, "secondary-e");
+    assert_eq!(bench.news(cx), "", "it does not lie over the next one");
+}
+
+/// The button to leave a job comes up under the pointer that has just pressed the one to save.
+#[gpui_kit::test]
+fn a_double_click_on_save_does_not_close_the_window(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, nexmap_running::sizes::office());
+    let view = sheet_picture(&bench, cx, RackPicture::Png);
+    for (count, stays) in [(2, true), (1, false)] {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.set(cx, |c| c.scale = 4 - count as u8);
+                view.save(cx);
+            });
+            window.draw(cx).clear(cx);
+            let position = window.find("export-leave").bounds().center();
+            let (button, modifiers) = (gpui_kit::MouseButton::Left, Modifiers::default());
+            let down = gpui_kit::MouseDownEvent {
+                button,
+                position,
+                modifiers,
+                click_count: count,
+                first_mouse: false,
+            };
+            window.dispatch_event(gpui_kit::PlatformInput::MouseDown(down), cx);
+            let up = gpui_kit::MouseUpEvent { button, position, modifiers, click_count: count };
+            window.dispatch_event(gpui_kit::PlatformInput::MouseUp(up), cx);
+        });
+        assert_eq!(bench.is_open(cx), stays, "{count}");
+        settle(cx);
+        if stays {
+            assert!(cx.did_prompt_for_new_path());
+            cx.simulate_new_path_selection(|_| None);
+            settle(cx);
+        }
+    }
+    assert!(bench.news(cx).starts_with("Ready"), "{}", bench.news(cx));
+}
+
+/// A file that waits gives way to the next window. It is back afterwards, unless it was saved there.
+#[gpui_kit::test]
+fn a_file_that_waits_is_neither_in_the_way_nor_lost(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, nexmap_running::sizes::office());
+    let view = sheet_picture(&bench, cx, RackPicture::Png);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.save(cx));
+        window.click("export-leave", cx);
+    });
+    settle(cx);
+    assert!(bench.news(cx).starts_with("Ready"));
+    // Something else is saved meanwhile.
+    press(cx, "secondary-e");
+    bench.choose(cx, Kind::Inventory);
+    assert_eq!(bench.news(cx), "");
+    assert!(cx.debug_bounds("transfer-card").is_none());
+    button(cx, "export-save");
+    bench.answer(cx, "Inventory.csv");
+    assert!(bench.news(cx).contains("Ready"), "nobody has saved the picture: {}", bench.news(cx));
+    // And now the picture itself.
+    sheet_picture(&bench, cx, RackPicture::Png);
+    settle(cx);
+    assert_eq!(bench.news(cx), "");
+    button(cx, "export-save");
+    bench.answer(cx, "Sheet.png");
+    let news = bench.news(cx);
+    assert!(news.starts_with("Saved") && !news.contains("Ready"), "{news}");
 }
 
 #[gpui_kit::test]

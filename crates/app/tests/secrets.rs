@@ -699,6 +699,7 @@ fn what_is_typed_while_exporting_is_looked_through_before_the_file_is_written(cx
         view.update(cx, |view, cx| view.save(cx));
         wait(cx, 1);
         assert!(!cx.did_prompt_for_new_path(), "nobody has seen the warning yet");
+        assert!(cx.debug_bounds("export-held").is_some(), "it says that nothing is saved yet");
         assert!(cx.debug_bounds("export-secrets").is_some());
         assert!(cx.debug_bounds("export-help-secret").is_some());
         let holds = |cx: &mut VisualTestContext| {
@@ -718,6 +719,7 @@ fn what_is_typed_while_exporting_is_looked_through_before_the_file_is_written(cx
         view.update(cx, |view, cx| view.save(cx));
         wait(cx, 1);
         assert!(cx.did_prompt_for_new_path(), "asked again, with the warning on screen");
+        assert!(cx.debug_bounds("export-held").is_none());
         cx.simulate_new_path_selection(|_| None);
         settle(cx);
     }

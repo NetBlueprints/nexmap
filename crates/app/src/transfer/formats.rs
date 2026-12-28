@@ -997,18 +997,22 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
             // Paper is white, whatever was chosen for a picture.
             let options = if paged { SheetOptions { ground: [255; 3], ..options } } else { options };
             let papers = SHEET_PAPERS.map(|p| p.0);
-            let (png, ratio, counts) =
-                onesheet::preview(design, &options, PREVIEW, &papers).map_err(|e| e.to_string())?;
+            let made = onesheet::preview(design, &options, PREVIEW, &papers).map_err(|e| e.to_string())?;
             let own = papers.iter().position(|p| *p == options.paper);
-            let pages = own.and_then(|i| counts.get(i)).copied().unwrap_or(1);
+            let pages = own.and_then(|i| made.pages.get(i)).copied().unwrap_or(1);
             View::Picture {
-                shown: Shown::png(png).ok_or("The preview could not be drawn.")?,
-                paper: paged.then_some(ratio as f32),
-                papers: counts,
-                caption: (pages > 1).then_some(if paged {
-                    "The first page: the whole of it. The parts have pages of their own."
-                } else {
-                    "The first page: the whole of it. A PDF has the others too."
+                shown: Shown::png(made.png).ok_or("The preview could not be drawn.")?,
+                paper: paged.then_some(made.ratio as f32),
+                papers: made.pages,
+                caption: (pages > 1).then_some(match (paged, made.is_only_help) {
+                    (true, false) => "The first page: the whole of it. The parts have pages of their own.",
+                    (false, false) => "The first page: the whole of it. A PDF has the others too.",
+                    (true, true) => {
+                        "The first page: what to do if something goes wrong. The drawing is on the pages after it."
+                    }
+                    (false, true) => {
+                        "The first page: what to do if something goes wrong. The drawing is not on it. A PDF has all pages."
+                    }
                 }),
             }
         }
@@ -1270,6 +1274,27 @@ mod tests {
                     assert!(!made.bytes.is_empty() && made.file_name.contains('.'), "{kind:?}");
                 }
             }
+        }
+    }
+
+    /// Where a long note has the first page to itself, the drawing is not said to be on it.
+    #[test]
+    fn the_first_page_of_a_sheet_is_called_what_it_is() {
+        let caption = |letters: usize, rack_picture| {
+            let mut design = nexmap_running::sizes::office();
+            let (id, _) = nexmap_export::onesheet::help(&design).unwrap();
+            nexmap_export::onesheet::write_help(&mut design, &id, &"call Ines ".repeat(letters / 10));
+            let choices =
+                Choices { kind: Kind::Sheet, sheet_paper: Paper::A4, rack_picture, ..Default::default() };
+            match view(&design, &choices) {
+                Ok(View::Picture { caption, .. }) => caption.unwrap_or_default(),
+                _ => panic!("no picture"),
+            }
+        };
+        for picture in [RackPicture::Pdf, RackPicture::Png] {
+            assert!(caption(60, picture).contains("the whole of it"));
+            let long = caption(6000, picture);
+            assert!(long.contains("what to do if something goes wrong") && !long.contains("the whole"));
         }
     }
 

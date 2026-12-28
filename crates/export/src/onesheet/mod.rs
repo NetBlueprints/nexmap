@@ -78,6 +78,8 @@ pub struct PageOf {
 #[derive(Clone, Debug, Default)]
 pub struct Sheet {
     pub pages: Vec<PageOf>,
+    /// How many of them only say what to do when something goes wrong, before the drawing begins.
+    pub before: usize,
     /// What is counted together, for [`What::Group`].
     pub groups: Vec<Vec<usize>>,
     pub size: (f64, f64),
@@ -298,14 +300,25 @@ pub fn pdf(document: &Document, options: &SheetOptions) -> Export {
     }
 }
 
-/// The first page as a picture of `pixels` along its longer side, its share of width to height,
-/// and how many pages there are on each of `papers`.
+/// The first page, to show it before the file is made.
+pub struct Preview {
+    pub png: Vec<u8>,
+    /// Its share of width to height.
+    pub ratio: f64,
+    /// How many pages there are on each of the papers asked about.
+    pub pages: Vec<usize>,
+    /// It holds what to do when something goes wrong and nothing else: the drawing comes later.
+    pub is_only_help: bool,
+}
+
+/// The first page as a picture of `pixels` along its longer side, and how many pages there are
+/// on each of `papers`.
 pub fn preview(
     document: &Document,
     options: &SheetOptions,
     pixels: f64,
     papers: &[Paper],
-) -> Result<(Vec<u8>, f64, Vec<usize>), ExportError> {
+) -> Result<Preview, ExportError> {
     let made = made(document, options);
     let count = |paper: &Paper| match *paper == options.paper {
         true => made.sheet.pages.len(),
@@ -316,8 +329,8 @@ pub fn preview(
     let counts = papers.iter().map(count).collect();
     let shown = made.pages(document, options.ground, None, 1).pop().ok_or(ExportError::Drawing)?;
     let (width, height) = (shown.view.width, shown.view.height);
-    let (picture, _) = raster::png(&shown, pixels / width.max(height).max(1.))?;
-    Ok((picture, width / height, counts))
+    let (png, _) = raster::png(&shown, pixels / width.max(height).max(1.))?;
+    Ok(Preview { png, ratio: width / height, pages: counts, is_only_help: made.sheet.before > 0 })
 }
 
 #[cfg(test)]

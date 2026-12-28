@@ -36,7 +36,7 @@ use nexmap_export::{Export, progress::Progress};
 use nexmap_model::{Document, Id};
 
 pub use export::{ExportEvent, ExportWindow, Job, Outcome, Start};
-pub use formats::{Choices, Drawn, Kind, Picture, Reach, StockPick, View};
+pub use formats::{Choices, Drawn, Kind, Picture, RackPicture, Reach, StockPick, View};
 pub(crate) use formats::{Shown, preview};
 pub use import::{ImportEvent, ImportWindow};
 pub use password::{PasswordEvent, PasswordWindow};
@@ -106,7 +106,11 @@ enum Card {
     },
     /// It is made, and waits to be told where to go.
     Ready(Arc<Export>),
-    Saved(PathBuf),
+    Saved {
+        path: PathBuf,
+        /// What there is to know about the file. The window that said it has closed.
+        notes: Vec<String>,
+    },
     Failed {
         title: SharedString,
         why: SharedString,
@@ -295,6 +299,8 @@ impl Transfer {
         // A field being typed in belongs to the design as well.
         session.update(cx, |session, cx| session.finish_typing(cx));
         let project = place.project.as_ref().map(|p| p.read(cx).id().clone());
+        // The news of the last file would lie over the window.
+        self.cards.retain(|(_, card)| !matches!(card, Card::Saved { .. }));
         let session = session.read(cx);
         if start.selection.is_empty() {
             start.selection.clone_from(session.selection());
@@ -596,10 +602,10 @@ impl Transfer {
                         this.close(window, cx);
                     }
                     this.cards.retain(|(_, card)| {
-                        !matches!(card, Card::Ready(f) | Card::Failed { again: Some(f), .. } if Arc::ptr_eq(f, &file))
+                        !matches!(card, Card::Ready(f) | Card::Failed { again: Some(f), .. } if is_same(f, &file))
                     });
                     audio::play(Sound::Save, cx);
-                    this.say(Card::Saved(target), cx);
+                    this.say(Card::Saved { path: target, notes: file.notes.clone() }, cx);
                 }
                 Err(why) => this.failed(why, file, cx),
             });
@@ -626,10 +632,14 @@ impl Transfer {
     {
         self.next += 1;
         let id = self.next;
-        let passing = matches!(card, Card::Saved(_) | Card::Said { .. });
+        let passing = matches!(card, Card::Saved { .. } | Card::Said { .. });
+        // Nobody reads against the clock what there is to know about a file.
+        let stays = matches!(&card, Card::Saved { notes, .. } if !notes.is_empty());
         if passing {
             // One piece of news at a time. Work under way keeps its place.
-            self.cards.retain(|(_, c)| !matches!(c, Card::Saved(_) | Card::Said { .. }));
+            self.cards.retain(|(_, c)| !matches!(c, Card::Saved { .. } | Card::Said { .. }));
+        }
+        if passing && !stays {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(STAY).await;
                 let _ = this.update(cx, |this, cx| this.dismiss(id, cx));
@@ -646,14 +656,21 @@ impl Transfer {
         cx.notify();
     }
 
+    /// The cards on screen. A file that waits to be saved gives way to the window that exports,
+    /// and is there again when that closes, unless it was saved from there.
+    fn shown(&self) -> Vec<&(usize, Card)> {
+        let exports = self.export_window().is_some();
+        self.cards.iter().filter(|(_, card)| !(exports && matches!(card, Card::Ready(_)))).collect()
+    }
+
     /// What the cards say, for tests.
     pub fn news(&self) -> Vec<String> {
-        self.cards
-            .iter()
+        self.shown()
+            .into_iter()
             .map(|(_, card)| match card {
                 Card::Working { what, .. } => format!("Making {what}"),
                 Card::Ready(file) => format!("Ready {}", file.file_name),
-                Card::Saved(path) => format!("Saved {}", path.display()),
+                Card::Saved { path, notes } => format!("Saved {} {}", path.display(), notes.join(" ")),
                 Card::Failed { title, why, .. } => format!("{title}. {why}"),
                 Card::Said { title, detail, .. } => format!("{title}. {detail}"),
             })
@@ -697,9 +714,11 @@ impl Transfer {
                 }
                 (Icon::Success, Tone::Good, format!("{} is ready", file.file_name).into(), said.into())
             }
-            Card::Saved(path) => {
+            Card::Saved { path, notes } => {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                (Icon::Success, Tone::Good, format!("Saved {name}").into(), save::place_of(path).into())
+                let said = std::iter::once(save::place_of(path)).chain(notes.iter().cloned());
+                let said = said.collect::<Vec<_>>().join("  ·  ");
+                (Icon::Success, Tone::Good, format!("Saved {name}").into(), said.into())
             }
             Card::Failed { title, why, .. } => (Icon::Error, Tone::Bad, title.clone(), why.clone()),
             Card::Said { title, detail, undo, kept } => {
@@ -735,7 +754,7 @@ impl Transfer {
                     this.save(file.clone(), true, window, cx);
                 })))
             }
-            Card::Saved(path) => {
+            Card::Saved { path, .. } => {
                 let path = path.clone();
                 Some(button("card-show", "Show in folder").on_click(move |_, _, cx| cx.reveal_path(&path)))
             }
@@ -799,6 +818,11 @@ impl Transfer {
     }
 }
 
+/// Whether they are the same to whoever keeps one of them, also when it was made twice.
+fn is_same(a: &Arc<Export>, b: &Arc<Export>) -> bool {
+    Arc::ptr_eq(a, b) || (a.file_name == b.file_name && a.bytes == b.bytes)
+}
+
 /// Where the first file goes: documents, or failing that home.
 pub(crate) fn first_folder() -> PathBuf {
     nexmap_library::documents().unwrap_or_default()
@@ -807,9 +831,10 @@ pub(crate) fn first_folder() -> PathBuf {
 impl Render for Transfer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let spark = Signal::of(cx).spark;
-        let from = self.cards.len().saturating_sub(MOST_CARDS);
+        let shown = self.shown();
+        let from = shown.len().saturating_sub(MOST_CARDS);
         let cards: Vec<AnyElement> =
-            self.cards[from..].iter().map(|(id, card)| self.render_card(*id, card, cx)).collect();
+            shown[from..].iter().map(|(id, card)| self.render_card(*id, card, cx)).collect();
         let open = self.open.as_ref().map(|open| match open {
             Open::Export(view) => view.clone().into_any_element(),
             Open::Import(view) => view.clone().into_any_element(),

@@ -811,7 +811,7 @@ fn a_note_for_a_bad_day_is_printed_to_the_last_letter() {
                 if pages.len() > 1 {
                     on_more += 1;
                     let first = texts_of(&made.sheet.pages[0]);
-                    if !first.contains(&"This goes on on page 2.".to_owned()) {
+                    if !first.contains(&"This continues on page 2.".to_owned()) {
                         faults.push(format!("{what}: the first page does not say that there is more"));
                     }
                 }
