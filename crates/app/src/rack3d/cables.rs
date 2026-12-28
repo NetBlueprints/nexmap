@@ -171,12 +171,17 @@ pub(super) enum Joint {
     Over,
 }
 
+/// How far the lines on a cable reach under the piece beside it, in pixels.
+const LINE: f32 = 2.;
+
 impl Joint {
     /// How far a line on the cable reaches past the cut, where so much is enough under another.
     fn lap(self, under: f32) -> f32 {
         match self {
             Self::Under => under,
-            // Enough to close the seam, and only inside its darker edge.
+            // Enough to close the seam, and only inside its darker edge. A line on the cable
+            // goes a little farther, or a hair of the cable would show across it.
+            Self::Over if under >= LINE => 1.3,
             Self::Over => (under - 0.5).clamp(0., 0.3),
             Self::None => 0.,
         }
@@ -565,7 +570,7 @@ impl<'a> Artist<'a> {
                 let across = Across::At(stripe.aside as f32);
                 match stripe.dash {
                     Some(dash) => self.dashes(ink, run, dash, across, wide),
-                    None => self.tube(ink, run, across, wide, 2.),
+                    None => self.tube(ink, run, across, wide, LINE),
                 }
             }
         }
@@ -573,7 +578,7 @@ impl<'a> Artist<'a> {
         let light = shift(colour, 0.16);
         let wide = |half: f32| 0.16 * grown(half, 2.4, 4.);
         for run in runs.filter(|r| r.spots.iter().any(|s| wide(s.half) > 0.)) {
-            self.tube(light, run, Across::Lit, wide, 2.);
+            self.tube(light, run, Across::Lit, wide, LINE);
         }
     }
 
@@ -591,7 +596,7 @@ impl<'a> Artist<'a> {
         let (Some(first), Some(last)) = (spots.first(), spots.last()) else { return };
         let (long, step) = (long as f32, (long + gap) as f32);
         // One that is cut goes on in the piece beside this one.
-        let laps = cable.lead.map(|joint| joint.lap(1.2));
+        let laps = cable.lead.map(|joint| joint.lap(LINE));
         let place = |a: &Spot, b: &Spot, gone: f32| {
             let spot = a.on(b, gone);
             let by =
