@@ -452,6 +452,52 @@ fn both_together_is_one_project_with_two_sides(cx: &mut TestAppContext) {
     assert_eq!((bench.showing(cx), bench.alone(cx)), (Some(Side::Diagram), None));
 }
 
+/// What is behind a window stays as it was, whatever key is pressed.
+#[gpui_kit::test]
+fn no_key_turns_to_another_side_behind_a_window(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| {
+        let mut both = office();
+        let racks = server_room();
+        both.racks = racks.racks;
+        id = add(l, both);
+    });
+    bench.go(&id, Then::Show, cx);
+    let all = ["secondary-shift-d", "secondary-shift-r", "secondary-shift-m", "secondary-shift-h"];
+    for (key, side) in [("secondary-shift-d", Side::Diagram), ("secondary-shift-r", Side::Racks)] {
+        press(cx, key);
+        assert_eq!(bench.showing(cx), Some(side));
+        // The settings, an export and a list of what is new are in front of it.
+        for open in ["secondary-,", "secondary-e", "f1"] {
+            press(cx, open);
+            for key in all {
+                press(cx, key);
+                assert_eq!(bench.showing(cx), Some(side), "{key} behind {open}");
+            }
+            press(cx, "escape");
+        }
+    }
+    // A window of the racks themselves.
+    press(cx, "secondary-shift-r");
+    let racks = bench.racks(cx);
+    bench.session(cx).update(cx, |s, cx| s.edit("Name", cx, |d| d.project.name = "Another".into()));
+    let before = bench.document(cx);
+    cx.update(|window, cx| racks.update(cx, |racks, cx| racks.open_templates(window, cx)));
+    settle(cx);
+    assert!(shown(cx, "rack-dialog"));
+    for key in all.into_iter().chain(["secondary-z", "secondary-0", "secondary-f"]) {
+        press(cx, key);
+        assert_eq!(bench.showing(cx), Some(Side::Racks), "{key} behind a window of the racks");
+    }
+    assert_eq!(bench.document(cx), before);
+    press(cx, "escape");
+    assert!(!shown(cx, "rack-dialog"));
+    press(cx, "secondary-z");
+    assert_ne!(bench.document(cx), before);
+    press(cx, "secondary-shift-d");
+    assert_eq!(bench.showing(cx), Some(Side::Diagram));
+}
+
 // ---------- opening ----------
 
 #[gpui_kit::test]

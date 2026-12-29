@@ -38,6 +38,7 @@ use super::{
 use crate::{
     assets::icon,
     audio::{self, Sound},
+    overlay,
     theme::{MONO, Signal},
     ui::{Tone, name_field},
 };
@@ -1214,8 +1215,9 @@ impl RackDesigner {
             }
             cx.notify();
         });
+        let key = overlay::closes_with_a_key(&menu, &self.focus, cx, |this| this.popup = None);
         menu.focus_handle(cx).focus(window, cx);
-        self.popup = Some((at, menu, gone));
+        self.popup = Some((at, menu, Subscription::join(gone, key)));
         self.hover = None;
         cx.notify();
     }

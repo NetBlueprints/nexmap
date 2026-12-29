@@ -360,7 +360,7 @@ impl History {
             let _ = this.update(cx, |this, cx| match asked {
                 Ok(Ok(Some(path))) => {
                     let (path, renamed) = transfer::with_ending(path, "design.nexmap");
-                    let words = format!("Saved {}.", path.display());
+                    let words = format!("Saved {}.", transfer::whole_place_of(&path));
                     // The system asked about the name it returned, and about no other.
                     let saved =
                         this.project.update(cx, |project, cx| project.save_copy(design, path, !renamed, cx));

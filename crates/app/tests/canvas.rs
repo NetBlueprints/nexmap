@@ -871,7 +871,7 @@ fn a_design_that_hangs_on_one_box_says_what_would_help_and_does_it(cx: &mut Test
     let mut document = design();
     let layer = document.layers.at(0).unwrap().id.clone();
     for id in ["c", "d", "e"] {
-        let device = Device::new(DeviceType::EndUser, 100., 200., layer.clone());
+        let device = Device::new(DeviceType::Server, 100., 200., layer.clone());
         document.devices.insert(Device { id: id.into(), ..device });
         document.links.insert(Link::new("a".into(), id.into(), layer.clone()));
     }
@@ -885,6 +885,27 @@ fn a_design_that_hangs_on_one_box_says_what_would_help_and_does_it(cx: &mut Test
         assert_eq!(s.document().devices.len(), 6);
         assert!(s.document().links.len() > 4, "the backup is joined to the same neighbours");
     });
+}
+
+/// "What helps most?" says that a second router rarely pays at home, and so does the panel.
+#[gpui_kit::test]
+fn nobody_is_offered_a_second_router_at_home(cx: &mut TestAppContext) {
+    let mut home = Document::new("Home");
+    let layer = home.layers.at(0).unwrap().id.clone();
+    for (id, kind) in [
+        ("router", DeviceType::Router),
+        ("tv", DeviceType::Tv),
+        ("pc", DeviceType::EndUser),
+        ("wifi", DeviceType::AccessPoint),
+    ] {
+        home.devices.insert(Device { id: id.into(), ..Device::new(kind, 100., 100., layer.clone()) });
+        if id != "router" {
+            home.links.insert(Link::new("router".into(), id.into(), layer.clone()));
+        }
+    }
+    let (_, cx) = bench(home, cx);
+    assert!(cx.debug_bounds("advice-0").is_some(), "what it hangs on is still said");
+    assert!(cx.debug_bounds("raise-0").is_none());
 }
 
 /// A box thinner than a dot of the screen can be rounded to nothing, and the drawing then

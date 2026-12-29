@@ -97,6 +97,34 @@ impl RackDesigner {
         }
     }
 
+    /// Both ends of a cable that goes to what is pressed. Where it began at gear and not at a
+    /// port, and that one does not fit here, a power port of the gear that does.
+    pub(super) fn ends_meant(&self, from: &PortRef, hit: &Hit) -> Option<(PortRef, PortRef)> {
+        // On the way it may have been over other gear, and gone to another port for that.
+        let found = self.start_found.as_ref().filter(|found| found.device_id == from.device_id);
+        let from = found.unwrap_or(from);
+        let to = self.port_meant(hit, Some(from));
+        let fits = |a: &PortRef, b: &PortRef| self.may_connect(a, b).is_ok();
+        if found.is_some()
+            && !to.as_ref().is_some_and(|to| fits(from, to))
+            && let Some(device) = self.floor.device(&from.device_id)
+        {
+            let mut tried = Vec::new();
+            for port in &device.interfaces {
+                let kind = connector(device, port);
+                let at = PortRef { device_id: device.id.clone(), iface_id: port.id.clone() };
+                if !kind.is_power() || tried.contains(&kind) || self.floor.cabled.contains(&at) {
+                    continue;
+                }
+                tried.push(kind);
+                if let Some(to) = self.port_meant(hit, Some(&at)).filter(|to| fits(&at, to)) {
+                    return Some((at, to));
+                }
+            }
+        }
+        to.map(|to| (from.clone(), to))
+    }
+
     /// What a port takes, while it is there.
     pub(super) fn takes(&self, at: &PortRef) -> Option<Connector> {
         let outfits = self.outfits.borrow();

@@ -658,7 +658,7 @@ impl Table {
             return plan;
         }
         match self.kind {
-            TableKind::Devices => self.plan_devices(&mut plan),
+            TableKind::Devices => self.plan_devices(document, &mut plan),
             TableKind::Links => self.plan_links(document, &mut plan),
             TableKind::Ports => self.plan_ports(document, &mut plan),
             TableKind::Cables => self.plan_cables(document, &mut plan),
@@ -674,7 +674,10 @@ impl Table {
         plan
     }
 
-    fn plan_devices(&self, plan: &mut Plan) {
+    fn plan_devices(&self, document: &Document, plan: &mut Plan) {
+        let key = |name: &str| name.trim().to_lowercase();
+        let own: HashSet<String> = document.devices.iter().map(|d| key(&d.name)).collect();
+        let (mut before, mut repeated) = (HashSet::new(), HashSet::new());
         for (i, row) in self.rows.iter().enumerate() {
             let n = i + 1;
             let Some(name) = self.short(row, Field::Name) else {
@@ -742,7 +745,24 @@ impl Table {
             };
             device.set_look(look.as_deref().unwrap_or_default());
             (device.x, device.y) = grid(plan.changes.len());
+            let name = key(&device.name);
+            if !before.insert(name.clone()) {
+                repeated.insert(name);
+            }
             plan.changes.push(Change::device(format!("row|{n}"), device));
+        }
+        let known = before.iter().filter(|name| own.contains(*name)).count();
+        if known > 0 {
+            plan.notes.add(format!(
+                "{} already in your design. They are added as separate devices.",
+                count(known, "of these names is", "of these names are")
+            ));
+        }
+        if !repeated.is_empty() {
+            plan.notes.add(format!(
+                "{} more than once in the table. Each row becomes a device of its own.",
+                count(repeated.len(), "name stands", "names stand")
+            ));
         }
     }
 

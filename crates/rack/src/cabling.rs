@@ -10,15 +10,17 @@ use nexmap_engine::{
     LengthUnit,
     fit::{self, Answer, Case, Connector, Misfit, cable::Family, connector, fits, fits_directly},
 };
-use nexmap_model::{Device, Document, Id, Interface, PartKind, Point, PortRef, Rack, RackCable};
+use nexmap_model::{Device, DeviceType, Document, Id, Interface, PartKind, Point, PortRef, Rack, RackCable};
 
 use crate::{
     Fleet,
     faceplate::port_side,
-    gear::{Side, is_cable_manager, is_power_port},
+    gear::{Feed, Side, is_cable_manager, is_pdu, is_power_port, is_transfer_switch},
     joining::{facts, legs_of},
     layout::{CHANNEL_MM, Row, UNIT_MM},
+    parts::supplies_of,
     placement::{Fixing, Slot},
+    power::{is_outlet, leads},
     solid::Seat,
     trace::Wiring,
 };
@@ -377,7 +379,17 @@ pub fn used_ports(document: &Document) -> HashSet<PortRef> {
 /// The first port of a device without a cable that a cord from `from` fits, or that a new
 /// network cable does: a power lead never lands in a network port. Those known to fit come
 /// before those that say nothing about themselves.
+///
+/// Without a cable, gear that has nothing but power ports starts with one of those: a transfer
+/// switch with its inputs, and a strip with its outlets.
 pub fn first_free(device: &Device, used: &HashSet<PortRef>, from: Option<Connector>) -> Option<PortRef> {
+    let port = |p: &Interface| PortRef { device_id: device.id.clone(), iface_id: p.id.clone() };
+    if from.is_none() && device.interfaces.iter().all(|p| is_power_port(device, p)) {
+        let inputs = is_transfer_switch(device);
+        let mut ports: Vec<_> = device.interfaces.iter().collect();
+        ports.sort_by_key(|p| is_outlet(device, p) == inputs);
+        return ports.into_iter().map(port).find(|p| !used.contains(p));
+    }
     let from = from.unwrap_or(Connector::Unknown);
     let clear = |p: &&Interface| connector(device, p) != Connector::Unknown;
     let takes = |c: Connector| fits(c, from) && (from.is_power() || !c.is_power());
@@ -389,11 +401,7 @@ pub fn first_free(device: &Device, used: &HashSet<PortRef>, from: Option<Connect
     let ports = ports.filter(move |p| service || !is_service(device, p));
     let known = ports.clone().filter(clear);
     let (first, later) = (known.clone().filter(direct), known.filter(|p| !direct(p)));
-    first
-        .chain(ports.filter(|p| !clear(p)))
-        .chain(later)
-        .map(|p| PortRef { device_id: device.id.clone(), iface_id: p.id.clone() })
-        .find(|p| !used.contains(p))
+    first.chain(ports.filter(|p| !clear(p))).chain(later).map(port).find(|p| !used.contains(p))
 }
 
 /// Whether a port is on a part for running the device and not for its traffic.
@@ -406,10 +414,16 @@ pub fn is_service(device: &Device, port: &Interface) -> bool {
 
 /// The pairs that carry on from a cable: port 1 to port 1 is followed by 2 to 2,
 /// then 3 to 3, until either device runs out. A pair with a port in use is
-/// skipped, so the two stay in step.
+/// skipped, so the two stay in step. The next supply of a unit goes on the other feed.
 pub fn following(document: &Document, a: &PortRef, b: &PortRef) -> Vec<(PortRef, PortRef)> {
     if a.device_id == b.device_id {
         return Vec::new();
+    }
+    if let Some(cords) = next_cords(document, a, b) {
+        return cords;
+    }
+    if let Some(cords) = next_cords(document, b, a) {
+        return cords.into_iter().map(|(a, b)| (b, a)).collect();
     }
     let rest = |at: &PortRef| -> Vec<PortRef> {
         let Some(device) = document.devices.get(at.device_id.as_str()) else { return Vec::new() };
@@ -441,6 +455,53 @@ pub fn following(document: &Document, a: &PortRef, b: &PortRef) -> Vec<(PortRef,
         own.is_some() && (own == first || first == Some(None) || own == Some(None))
     };
     pairs.filter(|(a, b)| !used.contains(a) && !used.contains(b) && fits(a, b)).collect()
+}
+
+/// Where the other supplies of a unit go after the first one is in an outlet: by turns on the
+/// other feed and on this one, as two on one feed go dark together. `None` where this is no such
+/// cord, or the rack has no outlet on another feed.
+fn next_cords(document: &Document, supply: &PortRef, outlet: &PortRef) -> Option<Vec<(PortRef, PortRef)>> {
+    let unit = document.devices.get(supply.device_id.as_str())?;
+    let source = document.devices.get(outlet.device_id.as_str())?;
+    if source.device_type != DeviceType::Ups
+        || !is_outlet(source, source.interface(outlet.iface_id.as_str())?)
+    {
+        return None;
+    }
+    let supplies = supplies_of(unit);
+    let inlets: Vec<&Interface> = supplies.iter().filter_map(|s| unit.ports_of(&s.part.id).next()).collect();
+    let first = inlets.iter().position(|p| p.id == supply.iface_id)?;
+    let leads = leads(document);
+    let here = leads.feeds_on(&source.id);
+    if here == [true; 2] {
+        return None;
+    }
+    let gap = |s: &Device| s.ru.unwrap_or(1).abs_diff(unit.ru.unwrap_or(1));
+    let mut others: Vec<&Device> = document
+        .devices
+        .iter()
+        .filter(|d| d.device_type == DeviceType::Ups && d.rack_id.is_some() && d.rack_id == unit.rack_id)
+        .filter(|d| d.id != unit.id && !is_transfer_switch(d))
+        .filter(|d| Feed::BOTH.iter().all(|f| leads.feeds_on(&d.id)[*f as usize] != here[*f as usize]))
+        .collect();
+    // A UPS is where a strip is plugged in, and comes after the strips.
+    others.sort_by_key(|d| (!is_pdu(d), gap(d)));
+    let mut used = used_ports(document);
+    let mut take = |sources: &[&Device], inlet: &Interface| {
+        let found = sources.iter().find_map(|s| first_free(s, &used, Some(connector(unit, inlet))))?;
+        used.insert(found.clone());
+        Some(found)
+    };
+    let mut out = Vec::new();
+    for (turn, inlet) in inlets[first + 1..].iter().enumerate() {
+        let from = PortRef { device_id: unit.id.clone(), iface_id: inlet.id.clone() };
+        if document.rack_cables.iter().any(|c| c.a_end == from || c.b_end == from) {
+            continue;
+        }
+        let to = if turn % 2 == 0 { take(&others, inlet)? } else { take(&[source], inlet)? };
+        out.push((from, to));
+    }
+    Some(out)
 }
 
 /// Joins several pairs of ports in one colour. All of them, or none. Returns the

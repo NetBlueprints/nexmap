@@ -1170,7 +1170,8 @@ impl Laying<'_> {
     /// Cords along the wall and over the floor, from each room's socket and from strips.
     fn cords(&mut self) {
         let mut drawn = 0;
-        let mut racks: Vec<usize> = Vec::new();
+        let mut racks: Vec<(usize, usize)> = Vec::new();
+        let mut beside: HashMap<(usize, usize), usize> = HashMap::new();
         let mut out_of: HashMap<usize, usize> = HashMap::new();
         let mut runs = Vec::new();
         // Strips and batteries first, as they carry the others.
@@ -1192,10 +1193,12 @@ impl Laying<'_> {
             }
             if let Stands::Rack(rack) = to.how {
                 // One cord goes into a rack, and the rest are inside of it.
-                if racks.contains(&rack) || from.is_some_and(|f| f.how == to.how) {
+                // What has two of them from outside shows both.
+                let other = racks.iter().any(|(r, node)| *r == rack && *node != lead.to);
+                if other || from.is_some_and(|f| f.how == to.how) {
                     continue;
                 }
-                racks.push(rack);
+                racks.push((rack, lead.to));
             }
             let mut points: Vec<V3> = match (lead.from, from) {
                 (0, _) => {
@@ -1261,7 +1264,13 @@ impl Laying<'_> {
                 }
                 Stands::Wall => {}
             }
+            // Two cords between the same two lie beside each other, so that each can be pulled.
+            let twins = beside.entry((lead.from, lead.to)).or_insert(0);
+            // To the left, where the first one does not hide what is behind it.
+            let end = points.len().saturating_sub(1);
+            points[..end].iter_mut().for_each(|p| p[0] -= 8. * *twins as f32);
             points.iter_mut().for_each(|p| p[1] += to.row);
+            *twins += 1;
             drawn += 1;
             runs.push(Run {
                 lead: index,

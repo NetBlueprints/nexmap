@@ -27,7 +27,7 @@ use super::{
 use crate::{
     audio::{self, Sound},
     theme::MONO,
-    ui::{Tone, eyebrow, name_field},
+    ui::{Tone, eyebrow, mid_sentence, name_field},
 };
 
 /// The most racks added at once.
@@ -357,7 +357,7 @@ impl RackDesigner {
             )
             .when(form.then.is_some(), |el| {
                 let what = match &form.then {
-                    Some(What::Gear(gear)) => format!("The {}", gear.label.to_lowercase()),
+                    Some(What::Gear(gear)) => format!("The {}", mid_sentence(gear.label)),
                     Some(What::Device(id)) => {
                         self.floor.device(id).map_or("The gear".into(), |d| d.name.clone())
                     }

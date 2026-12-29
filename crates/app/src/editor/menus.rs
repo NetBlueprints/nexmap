@@ -14,7 +14,7 @@ use super::{
     picker::{Picker, PickerEvent},
     session::Session,
 };
-use crate::assets::icon;
+use crate::{assets::icon, overlay};
 
 /// What the pointer was on, which decides the menu.
 enum Target {
@@ -63,8 +63,9 @@ impl Canvas {
             }
             cx.notify();
         });
+        let key = overlay::closes_with_a_key(&menu, &self.focus, cx, |this| this.popup = None);
         menu.focus_handle(cx).focus(window, cx);
-        self.popup = Some((place, Popup::Menu(menu), gone));
+        self.popup = Some((place, Popup::Menu(menu), Subscription::join(gone, key)));
         cx.notify();
     }
 

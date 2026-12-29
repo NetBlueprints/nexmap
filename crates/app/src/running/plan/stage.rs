@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::{component::ActiveTheme as _, prelude::FluentBuilder as _, *};
 use nexmap_model::Id;
-use nexmap_running::plan::{Is, Key, Part, Spot, can_carry};
+use nexmap_running::plan::{Is, Key, Part, Spot, Thing, can_carry};
 use nexmap_services::Kind;
 
 use super::{
@@ -114,6 +114,10 @@ impl Plan {
                 (self.fits, self.near) = (false, None);
                 cx.notify();
             }
+        }
+        // Something else is under the pointer now.
+        if self.drag.is_none() {
+            (self.hover, self.hovered) = (self.aim(event.position), event.position);
         }
     }
 
@@ -347,7 +351,7 @@ impl Plan {
             None => {
                 let aim = self.aim(to);
                 if aim != self.hover {
-                    self.hover = aim;
+                    (self.hover, self.hovered) = (aim, to);
                     cx.notify();
                 }
             }
@@ -356,6 +360,8 @@ impl Plan {
 
     fn lift(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         match self.drag.take() {
+            // The wheel only slides, and a press of it chooses nothing.
+            Some(Drag::Pressed { .. }) if event.button == MouseButton::Middle => {}
             Some(Drag::Pressed { on, extend, .. }) => {
                 self.adding = None;
                 match (on, self.ask.is_some()) {
@@ -445,6 +451,10 @@ impl Plan {
         let hint = match &self.drag {
             Some(Drag::Moving { at }) => Some((*at, self.moving_words(*at))),
             Some(Drag::Joining { from, at }) => Some((*at, self.joining_words(from, *at))),
+            // From afar nothing says its name but what the pointer is on.
+            None if self.popup.is_none() && self.eye.scale < super::places::NAMED => {
+                self.hover.and_then(|i| self.design.get(i)).map(|t| (self.hovered, Some(self.called(t))))
+            }
             _ => None,
         };
         div()
@@ -569,9 +579,12 @@ impl Plan {
             .children(hint.and_then(|(at, words)| {
                 let at = at - self.origin;
                 words.map(|words| {
+                    let right = f32::from(at.x) > self.size.0 * 0.7;
                     div()
+                        .debug_selector(|| "plan-hint".into())
                         .absolute()
-                        .left(at.x + px(14.))
+                        .when(!right, |el| el.left(at.x + px(14.)))
+                        .when(right, |el| el.right(px(self.size.0) - at.x + px(8.)))
                         .top(at.y + px(12.))
                         .px_2()
                         .py_1()
@@ -593,6 +606,20 @@ impl Plan {
             .children(self.adding_card(cx))
             .children(self.empty_words(cx))
             .when(self.popup.is_some(), |el| el.children(self.render_popup()))
+    }
+
+    /// Its name, and where it runs.
+    fn called(&self, thing: &Thing) -> String {
+        let on = self.design.at(&thing.key).and_then(|i| self.design.above(i).first().copied());
+        match on.and_then(|i| self.design.get(i)) {
+            Some(on) => format!("{} on {}", thing.name, on.name),
+            None => thing.name.to_string(),
+        }
+    }
+
+    /// What is said beside the pointer. Used by tests.
+    pub fn hint(&self) -> Option<String> {
+        self.hover.and_then(|i| self.design.get(i)).map(|t| self.called(t))
     }
 
     fn moving_words(&self, at: Point<Pixels>) -> Option<String> {

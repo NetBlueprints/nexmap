@@ -1365,6 +1365,14 @@ impl Shell {
                         racks.update(cx, |racks, cx| racks.show_rack(rack.clone(), cx));
                     }
                 }
+                WorkbenchEvent::WithoutPower(gear) => {
+                    this.turn_to(Side::Racks, window, cx);
+                    if let Stage::Design(design) = &this.stage
+                        && let Some(racks) = &design.racks
+                    {
+                        racks.update(cx, |racks, cx| racks.show_suggested(gear, cx));
+                    }
+                }
                 WorkbenchEvent::Configs => this.export_as(transfer::Kind::Configs, window, cx),
                 WorkbenchEvent::EditPorts(device) => this.edit_ports(device.clone(), window, cx),
                 WorkbenchEvent::Labels => this.export_as(transfer::Kind::Labels, window, cx),
@@ -2721,7 +2729,11 @@ impl Render for Shell {
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::type_in))
             .on_action(cx.listener(Self::what_helps))
-            .on_action(cx.listener(|this, _: &GoHome, window, cx| this.go_home(window, cx)))
+            .on_action(cx.listener(|this, _: &GoHome, window, cx| {
+                if !this.is_behind(window, cx) {
+                    this.go_home(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ShowHistory, window, cx| this.show_history(window, cx)))
             .on_action(cx.listener(|this, _: &CompareFile, window, cx| {
                 if !this.is_busy(window, cx) {

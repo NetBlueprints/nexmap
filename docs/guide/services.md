@@ -93,6 +93,8 @@ At the top you can turn the plan. **By machine** has each machine as a frame wit
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/servicesbyneed-dark.webp"><img src="images/servicesbyneed-light.webp" alt="The same office by need: people, what they use, what that needs, where it runs, and power, in columns joined by lines"></picture>
 
+From afar the plan leaves out the small names. Rest the pointer on something and it says what it is and where it runs.
+
 **Find anything here** (<kbd>Ctrl</kbd>+<kbd>F</kbd>) looks through names, addresses and ports. **Show or hide the library** and **Show or hide the details** make room.
 
 ## The whole design as a sheet
@@ -109,7 +111,7 @@ Under **Let life happen** something goes wrong: the cat finds the power strip, a
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/roomscat-dark.webp"><img src="images/roomscat-light.webp" alt="The cat lies on the power strip. The server and the PC are dark, four people are listed with what they cannot do, and NexMap suggests to put the server on the UPS"></picture>
 
-- Click a machine or a cable to pull its plug. What a click will pull has a frame first. Click it again to put it back. On the keyboard, <kbd>Right</kbd> goes to the next machine and <kbd>U</kbd> pulls the plug.
+- Click a machine or a cable to pull its plug. What a click will pull has a frame first. Click it again to put it back. On the keyboard, <kbd>Right</kbd> goes to the next machine and <kbd>U</kbd> pulls the plug. A machine with a second power supply goes on, and that is said. The next click pulls its second plug instead, and the one after puts it back. The words beside the frame say which: *cord 2 of 2*.
 - **Put everything back**, or <kbd>Esc</kbd>, does what it says.
 - **What would help** may offer to try something. That changes nothing until you choose **Keep it in the design**.
 - Right-click a machine to go to it in the plan. **See it as a plan** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd>) goes back.

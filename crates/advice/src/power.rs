@@ -15,7 +15,7 @@ use nexmap_engine::{
 use nexmap_model::{Device, Document, Id, PartKind};
 use nexmap_rack::{
     Feed,
-    gear::{feed_of_source, feeds_of, has_slot, is_pdu, is_rack_ups, needs_power_cord},
+    gear::{feed_of_source, feeds_of, has_slot, is_pdu, is_rack_ups, is_transfer_switch, needs_power_cord},
     parts::supplies_of,
     power::{RackPower, leads},
 };
@@ -49,15 +49,69 @@ pub(crate) fn find(sums: &Sums, stop: &dyn Fn() -> bool, found: &mut Vec<Tried>)
         if stop() {
             return None;
         }
+        let woken = wake(sums, i, found);
         if rack.dark.iter().all(HashSet::is_empty) {
             continue;
         }
-        in_rack(sums, i, found);
+        in_rack(sums, i, &woken, found);
     }
     Some(())
 }
 
-fn in_rack(sums: &Sums, at: usize, found: &mut Vec<Tried>) {
+/// A strip for gear that has no power today, because no outlet is left for its cords. Returns
+/// the feeds that one was found for. A second one only where it is for other gear.
+fn wake(sums: &Sums, at: usize, found: &mut Vec<Tried>) -> Vec<Feed> {
+    let rack = &sums.racks[at];
+    let none = unpowered(&rack.power);
+    if none.is_empty() {
+        return Vec::new();
+    }
+    let mut strips: Vec<(Feed, HashSet<Id>, Gain)> = Vec::new();
+    for feed in Feed::BOTH {
+        let coverage = rack.power.coverage(feed);
+        if coverage.cords <= coverage.outlets {
+            continue;
+        }
+        let change = Change::Strip { rack: rack.rack.clone(), feed, devices: Vec::new() };
+        let mut document = sums.document.clone();
+        change.apply(&mut document, LengthUnit::default());
+        let Some(power) = power_of(&document, &rack.rack) else { continue };
+        let (left, dark) = (unpowered(&power), dark(&power));
+        // It has to stay on when the other feed fails, or a strip that trips would be no answer.
+        let falls = &dark[feed.other() as usize];
+        let on: HashSet<Id> =
+            none.iter().filter(|id| !left.contains(*id) && !falls.contains(*id)).cloned().collect();
+        let gain = sums.change(&sums.feeds_with(at, &power)).filter(|_| left.is_subset(&none));
+        if let Some(gain) = gain.filter(|_| !on.is_empty()) {
+            strips.push((feed, on, gain));
+        }
+    }
+    strips.sort_by_key(|(feed, on, gain)| (Reverse(on.len()), Reverse(gain.worth), *feed));
+    if strips.len() == 2 && strips[1].1.is_subset(&strips[0].1) {
+        strips.pop();
+    }
+    let name = sums.document.racks.get(rack.rack.as_str()).map_or("the rack", |r| r.name.as_str());
+    for (feed, on, gain) in &strips {
+        found.push(Tried {
+            small: false,
+            change: Change::Strip { rack: rack.rack.clone(), feed: *feed, devices: Vec::new() },
+            cost: Cost::Strip,
+            trouble: Trouble::Feed(feed.other()),
+            worth: gain.worth,
+            stays_on: gain.stays_on,
+            wakes: sums.document.devices.ids().filter(|id| on.contains(*id)).cloned().collect(),
+            only: None,
+            note: None,
+            steps: 1,
+            kin: format!("wake {feed}"),
+            name: name.to_owned(),
+        });
+    }
+    strips.into_iter().map(|(feed, ..)| feed).collect()
+}
+
+/// `woken` are the feeds that have a strip in the list already.
+fn in_rack(sums: &Sums, at: usize, woken: &[Feed], found: &mut Vec<Tried>) {
     let rack = &sums.racks[at];
     let fleet_gear: Vec<&Device> = sums
         .document
@@ -87,7 +141,7 @@ fn in_rack(sums: &Sums, at: usize, found: &mut Vec<Tried>) {
         if !unpowered(&power).is_subset(&sums.unpowered) {
             return None;
         }
-        sums.gain(&sums.feeds_with(at, &dark(&power)))
+        sums.gain(&sums.feeds_with(at, &power))
     };
     // As many as gain by it together. One that finds no outlet, or is too much for the strip,
     // stays where it is.
@@ -121,6 +175,7 @@ fn in_rack(sums: &Sums, at: usize, found: &mut Vec<Tried>) {
             trouble: Trouble::Feed(gain.feed),
             worth: gain.worth,
             stays_on: gain.stays_on,
+            wakes: Vec::new(),
             only: None,
             note: None,
             steps,
@@ -145,11 +200,11 @@ fn in_rack(sums: &Sums, at: usize, found: &mut Vec<Tried>) {
         }
 
         // A strip, where cords wait for an outlet or would, if there were a feed to go to.
-        if rack.power.strips.is_empty() {
+        if rack.power.strips.is_empty() || woken.contains(&feed) {
             continue;
         }
         let coverage = rack.power.coverage(feed);
-        if coverage.units.len() <= coverage.outlets && waits.is_empty() {
+        if coverage.cords <= coverage.outlets && waits.is_empty() {
             continue;
         }
         let strip = |devices: Vec<Id>| Change::Strip { rack: rack.rack.clone(), feed, devices };
@@ -191,7 +246,7 @@ fn has_feed(sums: &Sums, at: usize, feed: Feed) -> bool {
     sums.document.devices.iter().any(|d| {
         d.rack_id.as_ref() == Some(&rack.rack)
             && (needs_power_cord(d) && feeds_of(d).contains(&feed)
-                || (is_rack_ups(d) || is_pdu(d)) && feed_of_source(d) == feed)
+                || (is_rack_ups(d) || is_pdu(d) && !is_transfer_switch(d)) && feed_of_source(d) == feed)
     })
 }
 

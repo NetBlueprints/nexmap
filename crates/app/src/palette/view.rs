@@ -512,6 +512,9 @@ impl Render for Palette {
                     }),
             )
             .child(body)
+            .children(self.index.where_lifelines_is(&self.typed(cx)).map(|words| {
+                div().debug_selector(|| "lifelines-off".into()).px_4().pb_3().child(quiet(words, cx))
+            }))
             .child(
                 div()
                     .h(px(36.))

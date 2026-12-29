@@ -101,7 +101,9 @@ impl Command {
     /// The other words it is found by, without those for what is off.
     pub fn words(&self, lifelines: bool) -> String {
         const OF_LIFELINES: [&str; 2] = ["lifelines", "services"];
-        let kept = |w: &&str| lifelines || !OF_LIFELINES.contains(w);
+        // The way there is only offered where there is something of it, also while it is off.
+        let way = self.name() == "app::OpenServices";
+        let kept = |w: &&str| lifelines || way || !OF_LIFELINES.contains(w);
         self.also.split(' ').filter(kept).collect::<Vec<_>>().join(" ")
     }
 
@@ -136,7 +138,7 @@ commands! {
         "Open a file" FolderOpen Nothing "load import nexmap" => k::OpenFile;
         "Go to the project library" ArrowLeft Project "home all projects close back" => k::GoHome;
         "Go to the diagram" Topology Project "network designer switch" => k::OpenDiagram;
-        "Go to what runs here" Isometric Project "services plan docker virtual machines what stops if dependencies switch" => k::OpenServices;
+        "Go to what runs here" Isometric Project "lifelines services plan docker virtual machines what stops if dependencies switch" => k::OpenServices;
         "Go to the racks" Rack Project "rack designer cabinet switch" => k::OpenRacks;
         "Present" Fullscreen Project "presentation full screen slideshow show read-only" => k::Present;
         "Topology outline" Docs Project "text list screen reader accessibility read summary" => k::ShowOutline;

@@ -232,42 +232,12 @@ pub(super) fn paint_areas(pen: &mut Pen, floor: &Floor, work: Option<&Work>, loo
         if !zone.closed {
             pen.quad(line, c.edge);
         }
-        // The head stays in view while the racks under it are.
-        let head = head_box(frame, pen.bounds.size.width.into());
-        let corner = pen.bounds.origin + point(px(head.x as f32).round(), px(head.y as f32).round());
-        let (top, left) = (corner.y, corner.x + px(12.));
-        let mut start = left;
-        if !zone.racks.is_empty() {
-            mark(
-                pen,
-                point(left + px(3.), top + px(19.)),
-                zone.closed,
-                if hovered { c.ink } else { c.muted },
-            );
-            start += px(14.);
+        if !over_racks(floor, look.view, frame, zone) {
+            title(pen, floor, work, look, (index, zone), frame, c);
         }
-        let end = corner.x + px(head.width as f32);
-        let most = f32::from(end - start) - 10.;
-        let buttons = tools(head).count() as f32 * TOOL_PX as f32;
-        let beside = most - buttons;
-        let name = areas::name(&floor.document, zone.place.as_ref());
-        let ink = if zone.place.is_some() { c.ink } else { c.muted };
-        // A long name is set a little smaller before it is cut short.
-        let fits = name.chars().count() as f32 * 8.2 <= beside;
-        let size = if fits { 13. } else { 11.5 };
-        let words = Style { weight: FontWeight::SEMIBOLD, most: beside, ..style(size, ink) };
-        pen.text(&name, point(start, top + px(19.)), words);
-        let about = holds(floor, work, zone, most);
-        let small = Style { mono: true, most, ..style(10., c.muted) };
-        pen.text(&about, point(start, top + px(35.)), small);
         if look.cables {
             let runs = work.and_then(|w| w.runs.get(index)).map_or(&[][..], Vec::as_slice);
             lines(pen, box_, runs, zone.closed, c);
-        }
-        for (tool, at) in tools(head) {
-            let hovered = look.hover == Some(Hit::Tool(index, tool));
-            let on = tool == Tool::Alone && look.zone == Some(index);
-            glyph(pen, tool.icon(), area_of(pen, at), hovered, on, c);
         }
         if zone.closed {
             silhouettes(pen, floor, zone, box_, c);
@@ -277,6 +247,73 @@ pub(super) fn paint_areas(pen: &mut Pen, floor: &Floor, work: Option<&Work>, loo
         if !zone.closed {
             rows(pen, floor, zone, floor_y, c);
         }
+    }
+}
+
+/// Whether the head of a room, which stays on the stage, lies on the room's racks there.
+fn over_racks(floor: &Floor, view: Viewport, frame: Rect, zone: &Zone) -> bool {
+    let tops = zone.racks.clone().filter_map(|i| floor.cabinet(i)).map(|c| c.y);
+    let top = tops.reduce(f64::min).filter(|_| !zone.closed);
+    let head = head_box(frame, f64::MAX);
+    top.is_some_and(|y| view.to_screen(Point { x: 0., y }).y < head.y + head.height - 4.)
+}
+
+/// The heads that lie on racks, on a ground of their own.
+pub(super) fn paint_heads(pen: &mut Pen, floor: &Floor, work: Option<&Work>, look: &Look, c: &Palette) {
+    for (index, zone) in shown(floor, look) {
+        let frame = frame(floor, work, look.view, look.cables, zone);
+        if !over_racks(floor, look.view, frame, zone) || !area_of(pen, frame).intersects(&pen.bounds) {
+            continue;
+        }
+        let head = area_of(pen, head_box(frame, pen.bounds.size.width.into()));
+        // From the edge of the stage on, so that nothing shows above it.
+        let top = head.top().min(pen.bounds.top() + px(4.)) - px(4.);
+        let ground =
+            Bounds { origin: point(head.left(), top), size: size(head.size.width, head.bottom() - top) };
+        pen.quad(ground, c.page);
+        pen.quad(Bounds { origin: ground.bottom_left(), size: size(head.size.width, px(1.)) }, c.edge);
+        title(pen, floor, work, look, (index, zone), frame, c);
+    }
+}
+
+/// The name of a room, what it holds, and its buttons.
+fn title(
+    pen: &mut Pen,
+    floor: &Floor,
+    work: Option<&Work>,
+    look: &Look,
+    (index, zone): (usize, &Zone),
+    frame: Rect,
+    c: &Palette,
+) {
+    let hovered = look.hover == Some(Hit::Area(index));
+    // The head stays in view while the racks under it are.
+    let head = head_box(frame, pen.bounds.size.width.into());
+    let corner = pen.bounds.origin + point(px(head.x as f32).round(), px(head.y as f32).round());
+    let (top, left) = (corner.y, corner.x + px(12.));
+    let mut start = left;
+    if !zone.racks.is_empty() {
+        mark(pen, point(left + px(3.), top + px(19.)), zone.closed, if hovered { c.ink } else { c.muted });
+        start += px(14.);
+    }
+    let end = corner.x + px(head.width as f32);
+    let most = f32::from(end - start) - 10.;
+    let buttons = tools(head).count() as f32 * TOOL_PX as f32;
+    let beside = most - buttons;
+    let name = areas::name(&floor.document, zone.place.as_ref());
+    let ink = if zone.place.is_some() { c.ink } else { c.muted };
+    // A long name is set a little smaller before it is cut short.
+    let fits = name.chars().count() as f32 * 8.2 <= beside;
+    let size = if fits { 13. } else { 11.5 };
+    let words = Style { weight: FontWeight::SEMIBOLD, most: beside, ..style(size, ink) };
+    pen.text(&name, point(start, top + px(19.)), words);
+    let about = holds(floor, work, zone, most);
+    let small = Style { mono: true, most, ..style(10., c.muted) };
+    pen.text(&about, point(start, top + px(35.)), small);
+    for (tool, at) in tools(head) {
+        let hovered = look.hover == Some(Hit::Tool(index, tool));
+        let on = tool == Tool::Alone && look.zone == Some(index);
+        glyph(pen, tool.icon(), area_of(pen, at), hovered, on, c);
     }
 }
 

@@ -2110,19 +2110,37 @@ pub(super) fn supply_facts(
     }
     let muted = cx.theme().muted_foreground;
     let rows = supplies.iter().map(|supply| {
-        let cord =
-            power.and_then(|p| p.cords_of(&device.id).find(|c| c.supply.as_ref() == Some(&supply.part.id)));
-        let feed = cord.map_or(supply.feed, |c| c.feed);
-        let outlet = cord.and_then(|c| c.plug.as_ref()).map(|p| p.outlet.clone());
+        let cord = power.and_then(|p| p.cord_in(&device.id, &supply.part.id));
+        let feed = cord.and_then(|c| Some(power?.feed_label(c))).unwrap_or(supply.feed.to_string());
+        // The outlet of a cord that nobody has drawn is only where the plan has it.
+        let outlet = |drawn: bool| {
+            let plug = cord.filter(|c| c.drawn == drawn).and_then(|c| c.plug.as_ref());
+            plug.map(|p| p.outlet.clone()).filter(|name| !name.is_empty())
+        };
         let load = power.and_then(|p| p.supply_load(device, &supply.part.id));
         let mut value = vec![format!("feed {feed}")];
-        value.extend(outlet);
+        value.extend(outlet(true));
         value.extend(load.map(|(now, _)| match supply.part.watts {
             Some(most) if most > 0. => format!("{} of {} W", now.round(), most),
             _ => format!("{} W", now.round()),
         }));
         let stays = power.is_none_or(|p| p.survives_without(&device.id, &supply.part.id));
-        let words = if supplies.len() == 1 {
+        let plugged = match cord {
+            Some(cord) if !cord.drawn && cord.plug.is_none() && power.is_some_and(|p| !p.is_live(cord)) => {
+                Some("No outlet is left for it.".to_owned())
+            }
+            Some(cord) if !cord.drawn => Some(match outlet(false) {
+                Some(outlet) => format!("No cord is drawn. It counts as plugged in {outlet}."),
+                None => "No cord is drawn.".into(),
+            }),
+            _ => None,
+        };
+        let open = power.is_some_and(|p| p.is_open());
+        let words = if open {
+            "What happens if it fails is not known until a power strip is in the rack."
+        } else if stays && nexmap_rack::gear::is_transfer_switch(device) {
+            "If it fails, the other input carries on."
+        } else if supplies.len() == 1 {
             "The only one. Without it the device is off."
         } else if stays {
             "If it fails, the others carry on."
@@ -2133,6 +2151,7 @@ pub(super) fn supply_facts(
             .flex()
             .flex_col()
             .child(fact(title(supply.part).to_owned(), value.join(" · "), cx))
+            .children(plugged.map(|plugged| div().text_xs().text_color(muted).child(plugged)))
             .child(div().text_xs().text_color(muted).child(words))
     });
     Some(

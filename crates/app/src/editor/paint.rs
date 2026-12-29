@@ -1327,7 +1327,7 @@ fn paint_zone(pen: &mut Pen, zone: &Zone, look: &Look, paper: Paper, cx: &mut Ap
     } else {
         pen.line(&points, if chosen { 1.75 } else { 1.25 }, Dash::Dashed, line);
     }
-    if let Some(place) = zone.name_area(pen.view.scale)
+    if let Some((place, name)) = zone.name_at(pen.view.scale)
         && look.editing.as_ref() != Some(&zone.id)
     {
         let size = px((11.5 * pen.view.scale).clamp(9., 20.) as f32);
@@ -1339,7 +1339,7 @@ fn paint_zone(pen: &mut Pen, zone: &Zone, look: &Look, paper: Paper, cx: &mut Ap
             align: TextAlign::Left,
             ground: None,
         };
-        pen.text(zone.label.clone(), pen.rect(place).origin, style, cx);
+        pen.text(name, pen.rect(place).origin, style, cx);
     }
 }
 

@@ -46,7 +46,7 @@ There is nothing to do. The Store installs new versions while NexMap is closed, 
 
 ### On Windows, with the installer
 
-NexMap closes, and a small window shows how far the installer is. Other NexMap windows close too. Their unsaved work is kept, and is back when you open the project again.
+NexMap closes, and a small window shows how far the installer is. Other NexMap windows close too. Their unsaved work is kept, and is back when you open the project again. The installer says the same if you start it yourself while NexMap is open.
 
 If NexMap was installed for everyone, Windows asks for an administrator first.
 
@@ -95,7 +95,7 @@ You can have both, and even have both open. A project can be changed in one wind
 | Flatpak | `flatpak uninstall xyz.nexmap.NexMap` |
 | AppImage, archive | Delete the file |
 
-Removing the app does not touch your projects, your unsaved work or your settings. That is so for NexMap from the Microsoft Store too, although Windows says there **This app and its related info will be uninstalled**: NexMap keeps nothing of yours where Windows clears up. If you have two, removing one leaves the other as it was.
+Removing the app does not touch your projects, your unsaved work or your settings. The question on Windows says so too. That is so for NexMap from the Microsoft Store too, although Windows says there **This app and its related info will be uninstalled**: NexMap keeps nothing of yours where Windows clears up. If you have two, removing one leaves the other as it was.
 
 To remove all of that too, delete the library folder and the app's own folder. [Where everything is kept](saving.md#where-everything-is-kept) says where they are. A Mac also keeps a small file of its own about the app, `~/Library/Preferences/xyz.nexmap.NexMap.plist`.
 

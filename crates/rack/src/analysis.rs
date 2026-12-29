@@ -73,6 +73,17 @@ pub fn analyse(document: &Document, focus: Focus) -> Analysis {
     Analysis { racks, fleet: budget, failures, cabling, comparison, lanes, suggestions }
 }
 
+/// The gear that has no power even now, rack by rack. It is the same that the score and the test
+/// of a feed find, for whoever does not look at the racks.
+pub fn without_power(document: &Document) -> Vec<Id> {
+    let (fleet, leads) = (Fleet::new(document), crate::power::leads(document));
+    let dark = fleet.racks().iter().flat_map(|rack| {
+        let power = RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads);
+        power.dark_now()
+    });
+    dark.collect()
+}
+
 /// What there is to say about the cables of each rack. A run or a link between two racks
 /// counts in both, and a finding once in each rack it touches.
 struct CableCounts<'a>(HashMap<&'a Id, Cables>);
@@ -148,7 +159,7 @@ mod tests {
             [cable("x", ("a", "a-0"), ("b", "b-0"))],
         );
         let analysis = analyse(&doc, Focus::default());
-        let cabling = |r: &str| analysis.rack(r).unwrap().health.parts[2].score;
+        let cabling = |r: &str| analysis.rack(r).unwrap().health.parts.last().unwrap().score;
         assert_eq!([cabling("r1"), cabling("r2"), cabling("r3")], [0.75, 0.75, 1.]);
     }
 
@@ -164,7 +175,7 @@ mod tests {
         doc.links.insert(link("l", "a", "b"));
         let analysis = analyse(&doc, Focus::default());
         assert!(analysis.suggestions.iter().any(|s| s.title.contains("no cabling")));
-        let cabling = |r: &str| analysis.rack(r).unwrap().health.parts[2].clone();
+        let cabling = |r: &str| analysis.rack(r).unwrap().health.parts.last().unwrap().clone();
         assert_eq!((cabling("r1").percent(), cabling("r2").percent()), (0, 0));
         assert_eq!(cabling("r1").note, "1 link has no cabling.");
         assert_eq!(cabling("r3").percent(), 100);
@@ -180,11 +191,14 @@ mod tests {
         let analysis = analyse(doc, Focus::default());
         for report in &analysis.racks {
             let health = &report.health;
-            let part = health.parts.iter().find(|p| p.part == Part::Redundancy).unwrap();
+            let Some(part) = health.parts.iter().find(|p| p.part == Part::Redundancy) else {
+                assert!(health.score.is_none());
+                continue;
+            };
             let dark: Vec<_> =
                 Feed::BOTH.iter().flat_map(|f| FeedFailure::new(*f, [&report.power]).dark).collect();
             let says = format!("{what}: {} {health:?} {dark:?}", report.rack);
-            let calm = health.biggest_risk().starts_with("No risks") || health.score == 100;
+            let calm = health.biggest_risk().starts_with("No risks") || health.score == Some(100);
             assert!(!calm || dark.is_empty(), "{says}");
             assert_eq!(part.score >= 1. || part.percent() == 100, part.score >= 1., "{says}");
             assert!(part.score < 1. || dark.is_empty(), "{says}");
@@ -319,7 +333,7 @@ mod tests {
         let focus = Focus { rack: Some("r1"), device: Some("d3") };
         let analysis = analyse(doc, focus);
         for report in &analysis.racks {
-            assert!(report.health.score <= 100);
+            assert!(report.health.score.is_none_or(|s| s <= 100));
             for device in doc.devices.iter() {
                 for failure in &analysis.failures {
                     report.power.fate(&device.id, failure);

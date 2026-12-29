@@ -43,7 +43,7 @@ pub use password::{PasswordEvent, PasswordWindow};
 use review::Trouble;
 pub use review::{Controls, Input, Review};
 pub(crate) use save::no_dialog;
-pub(crate) use save::{guard, read as read_bytes, with_ending, write as write_file};
+pub(crate) use save::{guard, read as read_bytes, whole_place_of, with_ending, write as write_file};
 #[cfg(feature = "frames")]
 pub use shots::shots;
 

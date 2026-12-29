@@ -17,7 +17,7 @@ use nexmap_library::{Project, ProjectSort, Status};
 use nexmap_model::Id;
 
 use super::{
-    data::{Kind, Need, ago, count, due_words, grouped, holds, overdue},
+    data::{Kind, Need, ago, count, due_words, grouped, holds, only_unsaved, overdue},
     drawer::Tab,
     menu,
     pieces::{
@@ -511,7 +511,8 @@ impl Home {
                     div().size_full().pt(px(inset)).px_4().child(racks.picture(8.)).into_any_element()
                 }
                 Cover::Blank => {
-                    sign(Icon::Topology, "Nothing drawn yet", muted.opacity(0.7)).into_any_element()
+                    let words = if only_unsaved(project) { "Nothing saved yet" } else { "Nothing drawn yet" };
+                    sign(Icon::Topology, words, muted.opacity(0.7)).into_any_element()
                 }
             }
         };
@@ -867,7 +868,11 @@ impl Home {
                         .tooltip(tip(many.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ")))
                         .into_any_element(),
                 },
-                number(project.counts.map(|c| c.devices), cx.theme().foreground).into_any_element(),
+                number(
+                    project.counts.filter(|_| !only_unsaved(project)).map(|c| c.devices),
+                    cx.theme().foreground,
+                )
+                .into_any_element(),
                 number(
                     project.open_issues,
                     match project.open_issues {

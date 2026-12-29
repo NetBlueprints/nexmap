@@ -175,6 +175,21 @@ impl Panel {
         if !ready {
             return div().p_4().text_sm().child("Checking the design.").into_any_element();
         }
+        if let Some(words) = analysis.no_power_words().filter(|_| issues.is_empty()) {
+            let show = Button::new("show-no-power")
+                .debug_selector(|| "show-no-power".into())
+                .outline()
+                .xsmall()
+                .label("Show them")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(super::PanelEvent::WithoutPower)));
+            return nothing(
+                Scene::AllClear,
+                "The diagram is clear",
+                format!("{words}, though. Suggestions beside the racks say what they need."),
+                Some(show.into_any_element()),
+                cx,
+            );
+        }
         if issues.is_empty() {
             return nothing(
                 Scene::AllClear,
@@ -384,7 +399,7 @@ impl Panel {
     pub(super) fn health(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let analysis = self.analysis.read(cx);
         let (health, redundancy) = (analysis.health.clone(), analysis.redundancy.clone());
-        let Soundness { tone, word, says, early } = analysis.soundness;
+        let Soundness { tone, word, says, early, at_home } = analysis.soundness;
         let document = self.session.read(cx).document().clone();
         // The list takes the room of all of it: there is enough to read in it.
         if self.helps.read(cx).is_open() {
@@ -451,6 +466,7 @@ impl Panel {
             .child(fact("Separate pieces", health.segments));
 
         let index = self.tasks.as_ref().map(|tasks| tasks.read(cx).index().clone());
+        let twins = nexmap_advice::Twins::new(&document);
         let risks: Vec<AnyElement> = health
             .issues
             .iter()
@@ -458,8 +474,8 @@ impl Panel {
             .enumerate()
             .map(|(i, issue)| {
                 let about = issue.clone();
-                let backup = (issue.code == Code::SinglePointOfFailure)
-                    .then(|| issue.objects.first().filter(|id| document.devices.contains(id.as_str())))
+                let backup = (issue.code == Code::SinglePointOfFailure && !at_home)
+                    .then(|| issue.objects.first().filter(|id| twins.help(id)))
                     .flatten()
                     .cloned();
                 div()
@@ -514,7 +530,8 @@ impl Panel {
             })
             .collect();
         let clear = risks.is_empty();
-        let plan = resilience::plan_hardening(&document);
+        let mut plan = resilience::plan_hardening(&document);
+        plan.retain(|twin| twins.help(&twin.device));
         let risks = div()
             .flex()
             .flex_col()
@@ -546,7 +563,7 @@ impl Panel {
                         el.child(div().px_2().flex().child(badge(Tone::Good, "Nothing lowers the score", cx)))
                     })
                     .children(risks)
-                    .when(plan.len() > 1, |el| {
+                    .when(plan.len() > 1 && !at_home, |el| {
                         el.child(
                             div().flex().px_2().pt_2().child(
                                 Button::new("harden")

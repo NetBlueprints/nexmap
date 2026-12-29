@@ -4727,6 +4727,7 @@ name = "nexmap-advice"
 version = "0.7.1"
 dependencies = [
  "nexmap-engine",
+ "nexmap-export",
  "nexmap-model",
  "nexmap-plan",
  "nexmap-rack",
@@ -4762,6 +4763,7 @@ dependencies = [
  "resvg",
  "ring",
  "rusqlite",
+ "rustix",
  "serde_json",
  "sys-locale",
  "tempfile",
@@ -4948,6 +4950,7 @@ dependencies = [
 name = "nexmap-sound"
 version = "0.7.1"
 dependencies = [
+ "alsa",
  "cpal",
 ]
 

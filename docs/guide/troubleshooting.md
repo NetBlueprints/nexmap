@@ -22,13 +22,17 @@ If it still says so, [tell us](https://github.com/NetBlueprints/nexmap/issues/ne
 
 **Smart App Control blocks it on Windows 11.** This part of Windows can stop apps that are not signed, and NexMap is not signed yet. Unlike **Windows protected your PC**, it has no **Run anyway**, and Windows cannot make an exception for one app. Get NexMap [from the Microsoft Store](install.md#from-the-microsoft-store) instead: that one is signed, by Microsoft. Smart App Control can be turned off in **Windows Security**, under **App & browser control**, but then it no longer protects you from other apps either, and Windows may not let you turn it on again. We do not advise it for NexMap alone.
 
-**On Linux, nothing happens.** Start it in a terminal and read what it says: `nexmap`, or the path of the AppImage.
+**On Linux, nothing happens.** If the graphics cannot be started, NexMap says so in a small window that offers this page, or in a notification, and then the page opens by itself. A system that has nothing for either shows nothing. Start NexMap in a terminal then and read what it says: `nexmap`, or the path of the AppImage.
 
 - *Permission denied*: make the AppImage runnable with `chmod +x`.
 - *GLIBC_2.35 not found*, or similar: your system is too old for this file. Try the Flatpak.
 - Something about a graphics adapter: NexMap found neither Vulkan nor OpenGL. Install the driver for your graphics card. On Debian and Ubuntu, `mesa-vulkan-drivers` serves most Intel and AMD cards. For NVIDIA, install its own driver.
 
 **It opened before, and does not since an update.** See [If a new version does not open](update.md#if-a-new-version-does-not-open).
+
+## There is no sound on Linux
+
+Look under [Sound and motion](settings.md#sound-and-motion) in Settings first. If NexMap finds no sound device, it stays quiet and says so once in the terminal: `nexmap: there is no sound`. Everything else works.
 
 ## The window is empty, or flickers
 

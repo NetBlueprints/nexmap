@@ -46,7 +46,7 @@ use crate::{
     editor::{Event, Session, Viewport},
     helps::{Helps, HelpsEvent, Showing},
     motion::Motion,
-    ui::Tone,
+    ui::{Tone, mid_sentence},
     watch::{Note, Watcher},
 };
 
@@ -278,6 +278,9 @@ pub struct RackDesigner {
     pub(super) carried: Vec<Id>,
     /// The first end of a cable, picked from a list or the keyboard.
     pub(super) cable_from: Option<PortRef>,
+    /// The port a cable began at because somebody pressed gear and not a port. Where the cable
+    /// goes may ask for another one of that gear.
+    pub(super) start_found: Option<PortRef>,
     /// The end of a cable that the next port chosen is for.
     pub(super) moving: Option<Moving>,
     pub(super) cable_tool: bool,
@@ -377,7 +380,8 @@ impl RackDesigner {
                 Event::Edited => this.edited(cx),
                 Event::SelectionChanged => this.selection_changed(window, cx),
                 Event::Notice(notice) if notice.refused => this.refuse(notice.text.clone(), cx),
-                Event::Notice(notice) => this.say(notice.text.clone(), Tone::Info, cx),
+                Event::Notice(notice) if notice.remark => this.say(notice.text.clone(), Tone::Info, cx),
+                Event::Notice(notice) => this.say_done(notice.text.clone(), cx),
                 // These are for the diagram.
                 Event::Reveal(_)
                 | Event::Propose(_)
@@ -443,6 +447,7 @@ impl RackDesigner {
             placing: None,
             carried: Vec::new(),
             cable_from: None,
+            start_found: None,
             moving: None,
             cable_tool: false,
             outfits: RefCell::default(),
@@ -1198,7 +1203,7 @@ impl RackDesigner {
         let Some(rack) = self.floor.racks.get(ghost.rack).cloned() else { return false };
         self.slides.put_down = true;
         let done = match &placing.what {
-            What::Gear(gear) => self.attempt(&format!("Add {}", gear.label.to_lowercase()), cx, |d| {
+            What::Gear(gear) => self.attempt(&format!("Add {}", mid_sentence(gear.label)), cx, |d| {
                 mount_new(d, gear, rack.as_str(), &ghost.slot)
             }),
             What::Device(id) => {

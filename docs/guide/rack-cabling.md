@@ -12,11 +12,11 @@ Cable port to port, as it will be in life. NexMap draws each cable along the cab
 
 Ports in use have a lit ring. Point at a port to see what it is and whether it is free, and at a cable to see its kind, length, ends and modules. Where they cross, you get what is in front. A free port behind a cable is still a port: drag from it. While you hold a cable, ports it does not fit are faded. If you try one, NexMap says why, and what would work.
 
-**Cable tool** (<kbd>W</kbd>) saves you from hitting small ports. While it is on, drag from one device to another, and each takes its first free port that fits.
+**Cable tool** (<kbd>W</kbd>) saves you from hitting small ports. While it is on, drag from one device to another, and each takes its first free port that fits. That works for power cords as well: drag from a strip or a transfer switch to a device, or the other way.
 
 ## Cable many ports
 
-After you connect two ports, NexMap offers the pair that follows: port 2 to port 2, then 3 to 3.
+After you connect two ports, NexMap offers the pair that follows: port 2 to port 2, then 3 to 3. For a device with two power supplies, the second one is offered an outlet on the other feed.
 
 - **Connect** makes the next cable. **Continue the run of cables** is <kbd>.</kbd>
 - **All 23** makes the rest at once. The number is how many more there are.

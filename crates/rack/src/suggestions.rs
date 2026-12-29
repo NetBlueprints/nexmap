@@ -1,5 +1,7 @@
 //! What to do next with the racks, and fixes for what can be fixed at a press.
 
+use std::collections::BTreeSet;
+
 use nexmap_engine::{LengthUnit, fit::Case};
 use nexmap_model::{Airflow, Device, Document, Id, PowerFeed, Rack};
 
@@ -16,7 +18,7 @@ use crate::{
     models::{fill_depths, known_depth},
     mounting::{Facing, bracket, is_shut_behind, lift, millimetres, on_wall},
     placement::{Fixing, Slot, Space, mount_new, place},
-    power::{DarkReason, FeedBalance, Load, LoadState, balance_feeds, kilowatts, percent, plan_balance},
+    power::{DarkReason, Load, LoadState, balance_feeds, kilowatts, percent, plan_balance},
     trace::Comparison,
 };
 
@@ -233,7 +235,7 @@ pub fn is_settled(document: &Document, reports: &[RackReport], id: &str) -> bool
     if let Some(unit) = id.strip_prefix("trip-").or_else(|| id.strip_prefix("overload-")) {
         let rated = |unit_id: &Id, load: &Load| !unit.ends_with(unit_id.as_str()) || load.rated.is_some();
         return reports.iter().all(|r| {
-            r.power.strips.iter().all(|s| rated(&s.strip, &s.load))
+            r.power.strips_and_switches().all(|s| rated(&s.strip, &s.load))
                 && r.power.ups.iter().all(|u| u.units.iter().all(|id| rated(id, &u.load)))
         });
     }
@@ -571,17 +573,34 @@ fn hanging(list: &mut List, fleet: &Fleet, rack: &Rack) {
 fn power(list: &mut List, fleet: &Fleet, report: &RackReport) {
     let (id, power) = (&report.rack, &report.power);
     let name = rack_name(fleet, id);
+    // A bracket has room for one only among its units.
+    let room = || {
+        fleet.document.racks.get(id.as_str()).is_none_or(|r| {
+            let level = gear("pdu-1u").map(|g| g.slot(1, g.span));
+            let space = Space::new(r, fleet.gear_in(id.as_str()).iter().copied());
+            bracket(r).is_none() || level.is_some_and(|slot| space.lowest_free(&slot).is_some())
+        })
+    };
+    // Why there is no score, whether nobody has planned its power or the last strip is gone.
+    if power.is_open() {
+        let detail = format!("{name}: add one to see what hangs on which feed, and what a failure stops.");
+        let to_do = format!("Add a power strip to {}", short(name));
+        let id_of = format!("pdu-none-{id}");
+        let s = list.add(Severity::Info, Topic::Power, id_of, "No power strip yet".into(), detail, to_do);
+        s.fix = room().then(|| Fix::AddStrip { rack: id.clone(), feed: Feed::A });
+        s.rack = Some(id.clone());
+    }
     // A rack with no strip drawn does not model its power that far.
     for feed in Feed::BOTH.into_iter().filter(|_| !power.strips.is_empty()) {
         let coverage = power.coverage(feed);
-        let cords = coverage.units.len();
+        let (cords, units) = (coverage.cords, coverage.units.len());
         let (key, title, detail, to_do) = if cords == 0 {
             continue;
         } else if coverage.strips == 0 {
-            let need = if cords == 1 { "needs" } else { "need" };
+            let need = if units == 1 { "needs" } else { "need" };
             let detail = format!(
                 "{name}: {} {need} a cord on feed {feed}, but none of its PDUs is on it.",
-                plural(cords, "unit")
+                plural(units, "unit")
             );
             (
                 "missing",
@@ -590,33 +609,56 @@ fn power(list: &mut List, fleet: &Fleet, report: &RackReport) {
                 format!("Add a PDU on feed {feed} to {}", short(name)),
             )
         } else if cords > coverage.outlets {
-            let detail = format!(
+            let mut detail = format!(
                 "{name}: {} on feed {feed} and {} for them.",
                 plural(cords, "cord"),
                 plural(coverage.outlets, "outlet")
             );
-            (
-                "outlets",
-                format!("Feed {feed} is short of outlets"),
-                detail,
-                format!("Add outlets on feed {feed} to {}", short(name)),
-            )
+            let mut to_do = format!("Add outlets on feed {feed} to {}", short(name));
+            // What costs nothing comes first.
+            if let moved @ 1.. = power.could_move(feed) {
+                let (has, takes) = if moved == 1 { ("has", "it takes") } else { ("have", "they take") };
+                detail += &format!(
+                    " {} {has} one supply, and {takes} a free outlet on feed {} without a new strip.",
+                    plural(moved, "device"),
+                    feed.other()
+                );
+                to_do =
+                    format!("Move {} in {} to feed {}", plural(moved, "device"), short(name), feed.other());
+            }
+            ("outlets", format!("Feed {feed} is short of outlets"), detail, to_do)
         } else {
             continue;
         };
         let s =
             list.add(Severity::Warn, Topic::Power, format!("pdu-{key}-{id}-{feed}"), title, detail, to_do);
-        // A bracket has room for one only among its units.
-        let room = fleet.document.racks.get(id.as_str()).is_none_or(|r| {
-            let level = gear("pdu-1u").map(|g| g.slot(1, g.span));
-            let space = Space::new(r, fleet.gear_in(id.as_str()).iter().copied());
-            bracket(r).is_none() || level.is_some_and(|slot| space.lowest_free(&slot).is_some())
-        });
-        s.fix = room.then(|| Fix::AddStrip { rack: id.clone(), feed });
+        s.fix = room().then(|| Fix::AddStrip { rack: id.clone(), feed });
         (s.rack, s.objects) = (Some(id.clone()), coverage.units);
     }
 
-    for strip in &power.strips {
+    // It is there to have two, and says nothing itself when one is missing.
+    for (switch, (own, on)) in &power.inputs {
+        let there = match on {
+            [true, false] => Feed::A,
+            [false, true] => Feed::B,
+            _ => continue,
+        };
+        let missing = there.other();
+        let s = list.add(
+            Severity::Warn,
+            Topic::Power,
+            format!("input-{switch}"),
+            match fleet.device(switch).map_or(0, |d| crate::parts::supplies_of(d).len()) {
+                0 | 1 => format!("{own} has only one input"),
+                n => format!("Only one of the {n} inputs of {own} has power"),
+            },
+            format!("{name}: it is on feed {there} alone, and goes dark with it."),
+            format!("Plug the second input of {} into feed {missing}", short(own)),
+        );
+        (s.rack, s.objects) = (Some(id.clone()), vec![switch.clone()]);
+    }
+
+    for strip in power.strips_and_switches() {
         let on = format!("a rating of {} ({})", kilowatts(strip.load.rated.unwrap_or(0.)), strip.rating);
         source(list, id, name, &strip.name, std::slice::from_ref(&strip.strip), &strip.load, "trip", &on);
     }
@@ -691,18 +733,29 @@ fn source(
 
 fn feeds(list: &mut List, fleet: &Fleet, reports: &[RackReport]) {
     let mut uneven: Vec<(&Id, f64)> = Vec::new();
-    for rack in fleet.racks() {
-        let gear = fleet.gear_in(rack.id.as_str());
-        let imbalance = FeedBalance::of(gear.iter().copied()).imbalance();
+    for report in reports {
+        let gear = fleet.gear_in(report.rack.as_str());
+        let imbalance = report.power.balance(gear).imbalance();
         // Only worth raising where moving a cord would help.
-        if imbalance >= 0.25 && !plan_balance(rack, gear).moves.is_empty() {
-            uneven.push((&rack.id, imbalance));
+        if imbalance >= 0.25 && !plan_balance(gear, &report.power).moves.is_empty() {
+            uneven.push((&report.rack, imbalance));
         }
     }
-    if let Some((worst, imbalance)) = uneven.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
+    if let Some((worst, imbalance)) = uneven.iter().rev().max_by(|a, b| a.1.total_cmp(&b.1)) {
         let more = match uneven.len() - 1 {
             0 => String::new(),
-            n => format!(" So are {} more.", plural(n, "rack")),
+            n => {
+                let others: Vec<String> = uneven
+                    .iter()
+                    .filter(|(id, _)| id != worst)
+                    .map(|(id, _)| rack_name(fleet, id).to_owned())
+                    .collect();
+                let told = match others.as_slice() {
+                    [a, b, _, ..] => format!("{}, {} and {}", short(a), short(b), plural(n - 2, "other")),
+                    few => names(few, "racks"),
+                };
+                format!(" So {} {told}.", if n == 1 { "is" } else { "are" })
+            }
         };
         let detail = format!(
             "Feeds A and B in {} are {} apart.{more}",
@@ -726,15 +779,47 @@ fn feeds(list: &mut List, fleet: &Fleet, reports: &[RackReport]) {
     }
     // As the test of a feed has it, so the two never disagree.
     let (mut single, mut few) = (Vec::new(), Vec::new());
-    for (device, reason) in reports.iter().flat_map(|r| r.power.at_risk()) {
-        match reason {
-            DarkReason::SingleCorded => single.push(device),
-            DarkReason::TooFewSupplies => few.push(device),
-            _ => {}
+    // The score beside it is of one rack, and this is of all of them, so it says how many.
+    let (mut single_in, mut few_in) = (BTreeSet::new(), BTreeSet::new());
+    for (i, report) in reports.iter().enumerate() {
+        let full = report.power.full_switches();
+        let mut without: Vec<Id> = Vec::new();
+        for (device, reason) in report.power.at_risk() {
+            // It would be in the switch, if that had an outlet left.
+            if reason == DarkReason::SingleCorded && full.is_some() {
+                without.push(device);
+                continue;
+            }
+            let (on, racks) = match reason {
+                DarkReason::SingleCorded | DarkReason::OneFeed => (&mut single, &mut single_in),
+                DarkReason::TooFewSupplies => (&mut few, &mut few_in),
+                _ => continue,
+            };
+            on.push(device);
+            racks.insert(i);
+        }
+        if let Some(switch) = full.filter(|_| !without.is_empty()) {
+            let (has, goes) = if without.len() == 1 { ("has", "it goes") } else { ("have", "they go") };
+            let s = list.add(
+                Severity::Warn,
+                Topic::Power,
+                format!("switch-full-{}", report.rack),
+                format!("{} {has} no outlet in {switch}", plural(without.len(), "device")),
+                format!(
+                    "{}: all of its outlets are taken, so {goes} dark with one feed.",
+                    rack_name(fleet, &report.rack)
+                ),
+                format!("Give {} an outlet in a transfer switch", called(fleet, &without, "devices")),
+            );
+            (s.count, s.rack, s.objects) = (without.len(), Some(report.rack.clone()), without);
         }
     }
+    let of = |n: usize, racks: usize| match racks {
+        0 | 1 => plural(n, "device"),
+        racks => format!("{} in {racks} racks", plural(n, "device")),
+    };
     if !single.is_empty() {
-        let title = format!("{} on one power feed", plural(single.len(), "device"));
+        let title = format!("{} on one power feed", of(single.len(), single_in.len()));
         let to_do = format!("Give {} a second power feed", called(fleet, &single, "devices"));
         let detail = match single.len() {
             1 => "It goes dark if its feed fails.",
@@ -745,7 +830,7 @@ fn feeds(list: &mut List, fleet: &Fleet, reports: &[RackReport]) {
     }
     if !few.is_empty() {
         let need = if few.len() == 1 { "needs" } else { "need" };
-        let title = format!("{} {need} more than one feed gives", plural(few.len(), "device"));
+        let title = format!("{} {need} more than one feed gives", of(few.len(), few_in.len()));
         let to_do = format!("Give {} enough supplies for one feed to fail", called(fleet, &few, "devices"));
         let detail = "Too few of its supplies are left if a feed fails.".into();
         let s = list.add(Severity::Warn, Topic::Power, "few-supplies".into(), title, detail, to_do);
@@ -1107,7 +1192,7 @@ fn in_focus(list: &mut List, fleet: &Fleet, reports: &[RackReport], focus: Focus
 
 #[cfg(test)]
 mod tests {
-    use nexmap_model::{Device, DeviceType::*, Rack, RackAccessory};
+    use nexmap_model::{Device, DevicePart, DeviceType::*, PartKind, Rack, RackAccessory};
 
     use super::*;
     use crate::{analysis::analyse, testing::*};
@@ -1175,6 +1260,43 @@ mod tests {
     }
 
     #[test]
+    fn gear_that_is_left_out_of_a_full_transfer_switch_is_told_so() {
+        let outlets = |n: usize| (1..=n).map(|i| nexmap_model::Interface::new(format!("C13-{i}"))).collect();
+        let ats = Device {
+            look: Some("transfer".into()),
+            interfaces: outlets(2),
+            device_type: nexmap_model::DeviceType::Ups,
+            power_feed: None,
+            ..server("ats", 1, 0., PowerFeed::A)
+        };
+        let gear = |n: i32| (0..n).map(|i| server(&format!("s{i}"), 9 + i, 100., PowerFeed::A));
+        let strips = || [strip("pa", PowerFeed::A, 8, 30), strip("pb", PowerFeed::B, 8, 30)];
+        for strips in [strips().to_vec(), Vec::new()] {
+            let with = |n| doc(gear(n).chain([ats.clone()]).chain(strips.clone()).collect());
+            assert!(find(&with(2), "switch-full-r1").is_none());
+            let d = with(3);
+            let s = find(&d, "switch-full-r1").unwrap();
+            assert_eq!(s.title, "1 device has no outlet in ats");
+            assert!(find(&d, "single-corded").is_none());
+        }
+    }
+
+    #[test]
+    fn a_free_outlet_on_the_other_feed_comes_before_a_new_strip() {
+        let gear = |feed: PowerFeed| (0..3).map(move |i| server(&format!("s{i}"), 9 + i, 0., feed.clone()));
+        let strips = || [strip("pa", PowerFeed::A, 2, 6), strip("pb", PowerFeed::B, 8, 6)];
+        let s = find(&doc(gear(PowerFeed::A).chain(strips()).collect()), "pdu-outlets-r1-A").unwrap();
+        assert_eq!(
+            s.detail,
+            "r1: 3 cords on feed A and 2 outlets for them. 1 device has one supply, and it takes a free outlet on feed B without a new strip."
+        );
+        assert_eq!(s.to_do, "Move 1 device in r1 to feed B");
+        // What needs both feeds cannot go over.
+        let s = find(&doc(gear(PowerFeed::Both).chain(strips()).collect()), "pdu-outlets-r1-A").unwrap();
+        assert_eq!(s.detail, "r1: 3 cords on feed A and 2 outlets for them.");
+    }
+
+    #[test]
     fn a_feed_without_a_strip_or_enough_outlets_can_be_given_one() {
         let mut d = doc(vec![strip("pa", PowerFeed::A, 2, 6), server("s", 9, 100., PowerFeed::Both)]);
         let s = find(&d, "pdu-missing-r1-B").unwrap();
@@ -1192,11 +1314,50 @@ mod tests {
             find(&d, "pdu-outlets-r1-A").unwrap().detail,
             "r1: 3 cords on feed A and 2 outlets for them."
         );
-        assert!(
-            suggestions(&doc(vec![server("s", 1, 0., PowerFeed::Both)]))
-                .iter()
-                .all(|s| !s.id.starts_with("pdu-"))
-        );
+        // Without any, the one thing said is that there is none.
+        let mut d = doc(vec![server("s", 1, 0., PowerFeed::Both)]);
+        let said = |d: &Document| -> Vec<String> {
+            suggestions(d).into_iter().map(|s| s.id).filter(|id| id.starts_with("pdu-")).collect()
+        };
+        assert_eq!(said(&d), ["pdu-none-r1"]);
+        assert_eq!(find(&d, "pdu-none-r1").unwrap().fix.unwrap().apply(&mut d, LengthUnit::Feet), 1);
+        assert_eq!(said(&d), ["pdu-missing-r1-B"]);
+    }
+
+    /// Two servers with both supplies on a feed without a strip are two units, not four.
+    #[test]
+    fn units_are_counted_and_not_their_cords() {
+        let supply = |id: &str| DevicePart {
+            id: id.into(),
+            feed: Some(PowerFeed::B),
+            ..DevicePart::new(PartKind::Supply)
+        };
+        let twice = |id: &str, ru| Device {
+            parts: vec![supply(&format!("{id}1")), supply(&format!("{id}2"))],
+            ..server(id, ru, 0., PowerFeed::B)
+        };
+        let d = doc(vec![twice("s", 9), twice("t", 11), strip("pa", PowerFeed::A, 8, 24)]);
+        let missing = find(&d, "pdu-missing-r1-B").unwrap();
+        assert_eq!(missing.detail, "r1: 2 units need a cord on feed B, but none of its PDUs is on it.");
+        assert_eq!((missing.count, missing.objects.len()), (1, 2));
+        // Of outlets there have to be as many as cords.
+        let d = doc(vec![twice("s", 9), twice("t", 11), strip("pb", PowerFeed::B, 3, 24)]);
+        let short = find(&d, "pdu-outlets-r1-B").unwrap();
+        assert_eq!(short.detail, "r1: 4 cords on feed B and 3 outlets for them.");
+        assert_eq!(short.objects.len(), 2);
+        assert_eq!(find(&d, "single-corded").unwrap().title, "2 devices on one power feed");
+    }
+
+    /// "7 devices on one power feed" of one rack stood over "8 devices on one power feed" of all.
+    #[test]
+    fn what_is_about_several_racks_says_so() {
+        let one = |id: &str, rack: &str, ru| Device {
+            rack_id: Some(rack.into()),
+            ..server(id, ru, 0., PowerFeed::A)
+        };
+        let gear = vec![one("s", "r1", 3), one("t", "r1", 5), one("u", "r2", 3)];
+        let d = document([rack("r1", 24), rack("r2", 24)], gear, []);
+        assert_eq!(find(&d, "single-corded").unwrap().title, "3 devices in 2 racks on one power feed");
     }
 
     #[test]
@@ -1232,11 +1393,35 @@ mod tests {
     fn uneven_feeds_are_raised_only_when_a_move_would_help() {
         let gear = || vec![server("x", 1, 100., PowerFeed::A), server("y", 2, 100., PowerFeed::A)];
         let small = server("z", 5, 10., PowerFeed::B);
-        let mut d = doc([gear(), vec![small]].concat());
+        let mut d = doc([gear(), vec![small.clone()]].concat());
         let s = find(&d, "power-imbalance").unwrap();
         assert_eq!(s.detail, "Feeds A and B in r1 are 90% apart.");
         assert_eq!(s.fix.unwrap().apply(&mut d, LengthUnit::Feet), 1);
         assert!(find(&d, "power-imbalance").is_none());
+        // Every rack is named as long as there are few of them.
+        let beside = |more: usize| {
+            let mut d = doc([gear(), vec![small.clone()]].concat());
+            for n in 0..more {
+                let rack = format!("b{n}");
+                let moved = |d: Device| Device {
+                    id: format!("{}-{n}", d.id).into(),
+                    rack_id: Some(rack.as_str().into()),
+                    ..d
+                };
+                d.racks.insert(Rack {
+                    id: rack.as_str().into(),
+                    name: format!("Row {n}"),
+                    ..d.racks.get("r1").unwrap().clone()
+                });
+                for device in [gear(), vec![small.clone()]].concat() {
+                    d.devices.insert(moved(device));
+                }
+            }
+            find(&d, "power-imbalance").unwrap().detail
+        };
+        assert!(beside(1).ends_with("So is Row 0."), "{}", beside(1));
+        assert!(beside(2).ends_with("So are Row 0 and Row 1."), "{}", beside(2));
+        assert!(beside(6).ends_with("So are Row 0, Row 1 and 4 others."), "{}", beside(6));
         // One strip, on A: the only other feed is one with nowhere to plug in.
         let d = doc([gear(), vec![strip("pa", PowerFeed::A, 8, 24)]].concat());
         assert!(find(&d, "power-imbalance").is_none());

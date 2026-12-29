@@ -4,7 +4,7 @@ use nexmap_model::{Device, Id, Rack};
 
 use crate::{
     Fleet,
-    gear::{Side, figure, positive},
+    gear::{Side, figure, needs_power_cord, positive},
     placement::{Fixing, Slot, height_of},
     power::kilowatts,
 };
@@ -19,7 +19,10 @@ pub struct RackBudget {
     pub used: i32,
     /// How many devices are in it.
     pub gear: usize,
+    /// What it draws, as far as the gear says so.
     pub watts: f64,
+    /// Gear with a cord that does not say what it draws.
+    pub silent: usize,
     pub weight_kg: f64,
     pub max_watts: Option<f64>,
     pub max_weight_kg: Option<f64>,
@@ -51,6 +54,16 @@ impl RackBudget {
     /// "1.30 kW of 3.00 kW"
     pub fn power_words(&self) -> String {
         power_words(self.watts, self.gear, self.max_watts)
+    }
+
+    /// What the sum of the power leaves out, where there is a sum.
+    pub fn power_missing(&self) -> Option<String> {
+        match self.silent {
+            _ if self.watts <= 0. => None,
+            0 => None,
+            1 => Some("1 device does not say what it draws and is not in the power.".into()),
+            n => Some(format!("{n} devices do not say what they draw and are not in the power.")),
+        }
     }
 
     /// "55 kg of 400 kg"
@@ -109,6 +122,7 @@ pub fn rack_budget(rack: &Rack, gear: &[&Device]) -> RackBudget {
         gear: gear.len(),
         // Nothing adds up to minus zero, and would be written so.
         watts: gear.iter().map(|d| figure(d.watts)).sum::<f64>() + 0.,
+        silent: gear.iter().filter(|d| needs_power_cord(d) && positive(d.watts).is_none()).count(),
         weight_kg: gear.iter().map(|d| figure(d.weight_kg)).sum::<f64>() + 0.,
         max_watts: rack.max_watts.filter(|w| w.is_finite()),
         max_weight_kg: rack.max_weight_kg.filter(|w| w.is_finite()),
@@ -209,6 +223,17 @@ mod tests {
     fn an_empty_rack_does_not_use_minus_zero() {
         let b = budget(&rack("r1", 42), &[]);
         assert_eq!((format!("{:.2}", b.watts), format!("{:.0}", b.weight_kg)), ("0.00".into(), "0".into()));
+    }
+
+    #[test]
+    fn what_the_power_leaves_out_is_said() {
+        let known = Device { watts: Some(700.), ..racked("a", Server, 1, 1) };
+        // A patch panel draws nothing, and needs no word about it.
+        let gear = [known.clone(), racked("b", Server, 2, 1), racked("p", PatchPanel, 3, 1)];
+        let words = budget(&rack("r1", 42), &gear).power_missing();
+        assert_eq!(words.as_deref(), Some("1 device does not say what it draws and is not in the power."));
+        assert_eq!(budget(&rack("r1", 42), &[known]).power_missing(), None);
+        assert_eq!(budget(&rack("r1", 42), &gear[1..]).power_missing(), None, "not known at all");
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui_kit::{platform::current_headless_renderer, *};
-use nexmap_app::{assets::Assets, editor, frames, home, rack, shell, theme};
+use nexmap_app::{assets::Assets, editor, frames, home, intro::Look, rack, settings, shell, theme};
 
 /// Longer than any entrance.
 const ENTRANCE: Duration = Duration::from_millis(400);
@@ -28,6 +28,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cx.update(|cx| {
             init(cx);
             theme::init(shot.mode, cx);
+            // So that a picture that changes a setting keeps its colours.
+            settings::change(cx, |s| s.look = if shot.mode.is_dark() { Look::Dark } else { Look::Light });
             // So that shortcuts are shown.
             editor::init(cx);
             home::init(cx);

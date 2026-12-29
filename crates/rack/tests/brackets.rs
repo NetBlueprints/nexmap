@@ -59,7 +59,7 @@ fn gear_in(d: &Document) -> Vec<&Device> {
 
 fn said(d: &Document) -> Vec<String> {
     let all = analyse(d, Focus::default()).suggestions;
-    let ours = |id: &str| id.ends_with("-b") && !id.starts_with("wall-weight");
+    let ours = |id: &str| id.ends_with("-b") && !id.starts_with("wall-weight") && !id.starts_with("pdu-none");
     all.into_iter().map(|s| s.id).filter(|id| ours(id)).collect()
 }
 
@@ -261,9 +261,9 @@ fn space_power_and_health_count_it_as_any_rack() {
     let report = |d: &Document| analyse(d, Focus::default()).racks[0].clone();
     let budget = report(&d).budget;
     assert_eq!((budget.used, budget.height, budget.watts), (3, 4, 60.));
-    let full = report(&d).health.score;
+    let full = report(&d).health.parts[0].score;
     d.devices.update("sw", |x| x.depth_mm = Some(700.));
-    assert!(report(&d).health.score < full);
+    assert!(report(&d).health.parts[0].score < full);
     // The missing strip goes in a free unit, as there are no side rails.
     let id = nexmap_rack::suggestions::add_strip(&mut d, &"b".into(), nexmap_rack::Feed::B).unwrap();
     assert_eq!(d.devices.get(id.as_str()).unwrap().ru, Some(2));

@@ -360,7 +360,8 @@ fn every_text_of_the_model_is_known_to_what_looks_through_it() {
     assert!(count > 60, "{count}");
 }
 
-/// Twice as long takes about twice as long, whatever is repeated, and five megabytes are nothing.
+/// Eight times as long takes about eight times as long, whatever is repeated, and five megabytes
+/// are nothing.
 #[test]
 fn the_time_grows_with_the_length_and_no_faster() {
     let odd = [
@@ -386,10 +387,15 @@ fn the_time_grows_with_the_length_and_no_faster() {
     ];
     for part in odd {
         for care in [Care::Strict, Care::Plain] {
-            // Others work on the same computer, so the best of a few counts.
-            let best = |size: usize| (0..3).map(|_| time_of(part, size, care)).min().unwrap();
-            let (one, two) = (best(100_000), best(200_000));
-            assert!(two < one * 3 + Duration::from_millis(5), "{part:?} {care:?}: {one:?}, then {two:?}");
+            // Others work on the same computer, so the best of a few counts, and of more where that is
+            // not enough. What grows with the square takes 64 times as long, each time.
+            let [mut short, mut long] = [Duration::MAX; 2];
+            let holds = (0..12).any(|round| {
+                short = short.min(time_of(part, 25_000, care));
+                long = long.min(time_of(part, 200_000, care));
+                round > 1 && long < short * 18 + Duration::from_millis(5)
+            });
+            assert!(holds, "{part:?} {care:?}: {short:?}, then {long:?}");
         }
     }
     // Without optimising it is some thirty times slower than what people get.

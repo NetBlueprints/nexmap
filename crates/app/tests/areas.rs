@@ -6,7 +6,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{
     AppContext as _, Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
-    Point as ScreenPoint, TestAppContext, VisualTestContext, point, px, size,
+    Point as ScreenPoint, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
 };
 use nexmap_app::{
     editor::Session,
@@ -192,6 +192,35 @@ fn with_spare() -> Document {
     let mut d = office();
     d.locations.insert(Location { id: "spare".into(), ..Location::new("Spare", LocationKind::Room) });
     d
+}
+
+#[gpui_kit::test]
+fn the_wheel_takes_the_hint_along_and_the_name_of_a_room_lies_on_its_racks(cx: &mut TestAppContext) {
+    let (_, view, _, cx) = open(office(), cx);
+    let gear = at(&view, view.read_with(cx, |v, _| v.unit_point("a", 10)).unwrap(), cx);
+    cx.simulate_mouse_move(gear, None, Modifiers::default());
+    settle(cx);
+    assert!(cx.debug_bounds("rack-tip").is_some());
+    let wheel = |cx: &mut VisualTestContext, at, by: f32, control| {
+        let modifiers = Modifiers { control, ..Modifiers::default() };
+        let delta = ScrollDelta::Pixels(point(px(0.), px(by)));
+        cx.simulate_event(ScrollEvent { position: at, delta, modifiers, ..Default::default() });
+        settle(cx);
+    };
+    wheel(cx, gear, 3000., false);
+    assert!(cx.debug_bounds("rack-tip").is_none(), "no gear is under the pointer any more");
+    wheel(cx, gear, -3000., false);
+    assert!(cx.debug_bounds("rack-tip").is_some());
+    // So close that the racks are taller than the stage. The name stays, and can be pressed.
+    for _ in 0..4 {
+        wheel(cx, gear, 200., true);
+    }
+    let name = head(&view, Some("server"), cx);
+    let on_rack = point(plate(&view, "a", cx).x, name.y);
+    assert!(on_rack.y > plate(&view, "a", cx).y, "the rack goes on above it");
+    click(cx, on_rack, 1);
+    let chosen = view.read_with(cx, |v, _| v.chosen_area().cloned());
+    assert_eq!(chosen, Some(Some("server".into())));
 }
 
 #[gpui_kit::test]

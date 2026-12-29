@@ -618,7 +618,11 @@ impl Render for RackDesigner {
 
         let screen = div()
             .id("rack-designer")
-            .key_context("RackDesigner")
+            // From the list of all rooms, what was done to one can be undone.
+            .key_context(match self.dialog {
+                None | Some(super::dialogs::Dialog::Rooms(_)) => "RackDesigner",
+                Some(_) => "RackDesigner RackDialog",
+            })
             .relative()
             .size_full()
             .flex()

@@ -478,8 +478,13 @@ mod tests {
                     let health = &report.health;
                     let notes: Vec<String> =
                         health.parts.iter().map(|p| format!("{:.2} {}", p.score, p.note)).collect();
-                    if health.band() == Band::Poor {
-                        poor.push(format!("{} / {}: {} {notes:?}", ready.key(), rack.name, health.score));
+                    if health.band() == Some(Band::Poor) {
+                        poor.push(format!(
+                            "{} / {}: {} {notes:?}",
+                            ready.key(),
+                            rack.name,
+                            health.score.unwrap()
+                        ));
                     }
                 }
             }

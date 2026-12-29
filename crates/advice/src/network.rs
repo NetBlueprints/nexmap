@@ -8,11 +8,12 @@ use std::collections::{BTreeSet, HashSet, VecDeque};
 
 use nexmap_engine::{
     fit::{self, Answer, Connector, cable::FOOT, connector, fits_directly, gbps},
-    health::is_outside,
+    graph::{Edge, Graph},
+    health::{exits, is_outside},
     iface::is_management,
     topology::display_name,
 };
-use nexmap_model::{Device, DeviceType, Id, PortRef};
+use nexmap_model::{Device, DeviceType, Document, Id, PortRef};
 use nexmap_plan::resilience::{TwinPlan, single_points};
 use nexmap_rack::{
     Fleet,
@@ -79,8 +80,73 @@ fn is_wall(kind: &DeviceType) -> bool {
 
 /// One router and what a household has: nothing here is worth a second of anything.
 pub(crate) fn is_home(sums: &Sums) -> bool {
-    use DeviceType::*;
     let kinds: Vec<&DeviceType> = sums.joined().map(|i| &sums.devices[i].device_type).collect();
+    is_household(&kinds) && sums.document.racks.is_empty()
+}
+
+/// The same of a design, for whoever would offer a second one of something: at home it rarely
+/// pays.
+pub fn at_home(document: &Document) -> bool {
+    let ends: HashSet<&Id> = document
+        .links
+        .iter()
+        .filter(|l| l.source_id != l.target_id)
+        .flat_map(|l| [&l.source_id, &l.target_id])
+        .collect();
+    let joined = document.devices.iter().filter(|d| ends.contains(&d.id));
+    let kinds: Vec<&DeviceType> = joined.map(|d| &d.device_type).collect();
+    is_household(&kinds) && document.racks.is_empty()
+}
+
+/// Which devices are worth a second one. Every button that adds one asks this, and it agrees
+/// with what the list says.
+pub struct Twins<'a> {
+    graph: Graph<'a>,
+    exits: HashSet<usize>,
+}
+
+impl<'a> Twins<'a> {
+    pub fn new(document: &'a Document) -> Self {
+        let graph = Graph::new(document);
+        let edges: Vec<Vec<Edge>> = (0..graph.devices().len()).map(|i| graph.edges(i).to_vec()).collect();
+        let exits = exits(graph.devices(), &edges).into_iter().collect();
+        Self { graph, exits }
+    }
+
+    /// Whether a second one beside a device could keep anything: it has to join two parts of the
+    /// network that have no other way to each other, by things that take a second cable. Desks
+    /// alone hang on it as they did, and what has another way needs none.
+    pub fn help(&self, id: &Id) -> bool {
+        let kind = |i: usize| &self.graph.devices()[i].device_type;
+        let Some(own) = self.graph.position(id.as_str()).filter(|&i| comes_in_pairs(kind(i))) else {
+            return false;
+        };
+        // The parts that have a way out of their own, and those that have none.
+        let mut parts = [0, 0];
+        let mut seen = vec![false; self.graph.devices().len()];
+        seen[own] = true;
+        for near in self.graph.edges(own).iter().map(|e| e.to) {
+            if seen[near] || !(takes_two(kind(near)) || is_theirs(kind(near))) {
+                continue;
+            }
+            let mut out = false;
+            let mut next = vec![near];
+            while let Some(at) = next.pop() {
+                if !std::mem::replace(&mut seen[at], true) {
+                    out |= self.exits.contains(&at);
+                    next.extend(self.graph.edges(at).iter().map(|e| e.to).filter(|&to| !seen[to]));
+                }
+            }
+            parts[usize::from(!out)] += 1;
+        }
+        let [with, without] = parts;
+        // What is a way out by itself is one with a single part beside it too.
+        without > 0 && (self.exits.contains(&own) || with > 0 || without > 1)
+    }
+}
+
+fn is_household(kinds: &[&DeviceType]) -> bool {
+    use DeviceType::*;
     let routers = kinds.iter().filter(|k| matches!(k, Router | CellularRouter)).count();
     let works = |k: &&DeviceType| {
         matches!(
@@ -100,7 +166,6 @@ pub(crate) fn is_home(sums: &Sums) -> bool {
     };
     kinds.len() <= SMALL
         && routers <= 1
-        && sums.document.racks.is_empty()
         && !kinds.iter().any(works)
         && kinds.iter().any(|k| matches!(k, Router | CellularRouter | Modem | Ont))
 }
@@ -466,6 +531,7 @@ impl<'s, 'a> Search<'s, 'a> {
             trouble: trouble.clone(),
             worth,
             stays_on: (0, 0),
+            wakes: Vec::new(),
             only: (!passes_on).then(behind),
             note,
             small: false,
@@ -492,7 +558,8 @@ impl<'s, 'a> Search<'s, 'a> {
         let beside: Vec<usize> =
             beside.into_iter().filter(|&i| takes_two(self.kind(i)) || is_theirs(self.kind(i))).collect();
         // What is a way out by itself is one with a single neighbour too.
-        if beside.len() < if self.hops[weak] == 0 { 1 } else { 2 } {
+        let is_exit = self.hops[weak] == 0 && sums.out != Out::Nowhere;
+        if beside.len() < if is_exit { 1 } else { 2 } {
             return;
         }
         self.tried += 1;
@@ -513,6 +580,7 @@ impl<'s, 'a> Search<'s, 'a> {
             trouble: trouble.clone(),
             worth: worth_all,
             stays_on: (0, 0),
+            wakes: Vec::new(),
             only: None,
             note: self.about_full(&full, weak),
             small,

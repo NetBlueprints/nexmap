@@ -379,7 +379,7 @@ impl SettingsView {
                     cx.background_spawn(async move {
                         let replace = !renamed && path.exists();
                         match transfer::write_file(&path, text.as_bytes(), replace) {
-                            Ok(()) => (Tone::Good, format!("Saved {}.", path.display())),
+                            Ok(()) => (Tone::Good, format!("Saved {}.", transfer::whole_place_of(&path))),
                             Err(why) => (Tone::Bad, why),
                         }
                     })

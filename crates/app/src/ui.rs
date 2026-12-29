@@ -45,6 +45,18 @@ pub fn put_name(field: &Entity<InputState>, name: String, window: &mut Window, c
     });
 }
 
+/// Words that began a line, for the middle of a sentence: "Add PDU on feed A" as "add PDU on feed
+/// A". What is written in capitals stays so.
+pub fn mid_sentence(text: &str) -> String {
+    let first = text.split_whitespace().next().unwrap_or_default();
+    if first.chars().filter(|c| c.is_uppercase()).count() > 1 || first.contains(|c: char| c.is_numeric()) {
+        return text.to_owned();
+    }
+    let mut letters = text.chars();
+    let small = letters.next().map(|c| c.to_lowercase().to_string()).unwrap_or_default();
+    small + letters.as_str()
+}
+
 /// The voice of the interface: names a section, column or field.
 pub fn eyebrow(text: impl Into<SharedString>, cx: &App) -> Div {
     div()

@@ -12,6 +12,8 @@ Choose **A** or **B** beside **If a feed fails** at the top. The commands are **
 
 What goes dark is marked, and the line at the top counts it, with the reasons. **Restore** brings the feed back. Nothing in the design changes.
 
+A rack that has no power strip yet gives no answer. The line then says how many units are *not known*: only gear on one feed is sure to go dark with it. Add a strip, and you know.
+
 ## Say which feed gear is on
 
 Choose a device. Under **Power** in its details:
@@ -23,7 +25,7 @@ Choose a device. Under **Power** in its details:
 | **Cord on A**, **Cord on B** | The strip and outlet each cord gets. NexMap chooses the free outlet nearest in height. |
 | **If feed A fails** | What happens to it then |
 
-With several devices chosen, you set their feeds together. Gear from the library comes with a usual power draw. Change it if you know better.
+With several devices chosen, you set their feeds together. Gear from the library comes with a usual power draw. Change it if you know better. Gear that does not say what it draws is not in the power of its rack. Under **Capacity**, the details of the rack say how many devices that are.
 
 You can also draw a cable from an outlet to a power inlet, such as a port you named `PSU-A`, to record it. The plugs have to [fit](rack-cabling.md#what-fits-what). Gear from the library has its [supplies](rack-ports.md#power-supplies) and their inlets on the back.
 
@@ -34,13 +36,24 @@ A device can have [power supplies as parts](rack-ports.md#power-supplies), each 
 - Each supply has a cord and an outlet of its own. **Power cords** lists them one by one.
 - The device's draw is shared by the supplies that have power.
 - If a feed fails, the device stays up as long as enough supplies are left: one less with **N+1**, half with **N+N**. If the ones that are left cannot carry its draw, it goes dark, and NexMap says so.
-- A cable you draw from an outlet to an inlet decides which strip and feed that supply is on. The others follow the plan.
+- A cable you draw from an outlet to an inlet decides which strip and feed that supply is on. The others follow the plan. Each supply says whether its cord is drawn. If not, it says in which outlet it counts as plugged in.
+- After the first cord, NexMap offers the next supply an outlet on the other feed.
 
 ## Power strips
 
 Add strips from **Power and cable** in the library. A new strip takes the feed the rack has fewer of. Then fill in its **Rating, A** and **Volts** from the label on the strip, and choose **Single-phase** or **Three-phase**. For three phases, the volts are between two lines.
 
 NexMap then shows **Load now**, **If the other feed fails** and how many **Outlets** are used.
+
+### A transfer switch
+
+A **Transfer switch** from the library has two inputs, one on feed A and one on feed B, and gives power from whichever is there. So gear with one power supply stays on in it when a feed fails. It has no feed to choose.
+
+As long as you draw no cord to it, NexMap counts both inputs as plugged in where the rack has a strip or a UPS on that feed. Draw a cord to one input, and only what you drew counts. If a single input has power, or both hang on the same feed, the switch is as good as a strip on that feed: the score, the feed test and the suggestions say so. What it gives goes on through a UPS or a power strip that is plugged into it, and its load counts on the strips that feed it.
+
+A switch from the library has both inlets on its back. One you added with 0.7.1 or before has a single one: add a **Power inlet, built in** to its back under [Ports and parts](rack-ports.md#add-parts) to draw its other cord. With the [cable tool](rack-cabling.md#cable-two-ports), drag from a strip to the switch for its inputs, and from the switch to a device for its outlets.
+
+NexMap plugs gear that hangs on one feed into it first, from the top of the rack down, until its outlets are taken. The lists of cords say **A and B** for those. Fill in its rating too: if it trips, all of that gear goes dark, and so it does if the UPS on the feed that is left cannot carry it.
 
 > [!NOTE]
 > A strip without a rating is not checked. NexMap cannot tell that it is overloaded, so give every strip its amps and volts.
@@ -69,7 +82,7 @@ A device with two cords puts half its draw on each. When one feed fails, all of 
 
 ## What NexMap suggests
 
-Among the [suggestions](rack-checks.md) are strips that are over their rating, feeds with no strip or too few outlets, devices on one power feed, and feeds that carry very different loads. **Balance feeds** moves devices with one cord between the feeds. **Add PDU on feed B** adds the strip that is missing. [What helps most?](rack-checks.md#what-helps-most-when-a-feed-fails) finds the one change that keeps most of your gear on. PDU, power distribution unit, is another word for a power strip in a rack.
+Among the [suggestions](rack-checks.md) are strips that are over their rating, feeds with no strip or too few outlets, devices on one power feed, and feeds that carry very different loads. **Balance feeds** moves devices with one cord between the feeds. It leaves cords you drew where they are, and gear in a transfer switch, which is on both. **Add PDU on feed B** adds the strip that is missing. [What helps most?](rack-checks.md#what-helps-most-when-a-feed-fails) finds the one change that keeps most of your gear on. PDU, power distribution unit, is another word for a power strip in a rack.
 
 > [!WARNING]
 > These figures help you to plan. They do not replace an electrician, or the rules that hold where you are.

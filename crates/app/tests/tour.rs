@@ -398,6 +398,23 @@ fn the_card_steps_aside_and_comes_back(cx: &mut TestAppContext) {
     assert!(bench.card(cx).is_none());
 }
 
+/// The card is about one designer. It is not in the way in another, and waits.
+#[gpui_kit::test]
+fn the_card_stays_with_the_designer_it_is_about(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    for tour in tour::all() {
+        bench.take(tour, cx);
+        assert!(shown(cx, "tour-card"), "{}", tour.key);
+        for side in [Side::Diagram, Side::Racks, Side::Services, tour.side] {
+            bench.shell.update_in(cx, |shell, window, cx| shell.turn_to(side, window, cx));
+            settle(cx);
+            assert_eq!(shown(cx, "tour-card"), side == tour.side, "{} in {side:?}", tour.key);
+        }
+        press(cx, "escape");
+        assert!(bench.card(cx).is_none(), "{}", tour.key);
+    }
+}
+
 #[test]
 fn the_sample_has_ports_that_do_not_go_together_and_several_kinds_of_cable() {
     let sample = tour::news_sample();

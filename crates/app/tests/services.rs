@@ -1303,3 +1303,81 @@ fn escape_closes_the_menu_of_the_plan_first(cx: &mut TestAppContext) {
     assert!(bounds(cx, "plan-menu").is_none());
     assert_eq!(bench.picked(cx), ["Home server"]);
 }
+
+/// A key that stands in the menu does what it says, and the menu goes, as after a click in it.
+#[gpui_kit::test]
+fn the_menu_goes_when_a_key_does_what_stands_in_it(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::home());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    let menu = |cx: &mut VisualTestContext| {
+        let at = bench.at(cx, "Films");
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        settle(cx);
+        assert!(bounds(cx, "plan-menu").is_some());
+    };
+    for key in ["w", "escape", "m", "f2", "delete"] {
+        menu(cx);
+        // Up and down go through it.
+        press(cx, "down");
+        assert!(bounds(cx, "plan-menu").is_some());
+        press(cx, key);
+        assert!(bounds(cx, "plan-menu").is_none(), "{key} leaves the menu open");
+        match key {
+            "w" => assert!(bench.plan(cx).read_with(cx, |p, _| p.asked().is_some())),
+            "delete" => click(cx, "confirm-cancel"),
+            _ => {}
+        }
+        press(cx, "escape");
+        press(cx, "escape");
+    }
+    // The name has the keyboard after F2, and not the drawing.
+    let at = bench.at(cx, "Films");
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    menu(cx);
+    press(cx, "f2");
+    press(cx, "secondary-a");
+    type_in(cx, "Cinema");
+    press(cx, "enter");
+    assert!(bench.document(cx).services.iter().any(|s| s.name == "Cinema"));
+}
+
+#[gpui_kit::test]
+fn the_wheel_slides_the_plan_wherever_it_is_pressed_and_from_afar_names_are_said(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::home());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    let from = bench.at(cx, "Films");
+    cx.simulate_click(from, Modifiers::default());
+    settle(cx);
+    let before = bench.document(cx);
+    cx.simulate_mouse_down(from, MouseButton::Middle, Modifiers::default());
+    cx.simulate_mouse_up(from, MouseButton::Middle, Modifiers::default());
+    settle(cx);
+    assert_eq!(bench.plan(cx).read_with(cx, |p, _| p.picked().len()), 1, "a press alone chooses nothing");
+    cx.simulate_mouse_down(from, MouseButton::Middle, Modifiers::default());
+    for step in [10., 40., 80.] {
+        cx.simulate_mouse_move(from + point(px(step), px(30.)), MouseButton::Middle, Modifiers::default());
+    }
+    cx.simulate_mouse_up(from + point(px(80.), px(30.)), MouseButton::Middle, Modifiers::default());
+    settle(cx);
+    let to = bench.at(cx, "Films");
+    assert!(f32::from((to - from).x - px(80.)).abs() < 1., "{from:?} {to:?}");
+    assert_eq!(bench.document(cx), before);
+    assert!(bounds(cx, "plan-hint").is_none(), "its name can be read");
+    for _ in 0..5 {
+        press(cx, "-");
+    }
+    let to = bench.at(cx, "Films");
+    cx.simulate_mouse_move(to, None, Modifiers::default());
+    settle(cx);
+    assert!(bounds(cx, "plan-hint").is_some());
+    let said = bench.plan(cx).read_with(cx, |p, _| p.hint());
+    assert!(said.as_deref().is_some_and(|said| said.contains(" on ")), "{said:?}");
+    let away = gpui_kit::ScrollDelta::Pixels(point(px(0.), px(900.)));
+    cx.simulate_event(gpui_kit::ScrollEvent { position: to, delta: away, ..Default::default() });
+    settle(cx);
+    assert!(bounds(cx, "plan-hint").is_none(), "nothing is under the pointer any more");
+}

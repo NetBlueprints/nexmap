@@ -51,7 +51,7 @@ use crate::{
     rack::Offer,
     theme::{MONO, Signal},
     tour::{mark, marked},
-    ui::{Tone, eyebrow},
+    ui::{Tone, eyebrow, mid_sentence},
     watch::{self, Note, Watcher},
 };
 
@@ -65,6 +65,8 @@ pub enum WorkbenchEvent {
     Import,
     /// Show one of the project's racks.
     OpenRack(Id),
+    /// Show this gear in its racks, which has no power, and what is suggested for it.
+    WithoutPower(Vec<Id>),
     /// Show the starter configuration of the selected device, or of them all.
     Configs,
     /// Make labels for what is selected, or for everything.
@@ -124,6 +126,8 @@ pub struct Workbench {
     /// What the shell says about saving, when it knows more than "not saved yet".
     save_note: Option<(Tone, SharedString)>,
     notice: Option<(Notice, Task<()>)>,
+    /// The state of the design that the notice is about.
+    said_of: u64,
     /// A change being worked out, or shown before it is made.
     pub(super) review: Option<Review>,
     /// Rack gear that is not on the diagram.
@@ -164,6 +168,7 @@ impl Workbench {
             cx.subscribe_in(&session, window, |this, _, event, window, cx| {
                 match event {
                     Event::Notice(notice) => this.say(notice.clone(), cx),
+                    Event::Edited => this.forget_done(cx),
                     Event::Propose(ask) => this.propose(ask.clone(), window, cx),
                     _ => {}
                 }
@@ -213,12 +218,14 @@ impl Workbench {
                 PanelEvent::FocusCanvas => this.canvas.focus_handle(cx).focus(window, cx),
                 PanelEvent::PointOut(spot) => this.point_out(spot.clone(), cx),
                 PanelEvent::OpenRack(id) => cx.emit(WorkbenchEvent::OpenRack(id.clone())),
+                PanelEvent::WithoutPower => this.show_without_power(cx),
             }),
             cx.subscribe(&inspector, |this, _, event, cx| match event {
                 InspectorEvent::Places => this.open_tab(Tab::Places, cx),
                 InspectorEvent::Config => this.show_config(cx),
                 InspectorEvent::Labels => cx.emit(WorkbenchEvent::Labels),
                 InspectorEvent::EditPorts => this.edit_ports(cx),
+                InspectorEvent::WithoutPower => this.show_without_power(cx),
             }),
         ];
         let offer = cx.new(|cx| Offer::new(session.clone(), false, cx));
@@ -244,6 +251,7 @@ impl Workbench {
             views_open: false,
             save_note: None,
             notice: None,
+            said_of: 0,
             review: None,
             note: None,
             _subscriptions: subscriptions,
@@ -356,6 +364,11 @@ impl Workbench {
     }
 
     /// Opens the list of what would help most.
+    /// A change is shown before it is made, over all the rest.
+    pub fn has_a_dialog(&self) -> bool {
+        self.review.is_some()
+    }
+
     pub fn ask_what_helps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.panel.update(cx, |panel, cx| panel.ask_what_helps(window, cx));
     }
@@ -373,7 +386,20 @@ impl Workbench {
             });
         });
         self.notice = Some((notice, gone));
+        self.said_of = self.session.read(cx).editor().revision();
         cx.notify();
+    }
+
+    /// What was said to be done is no longer so once it is taken back, and old after another
+    /// change.
+    fn forget_done(&mut self, cx: &App) {
+        let now = self.session.read(cx).editor().revision();
+        self.notice.take_if(|(notice, _)| !notice.refused && !notice.remark && self.said_of != now);
+    }
+
+    /// What the designer says over the drawing. Used by tests.
+    pub fn notice_words(&self) -> Option<SharedString> {
+        self.notice.as_ref().map(|(notice, _)| notice.text.clone())
     }
 
     /// What the drawing is coloured by.
@@ -755,7 +781,7 @@ impl Workbench {
         let (tone, saved) = self.save_state(cx);
         let editor = self.session.read(cx).editor();
         let hint = |what: &str, label: Option<&str>| match label {
-            Some(label) => format!("{what} {}", label.to_lowercase()),
+            Some(label) => format!("{what} {}", mid_sentence(label)),
             None => format!("Nothing to {}", what.to_lowercase()),
         };
         let undo = (hint("Undo", editor.undo_label()), editor.undo_label().is_none());
@@ -1063,25 +1089,45 @@ impl Workbench {
             .into_any_element()
     }
 
-    fn status_bar(&self, cx: &mut Context<Self>) -> Div {
-        let (tone, saved) = self.save_state(cx);
-        let session = self.session.read(cx);
-        let document = session.document();
+    fn show_without_power(&self, cx: &mut Context<Self>) {
+        let gear = self.analysis.read(cx).no_power.to_vec();
+        if !gear.is_empty() {
+            cx.emit(WorkbenchEvent::WithoutPower(gear));
+        }
+    }
+
+    /// What the foot of the window says about the design. Used by tests.
+    pub fn verdict(&self, cx: &App) -> String {
+        self.found(cx).1
+    }
+
+    /// The colour and the words of what was found, and whether they are about the racks.
+    fn found(&self, cx: &App) -> (Tone, String, bool) {
         let analysis = self.analysis.read(cx);
         let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
         let of = |s: Severity| analysis.issues.iter().filter(|i| i.severity() == s).count();
-        let (errors, warnings) = (of(Severity::Error), of(Severity::Warning));
-        let (issue_tone, issues) = match (analysis.ready, errors, warnings) {
+        let (tone, words) = match (analysis.ready, of(Severity::Error), of(Severity::Warning)) {
             (false, ..) => (Tone::Neutral, "Checking".to_owned()),
-            (_, 0, 0) => match analysis.issues.len() {
-                0 => (Tone::Good, "All clear".to_owned()),
+            (_, 0, 0) => match (analysis.issues.len(), analysis.no_power_words()) {
+                // Nothing is all clear while something in a rack has no power.
+                (0, Some(words)) => return (Tone::Neutral, words, true),
+                (0, None) => (Tone::Good, "All clear".to_owned()),
                 // They are listed under Checks, and none of them is a fault.
-                n => (Tone::Neutral, count(n, "remark")),
+                (n, _) => (Tone::Neutral, count(n, "remark")),
             },
             (_, 0, w) => (Tone::Warning, count(w, "warning")),
             (_, e, 0) => (Tone::Bad, count(e, "error")),
             (_, e, w) => (Tone::Bad, format!("{}, {}", count(e, "error"), count(w, "warning"))),
         };
+        (tone, words, false)
+    }
+
+    fn status_bar(&self, cx: &mut Context<Self>) -> Div {
+        let (tone, saved) = self.save_state(cx);
+        let session = self.session.read(cx);
+        let document = session.document();
+        let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+        let (issue_tone, issues, in_racks) = self.found(cx);
         let selected = session.selection().len();
         let theme = cx.theme();
         let (muted, border, hover, ring) = (theme.muted_foreground, theme.border, theme.accent, theme.ring);
@@ -1120,7 +1166,10 @@ impl Workbench {
                     .focus_visible(|el| el.border_color(ring))
                     .child(dot(issue_tone))
                     .child(issues)
-                    .on_click(cx.listener(|this, _, _, cx| this.open_tab(Tab::Checks, cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| match in_racks {
+                        true => this.show_without_power(cx),
+                        false => this.open_tab(Tab::Checks, cx),
+                    })),
             )
             .child(div().flex_1())
             .when(selected > 0, |el| {

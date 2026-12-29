@@ -43,6 +43,18 @@ fn devices_keep_every_field_and_odd_rows_are_explained() {
     assert!(said(&preview, "Row 3 has no name"));
 }
 
+/// The names decide which device a list of links or cables means, so two of one name matter.
+#[test]
+fn a_name_that_is_there_already_is_said() {
+    let csv = "Name,Type\nedge,router\nAP,access point\nap,access point\n";
+    let (doc, preview) = import_file(csv.as_bytes(), "devices.csv", &empty());
+    assert!(!said(&preview, "in your design"), "nothing is there yet");
+    assert!(said(&preview, "1 name stands more than once in the table"));
+    let (doc, preview) = import_file(b"Name,Type\nEdge,router\nnew,switch\n", "more.csv", &doc);
+    assert!(said(&preview, "1 of these names is already in your design"));
+    assert_eq!(doc.devices.len(), 5);
+}
+
 #[test]
 fn semicolons_tabs_byte_order_marks_and_windows_text_are_read() {
     for bytes in [

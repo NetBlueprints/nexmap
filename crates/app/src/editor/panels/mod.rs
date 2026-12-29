@@ -106,6 +106,8 @@ pub enum PanelEvent {
     PointOut(Spot),
     /// Show a rack in the rack designer.
     OpenRack(Id),
+    /// Show the gear in the racks that has no power.
+    WithoutPower,
 }
 
 /// Which device a chooser is for.

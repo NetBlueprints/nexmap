@@ -234,6 +234,41 @@ fn a_rack_with_two_feeds_is_read_as_it_is_drawn() {
     assert!(after(host) > after(switch) && after(switch) > 1.);
 }
 
+/// It has an input on each feed, so what has one supply is on both by it.
+#[test]
+fn a_transfer_switch_goes_on_from_the_other_feed() {
+    let mut doc = Document::new("Room");
+    let kind = rack_kind("std-24u").unwrap();
+    let rack = kind.rack("Rack");
+    let id = rack.id.clone();
+    doc.racks.insert(rack);
+    let add = |doc: &mut Document, ru: i32, key: &str, name: &str, feed: Option<PowerFeed>| {
+        let made = gear(key).unwrap();
+        let slot = made.slot(ru, made.span_in(kind.height));
+        let id = mount_new(doc, made, id.as_str(), &slot).unwrap();
+        doc.devices.update(id.as_str(), |d| {
+            d.name = name.into();
+            if let Some(feed) = &feed {
+                nexmap_rack::parts::set_feeds(d, feed);
+            }
+        });
+    };
+    add(&mut doc, 1, "ups-3u", "UPS A", Some(PowerFeed::A));
+    add(&mut doc, 8, "pdu-1u", "PDU A", Some(PowerFeed::A));
+    add(&mut doc, 14, "sw-48", "Switch", Some(PowerFeed::A));
+    let net = Net::new(&doc);
+    assert_eq!(stops(&net, &["PDU A"]), ["Switch"]);
+    add(&mut doc, 10, "transfer", "ATS", None);
+    // With nothing on the other feed it has one input like everything else.
+    assert_eq!(stops(&Net::new(&doc), &["PDU A"]), ["ATS", "Switch"]);
+    add(&mut doc, 12, "pdu-1u", "PDU B", Some(PowerFeed::B));
+    let net = Net::new(&doc);
+    assert_eq!(stops(&net, &["PDU A"]), Vec::<String>::new());
+    // The other input goes on when the battery's side is gone.
+    assert_eq!(stops(&net, &["UPS A", "PDU A"]), Vec::<String>::new());
+    assert_eq!(stops(&net, &["ATS", "PDU A"]), ["Switch"]);
+}
+
 #[test]
 fn a_battery_that_takes_over_lasts_less_than_it_would_have() {
     let mut m = Made::new();

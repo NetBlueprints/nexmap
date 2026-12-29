@@ -16,6 +16,32 @@ pub(crate) struct Opened {
 
 /// Opens the default output, or returns nothing if there is none to be had.
 pub(crate) fn open(shared: &Arc<Shared>) -> Option<Opened> {
+    #[cfg(target_os = "linux")]
+    let said = alsa::Output::local_error_handler().ok();
+    let opened = open_default(shared);
+    #[cfg(target_os = "linux")]
+    if opened.is_none()
+        && let Some(said) = said
+    {
+        said.borrow().buffer_string(say_once);
+    }
+    opened
+}
+
+/// Without a sound card every sound fails the same way. The terminal hears of the first.
+#[cfg(target_os = "linux")]
+fn say_once(why: &[u8]) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| {
+        let why = String::from_utf8_lossy(why);
+        match why.lines().next().map(str::trim).filter(|line| !line.is_empty()) {
+            Some(why) => eprintln!("nexmap: there is no sound. {why}"),
+            None => eprintln!("nexmap: there is no sound."),
+        }
+    });
+}
+
+fn open_default(shared: &Arc<Shared>) -> Option<Opened> {
     let device = cpal::default_host().default_output_device()?;
     let supported = device.default_output_config().ok()?;
     let format = supported.sample_format();

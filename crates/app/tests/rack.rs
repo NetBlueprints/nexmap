@@ -598,6 +598,37 @@ fn the_cable_tool_plugs_gear_into_its_first_free_port(cx: &mut TestAppContext) {
     assert!(!view.read_with(cx, |v, _| v.has_cable_tool()));
 }
 
+/// It said "no free port" on a transfer switch, as that has power ports only.
+#[gpui_kit::test]
+fn the_cable_tool_takes_the_power_port_that_fits_the_other_end(cx: &mut TestAppContext) {
+    let mut document = design();
+    device(&mut document, "ats", "transfer", "r1", 8);
+    device(&mut document, "pdu", "pdu-1u", "r1", 2);
+    let (session, view, _, cx) = open(document, cx);
+    let name = |at: &PortRef, cx: &mut VisualTestContext| {
+        session.read_with(cx, |s, _| {
+            let device = s.document().devices.get(at.device_id.as_str()).unwrap();
+            format!("{} {}", device.id, device.interface(at.iface_id.as_str()).unwrap().name)
+        })
+    };
+    cx.simulate_keystrokes("w");
+    let mut grip = |ru| {
+        let at = view.read_with(cx, |v, _| v.unit_point("r1", ru)).unwrap();
+        on_floor(&view, Point { x: at.x - 225., ..at }, cx)
+    };
+    let (switch, strip, server) = (grip(8), grip(2), grip(5));
+    for (from, to, ends) in [
+        (switch, strip, ["ats PSU 1", "pdu C13-1"]),
+        (switch, server, ["ats C13-1", "srv PSU 1"]),
+        (server, strip, ["srv PSU 2", "pdu C13-2"]),
+    ] {
+        drag(cx, from, to);
+        drop_at(cx, to);
+        let made = cables(&session, cx).pop().unwrap();
+        assert_eq!([name(&made.0, cx), name(&made.1, cx)], ends);
+    }
+}
+
 #[gpui_kit::test]
 fn a_run_carries_on_one_pair_or_all_of_them_in_one_step(cx: &mut TestAppContext) {
     let mut document = design();

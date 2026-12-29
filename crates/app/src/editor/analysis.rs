@@ -39,6 +39,9 @@ pub struct Soundness {
     pub says: Option<&'static str>,
     /// Too little is connected for the number to mean anything.
     pub early: bool,
+    /// One router and what a household has. A second one of anything rarely pays there, so
+    /// nobody is offered one.
+    pub at_home: bool,
 }
 
 impl Soundness {
@@ -48,7 +51,8 @@ impl Soundness {
         let drawn = document.devices.iter().filter(|d| !d.is_parked());
         let (drawn, joined) =
             drawn.fold((0, 0), |(all, joined), d| (all + 1, joined + usize::from(ends.contains(&d.id))));
-        let say = |tone, word| Self { tone, word, says: None, early: false };
+        let at_home = nexmap_advice::at_home(document);
+        let say = |tone, word| Self { tone, word, says: None, early: false, at_home };
         if joined * 2 < drawn {
             return Self {
                 says: Some("Most of the devices are not connected to anything yet."),
@@ -58,6 +62,10 @@ impl Soundness {
         }
         match health.score {
             80.. => say(Tone::Good, "Sound"),
+            _ if at_home => Self {
+                says: Some("One router is normal at home, and a second one rarely pays."),
+                ..say(Tone::Neutral, "No backup")
+            },
             _ if joined <= SMALL => Self {
                 says: Some(
                     "Most small networks hang on a box or two, and that is fine. A backup is for what must not stop.",
@@ -104,6 +112,7 @@ struct Answers {
     issues: Vec<Issue>,
     health: HealthReport,
     soundness: Soundness,
+    no_power: Vec<Id>,
     violations: Vec<Violation>,
     suggestions: Vec<Suggestion>,
     colour: Option<ColourView>,
@@ -123,6 +132,9 @@ pub struct Analysis {
     held: Option<Held>,
     pub health: Rc<HealthReport>,
     pub soundness: Soundness,
+    /// Gear in the racks that has no power even now. The checks are about the diagram and do not
+    /// name it, so nothing is all clear while there is any.
+    pub no_power: Rc<Vec<Id>>,
     pub violations: Rc<Vec<Violation>>,
     pub suggestions: Rc<Vec<Suggestion>>,
     pub colour: Option<Arc<ColourView>>,
@@ -163,6 +175,7 @@ impl Analysis {
                 scan_derived: false,
             }),
             soundness: Soundness::default(),
+            no_power: Rc::default(),
             violations: Rc::default(),
             suggestions: Rc::default(),
             colour: None,
@@ -176,6 +189,15 @@ impl Analysis {
         };
         this.refresh(cx);
         this
+    }
+
+    /// "2 devices in the racks have no power", if so.
+    pub fn no_power_words(&self) -> Option<String> {
+        match self.no_power.len() {
+            0 => None,
+            1 => Some("1 device in the racks has no power".into()),
+            n => Some(format!("{n} devices in the racks have no power")),
+        }
     }
 
     /// Which state of the design the checks have an answer about. `None` while they work.
@@ -248,6 +270,7 @@ impl Analysis {
         self.held = Some(answers.held);
         self.health = Rc::new(answers.health);
         self.soundness = answers.soundness;
+        self.no_power = Rc::new(answers.no_power);
         self.violations = Rc::new(answers.violations);
         self.suggestions = Rc::new(answers.suggestions);
         // An answer to an earlier question is left out.
@@ -313,6 +336,7 @@ fn answer(document: &Document, ask: &Ask, before: Option<&ColourView>, held: Opt
         issues,
         soundness: Soundness::of(document, &health),
         health,
+        no_power: nexmap_rack::without_power(document),
         violations,
         suggestions: rules::suggest_rules(document),
         colour: ask.colour.map(|by| colour_view(document, by, before)),

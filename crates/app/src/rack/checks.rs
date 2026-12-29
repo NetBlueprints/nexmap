@@ -66,23 +66,24 @@ impl RackDesigner {
                     .child(words),
             );
         }
-        let tone_now = tone(health.band());
+        let score = health.score.zip(health.band()).map(|(score, band)| {
+            let tone_now = tone(band);
+            div()
+                .flex()
+                .items_end()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(24.))
+                        .line_height(px(26.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(score.to_string()),
+                )
+                .child(div().pb(px(1.)).text_color(cx.theme().muted_foreground).child("/ 100"))
+                .child(div().ml_auto().pb(px(3.)).child(bars(score, tone_now, cx)))
+        });
         section("Health", cx)
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(24.))
-                            .line_height(px(26.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(health.score.to_string()),
-                    )
-                    .child(div().pb(px(1.)).text_color(cx.theme().muted_foreground).child("/ 100"))
-                    .child(div().ml_auto().pb(px(3.)).child(bars(health.score, tone_now, cx))),
-            )
+            .children(score)
             .child(div().text_sm().child(health.biggest_risk().to_owned()))
             .child(div().flex().flex_col().gap_2().pt_1().children(health.parts.iter().map(|part| {
                 let percent = part.percent();
@@ -98,6 +99,13 @@ impl RackDesigner {
                         )
                     })
             })))
+            .children(
+                health
+                    .open_feed
+                    .clone()
+                    .filter(|open| open != health.biggest_risk())
+                    .map(|open| div().text_sm().debug_selector(|| "rack-open-feed".into()).child(open)),
+            )
             .when_some(health.unsure.clone(), |el, words| {
                 el.child(div().text_xs().text_color(cx.theme().muted_foreground).child(words))
             })
@@ -106,7 +114,9 @@ impl RackDesigner {
                     1 => "1 device has".into(),
                     n => format!("{n} devices have"),
                 };
-                let words = format!("{who} no asset tag or model. That does not lower the score.");
+                // Where there is no score there is nothing to lower.
+                let score = if health.score.is_some() { " That does not lower the score." } else { "" };
+                let words = format!("{who} no asset tag or model.{score}");
                 el.child(div().text_xs().text_color(cx.theme().muted_foreground).child(words))
             })
     }
@@ -234,7 +244,7 @@ impl RackDesigner {
                                 let changed = this.edit(&words, cx, |d| count = fix.apply(d, unit));
                                 if changed {
                                     audio::play(Sound::Success, cx);
-                                    this.say_done(format!("Done: {}.", words.to_lowercase()), cx);
+                                    this.say_done(crate::helps::done(&words), cx);
                                 } else if count == 0 {
                                     this.refuse("There is nothing left to change here.", cx);
                                 }
@@ -286,7 +296,7 @@ impl RackDesigner {
 
     /// Shows a change on the racks as it would be, or no longer.
     pub(super) fn propose(&mut self, proposed: Option<Arc<Proposed>>, bring: bool, cx: &mut Context<Self>) {
-        if let Some(shown) = proposed.as_ref().filter(|_| bring)
+        if let Some(shown) = proposed.as_ref().filter(|_| bring && self.shows_helps())
             && let Some(rack) = shown.rack.clone()
         {
             self.go_to_rack(rack, cx);
@@ -300,9 +310,20 @@ impl RackDesigner {
         cx.notify();
     }
 
+    /// The list of what helps most is what one looks at. Beside the details it goes on, and shows
+    /// nothing on the racks.
+    pub(super) fn shows_helps(&self) -> bool {
+        self.tab == super::view::Tab::Checks && self.inspector_open != Some(false)
+    }
+
+    /// Whether a strip that would help is shown on the racks. Used by tests.
+    pub fn is_proposing(&self) -> bool {
+        self.proposed_strip().is_some()
+    }
+
     /// The strip that a proposed change would add, where it would stand.
     pub(super) fn proposed_strip(&self) -> Option<Ghost> {
-        let shown = self.proposed.now()?;
+        let shown = self.proposed.now().filter(|_| self.shows_helps())?;
         let device = shown.device.as_ref()?;
         Some(Ghost {
             rack: self.floor.place_of(shown.rack.as_ref()?)?,
@@ -342,14 +363,27 @@ impl RackDesigner {
         cx.notify();
     }
 
+    /// Shows this gear, with what is suggested beside it.
+    pub fn show_suggested(&mut self, gear: &[Id], cx: &mut Context<Self>) {
+        self.inspector_open = Some(true);
+        self.show_objects(gear, None, cx);
+    }
+
     /// Selects what a suggestion is about, and looks at it.
     fn show_objects(&mut self, objects: &[Id], rack: Option<&Id>, cx: &mut Context<Self>) {
         let devices: Vec<Id> = objects.iter().filter(|id| self.floor.device(id).is_some()).cloned().collect();
         if let Some(first) = devices.first() {
             self.reveal(first, cx);
             self.session.update(cx, |s, cx| s.select(devices.iter().cloned().collect(), false, cx));
-            // Stay on the list, so the next one is a press away.
-            self.tab = super::view::Tab::Checks;
+            // Stay on the list, so the next one is a press away. What is selected now is heard of
+            // later, and turns to the details.
+            let this = cx.entity();
+            cx.defer(move |cx| {
+                this.update(cx, |this, cx| {
+                    this.tab = super::view::Tab::Checks;
+                    cx.notify();
+                });
+            });
         } else if let Some(cable) = objects.iter().find(|c| self.document().rack_cables.contains(c.as_str()))
         {
             self.choose_cable(cable.clone(), cx);

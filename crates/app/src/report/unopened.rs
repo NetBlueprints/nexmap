@@ -105,25 +105,48 @@ fn ask() -> bool {
     done.is_ok_and(|done| String::from_utf8_lossy(&done.stdout).trim() == "Yes")
 }
 
-/// What Linux desktops ask with, and how. The first that is there is used.
+/// What Linux desktops ask with, and how. The first that can is used.
 #[cfg(not(any(windows, target_os = "macos")))]
-const ASKERS: [(&str, &[&str]); 3] = [
+const ASKERS: [(&str, &[&str]); 5] = [
     ("/usr/bin/kdialog", &["--title", TITLE, "--warningyesno", WORDS]),
     ("/usr/bin/zenity", &["--question", "--no-markup", "--width=460", "--title", TITLE, "--text", WORDS]),
+    ("/usr/bin/yad", &["--question", "--no-markup", "--width=460", "--title", TITLE, "--text", WORDS]),
+    ("/usr/bin/gxmessage", &["-center", "-title", TITLE, "-buttons", "Yes:0,No:1", WORDS]),
     ("/usr/bin/xmessage", &["-center", "-buttons", "Yes:0,No:1", WORDS]),
 ];
 
+/// What only says it. The page that helps opens then without being asked for.
+#[cfg(not(any(windows, target_os = "macos")))]
+const TELLER: (&str, &[&str]) = (
+    "/usr/bin/notify-send",
+    &["--app-name=NexMap", "--urgency=critical", "--icon=dialog-error", TITLE, SHORT],
+);
+
+#[cfg(not(any(windows, target_os = "macos")))]
+const SHORT: &str = "The graphics of this computer could not be started. Most often the driver of the graphics card is missing or out of date. Your projects are safe. The page that helps opens in your browser: nexmap.xyz/docs/desktop/troubleshooting";
+
 #[cfg(not(any(windows, target_os = "macos")))]
 fn ask() -> bool {
-    for (program, words) in ASKERS {
-        // One that cannot show anything ends as "No" does, so this is the last word either
-        // way. The terminal has it too.
-        if let Ok(done) =
-            Command::new(program).args(words).stdin(Stdio::null()).stderr(Stdio::null()).status()
-        {
-            return done.success();
-        }
+    let run = |program: &str, words: &[&str]| {
+        let silent = Stdio::null;
+        Command::new(program).args(words).stdin(silent()).stdout(silent()).stderr(silent()).status()
+    };
+    ask_with(&ASKERS, TELLER, &|program, words| run(program, words).ok()?.code())
+}
+
+/// Asks with the first that can. One that is not there, or that crashes or ends with 255 as it
+/// can show nothing itself, gives the next one its turn. Closing one is an answer.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn ask_with(
+    askers: &[(&str, &[&str])],
+    (teller, words): (&str, &[&str]),
+    run: &dyn Fn(&str, &[&str]) -> Option<i32>,
+) -> bool {
+    let mut answers = askers.iter().filter_map(|(program, words)| run(program, words));
+    if let Some(answer) = answers.find(|code| *code != 255) {
+        return answer == 0;
     }
+    let _ = run(teller, words);
     // Every desktop has something that opens a page.
     true
 }
@@ -151,6 +174,24 @@ mod tests {
         assert!(is_due(&drawn, &told));
         assert!(!is_due(&drawn, &told));
         assert!(!is_due(&AtomicBool::new(true), &AtomicBool::new(false)));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn it_asks_with_what_is_there_and_otherwise_says_it() {
+        let askers: [(&str, &[&str]); 2] = [("a", &[]), ("b", &[])];
+        let ask = |codes: [Option<i32>; 2]| {
+            let ran = std::cell::RefCell::new(String::new());
+            let yes = ask_with(&askers, ("c", &[]), &|program, _| {
+                ran.borrow_mut().push_str(program);
+                *codes.get("ab".find(program)?)?
+            });
+            (yes, ran.into_inner())
+        };
+        assert_eq!(ask([Some(0), None]), (true, "a".into()));
+        assert_eq!(ask([Some(1), None]), (false, "a".into()), "No is an answer");
+        assert_eq!(ask([Some(255), Some(1)]), (false, "ab".into()), "the first could not show it");
+        assert_eq!(ask([None, None]), (true, "abc".into()));
     }
 
     #[test]

@@ -133,18 +133,70 @@ pub(crate) fn tell(sums: &Sums, line: &mut Line) {
         Change::Strip { rack: at, feed, devices } => {
             line.title = format!("A power strip on feed {feed} in {}", rack(at));
             line.note = match devices.as_slice() {
-                [] => Some(format!("The cords for feed {feed} have no outlet yet.")),
+                [] => {
+                    let power = sums.racks.iter().find(|r| r.rack == *at).map(|r| &r.power);
+                    let moved = power.map_or(0, |p| p.could_move(*feed));
+                    let instead = match moved {
+                        0 => String::new(),
+                        n => format!(
+                            " Without a new one, {} with one supply can go on feed {}, which has free outlets.",
+                            plural(n, "device"),
+                            feed.other()
+                        ),
+                    };
+                    Some(format!("The cords for feed {feed} have no outlet yet.{instead}"))
+                }
                 [one] => Some(format!("The second supply of {} goes in it.", name(one))),
                 more => Some(format!("The second supplies of {} go in it.", plural(more.len(), "device"))),
             };
         }
     }
+    let mut off = None;
     let (today, then) = match &line.trouble {
+        _ if !line.wakes.is_empty() => {
+            let who: Vec<&str> = line.wakes.iter().map(name).collect();
+            match who.len() {
+                1 => (format!("{} has no power", names(&who)), "it is on".to_owned()),
+                _ => (format!("{} have no power", names(&who)), "they are on".to_owned()),
+            }
+        }
         Trouble::Feed(feed) => feed_words(sums, line, *feed),
-        trouble => cut_words(sums, line, trouble),
+        trouble => {
+            off = off_already(sums, line, trouble);
+            cut_words(sums, line, trouble)
+        }
     };
-    line.says = format!("Today {today}. With this, {then}.");
-    line.today = format!("{today}.");
+    (line.says, line.today) = match off {
+        None => (format!("Today {today}. With this, {then}."), format!("{today}.")),
+        Some(None) => (
+            format!("Not everything has power today. Once it has, {today}. With this, {then}."),
+            format!("once everything has power, {today}."),
+        ),
+        Some(Some(one)) => (
+            format!("{one} has no power today. Once it has, {today}. With this, {then}."),
+            format!("once {one} has power, {today}."),
+        ),
+    };
+}
+
+/// What fails may be without power today, or all that hangs on it may be cut off by something that
+/// is. Then nothing more is lost today, and the line is about the time after. With the name of
+/// what has no power, where that is one device.
+fn off_already<'a>(sums: &'a Sums, line: &Line, trouble: &Trouble) -> Option<Option<&'a str>> {
+    if let Trouble::Device(id) = trouble
+        && let Some(id) = sums.unpowered.get(id)
+    {
+        return Some(Some(sums.name(id)));
+    }
+    let cut = sums.cut_today();
+    if cut.is_empty() || !line.saved.iter().all(|id| cut.contains(id) || sums.unpowered.contains(id)) {
+        return None;
+    }
+    let off: Vec<&str> = sums.unpowered.iter().map(|id| sums.name(id)).collect();
+    Some(match off.as_slice() {
+        [one] => Some(one),
+        _ => None,
+    })
 }
 
 /// "Today ACC-2 and 13 others lose the internet if CORE-1 fails. With this, they keep it."
@@ -234,7 +286,10 @@ fn feed_words(sums: &Sums, line: &Line, feed: Feed) -> (String, String) {
 
 /// The whole answer, with what is worth knowing beside the lines, or why there are none.
 pub(crate) fn advice(sums: &Sums, scope: Scope, lines: Vec<Line>) -> Advice {
-    let mut notes: Vec<String> = without_power(sums).into_iter().collect();
+    // What the lines are about needs no other word.
+    let told = |id: &Id| lines.iter().any(|line| line.wakes.contains(id));
+    let mut notes: Vec<String> =
+        without_power(sums).into_iter().filter(|_| !sums.unpowered.iter().all(told)).collect();
     if scope == Scope::Racks {
         power_notes(sums, lines.is_empty(), lines.is_empty(), &mut notes);
         return Advice { lines, notes };
@@ -315,8 +370,7 @@ fn without_power(sums: &Sums) -> Option<String> {
     let why = if full { format!(", because no outlet is left for {them}") } else { String::new() };
     // The suggestions in the racks offer a strip under the same condition.
     let offered = in_racks().any(|(power, id)| {
-        !power.strips.is_empty()
-            && waits(power, id).iter().any(|c| c.strips == 0 || c.units.len() > c.outlets)
+        !power.strips.is_empty() && waits(power, id).iter().any(|c| c.strips == 0 || c.cords > c.outlets)
     });
     let see = if offered { " See Suggestions in the racks." } else { "" };
     Some(format!("{who} {has} no power even now{why}.{see}"))
@@ -326,11 +380,32 @@ fn without_power(sums: &Sums) -> Option<String> {
 /// there is no line.
 fn power_notes(sums: &Sums, alone: bool, last: bool, notes: &mut Vec<String>) {
     let lost: std::collections::BTreeSet<&Id> = sums.feeds.iter().flat_map(|f| &f.dark).collect();
+    // Without a strip nobody knows what a feed carries, so nothing is said to be well there.
+    let open: Vec<&Id> = sums.racks.iter().filter(|r| r.power.is_open()).map(|r| &r.rack).collect();
+    let waits = without_another_feed(sums);
+    // Where gear waits for a second feed, the words about that ask for the strips too.
+    if alone && !open.is_empty() && (waits == 0 || !last) {
+        let (whose, there) = match open.as_slice() {
+            [one] => {
+                let rack = sums.document.racks.get(one.as_str());
+                let name = rack.map_or("The rack", |r| r.name.as_str());
+                (format!("{name} has"), "it")
+            }
+            more => (format!("{} racks have", more.len()), "each"),
+        };
+        let more = if lost.is_empty() { "" } else { "else " };
+        notes.push(format!(
+            "{whose} no power strip yet, so nobody can say what {more}goes dark there when a feed fails. Add one to {there} first."
+        ));
+    }
     if lost.is_empty() {
         if alone {
-            let need: usize = sums.racks.iter().map(|r| r.power.powered()).sum();
+            let rest = sums.racks.iter().filter(|r| !r.power.is_open());
+            let need: usize = rest.map(|r| r.power.powered()).sum();
             let words = match sums.unpowered.len() {
+                _ if need == 0 && !open.is_empty() => return,
                 0 if need == 0 => "There is nothing here yet that needs power.",
+                0 if !open.is_empty() => "Nothing goes dark in the other racks, whichever feed fails.",
                 0 => "Nothing goes dark here, whichever feed fails. There is nothing to add.",
                 none if none == need => return,
                 _ => "Whatever else has power stays on, whichever feed fails.",
@@ -344,7 +419,14 @@ fn power_notes(sums: &Sums, alone: bool, last: bool, notes: &mut Vec<String>) {
         .filter_map(|id| sums.document.devices.get(id.as_str()))
         .filter(|d| !says_its_supplies(d))
         .collect();
-    let waits = without_another_feed(sums);
+    // A transfer switch with one input helps nobody until the other is in, and that is no new part.
+    let halves: Vec<&str> = sums
+        .racks
+        .iter()
+        .flat_map(|r| r.power.inputs.values())
+        .filter(|(_, on)| on[0] != on[1])
+        .map(|(name, _)| name.as_str())
+        .collect();
     if waits > 0 && last {
         // Nothing is promised of a feed that nobody has drawn.
         let (goes, their) = if lost.len() == 1 { ("goes", "its") } else { ("go", "their") };
@@ -357,14 +439,24 @@ fn power_notes(sums: &Sums, alone: bool, last: bool, notes: &mut Vec<String>) {
         let (goes, their) = if lost.len() == 1 { ("goes", "its") } else { ("go", "their") };
         // Something helps while there is gear without power: an outlet for it.
         let none = match silent.is_empty() {
-            _ if !sums.unpowered.is_empty() => "",
+            _ if !sums.unpowered.is_empty() || !halves.is_empty() => "",
             true => ", and no single change helps that",
             false => ", and by what is drawn no single change helps that",
         };
         notes.push(format!(
-            "{} {goes} dark if {their} feed fails{none}. Only gear with two power supplies stays on.",
+            "{} {goes} dark if {their} feed fails{none}. Only gear with two power supplies, or in a transfer switch, stays on.",
             plural(lost.len(), "device")
         ));
+    }
+    match halves.as_slice() {
+        [] => {}
+        [one] => notes.push(format!(
+            "{one} has only one input in use. Plug the second one into the other feed, and what hangs on it stays on."
+        )),
+        more => notes.push(format!(
+            "{} transfer switches have only one input in use. Plug the second one into the other feed, and what hangs on them stays on.",
+            more.len()
+        )),
     }
     match silent.as_slice() {
         [] => {}

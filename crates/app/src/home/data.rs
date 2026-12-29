@@ -279,10 +279,15 @@ impl Kind {
 
 /// How much is in a project: "3 racks, 41 units used", or "12 devices".
 pub fn holds(project: &Project) -> String {
+    if only_unsaved(project) {
+        return "Nothing saved yet".into();
+    }
     let Some(counts) = project.counts else { return "Protected".into() };
     let racks = count(counts.racks as usize, "rack");
     let devices = count(counts.devices as usize, "device");
     match (Kind::of(project), project.shape.map_or(0, |s| s.units)) {
+        // What goes in it may be in the work that is not saved.
+        (Some(Kind::Racks), 0) if counts.devices == 0 && project.has_draft => format!("{racks} saved"),
         (Some(Kind::Racks), 0) if counts.devices == 0 => format!("{racks}, empty"),
         (Some(Kind::Racks), 0) => format!("{racks}, {devices}"),
         (Some(Kind::Racks), units) => format!("{racks}, {} used", count(units as usize, "unit")),
@@ -293,6 +298,12 @@ pub fn holds(project: &Project) -> String {
         }
         _ => devices,
     }
+}
+
+/// There is work in it, and none of it is in its file yet: what the file holds says nothing.
+pub fn only_unsaved(project: &Project) -> bool {
+    let empty = project.counts.is_some_and(|c| (c.devices, c.links, c.racks) == (0, 0, 0));
+    project.has_draft && empty && project.shape.is_none_or(|s| s.services == 0)
 }
 
 /// What a version holds. A design that is only racks has no links to speak of.
@@ -689,7 +700,8 @@ mod tests {
         let racks = made(shape(false, true, 41), (30, 0, 3), Some(Side::Diagram));
         assert_eq!(seen(racks), (Some(Kind::Racks), "3 racks, 41 units used".into()));
         let one = made(shape(false, true, 0), (0, 0, 1), None);
-        assert_eq!(seen(one), (Some(Kind::Racks), "1 rack, empty".into()));
+        assert_eq!(seen(one.clone()), (Some(Kind::Racks), "1 rack, empty".into()));
+        assert_eq!(seen(Arc::new(Project { has_draft: true, ..(*one).clone() })).1, "1 rack saved");
         let runs = Shape { services: 9, ..shape(true, false, 0) };
         let runs = made(runs, (3, 0, 0), Some(Side::Services));
         assert_eq!(seen(runs), (Some(Kind::Services), "9 services, 3 devices".to_owned()));
@@ -701,6 +713,15 @@ mod tests {
         assert_eq!(seen(begun).0, Some(Kind::Racks));
         assert_eq!(seen(made(Shape::default(), (0, 0, 0), None)).0, Some(Kind::Network));
         assert_eq!(seen(project("p", |_| {})), (None, "Protected".into()));
+        // The file is empty, and the work in it was never saved.
+        let unsaved = |devices| {
+            project("p", |p| {
+                (p.shape, p.counts) = (Some(Shape::default()), Some(Counts { devices, links: 0, racks: 0 }));
+                p.has_draft = true;
+            })
+        };
+        assert_eq!(holds(&unsaved(0)), "Nothing saved yet");
+        assert_eq!(holds(&unsaved(3)), "3 devices");
         let filter = Filter { kind: Some(Kind::Both), ..Default::default() };
         let data = Snapshot {
             projects: vec![

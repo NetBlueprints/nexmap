@@ -8,7 +8,7 @@ use nexmap_model::{
 };
 use nexmap_rack::{
     Fleet,
-    gear::{Feed, carries_a_feed, feed_of_source, is_pdu, is_power_port, is_rack_ups},
+    gear::{Feed, carries_a_feed, feed_of_source, is_pdu, is_power_port, is_rack_ups, is_transfer_switch},
     parts::supplies_needed,
     power::{RackPower, leads},
     trace::wired_through,
@@ -46,6 +46,9 @@ impl Net {
         for rack in fleet.racks() {
             let gear = fleet.gear_in(rack.id.as_str());
             let power = RackPower::with_leads(rack, gear, &recorded);
+            let dark = power.dark_now();
+            let off: Vec<usize> = dark.iter().filter_map(|id| self.of(id)).collect();
+            self.dark.extend(off);
             let backing = |feed| -> Vec<usize> {
                 let on = |d: &&&Device| {
                     carries_a_feed(d) && (d.power_feed == Some(PowerFeed::Both) || feed_of_source(d) == feed)
@@ -56,13 +59,32 @@ impl Net {
             let behind = |feed| backups.iter().find(|b| b.0 == feed).map_or(&[][..], |b| b.1.as_slice());
             let strips: Vec<(Feed, usize)> = gear
                 .iter()
-                .filter(|d| is_pdu(d))
+                .filter(|d| is_pdu(d) && !is_transfer_switch(d))
                 .filter_map(|d| Some((feed_of_source(d), self.of(&d.id)?)))
                 .collect();
             let mut found: Vec<(usize, usize, Option<Id>)> = Vec::new();
             for device in gear.iter() {
                 let Some(node) = self.of(&device.id).filter(|n| !fed.contains(n)) else { continue };
+                // What somebody has cabled comes before what the feeds say.
+                let cabled = recorded.inputs_of(&device.id).iter().filter_map(|(d, _)| self.of(&d.id));
+                let input = |n: usize| Some(Id::from(format!("input {}", n + 1).as_str()));
+                let cabled: Vec<_> = cabled.enumerate().map(|(i, from)| (from, node, input(i))).collect();
+                if !cabled.is_empty() {
+                    found.extend(cabled);
+                    continue;
+                }
                 if is_rack_ups(device) {
+                    continue;
+                }
+                if is_transfer_switch(device) {
+                    // An input on each feed that there is, as the racks count it. With no strip
+                    // in the rack both are in the wall.
+                    let on = power.inputs.get(&device.id).map_or([false; 2], |(_, on)| *on);
+                    for feed in Feed::BOTH.into_iter().filter(|f| on == [false; 2] || on[*f as usize]) {
+                        let strip = strips.iter().find(|s| s.0 == feed).map(|s| s.1);
+                        let from = strip.or_else(|| behind(feed).first().copied()).unwrap_or(0);
+                        found.push((from, node, input(feed as usize)));
+                    }
                     continue;
                 }
                 if is_pdu(device) {
@@ -70,8 +92,13 @@ impl Net {
                     continue;
                 }
                 let mut count = 0;
+                let dark = dark.contains(&device.id);
                 for cord in power.cords_of(&device.id) {
-                    // With no outlet left it is in the same strip as the others, somehow.
+                    // One without an outlet carries nothing, as the racks have it.
+                    if !dark && !power.is_live(cord) {
+                        continue;
+                    }
+                    // Where none has an outlet it is in the same strip as the others, somehow.
                     let strip = cord.plug.as_ref().and_then(|p| self.of(&p.strip));
                     let strip = strip.or_else(|| strips.iter().find(|s| s.0 == cord.feed).map(|s| s.1));
                     let ups = || behind(cord.feed).first().copied();

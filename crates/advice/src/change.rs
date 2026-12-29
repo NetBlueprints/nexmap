@@ -15,7 +15,7 @@ use nexmap_plan::{
 use nexmap_rack::{
     Feed,
     cabling::{Plug, move_end, used_ports},
-    gear::{feed_of_source, is_pdu},
+    gear::{feed_of_source, is_pdu, is_transfer_switch},
     parts::{set_feeds, supplies_of},
     power::{is_outlet, leads},
     suggestions::add_strip,
@@ -136,7 +136,8 @@ fn spread(document: &mut Document, id: &Id, unit: LengthUnit) {
     let on: Vec<(Feed, bool)> = supplies
         .iter()
         .map(|(part, feed)| {
-            let lead = device.ports_of(part).find_map(|p| recorded.get(&(&device.id, &p.id)));
+            let lead = device.ports_of(part).find_map(|p| recorded.get(&device.id, &p.id));
+            let lead = lead.filter(|(source, _)| !is_transfer_switch(source));
             (lead.map_or(*feed, |(source, _)| feed_of_source(source)), lead.is_some())
         })
         .collect();
@@ -184,7 +185,8 @@ fn move_cord(document: &mut Document, device: &Id, part: &Id, feed: Feed, unit: 
     let outlet = document
         .devices
         .iter()
-        .filter(|d| is_pdu(d) && d.rack_id == own.rack_id && feed_of_source(d) == feed)
+        .filter(|d| is_pdu(d) && !is_transfer_switch(d))
+        .filter(|d| d.rack_id == own.rack_id && feed_of_source(d) == feed)
         .flat_map(|d| d.interfaces.iter().map(move |p| (d, p)))
         .filter(|(d, p)| is_outlet(d, p) && fits(connector(d, p), takes))
         .map(|(d, p)| PortRef { device_id: d.id.clone(), iface_id: p.id.clone() })

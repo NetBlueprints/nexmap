@@ -212,6 +212,74 @@ fn lightning_takes_the_power_and_the_line_and_leaves_the_ups() {
     assert!(!tale.batteries.is_empty() && !down.iter().any(|n| n == "NAS"));
 }
 
+/// What wakes up again is as much as went dark, and what it began with is told apart.
+#[test]
+fn as_many_wake_up_as_went_dark() {
+    let mut document = home();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for name in ["Box 1", "Box 2", "Box 3"] {
+        let device = nexmap_model::Device::new(nexmap_model::DeviceType::Server, 0., 0., layer.clone());
+        document.devices.insert(nexmap_model::Device { name: name.into(), ..device });
+    }
+    let net = net(&document);
+    let tale = after(&net, Mishap::Storm);
+    let dark = words(&net, &tale, 60.).then;
+    let line = net.nodes.iter().find(|n| n.kind == Kind::Line).unwrap().name.clone();
+    let woken = words(&net, &tale.mend(&net, 60.), 1.).then;
+    let number = |text: &str| {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let at = words.iter().position(|w| w.starts_with("devices")).unwrap_or_else(|| panic!("{text}"));
+        words[at - 1].to_lowercase()
+    };
+    assert_eq!(number(&dark), number(&woken), "{dark} {woken}");
+    assert!(woken.starts_with(&format!("First {line}, then ")), "{woken}");
+}
+
+/// One of two plugs is out, and the machine says why it goes on.
+#[test]
+fn a_second_power_supply_is_told_when_a_plug_is_out() {
+    let mut document = nexmap_model::Document::new("Room");
+    let rack = nexmap_model::Rack::new("Rack 1", 24);
+    let (id, layer) = (rack.id.clone(), document.layers.at(0).unwrap().id.clone());
+    document.racks.insert(rack);
+    let device = |name: &str, kind, ru: i32| nexmap_model::Device {
+        rack_id: Some(id.clone()),
+        ru: Some(ru),
+        ru_span: Some(1),
+        name: name.into(),
+        ..nexmap_model::Device::new(kind, 0., 0., layer.clone())
+    };
+    use nexmap_model::{DeviceType::Server, PowerFeed};
+    for feed in nexmap_rack::Feed::BOTH {
+        let strip = nexmap_rack::suggestions::add_strip(&mut document, &id, feed).unwrap();
+        document.devices.update(strip.as_str(), |d| d.name = format!("PDU {feed}"));
+    }
+    document
+        .devices
+        .insert(nexmap_model::Device { power_feed: Some(PowerFeed::Both), ..device("srv-01", Server, 4) });
+    document
+        .devices
+        .insert(nexmap_model::Device { power_feed: Some(PowerFeed::A), ..device("srv-02", Server, 5) });
+    let net = net(&document);
+    let then = |from: &str, to: &str| {
+        words(&net, &after(&net, Mishap::Pulled(lead(&net, from, to, true))), 60.).then
+    };
+    assert_eq!(then("PDU A", "srv-01"), "It has a second power supply, and goes on.");
+    assert!(then("PDU A", "srv-02").ends_with("-02 goes dark."));
+
+    // A transfer switch has one plug on each strip, and what is in it goes on with either.
+    let made = nexmap_rack::catalogue::gear("transfer").unwrap();
+    let ats = nexmap_rack::placement::mount_new(&mut document, made, id.as_str(), &made.slot(8, 1)).unwrap();
+    document.devices.update(ats.as_str(), |d| d.name = "ATS".into());
+    let net = self::net(&document);
+    let pull = |from: &str, to: &str| {
+        words(&net, &after(&net, Mishap::Pulled(lead(&net, from, to, true))), 60.).then
+    };
+    assert_eq!(pull("PDU A", "ATS"), "It goes on from its other input.");
+    assert_eq!(pull("PDU B", "ATS"), "It goes on from its other input.");
+    assert!(pull("ATS", "srv-02").ends_with("-02 goes dark."));
+}
+
 /// What somebody has called their own takes no article, and a word for a thing does.
 #[test]
 fn a_name_that_somebody_gave_has_no_article() {

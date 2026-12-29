@@ -14,7 +14,7 @@ use nexmap_art::Icon;
 use nexmap_running::plan::{Is, Key};
 
 use super::{super as act, view::Plan};
-use crate::assets::icon;
+use crate::{assets::icon, overlay};
 
 /// Asks before something is done that takes more with it than one can see.
 pub fn confirm<T: 'static>(
@@ -139,8 +139,9 @@ impl Plan {
             }
             cx.notify();
         });
+        let key = overlay::closes_with_a_key(&menu, &self.focus, cx, |this| this.popup = None);
         menu.focus_handle(cx).focus(window, cx);
-        self.popup = Some((at, menu, gone));
+        self.popup = Some((at, menu, Subscription::join(gone, key)));
         self.hover = None;
         cx.notify();
     }

@@ -41,7 +41,7 @@ pub mod templates;
 mod testing;
 pub mod trace;
 
-pub use analysis::{Analysis, RackReport, analyse};
+pub use analysis::{Analysis, RackReport, analyse, without_power};
 pub use fleet::{Fleet, racks_in_order};
 pub use gear::{Feed, Side, Width};
 pub use suggestions::Focus;

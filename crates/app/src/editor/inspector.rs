@@ -61,6 +61,8 @@ pub enum InspectorEvent {
     Labels,
     /// Open the ports and parts of the selected device.
     EditPorts,
+    /// Show the gear in the racks that has no power.
+    WithoutPower,
 }
 
 impl EventEmitter<InspectorEvent> for Inspector {}
@@ -1901,6 +1903,30 @@ impl Inspector {
                     .into_any_element()
             })
             .collect();
+        let no_power = self.analysis.read(cx).no_power_words().filter(|_| ready).map(|words| {
+            let words = format!("{words}.");
+            div()
+                .id("next-power")
+                .debug_selector(|| "next-power".into())
+                .tab_index(0)
+                .role(Role::Button)
+                .aria_label(format!("{words} Show them"))
+                .flex()
+                .gap_2()
+                .p_1()
+                .text_xs()
+                .rounded(px(3.))
+                .border_1()
+                .border_color(transparent_black())
+                .cursor_pointer()
+                .hover(|el| el.bg(hover))
+                .focus_visible(|el| el.border_color(ring))
+                .child(div().mt(px(5.)).size(px(6.)).flex_none().rounded_full().bg(muted))
+                .child(div().min_w_0().child(words))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(InspectorEvent::WithoutPower)))
+                .into_any_element()
+        });
+        let next: Vec<AnyElement> = next.into_iter().chain(no_power).collect();
         let next: Vec<AnyElement> = if next.is_empty() {
             let text = match (ready, document.devices.is_empty()) {
                 (false, _) => "Checking the design.",
@@ -1939,7 +1965,10 @@ impl Inspector {
             .take(most)
             .enumerate()
             .map(|(n, issue)| {
-                let weak = issue.objects.first().filter(|_| issue.code == Code::SinglePointOfFailure);
+                let worth_it = issue.code == Code::SinglePointOfFailure && !said.at_home;
+                let weak = issue.objects.first().filter(|id| {
+                    worth_it && nexmap_advice::Twins::new(self.session.read(cx).document()).help(id)
+                });
                 let session = self.session.clone();
                 let backup = weak.cloned().map(move |id| {
                     Button::new(ElementId::Name(format!("raise-{n}").into()))

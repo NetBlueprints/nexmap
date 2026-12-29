@@ -289,6 +289,8 @@ pub fn paint(
             labels(pen, floor, work, look, index, &colours, &visible);
         }
     });
+    // Words are drawn over the ground of their own layer, so what covers some has one to itself.
+    layer(&mut pen, |pen| zones::paint_heads(pen, floor, work, look, &colours));
     layer(&mut pen, |pen| {
         for &index in shown.iter().filter(|i| look.picked.contains(i)) {
             let Some(place) = floor.cabinet(index) else { continue };
@@ -962,6 +964,24 @@ fn clip(floor: &Floor, look: &Look) -> Option<Rect> {
     Some(Rect { y: -1e5, height: 2e5, ..zone })
 }
 
+/// The most that the name of a strip at the side takes over the rack.
+const RAIL_NAME: f32 = 110.;
+
+fn name_width(name: &str) -> f32 {
+    (name.chars().count() as f32 * 6.1).min(RAIL_NAME)
+}
+
+/// In which line over the rack each name goes, counted from below, so that none lies on another.
+/// They come from the top of the rack down, each with its middle and its width.
+fn name_lines(spans: &[(f32, f32)]) -> Vec<usize> {
+    let mut lines = vec![0; spans.len()];
+    for i in (0..spans.len()).rev() {
+        let clash = |j: &usize| (spans[i].0 - spans[*j].0).abs() < (spans[i].1 + spans[*j].1) / 2. + 4.;
+        lines[i] = (i + 1..spans.len()).filter(clash).map(|j| lines[j] + 1).max().unwrap_or(0);
+    }
+    lines
+}
+
 /// Whether something else is looked at, so that all other cables step back.
 fn is_busy(look: &Look) -> bool {
     look.trace.is_some() || look.cable.is_some() || look.lit.is_some()
@@ -1415,6 +1435,17 @@ fn surrounding(points: &[Point]) -> Option<Rect> {
 }
 
 /// Names, the plate under each cabinet, and rings round what is chosen.
+/// Room for a name beside a rack, from one to the next.
+const NAME_LINE: f32 = 11.;
+
+/// How high the name of a device beside its rack stands. What reaches out of the view at the
+/// top keeps its name in it, as long as the name of the device below has its place.
+fn name_level(middle: f32, foot: f32, top: f32, unit: f32) -> Option<f32> {
+    let below = foot + unit / 2.;
+    let y = middle.max((top + 8.).min(below - NAME_LINE.min(unit)));
+    (y >= top + 5.).then_some(y)
+}
+
 fn labels(
     pen: &mut Pen,
     floor: &Floor,
@@ -1431,6 +1462,7 @@ fn labels(
         look.failure.and_then(|(feed, _)| Some(&work?.analysis.failures[usize::from(feed == Feed::B)].dark));
     let beside = look.only.is_some() && look.names && unit >= 9.;
     let mut free_from = f32::NEG_INFINITY;
+    let mut rails = Vec::new();
     for device in floor.top_down(index) {
         let Some(at) = look.place_of(floor, index, device) else { continue };
         if !at.intersects(visible) {
@@ -1445,19 +1477,13 @@ fn labels(
         if look.names {
             if slot.fixing == Fixing::Rail {
                 if beside {
-                    let at = point(area.center().x, pen.at(Point { x: 0., y: place.y }).y - px(9.));
-                    let style = Style {
-                        mono: true,
-                        align: TextAlign::Center,
-                        most: 110.,
-                        ground: Some(c.page.opacity(0.9)),
-                        ..style(10., if chosen { c.spark } else { c.muted })
-                    };
-                    pen.text(&device.name, at, style);
+                    rails.push((area.center().x, &device.name, chosen));
                 }
             } else if beside {
-                let y = f32::from(area.center().y).max(f32::from(pen.bounds.top()) + 8.);
-                if y - free_from >= 11. {
+                let (middle, foot) = (f32::from(area.center().y), f32::from(area.bottom()));
+                let y = name_level(middle, foot, f32::from(pen.bounds.top()), unit);
+                // Half a pixel for the rounding of the units.
+                if let Some(y) = y.filter(|y| y - free_from >= unit.min(NAME_LINE) - 0.5) {
                     free_from = y;
                     let edge = pen.at(Point { x: place.x + place.width, y: 0. }).x;
                     let half = slot.width != nexmap_rack::Width::Full;
@@ -1486,6 +1512,21 @@ fn labels(
         } else if hovered {
             pen.ring(area, c.ink.opacity(0.55), 1.);
         }
+    }
+
+    // Strips above each other, and in a small rack also those at its two sides, have their names
+    // above each other as well, in the same order.
+    let over = pen.at(Point { x: 0., y: place.y }).y - px(9.);
+    let spans: Vec<(f32, f32)> = rails.iter().map(|(x, name, _)| (f32::from(*x), name_width(name))).collect();
+    for ((x, name, chosen), line) in rails.iter().zip(name_lines(&spans)) {
+        let style = Style {
+            mono: true,
+            align: TextAlign::Center,
+            most: RAIL_NAME,
+            ground: Some(c.page.opacity(0.9)),
+            ..style(10., if *chosen { c.spark } else { c.muted })
+        };
+        pen.text(name, point(*x, over - px(13. * line as f32)), style);
     }
 
     // The plate under the cabinet.
@@ -1531,8 +1572,12 @@ fn labels(
         return;
     }
     // Health as signal strength, with the number beside it.
-    let colour = band(report.health.band(), c);
-    let bars = (f32::from(report.health.score) / 20.).ceil() as i32;
+    let (score, colour) = match report.health.score.zip(report.health.band()) {
+        Some((score, of)) => (score, band(of, c)),
+        // Its power is not drawn yet, and a number would say something of it.
+        None => return,
+    };
+    let bars = (f32::from(score) / 20.).ceil() as i32;
     let start = foot + point(px(-22.), px(56.));
     for i in 0..5 {
         let tall = 3. + i as f32 * 2.;
@@ -1541,7 +1586,7 @@ fn labels(
         pen.quad(bar, if i < bars { colour } else { c.off.opacity(0.7) });
     }
     let style = Style { mono: true, weight: FontWeight::MEDIUM, ..style(10.5, colour) };
-    pen.text(&report.health.score.to_string(), start + point(px(24.), px(-5.)), style);
+    pen.text(&score.to_string(), start + point(px(24.), px(-5.)), style);
 }
 
 pub fn band(band: Band, c: &Palette) -> Hsla {
@@ -1977,5 +2022,37 @@ impl Look {
             marquee: None,
             found: HashSet::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// What was half out at the top took the place of the name below it.
+    #[test]
+    fn a_name_beside_the_rack_never_costs_the_next_one_its_own() {
+        for unit in [9., 10., 11., 13.4, 17., 26., 40.] {
+            for moved in 0..80 {
+                let (top, first) = (100., 100. - moved as f32 * 0.5);
+                let mut last = f32::NEG_INFINITY;
+                for n in 0..6 {
+                    let foot = first + unit * (n + 1) as f32;
+                    let middle = foot - unit / 2.;
+                    let Some(y) = super::name_level(middle, foot, top, unit) else {
+                        assert!(middle < top + 5., "{unit} {moved} {n}");
+                        continue;
+                    };
+                    assert!(y - last >= unit.min(super::NAME_LINE) - 0.5, "{unit} {moved} {n}");
+                    last = y;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn names_of_strips_never_lie_on_each_other() {
+        // Two on the right and one on the left, then the same in a small rack.
+        assert_eq!(super::name_lines(&[(300., 40.), (300., 52.), (30., 52.)]), [1, 0, 0]);
+        assert_eq!(super::name_lines(&[(60., 40.), (60., 52.), (30., 52.)]), [2, 1, 0]);
+        assert!(super::name_lines(&[]).is_empty());
     }
 }

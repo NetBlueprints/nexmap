@@ -46,7 +46,7 @@ Two things matter more than the number, so NexMap says these words in place of t
 - **No backup**: up to 15 connected devices, and a score below 80. Most small networks hang on a box or two, and that is fine.
 - **Too early to say**: most of the devices are not connected to anything yet.
 
-A low score is not a fault, and never red. Faults are under **Checks**, and *Nothing needs attention* and *All clear* are about those. With nothing selected, the inspector lists under **Next** what would raise the score most, with a button that does it.
+A low score is not a fault, and never red. Faults are under **Checks**, and *Nothing needs attention* and *All clear* are about those. With nothing selected, the inspector lists under **Next** what would raise the score most, with a button that does it. There is no such button at home, with one router, because a second one rarely pays there, nor for a switch with only PCs on it, because each PC has one cable. The buttons, and the names of the tasks, go by the same rule as [What helps most](#what-helps-most).
 
 **What lowers it** lists the reasons, the worst first. **Add a backup** puts a second device beside a weak one, joined to the same neighbours. **Add all backups**, under the list, does so for every weak point at once. If you want only one thing, ask [what helps most](#what-helps-most).
 
@@ -82,7 +82,7 @@ You have a little money, or one free afternoon. Which one thing would do the mos
 
 On the keyboard, <kbd>Up</kbd> and <kbd>Down</kbd> go from line to line, <kbd>Enter</kbd> adds the one that is chosen, and <kbd>Esc</kbd> closes the list.
 
-A line looks like this: *A second link from ACC-2 to CORE-2. Today ACC-2 and 3 others lose the internet if CORE-1 fails. With this, they keep it.* You can check it yourself: add it, choose **Test**, and fail CORE-1. NexMap has done just that, on a copy, before it says so. For gear in racks it does the same with [If a feed fails](rack-power.md#see-what-a-feed-failure-does).
+A line looks like this: *A second link from ACC-2 to CORE-2. Today ACC-2 and 3 others lose the internet if CORE-1 fails. With this, they keep it.* You can check it yourself: add it, choose **Test**, and fail CORE-1. NexMap has done just that, on a copy, before it says so. For gear in racks it does the same with [If a feed fails](rack-power.md#see-what-a-feed-failure-does). If gear in a rack has no power at all today, the power strip that turns it on comes first.
 
 Each line says what it takes:
 

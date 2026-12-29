@@ -18,6 +18,7 @@ use nexmap_model::{Document, Id};
 use nexmap_rack::Feed;
 
 pub use change::Change;
+pub use network::{Twins, at_home};
 pub use promise::{Promise, Today, When};
 pub use sums::{WEIGHTS, weight};
 
@@ -99,6 +100,9 @@ pub struct Line {
     pub dark: Vec<Id>,
     /// Those of [`Self::dark`] that stay on, and are still cut off by what else goes dark.
     pub still: Vec<Id>,
+    /// Gear that has no power today, whatever fails, and has it with this, also when that feed
+    /// fails. It is what the line is about where there is any, and is [`Self::saved`] then.
+    pub wakes: Vec<Id>,
     /// How much less is lost over everything that can fail, by [`weight`].
     pub worth: usize,
 }
@@ -161,6 +165,9 @@ pub(crate) struct Tried {
     /// What stays on when a feed fails, by weight and by number, whether or not it still has a
     /// way out. It decides only where nothing less is lost.
     pub stays_on: (usize, usize),
+    /// Gear without any power today that has it with this. That goes before all that a failure
+    /// could do.
+    pub wakes: Vec<Id>,
     /// The devices it is for, where the test would count others in that gain nothing by it.
     pub only: Option<HashSet<Id>>,
     /// It keeps little, and is only told where nothing keeps more.
@@ -185,7 +192,8 @@ fn settle(sums: &sums::Sums, found: &[Tried], stop: &dyn Fn() -> bool) -> Option
     let mut order: Vec<&Tried> = found.iter().collect();
     let on = |t: &Tried| if t.worth == 0 { t.stays_on } else { Default::default() };
     order.sort_by(|a, b| {
-        (b.worth, on(b), a.cost, a.steps, natural(&a.name), &a.kin).cmp(&(
+        (b.wakes.len(), b.worth, on(b), a.cost, a.steps, natural(&a.name), &a.kin).cmp(&(
+            a.wakes.len(),
             a.worth,
             on(a),
             b.cost,

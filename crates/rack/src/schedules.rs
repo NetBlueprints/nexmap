@@ -19,7 +19,7 @@ use crate::{
     gear::{figure, positive},
     joining::{CableStock, facts, feed_of, small_parts},
     placement::Slot,
-    power::{Load, LoadState, RackPower, kilowatts, leads},
+    power::{BOTH_FEEDS, Load, LoadState, RackPower, kilowatts, leads},
     trace::Wiring,
 };
 
@@ -268,20 +268,22 @@ pub fn power_cord_rows(document: &Document, scope: Scope) -> Vec<PowerCordRow> {
     let mut rows = Vec::new();
     for rack in scope.racks(&fleet) {
         let power = RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads);
-        if power.strips.is_empty() {
+        if power.strips_and_switches().next().is_none() {
             continue;
         }
         for cord in &power.cords {
             let Some(device) = fleet.device(&cord.device) else { continue };
             let (strip, outlet) = match &cord.plug {
                 Some(plug) => (fleet.name(&plug.strip).to_owned(), plug.outlet.clone()),
+                // Nothing says where it goes, with only a transfer switch drawn.
+                None if power.strips.is_empty() => continue,
                 None => ("no free outlet".to_owned(), String::new()),
             };
             rows.push(PowerCordRow {
                 rack: rack.name.clone(),
                 device: device.name.clone(),
                 units: Slot::of(device).units(),
-                feed: cord.feed.to_string(),
+                feed: power.feed_label(cord),
                 strip,
                 outlet,
             });
@@ -325,11 +327,11 @@ pub fn power_source_rows(document: &Document, scope: Scope) -> Vec<PowerSourceRo
     let mut rows = Vec::new();
     for rack in scope.racks(&fleet) {
         let power = RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads);
-        let mut add = |source: String, load: &Load, rating: String, verb| {
+        let mut add = |source: String, load: &Load, rating: String, verb, feed: String| {
             rows.push(PowerSourceRow {
                 rack: rack.name.clone(),
                 source,
-                feed: load.feed.to_string(),
+                feed,
                 rating,
                 load: load.describe(load.normal),
                 failover: load.describe(load.failover),
@@ -340,11 +342,17 @@ pub fn power_source_rows(document: &Document, scope: Scope) -> Vec<PowerSourceRo
         strips.sort_by_key(|s| s.load.feed);
         for strip in strips {
             let rating = strip.load.rated.map(|w| format!("{} · {}", strip.rating, kilowatts(w)));
-            add(strip.name.clone(), &strip.load, rating.unwrap_or_default(), "trips");
+            let feed = strip.load.feed.to_string();
+            add(strip.name.clone(), &strip.load, rating.unwrap_or_default(), "trips", feed);
+        }
+        for strip in power.switches.iter().map(|s| &s.strip) {
+            let rating = strip.load.rated.map(|w| format!("{} · {}", strip.rating, kilowatts(w)));
+            let rating = rating.unwrap_or_default();
+            add(strip.name.clone(), &strip.load, rating, "trips", BOTH_FEEDS.into());
         }
         for ups in &power.ups {
             let rating = format!("UPS · {} output", kilowatts(ups.load.rated.unwrap_or(0.)));
-            add(ups.names.join(" + "), &ups.load, rating, "overloads");
+            add(ups.names.join(" + "), &ups.load, rating, "overloads", ups.load.feed.to_string());
         }
     }
     rows
