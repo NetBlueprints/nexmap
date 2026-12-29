@@ -468,6 +468,8 @@ impl Plan {
                         MouseButton::Right,
                         cx.listener(|this, event: &MouseDownEvent, window, cx| {
                             window.focus(&this.focus, cx);
+                            // The drawing would take the keyboard back from the menu.
+                            window.prevent_default();
                             let aim = this.aim(event.position);
                             let known = aim.and_then(|i| this.design.get(i)).map(|t| t.key.clone());
                             if !known.as_ref().is_some_and(|k| this.picked.contains(k)) {

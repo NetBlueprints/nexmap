@@ -1251,3 +1251,37 @@ fn every_place_says_the_same_number_of_services(cx: &mut TestAppContext) {
     assert_eq!(told, "Deleted mini, and 3 services that ran there.");
     assert_eq!(cx.update(|_, cx| plan.read(cx).counted(cx)), "2 services \u{b7} 1 host \u{b7} 2 devices");
 }
+
+/// Escape closes the menu of the right button and leaves what is chosen alone. The next one
+/// is for the drawing.
+#[gpui_kit::test]
+fn escape_closes_the_menu_of_the_plan_first(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::home());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    let at = bench.at(cx, "Home server");
+    let ask = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        settle(cx);
+        assert!(bounds(cx, "plan-menu").is_some());
+        assert_eq!(bench.picked(cx), ["Home server"]);
+    };
+    ask(cx);
+    // The arrows go through the menu, and not through the drawing.
+    press(cx, "down");
+    assert_eq!(bench.picked(cx), ["Home server"]);
+    press(cx, "escape");
+    assert!(bounds(cx, "plan-menu").is_none());
+    assert_eq!(bench.picked(cx), ["Home server"]);
+    press(cx, "escape");
+    assert!(bench.picked(cx).is_empty());
+    // And so it is with the keyboard back on the drawing while the menu is there.
+    ask(cx);
+    bench
+        .plan(cx)
+        .update_in(cx, |plan, window, cx| gpui_kit::Focusable::focus_handle(plan, cx).focus(window, cx));
+    press(cx, "escape");
+    assert!(bounds(cx, "plan-menu").is_none());
+    assert_eq!(bench.picked(cx), ["Home server"]);
+}
