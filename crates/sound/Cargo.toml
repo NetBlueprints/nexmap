@@ -12,3 +12,7 @@ workspace = true
 [dependencies]
 # Opens the speakers on each platform. Everything heard is made in this crate, so no decoder is needed.
 cpal = { version = "0.18.2", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The same one cpal uses. It says each fault in the terminal, unless asked to say it here.
+alsa = "0.11"
