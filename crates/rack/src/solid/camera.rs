@@ -12,6 +12,10 @@ pub const MAX_PITCH: f32 = 1.35;
 pub const NEAR: f32 = 40.;
 const MIN_DISTANCE: f32 = 260.;
 const MAX_DISTANCE: f32 = 400_000.;
+/// How near the eye gets to the front and the rear of the gear.
+const FACE_GAP: f32 = 120.;
+/// And to its sides and top, unless it is smaller than that.
+const PLAIN_GAP: f32 = 1300.;
 /// The camera's focal length, in heights of the picture. A long lens keeps the
 /// uprights near enough parallel to read as a drawing.
 const LENS: f32 = 1.9;
@@ -135,14 +139,18 @@ impl Camera {
             let (low, high) = (room.min.on(axis), room.max.on(axis));
             self.target = self.target.with(axis, self.target.on(axis).clamp(low, high.max(low)));
         }
-        // Back off until the eye is clear of the row.
-        let hull = room.grown(120.);
-        for _ in 0..64 {
-            if !hull.holds(self.eye()) {
-                break;
-            }
-            self.distance *= 1.08;
-        }
+        // Back off until the eye is clear of the row. Up close there are ports to see at the front
+        // and the rear, but only plain metal at the sides and the top, so they stay farther off.
+        let size = room.max - room.min;
+        let plain = size.y.min(size.z).clamp(FACE_GAP, PLAIN_GAP);
+        let gap = v3(plain, plain, FACE_GAP);
+        let back = self.axes().2;
+        let clear = (0..3).map(|axis| {
+            let (at, gap, way) = (self.target.on(axis), gap.on(axis), back.on(axis));
+            let edge = if way > 0. { room.max.on(axis) - at } else { at - room.min.on(axis) };
+            (edge + gap) / way.abs().max(1e-6)
+        });
+        self.distance = self.distance.max(clear.fold(f32::INFINITY, f32::min));
     }
 
     /// Stands where a box fills the picture, looking the way it looks now.
@@ -381,6 +389,40 @@ mod tests {
         camera.target = v3(1e9, -1e9, 0.);
         camera.keep_near(&cabinet());
         assert!(!cabinet().holds(camera.eye()));
+    }
+
+    #[test]
+    fn turning_while_near_never_ends_at_plain_metal() {
+        let room = cabinet();
+        let close = Camera { target: v3(300., 1000., 80.), yaw: 0., pitch: 0., distance: 400. };
+        let mut camera = close;
+        camera.keep_near(&room);
+        assert_eq!(camera, close, "the ports can be seen from near");
+        for _ in 0..200 {
+            let before = camera.distance;
+            camera.turn(0.03, 0.01);
+            camera.keep_near(&room);
+            assert!(camera.distance < before * 1.4, "it backs off step by step");
+            let eye = camera.eye();
+            assert!(!room.grown(FACE_GAP - 1.).holds(eye));
+            let over_the_side = eye.z < room.max.z && eye.z > room.min.z;
+            assert!(!over_the_side || !room.grown(900.).holds(eye), "{eye:?}");
+        }
+    }
+
+    #[test]
+    fn a_fitted_picture_stays_where_it_is_when_it_is_touched() {
+        let wall = Box3 { min: v3(0., 1200., -450.), max: v3(600., 1500., 0.) };
+        let row = Box3 { max: v3(2600., 2000., 100.), ..cabinet() };
+        for room in [cabinet(), wall, row] {
+            for (yaw, pitch) in (0..64).map(|i| ((i % 16) as f32 * 0.4 - PI, (i / 16) as f32 * 0.45)) {
+                let fitted =
+                    Camera { yaw, pitch, ..Camera::default() }.fit(&room, 1000., 800., Gaps::default());
+                let mut camera = fitted;
+                camera.keep_near(&room);
+                assert_eq!(camera.distance, fitted.distance, "{yaw} {pitch}");
+            }
+        }
     }
 
     #[test]

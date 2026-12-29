@@ -15,6 +15,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - What it does not understand in a line now stands below it as "Not used", so no number is left out silently.
 - A cable that goes straight from one port to the other no longer says that it **runs through** a cable manager, and
   the manager does not count it. The same goes for one at the rear, where the manager is at the front.
+- Turning the racks in 3D from close by no longer ends right in front of a plain side or top, with nothing but grey in
+  view. The camera keeps farther off there.
+- The words at the top while you connect a cable or add gear no longer cover the ports behind them. They fade under the
+  pointer, and what is there can be taken.
 
 ## 0.7.1
 

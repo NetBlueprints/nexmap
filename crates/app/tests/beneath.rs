@@ -481,7 +481,14 @@ fn over_the_racks(view: &Entity<RackDesigner>, cx: &mut VisualTestContext) {
     view.update(cx, |v, cx| v.fail_feed(None, cx));
     view.update(cx, |v, cx| v.use_cable_tool(true, cx));
     settle(cx);
-    on.is_shut("rack-hand", Take::All, cx);
+    // Of what is said about the hand only the button is shut, as there may be ports beneath.
+    on.is_shut("rack-hand-button", Take::Look, cx);
+    let says = cx.debug_bounds("rack-hand").unwrap();
+    let at = point(says.left() + px(20.), says.center().y);
+    assert!(on.put_beneath(at, cx));
+    over(cx, at);
+    assert!(on.frames(cx), "what is beneath the words can be taken");
+    on.back(cx);
     view.update(cx, |v, cx| v.use_cable_tool(false, cx));
     settle(cx);
 }

@@ -315,6 +315,20 @@ fn a_wheel_zooms_and_two_fingers_turn(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn turning_by_key_while_near_backs_off_from_the_sides(cx: &mut TestAppContext) {
+    let (_, view, cx) = open(design(), cx);
+    cx.simulate_keystrokes("6");
+    let (position, delta) = (point(px(700.), px(450.)), ScrollDelta::Lines(point(0., 5.)));
+    (0..12).for_each(|_| cx.simulate_event(ScrollEvent { position, delta, ..Default::default() }));
+    settle(cx);
+    let near = view.read_with(cx, |v, _| v.room_scale());
+    cx.simulate_keystrokes("secondary-right secondary-right secondary-right");
+    settle(cx);
+    let beside = view.read_with(cx, |v, _| v.room_scale());
+    assert!(beside < near * 0.6, "{near} {beside}: plain metal would fill the view");
+}
+
+#[gpui_kit::test]
 fn views_change_smoothly_unless_motion_is_reduced(cx: &mut TestAppContext) {
     let (_, view, cx) = open(design(), cx);
     cx.update(|_, cx| cx.set_reduce_motion(false));

@@ -1068,7 +1068,8 @@ impl RackDesigner {
         ]
     }
 
-    /// What is in the hand, and how it will go in.
+    /// What is in the hand, and how it will go in. There may be ports beneath, so under the
+    /// pointer it fades and lets everything through but to its buttons.
     fn render_hand(&self, cx: &mut Context<Self>) -> Option<Div> {
         let theme = cx.theme();
         let bar = div()
@@ -1085,7 +1086,10 @@ impl RackDesigner {
             .shadow_md()
             .text_sm()
             .debug_selector(|| "rack-hand".into())
-            .occlude();
+            .hover(|bar| bar.opacity(0.15));
+        fn own(button: impl IntoElement) -> Div {
+            div().debug_selector(|| "rack-hand-button".into()).flex_none().occlude().child(button)
+        }
         let cancel = Button::new("rack-hand-cancel")
             .ghost()
             .xsmall()
@@ -1102,7 +1106,7 @@ impl RackDesigner {
             return Some(
                 bar.child(div().font_weight(FontWeight::MEDIUM).child(format!("{device} {port}")))
                     .child(div().text_color(theme.muted_foreground).child(hint))
-                    .child(cancel),
+                    .child(own(cancel)),
             );
         }
         if self.cable_tool && self.placing.is_none() {
@@ -1113,13 +1117,11 @@ impl RackDesigner {
                             .text_color(theme.muted_foreground)
                             .child("Drag from one unit to another. Each takes its first free port."),
                     )
-                    .child(
-                        Button::new("rack-tool-done")
-                            .ghost()
-                            .xsmall()
-                            .label("Done")
-                            .on_click(cx.listener(|this, _, _, cx| this.use_cable_tool(false, cx))),
-                    ),
+                    .child(own(Button::new("rack-tool-done")
+                        .ghost()
+                        .xsmall()
+                        .label("Done")
+                        .on_click(cx.listener(|this, _, _, cx| this.use_cable_tool(false, cx))))),
             );
         }
         let placing = self.placing.as_ref()?;
@@ -1158,7 +1160,7 @@ impl RackDesigner {
             bar.child(div().font_weight(FontWeight::MEDIUM).flex_none().child(name))
                 .child(div().min_w_0().max_w(px(420.)).text_color(tone).child(hint))
                 .when(!rail, |el| {
-                    el.child(segments(
+                    el.child(own(segments(
                         "rack-hand-width",
                         "Width",
                         &[(true, "Full"), (false, "Half")],
@@ -1169,9 +1171,9 @@ impl RackDesigner {
                                 this.set_width(if full { Width::Full } else { Width::Left }, cx);
                             });
                         },
-                    ))
+                    )))
                 })
-                .child(cancel),
+                .child(own(cancel)),
         )
     }
 
