@@ -266,6 +266,18 @@ fn a_second_power_supply_is_told_when_a_plug_is_out() {
     };
     assert_eq!(then("PDU A", "srv-01"), "It has a second power supply, and goes on.");
     assert!(then("PDU A", "srv-02").ends_with("-02 goes dark."));
+
+    // A transfer switch has one plug on each strip, and what is in it goes on with either.
+    let made = nexmap_rack::catalogue::gear("transfer").unwrap();
+    let ats = nexmap_rack::placement::mount_new(&mut document, made, id.as_str(), &made.slot(8, 1)).unwrap();
+    document.devices.update(ats.as_str(), |d| d.name = "ATS".into());
+    let net = self::net(&document);
+    let pull = |from: &str, to: &str| {
+        words(&net, &after(&net, Mishap::Pulled(lead(&net, from, to, true))), 60.).then
+    };
+    assert_eq!(pull("PDU A", "ATS"), "It goes on from its other input.");
+    assert_eq!(pull("PDU B", "ATS"), "It goes on from its other input.");
+    assert!(pull("ATS", "srv-02").ends_with("-02 goes dark."));
 }
 
 /// What somebody has called their own takes no article, and a word for a thing does.
