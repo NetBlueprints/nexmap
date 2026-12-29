@@ -24,6 +24,14 @@ SolidCompression=yes
 WizardStyle=modern
 ChangesAssociations=yes
 
+[Messages]
+; The usual words, and what people fear for: what they have made.
+ApplicationsFound=NexMap is open, and has to close for this. Setup can close it for you. Work you have not saved is kept, and is there again when you open the project.
+ApplicationsFound2=NexMap is open, and has to close for this. Setup can close it for you, and open it again afterwards. Work you have not saved is kept, and is there again when you open the project.
+CloseApplications=&Close NexMap
+DontCloseApplications=&Do not close it
+ConfirmUninstall=Remove %1 from this computer?%n%nYour projects, their versions, unsaved work and settings stay where they are.
+
 [Tasks]
 Name: desktopicon; Description: "Add a desktop shortcut"; Flags: unchecked
 
