@@ -111,7 +111,7 @@ Under **Let life happen** something goes wrong: the cat finds the power strip, a
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/roomscat-dark.webp"><img src="images/roomscat-light.webp" alt="The cat lies on the power strip. The server and the PC are dark, four people are listed with what they cannot do, and NexMap suggests to put the server on the UPS"></picture>
 
-- Click a machine or a cable to pull its plug. What a click will pull has a frame first. Click it again to put it back. On the keyboard, <kbd>Right</kbd> goes to the next machine and <kbd>U</kbd> pulls the plug. A machine with a second power supply goes on, and that is said.
+- Click a machine or a cable to pull its plug. What a click will pull has a frame first. Click it again to put it back. On the keyboard, <kbd>Right</kbd> goes to the next machine and <kbd>U</kbd> pulls the plug. A machine with a second power supply goes on, and that is said. The next click pulls its second plug instead, and the one after puts it back. The words beside the frame say which: *cord 2 of 2*.
 - **Put everything back**, or <kbd>Esc</kbd>, does what it says.
 - **What would help** may offer to try something. That changes nothing until you choose **Keep it in the design**.
 - Right-click a machine to go to it in the plan. **See it as a plan** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd>) goes back.

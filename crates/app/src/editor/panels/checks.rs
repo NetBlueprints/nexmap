@@ -466,6 +466,7 @@ impl Panel {
             .child(fact("Separate pieces", health.segments));
 
         let index = self.tasks.as_ref().map(|tasks| tasks.read(cx).index().clone());
+        let twins = nexmap_advice::Twins::new(&document);
         let risks: Vec<AnyElement> = health
             .issues
             .iter()
@@ -474,7 +475,7 @@ impl Panel {
             .map(|(i, issue)| {
                 let about = issue.clone();
                 let backup = (issue.code == Code::SinglePointOfFailure && !at_home)
-                    .then(|| issue.objects.first().filter(|id| nexmap_advice::takes_a_twin(&document, id)))
+                    .then(|| issue.objects.first().filter(|id| twins.help(id)))
                     .flatten()
                     .cloned();
                 div()
@@ -530,7 +531,7 @@ impl Panel {
             .collect();
         let clear = risks.is_empty();
         let mut plan = resilience::plan_hardening(&document);
-        plan.retain(|twin| nexmap_advice::takes_a_twin(&document, &twin.device));
+        plan.retain(|twin| twins.help(&twin.device));
         let risks = div()
             .flex()
             .flex_col()

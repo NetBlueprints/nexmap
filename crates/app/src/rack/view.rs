@@ -276,6 +276,9 @@ pub struct RackDesigner {
     pub(super) carried: Vec<Id>,
     /// The first end of a cable, picked from a list or the keyboard.
     pub(super) cable_from: Option<PortRef>,
+    /// The port a cable began at because somebody pressed gear and not a port. Where the cable
+    /// goes may ask for another one of that gear.
+    pub(super) start_found: Option<PortRef>,
     /// The end of a cable that the next port chosen is for.
     pub(super) moving: Option<Moving>,
     pub(super) cable_tool: bool,
@@ -441,6 +444,7 @@ impl RackDesigner {
             placing: None,
             carried: Vec::new(),
             cable_from: None,
+            start_found: None,
             moving: None,
             cable_tool: false,
             outfits: RefCell::default(),

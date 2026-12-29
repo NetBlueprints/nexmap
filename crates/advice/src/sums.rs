@@ -28,7 +28,7 @@ use nexmap_rack::{
     Feed, Fleet,
     cabling::used_ports,
     joining::link_ports,
-    power::{DarkReason, FeedFailure, RackPower, leads},
+    power::{RackPower, leads},
 };
 
 use crate::{Change, Line, Tried, Trouble, network::LEAST_KEPT, words};
@@ -127,16 +127,12 @@ pub(crate) struct Sums<'a> {
 
 /// What is dark in a rack when each feed fails. What has no power even now is not lost by it.
 pub(crate) fn dark(power: &RackPower) -> [HashSet<Id>; 2] {
-    Feed::BOTH.map(|feed| {
-        let failure = FeedFailure::new(feed, [power]);
-        failure.dark.into_iter().filter(|(_, why)| *why != DarkReason::Unpowered).map(|(id, _)| id).collect()
-    })
+    Feed::BOTH.map(|feed| power.dark_if(feed).into_iter().collect())
 }
 
 /// What has no power in a rack even now, with both feeds there.
 pub(crate) fn unpowered(power: &RackPower) -> HashSet<Id> {
-    let dark = FeedFailure::new(Feed::A, [power]).dark.into_iter();
-    dark.filter(|(_, why)| *why == DarkReason::Unpowered).map(|(id, _)| id).collect()
+    power.dark_now().into_iter().collect()
 }
 
 /// The power of every rack in a design.

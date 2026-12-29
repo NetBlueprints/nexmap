@@ -1967,7 +1967,7 @@ impl Inspector {
             .map(|(n, issue)| {
                 let worth_it = issue.code == Code::SinglePointOfFailure && !said.at_home;
                 let weak = issue.objects.first().filter(|id| {
-                    worth_it && nexmap_advice::takes_a_twin(self.session.read(cx).document(), id)
+                    worth_it && nexmap_advice::Twins::new(self.session.read(cx).document()).help(id)
                 });
                 let session = self.session.clone();
                 let backup = weak.cloned().map(move |id| {

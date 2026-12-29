@@ -249,9 +249,12 @@ impl RackDesigner {
         }
         let hit = self.under(event.position, at, cx);
         if let Some(from) = self.cable_from.clone() {
-            let port = hit.as_ref().and_then(|h| self.port_meant(h, Some(&from)));
-            match (port, &hit) {
-                (Some(port), _) => self.pick_port(port, cx),
+            let ends = hit.as_ref().and_then(|h| self.ends_meant(&from, h));
+            match (ends, &hit) {
+                (Some((start, port)), _) => {
+                    self.cable_from = Some(start);
+                    self.pick_port(port, cx);
+                }
                 (None, Some(Hit::Device(id))) if *id != from.device_id => {
                     self.refuse(self.miss(id), cx);
                 }
@@ -259,11 +262,15 @@ impl RackDesigner {
             }
             return;
         }
+        self.start_found = None;
         let hit = match hit {
             // With the tool on, a press anywhere on gear starts from a free port.
             Some(Hit::Device(id)) if self.cable_tool => match self.port_meant(&Hit::Device(id.clone()), None)
             {
-                Some(port) => Some(Hit::Port(port)),
+                Some(port) => {
+                    self.start_found = Some(port.clone());
+                    Some(Hit::Port(port))
+                }
                 None => return self.refuse(self.no_port(&id, false), cx),
             },
             hit => hit,
@@ -402,7 +409,14 @@ impl RackDesigner {
                 cx.notify();
             }
             Gesture::Cable { from, moving, .. } => {
-                let port = self.under(event.position, at, cx).and_then(|h| self.port_meant(&h, Some(&from)));
+                let ends = self.under(event.position, at, cx).and_then(|h| match moving {
+                    Some(_) => Some((from.clone(), self.port_meant(&h, Some(&from))?)),
+                    None => self.ends_meant(&from, &h),
+                });
+                let (from, port) = match ends {
+                    Some((start, port)) => (start, Some(port)),
+                    None => (from, None),
+                };
                 self.hover = port.filter(|p| *p != from).map(Hit::Port);
                 self.gesture = Gesture::Cable { from, to: at, moving };
                 cx.notify();
@@ -1187,7 +1201,12 @@ impl RackDesigner {
         let work = self.work.as_ref()?;
         let failure = &work.analysis.failures[usize::from(feed == nexmap_rack::Feed::B)];
         let bad = !failure.dark.is_empty() || !failure.tripped.is_empty() || !failure.overloaded.is_empty();
-        let tone = if bad { Tone::Bad } else { Tone::Good };
+        let tone = match bad {
+            true => Tone::Bad,
+            // Green is for what is known to go on.
+            false if !failure.unknown.is_empty() => Tone::Neutral,
+            false => Tone::Good,
+        };
         Some(
             div()
                 .flex()

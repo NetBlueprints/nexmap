@@ -9,7 +9,7 @@ use crate::{
     checks::{Finding, check_cabling},
     gear::Feed,
     health::{Cables, Health},
-    power::{DarkReason, FeedFailure, RackPower},
+    power::{FeedFailure, RackPower},
     suggestions::{Focus, Suggestion, suggest},
     trace::{Comparison, Wiring, compare},
 };
@@ -79,7 +79,7 @@ pub fn without_power(document: &Document) -> Vec<Id> {
     let (fleet, leads) = (Fleet::new(document), crate::power::leads(document));
     let dark = fleet.racks().iter().flat_map(|rack| {
         let power = RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads);
-        power.at_risk().into_iter().filter(|(_, why)| *why == DarkReason::Unpowered).map(|(id, _)| id)
+        power.dark_now()
     });
     dark.collect()
 }

@@ -46,6 +46,9 @@ impl Net {
         for rack in fleet.racks() {
             let gear = fleet.gear_in(rack.id.as_str());
             let power = RackPower::with_leads(rack, gear, &recorded);
+            let dark = power.dark_now();
+            let off: Vec<usize> = dark.iter().filter_map(|id| self.of(id)).collect();
+            self.dark.extend(off);
             let backing = |feed| -> Vec<usize> {
                 let on = |d: &&&Device| {
                     carries_a_feed(d) && (d.power_feed == Some(PowerFeed::Both) || feed_of_source(d) == feed)
@@ -89,8 +92,13 @@ impl Net {
                     continue;
                 }
                 let mut count = 0;
+                let dark = dark.contains(&device.id);
                 for cord in power.cords_of(&device.id) {
-                    // With no outlet left it is in the same strip as the others, somehow.
+                    // One without an outlet carries nothing, as the racks have it.
+                    if !dark && !power.is_live(cord) {
+                        continue;
+                    }
+                    // Where none has an outlet it is in the same strip as the others, somehow.
                     let strip = cord.plug.as_ref().and_then(|p| self.of(&p.strip));
                     let strip = strip.or_else(|| strips.iter().find(|s| s.0 == cord.feed).map(|s| s.1));
                     let ups = || behind(cord.feed).first().copied();

@@ -587,9 +587,23 @@ impl Rooms {
         .collect()
     }
 
-    /// The cord to pull for a machine.
+    /// The cords of a machine.
+    fn leads_of(&self, node: usize) -> Vec<usize> {
+        let leads = self.net.leads.iter().enumerate();
+        leads.filter(|(_, l)| l.power && l.to == node && l.cable).map(|(i, _)| i).collect()
+    }
+
+    /// The first cord of a machine.
     fn lead_of(&self, node: usize) -> Option<usize> {
-        self.net.leads.iter().position(|l| l.power && l.to == node && l.cable)
+        self.leads_of(node).first().copied()
+    }
+
+    /// Which cord a press on a machine pulls, by its place among them all: each in turn. `None`
+    /// is after the last one, when the press puts it back.
+    fn turn(&self, node: usize) -> (Option<usize>, Vec<usize>) {
+        let leads = self.leads_of(node);
+        let out = leads.iter().position(|l| self.tale.mishap == Some(Mishap::Pulled(*l)));
+        (Some(out.map_or(0, |i| i + 1)).filter(|i| *i < leads.len()), leads)
     }
 
     /// The next thing that can be unplugged, for the keyboard.
@@ -635,9 +649,12 @@ impl Rooms {
     fn pull(&mut self, aim: Option<Aim>, cx: &mut Context<Self>) {
         let lead = match aim {
             Some(Aim::Lead(lead)) => lead,
-            Some(Aim::Node(node)) => match self.lead_of(node) {
-                Some(lead) => lead,
-                None => return,
+            Some(Aim::Node(node)) => match self.turn(node) {
+                (Some(next), leads) => leads[next],
+                (None, leads) => match leads.last() {
+                    Some(last) => *last,
+                    None => return,
+                },
             },
             None => return,
         };
@@ -656,9 +673,12 @@ impl Rooms {
         let pulse = self.pulse.unwrap_or_else(|| self.opened.elapsed().as_secs_f32());
         let still = !Motion::of(cx).moves() && self.pulse.is_none();
         let hint = match self.hover {
-            Some(Aim::Node(node)) => self.net.nodes.get(node).map(|n| {
-                let out = self.lead_of(node).is_some_and(|l| self.tale.upset.pulled.contains(&l));
-                format!("{} {}", if out { "Plug in" } else { "Unplug" }, n.name)
+            Some(Aim::Node(node)) => self.net.nodes.get(node).map(|n| match self.turn(node) {
+                (Some(next), leads) if leads.len() > 1 => {
+                    format!("Unplug {} (cord {} of {})", n.name, next + 1, leads.len())
+                }
+                (Some(_), _) => format!("Unplug {}", n.name),
+                (None, _) => format!("Plug in {}", n.name),
             }),
             Some(Aim::Lead(lead)) => self.net.leads.get(lead).map(|l| {
                 let name = |i: usize| self.net.nodes.get(i).map_or("", |n| n.name.as_str());
@@ -1666,6 +1686,39 @@ mod tests {
         init(cx);
         for template in templates::TEMPLATES {
             check(template.key, templates::build(template.key).unwrap(), cx);
+        }
+    }
+
+    /// Only one plug of a transfer switch could be pulled, whichever way it was tried.
+    #[gpui_kit::test]
+    fn both_plugs_of_a_machine_are_within_reach(cx: &mut TestAppContext) {
+        init(cx);
+        for text in [
+            include_str!("../../../../advice/tests/power/atsroom3.nexmap"),
+            include_str!("../../../../advice/tests/power/new1.nexmap"),
+        ] {
+            let design = nexmap_model::load(text.as_bytes()).unwrap().document;
+            let (rooms, cx) = open(cx, design);
+            rooms.update(cx, |rooms, cx| {
+                let is_switch =
+                    |n: &nexmap_running::net::Node| ["ATS", "Transfer switch"].contains(&&*n.name);
+                let node = rooms.net.nodes.iter().position(is_switch).unwrap();
+                let leads = rooms.leads_of(node);
+                assert_eq!(leads.len(), 2);
+                for lead in &leads {
+                    rooms.pull(Some(Aim::Node(node)), cx);
+                    assert_eq!(rooms.tale.mishap, Some(Mishap::Pulled(*lead)));
+                }
+                rooms.pull(Some(Aim::Node(node)), cx);
+                assert!(rooms.is_calm(), "and then it is back");
+                // Where both come out of the wall, each of them is seen and can be hit.
+                if leads.iter().all(|l| rooms.net.leads[*l].from == 0) {
+                    let all = painted(rooms);
+                    for lead in leads {
+                        assert!(all.values().filter(|w| **w == Under::Lead(lead)).count() > 5, "{lead}");
+                    }
+                }
+            });
         }
     }
 

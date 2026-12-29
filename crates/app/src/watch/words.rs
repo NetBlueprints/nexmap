@@ -113,6 +113,12 @@ pub fn to_do(document: &Document, issue: &Issue) -> String {
         Code::LocationDuplicate => format!("Give each place called {} its own name", one()),
         Code::LocationNesting => format!("Check where {} belongs", one()),
         Code::MoreFindings => "Look at what is not listed yet".into(),
+        // A second one is no answer everywhere: PCs have one cable, and stay on the first.
+        Code::SinglePointOfFailure
+            if first.is_some_and(|id| !nexmap_advice::Twins::new(document).help(id)) =>
+        {
+            format!("Decide what to do when {} fails", one())
+        }
         Code::SinglePointOfFailure => format!("Add a backup for {}", one()),
         Code::Fragmented => "Join the separate pieces of the network".into(),
         Code::ConflictingParallelLinks => {

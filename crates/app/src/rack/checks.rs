@@ -99,6 +99,13 @@ impl RackDesigner {
                         )
                     })
             })))
+            .children(
+                health
+                    .open_feed
+                    .clone()
+                    .filter(|open| open != health.biggest_risk())
+                    .map(|open| div().text_sm().debug_selector(|| "rack-open-feed".into()).child(open)),
+            )
             .when_some(health.unsure.clone(), |el, words| {
                 el.child(div().text_xs().text_color(cx.theme().muted_foreground).child(words))
             })
@@ -107,7 +114,9 @@ impl RackDesigner {
                     1 => "1 device has".into(),
                     n => format!("{n} devices have"),
                 };
-                let words = format!("{who} no asset tag or model. That does not lower the score.");
+                // Where there is no score there is nothing to lower.
+                let score = if health.score.is_some() { " That does not lower the score." } else { "" };
+                let words = format!("{who} no asset tag or model.{score}");
                 el.child(div().text_xs().text_color(cx.theme().muted_foreground).child(words))
             })
     }

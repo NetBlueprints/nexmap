@@ -1337,6 +1337,9 @@ impl RackDesigner {
                 [one] => PowerFeed::from(*one),
                 _ => PowerFeed::Both,
             };
+            // What somebody has chosen stands, also where a cord was drawn or pulled that says
+            // otherwise. The supplies below tell where each cord is.
+            let feed = device.power_feed.clone().unwrap_or(feed);
             // Nobody has said it yet, and what hangs on a battery is not to be guessed.
             let unsaid = nexmap_rack::gear::is_rack_ups(device) && device.power_feed.is_none();
             let now = (!unsaid).then_some(feed);
@@ -1397,7 +1400,11 @@ impl RackDesigner {
         }
         for failure in &work.analysis.failures {
             if let Some(fate) = report.power.fate(&device.id, failure) {
-                let tone = if fate.loses_power { Tone::Bad } else { Tone::Good };
+                let tone = match fate.loses_power {
+                    true => Tone::Bad,
+                    false if failure.unknown.contains(&device.id) => Tone::Neutral,
+                    false => Tone::Good,
+                };
                 out = out.child(
                     div()
                         .flex()

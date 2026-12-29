@@ -198,8 +198,11 @@ impl Tolls {
         }
         for feed in &f.feeds {
             let count = ask(&feed.things);
-            let words = if count == (0, 0) { feed.fine } else { "Not everything has the other feed." };
-            self.wide.push(made(feed.name.clone(), feed.things.clone(), count, words.into()));
+            let words = match count {
+                (0, 0) => feed.fine.clone(),
+                _ => "Not everything has the other feed.".into(),
+            };
+            self.wide.push(made(feed.name.clone(), feed.things.clone(), count, words));
         }
     }
 }

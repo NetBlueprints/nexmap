@@ -151,6 +151,7 @@ pub(crate) fn tell(sums: &Sums, line: &mut Line) {
             };
         }
     }
+    let mut off = None;
     let (today, then) = match &line.trouble {
         _ if !line.wakes.is_empty() => {
             let who: Vec<&str> = line.wakes.iter().map(name).collect();
@@ -161,19 +162,31 @@ pub(crate) fn tell(sums: &Sums, line: &mut Line) {
         }
         Trouble::Feed(feed) => feed_words(sums, line, *feed),
         trouble => {
-            let (today, then) = cut_words(sums, line, trouble);
-            (today + &off_already(sums, line, trouble).unwrap_or_default(), then)
+            off = off_already(sums, line, trouble);
+            cut_words(sums, line, trouble)
         }
     };
-    line.says = format!("Today {today}. With this, {then}.");
-    line.today = format!("{today}.");
+    (line.says, line.today) = match off {
+        None => (format!("Today {today}. With this, {then}."), format!("{today}.")),
+        Some(None) => (
+            format!("Not everything has power today. Once it has, {today}. With this, {then}."),
+            format!("once everything has power, {today}."),
+        ),
+        Some(Some(one)) => (
+            format!("{one} has no power today. Once it has, {today}. With this, {then}."),
+            format!("once {one} has power, {today}."),
+        ),
+    };
 }
 
 /// What fails may be without power today, or all that hangs on it may be cut off by something that
-/// is. Then nothing more is lost today, and the line is about the time after.
-fn off_already(sums: &Sums, line: &Line, trouble: &Trouble) -> Option<String> {
-    if matches!(trouble, Trouble::Device(id) if sums.unpowered.contains(id)) {
-        return Some(", also once it has power".into());
+/// is. Then nothing more is lost today, and the line is about the time after. With the name of
+/// what has no power, where that is one device.
+fn off_already<'a>(sums: &'a Sums, line: &Line, trouble: &Trouble) -> Option<Option<&'a str>> {
+    if let Trouble::Device(id) = trouble
+        && let Some(id) = sums.unpowered.get(id)
+    {
+        return Some(Some(sums.name(id)));
     }
     let cut = sums.cut_today();
     if cut.is_empty() || !line.saved.iter().all(|id| cut.contains(id) || sums.unpowered.contains(id)) {
@@ -181,8 +194,8 @@ fn off_already(sums: &Sums, line: &Line, trouble: &Trouble) -> Option<String> {
     }
     let off: Vec<&str> = sums.unpowered.iter().map(|id| sums.name(id)).collect();
     Some(match off.as_slice() {
-        [one] => format!(", also once {one} has power"),
-        _ => ", also once everything has power".into(),
+        [one] => Some(one),
+        _ => None,
     })
 }
 
@@ -367,11 +380,32 @@ fn without_power(sums: &Sums) -> Option<String> {
 /// there is no line.
 fn power_notes(sums: &Sums, alone: bool, last: bool, notes: &mut Vec<String>) {
     let lost: std::collections::BTreeSet<&Id> = sums.feeds.iter().flat_map(|f| &f.dark).collect();
+    // Without a strip nobody knows what a feed carries, so nothing is said to be well there.
+    let open: Vec<&Id> = sums.racks.iter().filter(|r| r.power.is_open()).map(|r| &r.rack).collect();
+    let waits = without_another_feed(sums);
+    // Where gear waits for a second feed, the words about that ask for the strips too.
+    if alone && !open.is_empty() && (waits == 0 || !last) {
+        let (whose, there) = match open.as_slice() {
+            [one] => {
+                let rack = sums.document.racks.get(one.as_str());
+                let name = rack.map_or("The rack", |r| r.name.as_str());
+                (format!("{name} has"), "it")
+            }
+            more => (format!("{} racks have", more.len()), "each"),
+        };
+        let more = if lost.is_empty() { "" } else { "else " };
+        notes.push(format!(
+            "{whose} no power strip yet, so nobody can say what {more}goes dark there when a feed fails. Add one to {there} first."
+        ));
+    }
     if lost.is_empty() {
         if alone {
-            let need: usize = sums.racks.iter().map(|r| r.power.powered()).sum();
+            let rest = sums.racks.iter().filter(|r| !r.power.is_open());
+            let need: usize = rest.map(|r| r.power.powered()).sum();
             let words = match sums.unpowered.len() {
+                _ if need == 0 && !open.is_empty() => return,
                 0 if need == 0 => "There is nothing here yet that needs power.",
+                0 if !open.is_empty() => "Nothing goes dark in the other racks, whichever feed fails.",
                 0 => "Nothing goes dark here, whichever feed fails. There is nothing to add.",
                 none if none == need => return,
                 _ => "Whatever else has power stays on, whichever feed fails.",
@@ -393,7 +427,6 @@ fn power_notes(sums: &Sums, alone: bool, last: bool, notes: &mut Vec<String>) {
         .filter(|(_, on)| on[0] != on[1])
         .map(|(name, _)| name.as_str())
         .collect();
-    let waits = without_another_feed(sums);
     if waits > 0 && last {
         // Nothing is promised of a feed that nobody has drawn.
         let (goes, their) = if lost.len() == 1 { ("goes", "its") } else { ("go", "their") };

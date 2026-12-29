@@ -18,7 +18,7 @@ use crate::{
     models::{fill_depths, known_depth},
     mounting::{Facing, bracket, is_shut_behind, lift, millimetres, on_wall},
     placement::{Fixing, Slot, Space, mount_new, place},
-    power::{DarkReason, FeedBalance, Load, LoadState, balance_feeds, kilowatts, percent, plan_balance},
+    power::{DarkReason, Load, LoadState, balance_feeds, kilowatts, percent, plan_balance},
     trace::Comparison,
 };
 
@@ -582,7 +582,7 @@ fn power(list: &mut List, fleet: &Fleet, report: &RackReport) {
         })
     };
     // Why there is no score, whether nobody has planned its power or the last strip is gone.
-    if !power.weighed && power.powered() > 0 {
+    if power.is_open() {
         let detail = format!("{name}: add one to see what hangs on which feed, and what a failure stops.");
         let to_do = format!("Add a power strip to {}", short(name));
         let id_of = format!("pdu-none-{id}");
@@ -648,7 +648,10 @@ fn power(list: &mut List, fleet: &Fleet, report: &RackReport) {
             Severity::Warn,
             Topic::Power,
             format!("input-{switch}"),
-            format!("{own} has only one input"),
+            match fleet.device(switch).map_or(0, |d| crate::parts::supplies_of(d).len()) {
+                0 | 1 => format!("{own} has only one input"),
+                n => format!("Only one of the {n} inputs of {own} has power"),
+            },
             format!("{name}: it is on feed {there} alone, and goes dark with it."),
             format!("Plug the second input of {} into feed {missing}", short(own)),
         );
@@ -730,12 +733,12 @@ fn source(
 
 fn feeds(list: &mut List, fleet: &Fleet, reports: &[RackReport]) {
     let mut uneven: Vec<(&Id, f64)> = Vec::new();
-    for rack in fleet.racks() {
-        let gear = fleet.gear_in(rack.id.as_str());
-        let imbalance = FeedBalance::of(gear.iter().copied()).imbalance();
+    for report in reports {
+        let gear = fleet.gear_in(report.rack.as_str());
+        let imbalance = report.power.balance(gear).imbalance();
         // Only worth raising where moving a cord would help.
-        if imbalance >= 0.25 && !plan_balance(rack, gear).moves.is_empty() {
-            uneven.push((&rack.id, imbalance));
+        if imbalance >= 0.25 && !plan_balance(gear, &report.power).moves.is_empty() {
+            uneven.push((&report.rack, imbalance));
         }
     }
     if let Some((worst, imbalance)) = uneven.iter().rev().max_by(|a, b| a.1.total_cmp(&b.1)) {

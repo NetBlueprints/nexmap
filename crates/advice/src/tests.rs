@@ -180,6 +180,14 @@ fn hold(document: &Document, what: &str) -> usize {
     assert!(advice.lines.len() <= MOST);
     assert!(!advice.lines.is_empty() || !advice.notes.is_empty(), "{what}: never without a word");
     holds_what_is_said_without_a_line(document, &advice, what);
+    // And nowhere where the list says that a second one would keep nothing.
+    for note in advice.notes.iter().filter(|n| n.contains("one cable by nature")) {
+        let hang = note.split(" still hang").nth(1).and_then(|n| n.split(" on ").nth(1)).unwrap();
+        let weak = document.devices.iter().filter(|d| hang.starts_with(&format!("{}. ", d.name)));
+        for device in weak {
+            assert!(!Twins::new(document).help(&device.id), "{what}: {note}");
+        }
+    }
     let weigh = |ids: &HashSet<Id>| -> usize {
         ids.iter().filter_map(|id| document.devices.get(id.as_str())).map(|d| weight(&d.device_type)).sum()
     };
@@ -209,6 +217,10 @@ fn hold(document: &Document, what: &str) -> usize {
         // What is promised is what the tests say, before and after.
         let (now, left) = (lost(document, &stress, &line.trouble), lost(&after, &then, &line.trouble));
         assert_eq!((now.len(), left.len()), (line.before, line.after), "{what}");
+        // The buttons that add a backup go by this, and offer it wherever the list does.
+        if let Change::Twin(twin) = &line.change {
+            assert!(Twins::new(document).help(&twin.device), "{what}");
+        }
         let wakes = !line.wakes.is_empty();
         if wakes {
             // It has no power today, whatever fails, and is on with this, also when that feed fails.
@@ -248,7 +260,10 @@ fn hold(document: &Document, what: &str) -> usize {
         let left = |document: &Document| Today::new(document).left(&promise);
         assert_eq!(left(document), Some(promise.keeps.len()), "{what}: {promise:?}");
         assert_eq!(left(&after), Some(0), "{what}: {promise:?}");
-        assert!(line.says.starts_with(&format!("Today {}", line.today)), "{what}");
+        assert!(
+            line.says.starts_with(&format!("Today {}", line.today)) || line.today.starts_with("once "),
+            "{what}"
+        );
         // Nothing else costs more than it did.
         let mut gain = 0;
         for (trouble, cost) in all.iter().zip(&costs) {
@@ -1097,7 +1112,7 @@ fn a_firewall_without_power_gets_its_strip_first() {
     let second = &ask(&document).lines[1];
     assert_eq!(
         second.says,
-        "Today 8 devices lose the internet if Firewall 1 fails, also once it has power. With this, none does."
+        "Firewall 1 has no power today. Once it has, 8 devices lose the internet if Firewall 1 fails. With this, none does."
     );
     hold(&document, "a dark firewall");
 }
@@ -1335,11 +1350,15 @@ fn a_second_one_is_offered_only_where_something_takes_two_cables() {
     let offered = |devices, links, name: &str| {
         let document = design(devices, links);
         let device = document.devices.iter().find(|d| d.name == name).unwrap().id.clone();
-        takes_a_twin(&document, &device)
+        Twins::new(&document).help(&device)
     };
     assert!(!offered("switch:SW end-user:P1 end-user:P2 printer:P3", "SW>P1 SW>P2 SW>P3", "SW"));
     assert!(!offered("server:S switch:SW end-user:P1 end-user:P2", "S>SW SW>P1 SW>P2", "SW"));
     assert!(offered("router:R switch:SW server:S end-user:P1", "R>SW SW>S SW>P1", "SW"));
     assert!(offered("isp:Provider firewall:FW switch:SW", "Provider>FW FW>SW", "FW"));
     assert!(offered("router:R switch:SW end-user:P1", "R>SW SW>P1", "R"));
+    // With two above it that hold on to each other, only the desks hang on it.
+    let two = "firewall:FW switch:C1 switch:C2 switch:SW server:S end-user:P1 end-user:P2";
+    let links = "FW>C1 FW>C2 C1>S C2>S C1>SW C2>SW SW>P1 SW>P2";
+    assert!(!offered(two, links, "SW"));
 }

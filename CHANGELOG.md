@@ -12,9 +12,12 @@ Whatever NexMap says about your design is so.
   could do. Before, a rack with full strips could still score 95. Taking a power
   strip or a cord away no longer counts as an improvement. The score rises only where that solves something: an
   overloaded strip is gone, or gear without an outlet gets the one that is free now. Expect other numbers than in 0.7.1.
-- **A rack without a power strip has no score**, and says "Not weighed yet". It said "No risks" and 100.
+- **A rack without a power strip has no score**, and says "Not weighed yet". It said "No risks" and 100. The test of a
+  feed and **What helps most?** say as well that nobody can know what goes on there until it has a strip.
 - **A cord you pull is missed.** It stays on its feed in the count, and the rack says how many of its power cords are
-  not drawn. Gear with both cords on one feed counts as that, whatever its setting says.
+  not drawn. Gear with both cords on one feed counts as that, whatever its setting says, and pulling a cord does not
+  change the setting. Each power supply says whether its cord is drawn, or where it counts as plugged in. Where one feed
+  has no cord yet and the other has, the rack says so under its score.
 - **Units are counted as units, and cords as cords.** Two servers with two cords each were "4 units" that need a cord. A
   server with both its cords on one feed is no longer called single-corded.
 - **What helps most?** starts with the power strip for gear that has no power today, also when that
@@ -25,7 +28,9 @@ Whatever NexMap says about your design is so.
   small design without a way out.
 - **Weak points alike are in the order of their names**, and stay in it.
 - **Pull one of two plugs in Rooms, and it says that there is a second power supply.** It said "Nothing has stopped
-  yet." After lightning, as many devices wake up as went dark.
+  yet." Click again for the second plug. After lightning, as many devices wake up as went dark.
+- **Rooms says when gear has no power yet**, instead of "Everything works".
+- **The sheet says that a feed can fail without harm only where the racks say so too.**
 - **The diagram says when gear in a rack has no power**, and shows you where. It said "All clear" and "Nothing needs
   attention" before.
 - **Your projects say when nothing in them is saved yet**, instead of "Nothing drawn yet" and "0 devices" beside
@@ -33,9 +38,14 @@ Whatever NexMap says about your design is so.
 - **A transfer switch keeps gear with one power supply on.** It counted as a strip on one feed. Now the feed test, the
   score, the lists, the rooms and **What helps most?** know its two inputs, also through a UPS or a strip plugged into
   it. A second input that is not plugged in is said, and so is gear that found no outlet
-  in it. New ones from the library have both inlets on the back.
+  in it. New ones from the library have both inlets on the back, and each says that the other carries on.
+- **After the first power cord of a device, the next one is offered on the other feed**, and no longer in the same strip.
+- **The cable tool draws power cords too.** Drag from a transfer switch or a strip to a server, or the other way. It
+  said "no free port".
+- **Gear in a transfer switch no longer counts as uneven feeds**, which **Balance feeds** could not even out.
 - **What hangs on a transfer switch counts on the strip that feeds it**, so an overloaded strip is seen.
-- **No backup is offered where it would back nothing up**, such as for a switch with only PCs on it.
+- **No backup is offered where it would back nothing up**, such as for a switch with only PCs on it, also when that
+  switch hangs on two others. The buttons, the tasks and **What helps most?** go by the same rule.
 - **Put everything back** in Rooms stays where it is while the words above it change.
 - **Click a suggestion beside a rack and the list stays**, so the next one is a click away. It turned to the details.
 - **"Done" goes away when you undo it**, and names keep their capitals.

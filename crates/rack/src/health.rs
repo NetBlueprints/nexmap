@@ -7,7 +7,7 @@ use nexmap_model::Device;
 use crate::{
     budget::RackBudget,
     gear::{Feed, carries_a_feed, figure, is_rack_ups, plural, positive},
-    power::{DarkReason, FeedBalance, RackPower, StripLoad, percent},
+    power::{DarkReason, RackPower, StripLoad, percent},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -97,6 +97,8 @@ pub struct Health {
     pub untagged: usize,
     /// Said where something has no power now.
     pub dark: Option<String>,
+    /// Said where a whole feed has no cord yet, and the other one has.
+    pub open_feed: Option<String>,
     /// What the power of this rack was not weighed against, because nobody has typed it.
     pub unsure: Option<String>,
 }
@@ -110,6 +112,9 @@ impl Health {
     pub fn biggest_risk(&self) -> &str {
         let Some(score) = self.score else { return NOT_WEIGHED };
         if score >= 100 {
+            if let Some(open) = &self.open_feed {
+                return open;
+            }
             return match self.unsure {
                 Some(_) => "No risks found. Not everything is known.",
                 None => "No risks. This rack is in good shape.",
@@ -132,13 +137,21 @@ impl Health {
         let faultless = parts.iter().all(|p| p.score >= 1.);
         let score = if faultless { 1. } else { parts.iter().map(|p| p.score).sum::<f64>() / 3. };
         // What is dark takes from the whole, so that every device with power again is seen.
-        let dark = power.at_risk().into_values().filter(|why| *why == DarkReason::Unpowered).count();
+        let dark = power.dark_now().len();
         let score = score * (1. - DARK * dark as f64 / power.powered().max(1) as f64);
         Self {
             score: power.weighed.then(|| whole(score)),
             dark: (dark > 0).then(|| no_power(dark)),
             parts,
             untagged: untagged(gear),
+            open_feed: power.undrawn_feed().filter(|_| power.weighed).map(|(feed, cords)| {
+                let count = if cords == 1 {
+                    "The one there counts".into()
+                } else {
+                    format!("All {cords} there count")
+                };
+                format!("No cord is drawn on feed {feed} yet. {count} as plugged in.")
+            }),
             unsure: doubts(gear, power).filter(|_| power.weighed),
         }
     }
@@ -187,7 +200,13 @@ fn one_sided(gear: &[&Device], power: &RackPower) -> f64 {
     let (mut alone, mut all) = ([0_f64; 2], 0_f64);
     for device in gear {
         // On the feeds its cords are in, and not on those they were once meant for.
-        let cords = |feed| power.cords_of(&device.id).filter(|c| c.feed == feed).count() as f64;
+        // A cord without an outlet carries nothing, so its feed is as good as not there. What is dark
+        // altogether counts where it was meant to be, or it would be a relief.
+        let live = power.cords_of(&device.id).any(|c| power.is_live(c));
+        let cords = |feed| {
+            let own = power.cords_of(&device.id).filter(|c| c.feed == feed && (!live || power.is_live(c)));
+            own.count() as f64
+        };
         let share = figure(device.watts) / (cords(Feed::A) + cords(Feed::B)).max(1.);
         let [a, b] = [cords(Feed::A) * share, cords(Feed::B) * share];
         all += a + b;
@@ -210,7 +229,7 @@ fn redundancy(gear: &[&Device], power: &RackPower) -> (f64, String) {
         *reasons.entry(reason).or_default() += 1;
     }
     let dark: usize = reasons.values().sum();
-    let imbalance = FeedBalance::of(gear.iter().copied()).imbalance();
+    let imbalance = power.balance(gear).imbalance();
     let share = |count: usize| count as f64 / power.powered().max(1) as f64;
     // What a strip or a UPS takes with it when it gives out is weighed as that, further down.
     let gives = |reason: &DarkReason| matches!(reason, DarkReason::UpsOverload | DarkReason::StripTrips);

@@ -257,6 +257,17 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
     let Some(mishap) = tale.mishap else {
         return if tale.waking {
             Words { what: "Everything wakes up again.".into(), then: woken(net, tale) }
+        } else if !net.dark.is_empty() {
+            // The racks say so too, and nobody is to be told here that all is well.
+            let name = |i: &usize| net.nodes.get(*i).map_or("", |n| n.name.as_str());
+            let (who, them) = match net.dark.as_slice() {
+                [one] => (format!("{} has", name(one)), "it"),
+                more => (format!("{} devices have", more.len()), "them"),
+            };
+            Words {
+                what: format!("{who} no power yet."),
+                then: format!("No outlet is left for {them} in the rack. Everything else works."),
+            }
         } else {
             Words {
                 what: "Everything works.".into(),

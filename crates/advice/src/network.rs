@@ -8,7 +8,8 @@ use std::collections::{BTreeSet, HashSet, VecDeque};
 
 use nexmap_engine::{
     fit::{self, Answer, Connector, cable::FOOT, connector, fits_directly, gbps},
-    health::is_outside,
+    graph::{Edge, Graph},
+    health::{exits, is_outside},
     iface::is_management,
     topology::display_name,
 };
@@ -97,30 +98,51 @@ pub fn at_home(document: &Document) -> bool {
     is_household(&kinds) && document.racks.is_empty()
 }
 
-/// Whether a second one beside a device could keep anything: two things that take a second
-/// cable have to meet on it. Desks alone hang on it as they did.
-pub fn takes_a_twin(document: &Document, id: &Id) -> bool {
-    let beside: BTreeSet<&Id> = document
-        .links
-        .iter()
-        .filter_map(|l| match () {
-            () if l.source_id == *id => Some(&l.target_id),
-            () if l.target_id == *id => Some(&l.source_id),
-            () => None,
-        })
-        .filter(|other| *other != id)
-        .collect();
-    let twice = |id: &&Id| {
-        let kind = document.devices.get(id.as_str()).map(|d| &d.device_type);
-        kind.is_some_and(|kind| takes_two(kind) || is_theirs(kind))
-    };
-    // What is a way out by itself is one with a single neighbour too.
-    let way_out = |d: &Device| {
-        use DeviceType::*;
-        matches!(d.device_type, Router | CellularRouter | Firewall | WebFirewall | SdwanEdge)
-    };
-    let least = if document.devices.get(id.as_str()).is_some_and(way_out) { 1 } else { 2 };
-    beside.into_iter().filter(twice).count() >= least
+/// Which devices are worth a second one. Every button that adds one asks this, and it agrees
+/// with what the list says.
+pub struct Twins<'a> {
+    graph: Graph<'a>,
+    exits: HashSet<usize>,
+}
+
+impl<'a> Twins<'a> {
+    pub fn new(document: &'a Document) -> Self {
+        let graph = Graph::new(document);
+        let edges: Vec<Vec<Edge>> = (0..graph.devices().len()).map(|i| graph.edges(i).to_vec()).collect();
+        let exits = exits(graph.devices(), &edges).into_iter().collect();
+        Self { graph, exits }
+    }
+
+    /// Whether a second one beside a device could keep anything: it has to join two parts of the
+    /// network that have no other way to each other, by things that take a second cable. Desks
+    /// alone hang on it as they did, and what has another way needs none.
+    pub fn help(&self, id: &Id) -> bool {
+        let kind = |i: usize| &self.graph.devices()[i].device_type;
+        let Some(own) = self.graph.position(id.as_str()).filter(|&i| comes_in_pairs(kind(i))) else {
+            return false;
+        };
+        // The parts that have a way out of their own, and those that have none.
+        let mut parts = [0, 0];
+        let mut seen = vec![false; self.graph.devices().len()];
+        seen[own] = true;
+        for near in self.graph.edges(own).iter().map(|e| e.to) {
+            if seen[near] || !(takes_two(kind(near)) || is_theirs(kind(near))) {
+                continue;
+            }
+            let mut out = false;
+            let mut next = vec![near];
+            while let Some(at) = next.pop() {
+                if !std::mem::replace(&mut seen[at], true) {
+                    out |= self.exits.contains(&at);
+                    next.extend(self.graph.edges(at).iter().map(|e| e.to).filter(|&to| !seen[to]));
+                }
+            }
+            parts[usize::from(!out)] += 1;
+        }
+        let [with, without] = parts;
+        // What is a way out by itself is one with a single part beside it too.
+        without > 0 && (self.exits.contains(&own) || with > 0 || without > 1)
+    }
 }
 
 fn is_household(kinds: &[&DeviceType]) -> bool {
@@ -536,7 +558,8 @@ impl<'s, 'a> Search<'s, 'a> {
         let beside: Vec<usize> =
             beside.into_iter().filter(|&i| takes_two(self.kind(i)) || is_theirs(self.kind(i))).collect();
         // What is a way out by itself is one with a single neighbour too.
-        if beside.len() < if self.hops[weak] == 0 { 1 } else { 2 } {
+        let is_exit = self.hops[weak] == 0 && sums.out != Out::Nowhere;
+        if beside.len() < if is_exit { 1 } else { 2 } {
             return;
         }
         self.tried += 1;

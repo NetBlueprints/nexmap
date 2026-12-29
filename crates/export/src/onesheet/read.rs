@@ -214,7 +214,7 @@ pub struct Together {
     /// Whatever fails, by its place among the things.
     pub things: Vec<usize>,
     /// What it is about, where nothing at all follows.
-    pub fine: &'static str,
+    pub fine: String,
 }
 
 /// A battery, and what is on it.
@@ -748,7 +748,7 @@ impl Facts {
             Some(Together {
                 name: format!("{} and {}", self.gear[*a].name, self.gear[*b].name),
                 things: vec![self.gear[*a].thing?, self.gear[*b].thing?],
-                fine: "",
+                fine: String::new(),
             })
         };
         self.pairs = all.iter().take(12).filter_map(pair).collect();
@@ -756,7 +756,10 @@ impl Facts {
 
     /// Each feed with all that gives it, where there are two.
     fn find_feeds(&mut self, document: &Document) {
-        use nexmap_rack::gear::{Feed, feed_of_source, is_transfer_switch};
+        use nexmap_rack::{
+            gear::{Feed, feed_of_source, is_transfer_switch},
+            power::RackPower,
+        };
         let on = |feed: Feed| -> Vec<usize> {
             let sources = self.gear.iter().filter_map(|g| {
                 let device = document.devices.get(g.id.as_str())?;
@@ -772,12 +775,36 @@ impl Facts {
         if a.is_empty() || b.is_empty() {
             return;
         }
-        let made = |name: &str, things| Together {
-            name: name.into(),
+        // The racks know what the cords alone do not: what has no strip, no outlet, or too much on
+        // the feed that is left.
+        let fleet = nexmap_rack::Fleet::new(document);
+        let leads = nexmap_rack::power::leads(document);
+        let racks: Vec<_> = fleet.racks().iter().collect();
+        let racks: Vec<RackPower> = racks
+            .into_iter()
+            .map(|rack| RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads))
+            .collect();
+        let made = |feed: Feed, things| Together {
+            name: format!("Feed {feed}"),
             things,
-            fine: "Nothing stops. Everything has the other feed.",
+            fine: {
+                let dark: usize = racks.iter().map(|r| r.dark_if(feed).len()).sum();
+                let off: usize = racks.iter().map(|r| r.dark_now().len()).sum();
+                let devices = |n: usize| if n == 1 { "1 device".into() } else { format!("{n} devices") };
+                if dark > 0 {
+                    let go = if dark == 1 { "goes" } else { "go" };
+                    format!("No service stops, but {} {go} dark.", devices(dark))
+                } else if racks.iter().any(RackPower::is_open) {
+                    "Nothing stops that is on a power strip. Some racks have none yet.".into()
+                } else if off > 0 {
+                    let have = if off == 1 { "has" } else { "have" };
+                    format!("Nothing more stops, but {} {have} no power even now.", devices(off))
+                } else {
+                    "Nothing stops. Everything has the other feed.".into()
+                }
+            },
         };
-        self.feeds = vec![made("Feed A", a), made("Feed B", b)];
+        self.feeds = vec![made(Feed::A, a), made(Feed::B, b)];
     }
 
     /// Where everything is at one site, its name in front of every place says nothing.
