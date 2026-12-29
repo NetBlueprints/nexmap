@@ -74,8 +74,8 @@ pub struct Tolls {
     /// For each of [`Facts::parts`] how many services stop and how many devices are cut off
     /// without it.
     pub parts: Vec<(usize, usize)>,
-    /// The most services that any one thing takes.
-    pub most: usize,
+    /// The most services that any one thing takes, and the most devices.
+    pub most: (usize, usize),
     /// Why all of it is too low, when something is known to be missing.
     pub missing: Option<String>,
     /// What has no power before anything stops.
@@ -108,7 +108,10 @@ impl Tolls {
             devices: f.gear.len(),
             missing: design.missing(),
             off: design.without_power(),
-            most: known.values().map(|w| w.0).max().unwrap_or(0),
+            most: (
+                known.values().map(|w| w.0).max().unwrap_or(0),
+                known.values().map(|w| w.1.max(w.2.len())).max().unwrap_or(0),
+            ),
             ..Self::default()
         };
         let lines: HashSet<usize> = f.ways.iter().flat_map(|w| w.chain.clone()).collect();
@@ -139,6 +142,18 @@ impl Tolls {
         out.all = all;
         out.widen(f, ways.as_ref());
         out
+    }
+
+    /// What can be said of every single device, where none of them takes much with it.
+    pub fn alone(&self) -> Option<&'static str> {
+        match self.most {
+            _ if !self.all.is_empty() => None,
+            (0, 0) => Some("No single device takes anything else with it."),
+            (0, 1) => Some("No single device takes more than one other with it."),
+            (1, 0) => Some("No single device takes more than one service with it."),
+            (1, 1) => Some("No single device takes more than one service or device with it."),
+            _ => None,
+        }
     }
 
     /// The share of the whole that several things at once take.

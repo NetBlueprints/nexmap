@@ -4,6 +4,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     rc::Rc,
+    sync::Arc,
 };
 
 use gpui_kit::{
@@ -344,13 +345,15 @@ pub fn paint(
                 row(scene, spot, &mut pen);
             }
         }
-        for (title, at, wide) in &scene.places.sheet.titles {
+        let titles = &scene.places.sheet.titles;
+        for (title, at, wide) in titles {
             if at[1] * scene.eye.scale + scene.eye.at.1 < -20. {
                 continue;
             }
-            let title: SharedString = title.to_uppercase().into();
-            let words = Words { mono: true, weight: FontWeight::MEDIUM, ..quiet(&pen, 10.5, 400.) };
-            let fixed = (10.5 / (10.5 * scene.eye.scale)).clamp(1., 2.2);
+            let fixed = (1. / scene.eye.scale).clamp(1., 2.2);
+            let room = room_of(titles, *at);
+            let title: SharedString = heading_in(title, 10.5 * fixed, room).to_uppercase().into();
+            let words = Words { mono: true, weight: FontWeight::MEDIUM, ..quiet(&pen, 10.5, room) };
             let show = if scene.chosen.is_some() && scene.ask.is_none() { 0.6 } else { 1. };
             let words = Words { size: 10.5 * fixed, colour: words.colour.opacity(show), ..words };
             pen.words(&title, at[0], at[1], words);
@@ -384,6 +387,19 @@ pub fn paint(
             spots.iter().filter(whole).for_each(|spot| ring(spot, &mut pen, signal.bad));
         }
     });
+}
+
+/// The room of a heading, up to the next one in its line.
+fn room_of(titles: &[(Arc<str>, [f32; 2], f32)], at: [f32; 2]) -> f32 {
+    let next = titles.iter().map(|t| t.1).filter(|t| t[1] == at[1] && t[0] > at[0]);
+    next.map(|t| t[0] - at[0] - 10.).fold(400., f32::min)
+}
+
+/// "Alder School/Library", or "Library" where there is no room for both: next to each other, the
+/// ends tell them apart.
+fn heading_in(title: &str, size: f32, room: f32) -> &str {
+    let wide = title.chars().count() as f32 * size * 0.6;
+    if wide <= room { title } else { title.rsplit('/').next().unwrap_or(title).trim() }
 }
 
 const WIDTH: f32 = nexmap_running::plan::WIDE - 12.;
@@ -939,5 +955,25 @@ fn from_afar(scene: &Scene, spots: &[Spot], pen: &mut Pen) {
         let off = matches!(scene.state(spot.thing), State::Off | State::Broken);
         pen.picture(own, place, symbol, node, off);
         pen.drew(spot.thing, place);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// "Alder School/Library", "/Science block" and "/Sports hall" lay over each other from afar.
+    #[test]
+    fn headings_in_one_line_keep_to_their_own_room() {
+        let names = ["Alder School/Library", "Alder School/Science block", "Alder School/Sports hall"];
+        let line = |n: usize| (names[n].into(), [n as f32 * 128., 90.], 0.);
+        let titles: Vec<(Arc<str>, [f32; 2], f32)> =
+            (0..3).map(line).chain([("Elsewhere".into(), [40., 200.], 0.)]).collect();
+        assert_eq!(room_of(&titles, titles[0].1), 118.);
+        assert_eq!(room_of(&titles, titles[2].1), 400.);
+        assert_eq!(room_of(&titles, titles[3].1), 400.);
+        assert_eq!(heading_in(names[0], 10.5, 400.), names[0]);
+        assert_eq!(heading_in(names[1], 23., 118.), "Science block");
+        assert_eq!(heading_in("Reception", 23., 60.), "Reception");
     }
 }

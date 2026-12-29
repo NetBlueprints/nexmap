@@ -867,12 +867,7 @@ impl<'a> Lay<'a> {
             without_power(&mut b, tolls);
             return b;
         }
-        if tolls.all.is_empty() {
-            let words = match tolls.most {
-                0 => "No single device takes anything else with it.",
-                1 => "No single device takes more than one service with it.",
-                _ => "",
-            };
+        if let Some(words) = tolls.alone() {
             b.text(used + 10., 9., words, w - used - 10., BODY, None);
         }
         if let Some(why) = &tolls.missing
