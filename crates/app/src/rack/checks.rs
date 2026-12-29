@@ -234,7 +234,7 @@ impl RackDesigner {
                                 let changed = this.edit(&words, cx, |d| count = fix.apply(d, unit));
                                 if changed {
                                     audio::play(Sound::Success, cx);
-                                    this.say_done(format!("Done: {}.", words.to_lowercase()), cx);
+                                    this.say_done(crate::helps::done(&words), cx);
                                 } else if count == 0 {
                                     this.refuse("There is nothing left to change here.", cx);
                                 }

@@ -51,7 +51,7 @@ use crate::{
     rack::Offer,
     theme::{MONO, Signal},
     tour::{mark, marked},
-    ui::{Tone, eyebrow},
+    ui::{Tone, eyebrow, mid_sentence},
     watch::{self, Note, Watcher},
 };
 
@@ -124,6 +124,8 @@ pub struct Workbench {
     /// What the shell says about saving, when it knows more than "not saved yet".
     save_note: Option<(Tone, SharedString)>,
     notice: Option<(Notice, Task<()>)>,
+    /// The state of the design that the notice is about.
+    said_of: u64,
     /// A change being worked out, or shown before it is made.
     pub(super) review: Option<Review>,
     /// Rack gear that is not on the diagram.
@@ -164,6 +166,7 @@ impl Workbench {
             cx.subscribe_in(&session, window, |this, _, event, window, cx| {
                 match event {
                     Event::Notice(notice) => this.say(notice.clone(), cx),
+                    Event::Edited => this.forget_done(cx),
                     Event::Propose(ask) => this.propose(ask.clone(), window, cx),
                     _ => {}
                 }
@@ -244,6 +247,7 @@ impl Workbench {
             views_open: false,
             save_note: None,
             notice: None,
+            said_of: 0,
             review: None,
             note: None,
             _subscriptions: subscriptions,
@@ -373,7 +377,20 @@ impl Workbench {
             });
         });
         self.notice = Some((notice, gone));
+        self.said_of = self.session.read(cx).editor().revision();
         cx.notify();
+    }
+
+    /// What was said to be done is no longer so once it is taken back, and old after another
+    /// change.
+    fn forget_done(&mut self, cx: &App) {
+        let now = self.session.read(cx).editor().revision();
+        self.notice.take_if(|(notice, _)| !notice.refused && !notice.remark && self.said_of != now);
+    }
+
+    /// What the designer says over the drawing. Used by tests.
+    pub fn notice_words(&self) -> Option<SharedString> {
+        self.notice.as_ref().map(|(notice, _)| notice.text.clone())
     }
 
     /// What the drawing is coloured by.
@@ -755,7 +772,7 @@ impl Workbench {
         let (tone, saved) = self.save_state(cx);
         let editor = self.session.read(cx).editor();
         let hint = |what: &str, label: Option<&str>| match label {
-            Some(label) => format!("{what} {}", label.to_lowercase()),
+            Some(label) => format!("{what} {}", mid_sentence(label)),
             None => format!("Nothing to {}", what.to_lowercase()),
         };
         let undo = (hint("Undo", editor.undo_label()), editor.undo_label().is_none());

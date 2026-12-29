@@ -466,10 +466,8 @@ impl Helps {
 }
 
 /// "Done: a second link from ACC-2 to CORE-2."
-fn done(title: &str) -> String {
-    let mut letters = title.chars();
-    let first = letters.next().map(|c| c.to_lowercase().to_string()).unwrap_or_default();
-    format!("Done: {first}{}.", letters.as_str())
+pub fn done(title: &str) -> String {
+    format!("Done: {}.", crate::ui::mid_sentence(title))
 }
 
 impl Render for Helps {
@@ -656,8 +654,15 @@ mod tests {
 
     use nexmap_advice::{Scope, look};
 
-    use super::{Proposed, Showing, sample};
+    use super::{Proposed, Showing, done, sample};
     use crate::motion::{Level, Motion};
+
+    #[test]
+    fn what_is_done_keeps_its_capitals() {
+        assert_eq!(done("Add PDU on feed A"), "Done: add PDU on feed A.");
+        assert_eq!(done("A second link from ACC-2 to CORE-2"), "Done: a second link from ACC-2 to CORE-2.");
+        assert_eq!(done("PDU for feed B"), "Done: PDU for feed B.");
+    }
 
     #[test]
     fn one_change_goes_as_the_next_comes_and_with_off_nothing_is_on_its_way() {

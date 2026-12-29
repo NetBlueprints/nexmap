@@ -1,5 +1,7 @@
 //! What to do next with the racks, and fixes for what can be fixed at a press.
 
+use std::collections::BTreeSet;
+
 use nexmap_engine::{LengthUnit, fit::Case};
 use nexmap_model::{Airflow, Device, Document, Id, PowerFeed, Rack};
 
@@ -726,15 +728,25 @@ fn feeds(list: &mut List, fleet: &Fleet, reports: &[RackReport]) {
     }
     // As the test of a feed has it, so the two never disagree.
     let (mut single, mut few) = (Vec::new(), Vec::new());
-    for (device, reason) in reports.iter().flat_map(|r| r.power.at_risk()) {
-        match reason {
-            DarkReason::SingleCorded | DarkReason::OneFeed => single.push(device),
-            DarkReason::TooFewSupplies => few.push(device),
-            _ => {}
+    // The score beside it is of one rack, and this is of all of them, so it says how many.
+    let (mut single_in, mut few_in) = (BTreeSet::new(), BTreeSet::new());
+    for (i, report) in reports.iter().enumerate() {
+        for (device, reason) in report.power.at_risk() {
+            let (list, racks) = match reason {
+                DarkReason::SingleCorded | DarkReason::OneFeed => (&mut single, &mut single_in),
+                DarkReason::TooFewSupplies => (&mut few, &mut few_in),
+                _ => continue,
+            };
+            list.push(device);
+            racks.insert(i);
         }
     }
+    let of = |n: usize, racks: usize| match racks {
+        0 | 1 => plural(n, "device"),
+        racks => format!("{} in {racks} racks", plural(n, "device")),
+    };
     if !single.is_empty() {
-        let title = format!("{} on one power feed", plural(single.len(), "device"));
+        let title = format!("{} on one power feed", of(single.len(), single_in.len()));
         let to_do = format!("Give {} a second power feed", called(fleet, &single, "devices"));
         let detail = match single.len() {
             1 => "It goes dark if its feed fails.",
@@ -745,7 +757,7 @@ fn feeds(list: &mut List, fleet: &Fleet, reports: &[RackReport]) {
     }
     if !few.is_empty() {
         let need = if few.len() == 1 { "needs" } else { "need" };
-        let title = format!("{} {need} more than one feed gives", plural(few.len(), "device"));
+        let title = format!("{} {need} more than one feed gives", of(few.len(), few_in.len()));
         let to_do = format!("Give {} enough supplies for one feed to fail", called(fleet, &few, "devices"));
         let detail = "Too few of its supplies are left if a feed fails.".into();
         let s = list.add(Severity::Warn, Topic::Power, "few-supplies".into(), title, detail, to_do);
@@ -1221,6 +1233,18 @@ mod tests {
         assert_eq!(short.detail, "r1: 4 cords on feed B and 3 outlets for them.");
         assert_eq!(short.objects.len(), 2);
         assert_eq!(find(&d, "single-corded").unwrap().title, "2 devices on one power feed");
+    }
+
+    /// "7 devices on one power feed" of one rack stood over "8 devices on one power feed" of all.
+    #[test]
+    fn what_is_about_several_racks_says_so() {
+        let one = |id: &str, rack: &str, ru| Device {
+            rack_id: Some(rack.into()),
+            ..server(id, ru, 0., PowerFeed::A)
+        };
+        let gear = vec![one("s", "r1", 3), one("t", "r1", 5), one("u", "r2", 3)];
+        let d = document([rack("r1", 24), rack("r2", 24)], gear, []);
+        assert_eq!(find(&d, "single-corded").unwrap().title, "3 devices in 2 racks on one power feed");
     }
 
     #[test]

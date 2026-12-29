@@ -84,6 +84,14 @@ fn a_line_is_done_in_one_step_and_the_next_best_comes_up(cx: &mut TestAppContext
     click(cx, "help-add-1");
     let after = session.read_with(cx, |s, _| s.document().clone());
     assert_eq!((after.links.len(), lost(&after)), (before.links.len() + 1, 0));
+    // It is said to be done until it is taken back.
+    let said = |cx: &mut VisualTestContext| view.read_with(cx, |b, _| b.notice_words());
+    assert_eq!(said(cx).unwrap(), "Done: a second link from ACC-2 to CORE-2.");
+    session.update(cx, |s, cx| assert!(s.undo(cx)));
+    settle(cx);
+    assert_eq!(said(cx), None);
+    session.update(cx, |s, cx| assert!(s.redo(cx)));
+    settle(cx);
     assert!(shown(cx, "help-1") && !shown(cx, "help-2"), "it is not said again");
     // The keyboard is still on the list, and Enter does the first line.
     press(cx, "enter");
@@ -132,6 +140,13 @@ fn the_racks_have_the_same_for_their_power(cx: &mut TestAppContext) {
     assert_eq!(dark(cx), 1);
     click(cx, "help-add-0");
     assert_eq!(dark(cx), 0);
+    let said = |cx: &mut VisualTestContext| view.read_with(cx, |r, _| r.notice_words());
+    assert!(said(cx).unwrap().starts_with("Done: "));
+    session.update(cx, |s, cx| assert!(s.undo(cx)));
+    settle(cx);
+    assert_eq!((dark(cx), said(cx)), (1, None));
+    session.update(cx, |s, cx| assert!(s.redo(cx)));
+    settle(cx);
     assert!(shown(cx, "helps-list") && !shown(cx, "help-0"), "and says that nothing is left to do");
     click(cx, "helps-close");
     assert!(shown(cx, "rack-what-helps"));

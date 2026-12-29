@@ -46,7 +46,7 @@ use crate::{
     editor::{Event, Session, Viewport},
     helps::{Helps, HelpsEvent, Showing},
     motion::Motion,
-    ui::Tone,
+    ui::{Tone, mid_sentence},
     watch::{Note, Watcher},
 };
 
@@ -373,7 +373,8 @@ impl RackDesigner {
                 Event::Edited => this.edited(cx),
                 Event::SelectionChanged => this.selection_changed(window, cx),
                 Event::Notice(notice) if notice.refused => this.refuse(notice.text.clone(), cx),
-                Event::Notice(notice) => this.say(notice.text.clone(), Tone::Info, cx),
+                Event::Notice(notice) if notice.remark => this.say(notice.text.clone(), Tone::Info, cx),
+                Event::Notice(notice) => this.say_done(notice.text.clone(), cx),
                 // These are for the diagram.
                 Event::Reveal(_)
                 | Event::Propose(_)
@@ -1192,7 +1193,7 @@ impl RackDesigner {
         let Some(rack) = self.floor.racks.get(ghost.rack).cloned() else { return false };
         self.slides.put_down = true;
         let done = match &placing.what {
-            What::Gear(gear) => self.attempt(&format!("Add {}", gear.label.to_lowercase()), cx, |d| {
+            What::Gear(gear) => self.attempt(&format!("Add {}", mid_sentence(gear.label)), cx, |d| {
                 mount_new(d, gear, rack.as_str(), &ghost.slot)
             }),
             What::Device(id) => {

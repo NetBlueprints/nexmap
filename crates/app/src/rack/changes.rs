@@ -269,7 +269,7 @@ impl Render for Changes {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(diff.to_markdown(None)));
                                     this.session.update(cx, |s, cx| {
-                                        s.notice("The change log is on the clipboard.", cx)
+                                        s.remark("The change log is on the clipboard.", cx)
                                     });
                                     cx.emit(Dismissed);
                                 })),

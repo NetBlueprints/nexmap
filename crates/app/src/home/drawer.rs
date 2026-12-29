@@ -24,7 +24,7 @@ use super::{
     MoveTaskDown, MoveTaskUp,
     change::Said,
     clock::Clock,
-    data::{Kind, ago, day, due_words, grouped, in_words, overdue},
+    data::{Kind, ago, day, due_words, grouped, in_words, only_unsaved, overdue},
     dialog::{Answer, Ask, field},
     menu::{self, item},
     next::{self, Next},
@@ -866,7 +866,7 @@ impl Drawer {
                     .child(value.map_or(unknown.into(), |n| grouped(n as usize))),
             )
         };
-        let counts = project.counts;
+        let counts = project.counts.filter(|_| !only_unsaved(project));
         let half = |el: Div| el.flex_1().min_w_0();
         div()
             .p_6()

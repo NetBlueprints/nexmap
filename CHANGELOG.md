@@ -21,6 +21,12 @@ Whatever NexMap says about your design is so.
 - **Pull one of two plugs in Rooms, and it says that there is a second power supply.** It said "Nothing has stopped
   yet." After lightning, as many devices wake up as went dark.
 
+- **Your projects say when nothing in them is saved yet**, instead of "Nothing drawn yet" and "0 devices" beside
+  "Unsaved work".
+- **"Done" goes away when you undo it**, and names keep their capitals.
+- **A suggestion for several racks says how many they are**, so its number is not held against that of the rack beside
+  it.
+
 ## 0.7.1
 
 Cables and plugs in the racks look like the real ones, from every side.

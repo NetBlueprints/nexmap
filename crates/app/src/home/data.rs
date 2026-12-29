@@ -279,6 +279,9 @@ impl Kind {
 
 /// How much is in a project: "3 racks, 41 units used", or "12 devices".
 pub fn holds(project: &Project) -> String {
+    if only_unsaved(project) {
+        return "Nothing saved yet".into();
+    }
     let Some(counts) = project.counts else { return "Protected".into() };
     let racks = count(counts.racks as usize, "rack");
     let devices = count(counts.devices as usize, "device");
@@ -293,6 +296,12 @@ pub fn holds(project: &Project) -> String {
         }
         _ => devices,
     }
+}
+
+/// There is work in it, and none of it is in its file yet: what the file holds says nothing.
+pub fn only_unsaved(project: &Project) -> bool {
+    let empty = project.counts.is_some_and(|c| (c.devices, c.links, c.racks) == (0, 0, 0));
+    project.has_draft && empty && project.shape.is_none_or(|s| s.services == 0)
 }
 
 /// What a version holds. A design that is only racks has no links to speak of.
@@ -701,6 +710,15 @@ mod tests {
         assert_eq!(seen(begun).0, Some(Kind::Racks));
         assert_eq!(seen(made(Shape::default(), (0, 0, 0), None)).0, Some(Kind::Network));
         assert_eq!(seen(project("p", |_| {})), (None, "Protected".into()));
+        // The file is empty, and the work in it was never saved.
+        let unsaved = |devices| {
+            project("p", |p| {
+                (p.shape, p.counts) = (Some(Shape::default()), Some(Counts { devices, links: 0, racks: 0 }));
+                p.has_draft = true;
+            })
+        };
+        assert_eq!(holds(&unsaved(0)), "Nothing saved yet");
+        assert_eq!(holds(&unsaved(3)), "3 devices");
         let filter = Filter { kind: Some(Kind::Both), ..Default::default() };
         let data = Snapshot {
             projects: vec![
