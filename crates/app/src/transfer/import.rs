@@ -1498,6 +1498,7 @@ impl ImportWindow {
                 .child(nothing(picture, title, hint, cx).flex_1());
         }
         let warn = self.show == Show::Only(Group::Conflict);
+        let additions = review.rows.iter().any(|r| r.group == Group::Conflict && r.about.is_some());
         let this = cx.entity().downgrade();
         let lines = self.lines.clone();
         let list = uniform_list("import-rows", lines.len(), move |range, window, cx| {
@@ -1519,7 +1520,11 @@ impl ImportWindow {
             .when(warn, |el| {
                 el.child(
                     div().flex_none().px_4().py_2().border_b_1().border_color(theme.border).child(quiet(
-                        "Your design says something else. Tick one to replace what is there.",
+                        if additions {
+                            "Your design has a device of that name already. Tick one to add it as a second one."
+                        } else {
+                            "Your design says something else. Tick one to replace what is there."
+                        },
                         cx,
                     )),
                 )
@@ -1768,7 +1773,11 @@ impl ImportWindow {
                 quiet(problem.clone(), cx).text_color(Tone::Bad.colour(cx))
             }
             (_, Some(review)) if review.rows.is_empty() => quiet("There is nothing to import.", cx),
-            (_, Some(review)) => quiet(summary(&review.totals), cx).text_color(cx.theme().foreground),
+            (_, Some(review)) => {
+                let sum = summary(&review.totals);
+                let words = review.doubles().map_or(sum.clone(), |doubles| format!("{sum} {doubles}"));
+                quiet(words, cx).text_color(cx.theme().foreground)
+            }
             _ => quiet("", cx),
         };
         let busy = self.applying || self.preview.is_none();
@@ -1881,9 +1890,14 @@ fn render_line(
         Group::Conflict => (Tone::Warning, "Conflict"),
     };
     let lacks = if on && !used { review.lacks(row) } else { None };
+    let doubt = lacks.or_else(|| change.about.clone());
     let said = match &change.from {
         Some(from) => format!("{word}: {}, from {from} to {}", change.label, change.to),
         None => format!("{word}: {}, {}", change.label, change.to),
+    };
+    let said = match &doubt {
+        Some(doubt) => format!("{said}. {doubt}"),
+        None => said,
     };
     let value = div()
         .flex()
@@ -1929,7 +1943,7 @@ fn render_line(
                 .child(change.label.clone()),
         )
         .child(value.when(!used, |el| el.opacity(0.65)))
-        .children(lacks.map(|text| quiet(text, cx).flex_none().text_color(Tone::Warning.colour(cx))))
+        .children(doubt.map(|text| quiet(text, cx).flex_none().text_color(Tone::Warning.colour(cx))))
         .children(
             change
                 .source

@@ -120,6 +120,8 @@ pub struct Change {
     pub to: String,
     /// The command it was read from.
     pub source: Option<String>,
+    /// What to look at before it is added, such as a name that is there already.
+    pub about: Option<String>,
     /// Changes that must be on as well: a link needs its new devices.
     pub needs: Vec<String>,
     pub edits: Vec<Edit>,
@@ -143,6 +145,7 @@ impl Change {
             from: None,
             to,
             source: None,
+            about: None,
             needs: Vec::new(),
             edits: vec![edit],
         }

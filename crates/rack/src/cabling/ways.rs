@@ -159,9 +159,13 @@ impl Way {
         let (across, up) = ((a.port.x - b.port.x).abs(), (a.port.y - b.port.y).abs());
         // Whether what holds the cables is between the two.
         let holds = |end: &End| (end.leaves() - a.port.y) * (end.leaves() - b.port.y) < 0.;
-        let free = |end: &End| end.level.is_none() && end.upright.is_none() && !end.on_rail();
-        let near = across < ABOVE_MM && free(a) && free(b) && up < (MANAGER_REACH + 1) as f64 * UNIT_MM;
-        match level || near {
+        let free = |end: &End| end.level.is_none() && end.upright.is_none();
+        let reach = (MANAGER_REACH + 1) as f64 * UNIT_MM;
+        // Two units next to each other are patched straight, whatever holds their other cables.
+        let next = |a: &Slot, b: &Slot| a.top() + 1 == i64::from(b.ru);
+        let near = next(&a.slot, &b.slot) || next(&b.slot, &a.slot) || free(a) && free(b) && up < reach;
+        let above = across < ABOVE_MM && near && !a.on_rail() && !b.on_rail();
+        match level || above {
             true if across < NEAR_MM && across <= up && !(holds(a) && holds(b)) => Self::Straight,
             _ if level => Self::Level,
             _ => Self::Round,

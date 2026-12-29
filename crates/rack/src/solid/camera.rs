@@ -20,6 +20,13 @@ const PLAIN_GAP: f32 = 1300.;
 /// uprights near enough parallel to read as a drawing.
 const LENS: f32 = 1.9;
 
+/// How far off a flat thing of this size no longer fills a picture so many times as wide as it
+/// is high. All of a small one may be in the picture before it does.
+pub(super) fn fills_until(wide: f32, high: f32, aspect: f32) -> f32 {
+    let wide = wide / aspect.max(0.1);
+    LENS * (wide.min(high) * 1.3).min(wide.max(high))
+}
+
 /// The places to look from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Outlook {
@@ -216,6 +223,11 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// How many times as wide as high the picture is.
+    pub fn aspect(&self) -> f32 {
+        self.width / self.height.max(1.)
+    }
+
     /// A point as the camera has it: across, down, and away from the eye.
     pub fn look(&self, p: V3) -> V3 {
         let d = p - self.eye;

@@ -29,7 +29,7 @@ The compass at the top right shows where you stand. Click a mark on it to go the
 
 ## Open a cabinet
 
-**Sides** and **Doors** under the compass put the panels on or take them off. The commands are **Side panels on or off** (<kbd>S</kbd>) and **Doors on or off** (<kbd>D</kbd>). They are off at first, so that you can see in.
+**Sides** and **Doors** under the compass put the panels on or take them off. The commands are **Side panels on or off** (<kbd>S</kbd>) and **Doors on or off** (<kbd>D</kbd>). They are off at first, so that you can see in. Close to a panel or the roof, NexMap leaves that one out: it would only fill the picture with grey. Farther off it is back.
 
 **Row** shows all the racks, and **One** only the one you are working on.
 

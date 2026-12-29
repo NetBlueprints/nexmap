@@ -49,7 +49,7 @@ const DRAG_THRESHOLD: f64 = 4.;
 const TRACE_ROOM: f32 = 96.;
 
 /// How near a view is, as the tools say it.
-fn percent(scale: f64) -> f64 {
+pub(crate) fn percent(scale: f64) -> f64 {
     (scale * 100.).round()
 }
 
@@ -962,8 +962,32 @@ impl RackDesigner {
         let (small_button, wide_button) = if narrow { (schedules, None) } else { (None, schedules) };
         let scale = if self.space.on { self.room_scale() } else { self.camera.borrow().view.scale };
         let zoom = percent(scale);
-        let corner = (stage - if narrow { 326. } else { 440. }).max(160.);
-        let (trace, aside) = (self.render_trace(cx), self.is_over_trace(corner));
+        self.space.zoom_said.set(zoom);
+        // Beside the tools at the other corner. What a run offers has buttons that need all the
+        // room there is, so where that is too little it goes above them.
+        let tools_wide = self.tools_wide.clone();
+        let beside = stage - tools_wide.get() - 32.;
+        let offers = self.run.as_ref().is_some_and(|r| !r.next.is_empty());
+        let (corner, lift) = match offers {
+            true if beside < 290. => (stage - 24., 42.),
+            true => (beside, 0.),
+            false => ((stage - if narrow { 326. } else { 440. }).max(160.), 0.),
+        };
+        let this = cx.entity().downgrade();
+        let measure_tools = canvas(
+            move |at: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+                let wide = f32::from(at.size.width);
+                if (tools_wide.replace(wide) - wide).abs() > 1. {
+                    motion::next_frame(window, move |_, cx| {
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            },
+            |_, (), _, _| (),
+        )
+        .absolute()
+        .inset_0();
+        let (trace, aside) = (self.render_trace(cx), self.is_over_trace(corner, lift));
         let (below, above) = if aside { (None, trace) } else { (trace, None) };
         let measure = |own: bool| {
             let tall = self.corner_tall.clone();
@@ -986,6 +1010,7 @@ impl RackDesigner {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .child(measure_tools)
                     .children(
                         wide_button
                             .map(|b| div().debug_selector(|| "rack-schedules".into()).occlude().child(b)),
@@ -1042,12 +1067,12 @@ impl RackDesigner {
                 div()
                     .absolute()
                     .bottom_3()
+                    .when(lift > 0., |el| el.bottom(rems(3.75)))
                     .left_3()
                     .flex()
                     .flex_col()
                     .items_start()
                     .gap_2()
-                    // Clear of the tools at the other corner.
                     .max_w(px(corner))
                     .child(measure(true))
                     .children(self.render_legend(cx))
@@ -1282,12 +1307,12 @@ impl RackDesigner {
     }
 
     /// Whether the words about a run would come up under the pointer, or push the key under it.
-    fn is_over_trace(&self, wide: f32) -> bool {
+    fn is_over_trace(&self, wide: f32, lift: f32) -> bool {
         let at = self.local(self.pointer);
         let foot = f64::from(f32::from(self.camera.borrow().bounds.size.height));
         self.on_stage(self.pointer)
             && at.x < f64::from(wide + 24.)
-            && at.y > foot - f64::from(self.corner_tall.get() + TRACE_ROOM)
+            && at.y > foot - f64::from(self.corner_tall.get() + lift + TRACE_ROOM)
     }
 
     fn render_trace(&self, cx: &App) -> Option<Div> {

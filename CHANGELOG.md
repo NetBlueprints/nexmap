@@ -76,12 +76,18 @@ Whatever NexMap says about your design is so.
 
 - A cable that goes straight from one port to the other no longer says that it **runs through** a cable manager, and
   the manager does not count it. The same goes for one at the rear, where the manager is at the front.
+- A cable between two units next to each other goes straight from port to port when one is right above the other, also
+  when each unit has a cable manager of its own.
 - The words at the top while you connect a cable or add gear no longer cover the ports behind them. They fade under the
   pointer, and what is there can be taken.
 - **Click a suggestion beside a rack and the list stays**, so the next one is a click away. It turned to the details.
 - **No name beside a rack goes missing when you scroll.** What was half out at the top took the place of the one below.
-- Turning the racks in 3D from close by no longer ends right in front of a plain side or top, with nothing but grey in
-  view. The camera keeps farther off there.
+- Turning the racks in 3D from close by no longer ends right in front of a plain side or roof, with nothing but grey in
+  view. The camera keeps farther off there, and with **Sides** on, the panel right before you is left out.
+- **The bin beside "Unplaced gear" asks first** when the device is on the diagram too, and says how many links go with
+  it. The same words with **Undo** follow every deletion among the racks.
+- After **Show everything** in 3D the zoom in the corner is right at once, and not only when the pointer moves.
+- In a narrow window, what is offered next after a cable no longer covers the cable tool.
 - **The hint at a rack or in the plan goes away when you scroll on.** The name of a room lies over its racks when you
   are close, and no longer shows between them.
 
@@ -89,10 +95,13 @@ Whatever NexMap says about your design is so.
 
 - **In a parts list with headings above the rows**, their columns decide, in any order and with others between them. The headings are no
   longer listed as "Not recognised".
+- "1U server, 12" and "1U server: 12" are twelve servers. A number like 24 is only left alone where it may say
+  the ports, as in "switch, 48".
 - What it does not understand in a line now stands below it as "Not used", so no number is left out silently.
 - Cells copied in LibreOffice Calc can be pasted into every text field on Linux with X11. Before, nothing came. On the
   diagram, rows from a spreadsheet open **Import**, and no longer become a picture of themselves.
-- **A table says when a name is in your design already**, or stands in it twice, before you import it.
+- **A table says at each row when a name or an address is in your design already**, or stands in it twice,
+  before you import it. A device whose name is there already is only added if you tick it.
 - **"pi: server, rack 2 / U14" in a typed list is a server and its place.** It got the picture of a rack server.
 
 ### Finding your way

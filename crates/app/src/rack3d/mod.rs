@@ -14,7 +14,7 @@ pub(super) mod shots;
 mod view;
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     f32::consts::PI,
     rc::Rc,
     sync::Arc,
@@ -120,6 +120,11 @@ struct Eye {
 }
 
 impl Eye {
+    /// Pixels to a millimetre at the middle of the picture.
+    fn scale(&self) -> f64 {
+        f64::from(self.now.frame(self.size.0, self.size.1).scale_at(self.now.distance))
+    }
+
     /// Leaves out more while the picture takes too long to draw, and less again
     /// when there is time to spare.
     fn keep_up(&mut self, took: f32, moving: bool) {
@@ -151,6 +156,8 @@ pub(super) struct Space {
     room: Arc<Room>,
     building: Task<()>,
     eye: Rc<RefCell<Eye>>,
+    /// The zoom the tools show, in percent.
+    pub(super) zoom_said: Rc<Cell<f64>>,
     panels: bool,
     doors: bool,
     /// Show the racks near the one in hand rather than the whole of a long row.
@@ -171,6 +178,7 @@ impl Default for Space {
             room: Arc::default(),
             building: Task::ready(()),
             eye: Rc::new(RefCell::new(Eye { fits: true, ..Eye::default() })),
+            zoom_said: Rc::default(),
             panels: false,
             doors: false,
             nearby: true,
@@ -472,8 +480,7 @@ impl RackDesigner {
 
     /// Pixels to a millimetre at the middle of the picture.
     pub fn room_scale(&self) -> f64 {
-        let eye = self.space.eye.borrow();
-        f64::from(eye.now.frame(eye.size.0, eye.size.1).scale_at(eye.now.distance))
+        self.space.eye.borrow().scale()
     }
 
     /// The pointer dragged the picture.

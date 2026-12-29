@@ -817,6 +817,14 @@ mod tests {
         assert_eq!(all.1.fill[0].cords, 1);
         assert!(all.1.unmanaged.is_empty());
 
+        // Two units next to each other, each with a manager of its own on its far side.
+        let between = |low: i32| {
+            let units = vec![manager("a", 20), gear("sw", 21), gear("patch", low), manager("b", low + 1)];
+            route(&lanes(units, cords("sw", "patch", 1)), "swpatch0")
+        };
+        assert_eq!(between(22), "");
+        assert_eq!(between(23), "a (U20) → b (U24)", "a unit apart it goes round");
+
         // What is plugged in at the rear does not come through to a manager at the front.
         let mut panel = gear("patch", 21);
         panel.interfaces[0].side = Some(nexmap_model::Face::Rear);

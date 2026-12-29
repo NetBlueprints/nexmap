@@ -22,7 +22,7 @@ NexMap looks at what is in a file, not at its name. It reads only what is on you
 | --- | --- |
 | **New** | Not in your design yet. |
 | **Changed** | Fills in something your design leaves open. |
-| **Conflict** | Your design says something else. These are never ticked for you. Tick one to replace what is there. |
+| **Conflict** | Your design says something else. These are never ticked for you. Tick one to replace what is there. In a table of devices: one of that name is there already. Tick it to add a second one. |
 
 Lines that look like passwords are left out and named, each with a box to keep it. See [Passwords in a design](privacy.md#passwords-in-a-design).
 

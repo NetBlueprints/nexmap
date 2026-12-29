@@ -52,7 +52,31 @@ fn a_name_that_is_there_already_is_said() {
     assert!(said(&preview, "1 name stands more than once in the table"));
     let (doc, preview) = import_file(b"Name,Type\nEdge,router\nnew,switch\n", "more.csv", &doc);
     assert!(said(&preview, "1 of these names is already in your design"));
-    assert_eq!(doc.devices.len(), 5);
+    assert_eq!(doc.devices.len(), 4, "the one that is there waits to be ticked");
+}
+
+#[test]
+fn each_row_says_what_is_there_already_or_twice() {
+    let mut printer = device("Printer", DeviceType::Printer);
+    printer.management_ip = Some("192.168.1.11/24".into());
+    let doc = design(vec![printer], vec![], vec![]);
+    let csv = "Name,IP\nprinter,192.168.1.11\nPrinter,192.168.1.12\nScanner,192.168.1.11\n\
+        Tablet,192.168.1.40\nTablet,192.168.1.41\nA,10.0.0.1/24\nB,10.0.0.1\nC,10.0.0.2\n";
+    let (_, preview) = import_file(csv.as_bytes(), "x.csv", &doc);
+    let said: Vec<_> = preview.changes.iter().map(|c| (c.on, c.about.as_deref().unwrap_or(""))).collect();
+    assert_eq!(
+        said,
+        [
+            (false, "Already in your design"),
+            (false, "Name is in your design"),
+            (true, "Address is in your design"),
+            (true, "Name is twice in the table"),
+            (true, "Name is twice in the table"),
+            (true, "Address is twice in the table"),
+            (true, "Address is twice in the table"),
+            (true, ""),
+        ]
+    );
 }
 
 #[test]

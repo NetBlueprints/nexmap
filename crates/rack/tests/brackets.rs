@@ -291,7 +291,7 @@ fn in_3d_the_ports_are_where_they_hang() {
                 assert!((at.y - low - long).abs() < 1.5, "{at:?}");
             }
             let eye = at + way * 700.;
-            let shot = room.look_along(eye, (at - eye).unit(), None, false).unwrap();
+            let shot = room.look_along(eye, (at - eye).unit(), None, false, None).unwrap();
             // A cable is not in the way: it has no body here.
             let Hit::Face { face, x, y } = shot.hit else { panic!("{facing:?} {index}: {:?}", shot.hit) };
             let face = &room.faces[face as usize];

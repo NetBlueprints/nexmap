@@ -235,6 +235,8 @@ pub struct RackDesigner {
     pub(super) camera: Rc<RefCell<Camera>>,
     /// How tall what stands in the lower left corner is, without the words about a run.
     pub(super) corner_tall: Rc<Cell<f32>>,
+    /// How wide the tools at the other corner are.
+    pub(super) tools_wide: Rc<Cell<f32>>,
     pub(super) faces: Rc<RefCell<Faces>>,
     pub(super) single: bool,
     /// The areas that are closed, and the empty ones made here.
@@ -413,6 +415,7 @@ impl RackDesigner {
             task_note: None,
             thinking: Task::ready(()),
             corner_tall: Default::default(),
+            tools_wide: Default::default(),
             camera: Rc::new(RefCell::new(Camera {
                 view: Viewport::default(),
                 bounds: Bounds::default(),
@@ -1323,7 +1326,7 @@ impl RackDesigner {
             }
             return;
         }
-        let count = self.chosen(cx).len();
+        let what = super::library::with_its_links(self.document(), &self.session.read(cx).deletable());
         let asked = self.session.update(cx, |s, cx| {
             let gone = s.deletable();
             s.takes_services(&gone, false, cx)
@@ -1333,9 +1336,7 @@ impl RackDesigner {
         }
         if self.session.update(cx, |s, cx| s.delete_selection(cx)) {
             audio::play(Sound::Delete, cx);
-            let text =
-                if count == 1 { "Deleted 1 device.".into() } else { format!("Deleted {count} devices.") };
-            self.say_done(text, cx);
+            self.say_done(format!("Deleted {what}."), cx);
         }
     }
 
