@@ -3,6 +3,7 @@
 pub mod app;
 pub mod assets;
 pub mod audio;
+pub mod beneath;
 pub mod editor;
 #[cfg(feature = "frames")]
 pub mod frames;

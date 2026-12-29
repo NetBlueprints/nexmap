@@ -860,6 +860,7 @@ impl RackDesigner {
                 .border_color(theme.border)
                 .bg(theme.popover)
                 .text_sm()
+                .debug_selector(|| "rack-focus".into())
                 .occlude()
                 .child(
                     div()

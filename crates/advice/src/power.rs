@@ -5,7 +5,7 @@
 //! it never keeps anything on, and nothing may be promised that the test does not say. Nor is a
 //! second supply for gear that says nothing of one: nobody can know that it takes it.
 
-use std::collections::HashSet;
+use std::{cmp::Reverse, collections::HashSet};
 
 use nexmap_engine::{
     LengthUnit,
@@ -22,11 +22,11 @@ use nexmap_rack::{
 
 use crate::{
     Change, Cost, Tried, Trouble,
-    sums::{Sums, dark},
+    sums::{Gain, Powered, Sums, dark, unpowered},
 };
 
 /// Units of one rack that are looked at one by one.
-const MOST_UNITS: usize = 48;
+const MOST_UNITS: usize = 96;
 
 /// How many supplies a unit is known to have.
 fn known_supplies(device: &Device) -> usize {
@@ -78,33 +78,49 @@ fn in_rack(sums: &Sums, at: usize, found: &mut Vec<Tried>) {
             .then_with(|| a.id.cmp(&b.id))
     });
     units.truncate(MOST_UNITS);
-    let today = sums.weigh_feeds(&sums.feeds);
     let name = sums.document.racks.get(rack.rack.as_str()).map_or("the rack", |r| r.name.as_str());
-    let worth = |change: &Change| {
+    let gain = |change: &Change| {
         let mut document = sums.document.clone();
         change.apply(&mut document, LengthUnit::default());
-        let feeds = sums.feeds_with(at, &dark(&power_of(&document, &rack.rack)?));
-        Some(today.saturating_sub(sums.weigh_feeds(&feeds))).filter(|worth| *worth > 0)
+        let power = power_of(&document, &rack.rack)?;
+        // Gear that lost its power altogether does not go dark any more, and is no better.
+        if !unpowered(&power).is_subset(&sums.unpowered) {
+            return None;
+        }
+        sums.gain(&sums.feeds_with(at, &dark(&power)))
     };
-    // Which feed it has to hold through: the one whose failure costs more.
-    let trouble = |change: &Change| {
-        let mut document = sums.document.clone();
-        change.apply(&mut document, LengthUnit::default());
-        let feeds = power_of(&document, &rack.rack).map(|p| sums.feeds_with(at, &dark(&p)));
-        let saved = |feed: Feed| {
-            let now = sums.weigh(&sums.feeds[feed as usize].all());
-            now.saturating_sub(feeds.as_ref().map_or(0, |f| sums.weigh(&f[feed as usize].all())))
-        };
-        if saved(Feed::B) > saved(Feed::A) { Feed::B } else { Feed::A }
+    // As many as gain by it together. One that finds no outlet, or is too much for the strip,
+    // stays where it is.
+    let pick = |change: &dyn Fn(Vec<Id>) -> Change, from: &[Id]| {
+        // Mostly it is all of them, and then there is no need to go one by one.
+        if from.is_empty() {
+            return None;
+        }
+        let whole = gain(&change(from.to_vec())).map(|gain| (from.to_vec(), gain));
+        if whole.as_ref().is_some_and(|(_, gain)| gain.stays_on.1 >= from.len()) {
+            return whole;
+        }
+        let mut best: Option<(Vec<Id>, Gain)> = None;
+        for id in from {
+            let mut more = best.as_ref().map_or_else(Vec::new, |(chosen, _)| chosen.clone());
+            more.push(id.clone());
+            let gain = gain(&change(more.clone()));
+            if let Some(gain) = gain.filter(|gain| best.as_ref().is_none_or(|(_, best)| *gain > *best)) {
+                best = Some((more, gain));
+            }
+        }
+        // Some only gain together, when one leaves the outlet that another needs.
+        best.into_iter().chain(whole).max_by_key(|(devices, gain)| (*gain, Reverse(devices.len())))
     };
-    let mut keep = |change: Change, cost, worth, steps, kin: String, name: &str| {
-        let trouble = Trouble::Feed(trouble(&change));
+    let mut keep = |change: Change, cost, gain: Gain, steps, kin: String, name: &str| {
         found.push(Tried {
             small: false,
             change,
             cost,
-            trouble,
-            worth,
+            // The feed it has to hold through is the one whose failure costs more.
+            trouble: Trouble::Feed(gain.feed),
+            worth: gain.worth,
+            stays_on: gain.stays_on,
             only: None,
             note: None,
             steps,
@@ -114,65 +130,84 @@ fn in_rack(sums: &Sums, at: usize, found: &mut Vec<Tried>) {
     };
 
     // A cord that only has to be plugged in somewhere else.
-    let spare: Vec<&Device> =
-        units.iter().copied().filter(|d| known_supplies(d) > 1 && feeds_of(d).len() == 1).collect();
-    let strips = |feed: Feed| rack.power.strips.iter().filter(|s| s.load.feed == feed).count();
-    // Without a strip to go by, a feed is there if something is on it.
-    let there = |feed: Feed| match rack.power.strips.is_empty() {
-        false => strips(feed) > 0,
-        true => sums.document.devices.iter().any(|d| {
-            d.rack_id.as_ref() == Some(&rack.rack)
-                && (needs_power_cord(d) && feeds_of(d).contains(&feed)
-                    || (is_rack_ups(d) || is_pdu(d)) && feed_of_source(d) == feed)
-        }),
+    let spare = |feed: Feed| -> Vec<Id> {
+        let dark = &rack.dark[feed.other() as usize];
+        units.iter().filter(|d| known_supplies(d) > 1 && dark.contains(&d.id)).map(|d| d.id.clone()).collect()
     };
-    for feed in Feed::BOTH.into_iter().filter(|f| there(*f)) {
-        let from: Vec<&Device> = spare.iter().copied().filter(|d| feeds_of(d) == [feed.other()]).collect();
+    for feed in Feed::BOTH {
+        let there = has_feed(sums, at, feed);
         let cords = |devices: Vec<Id>| Change::Cords { rack: rack.rack.clone(), feed, devices };
-        let mut chosen: Vec<Id> = Vec::new();
-        let mut best = 0;
-        for device in from {
-            let mut more = chosen.clone();
-            more.push(device.id.clone());
-            // One that finds no outlet, or is too much for the strip, stays where it is.
-            if let Some(worth) = worth(&cords(more.clone())).filter(|worth| *worth > best) {
-                (chosen, best) = (more, worth);
-            }
-        }
-        if best > 0 {
+        let mut waits = spare(feed);
+        if there && let Some((chosen, gain)) = pick(&cords, &waits) {
+            waits.retain(|id| !chosen.contains(id));
             let steps = chosen.len();
-            keep(cords(chosen), Cost::Nothing, best, steps, format!("cords {feed}"), name);
+            keep(cords(chosen), Cost::Nothing, gain, steps, format!("cords {feed}"), name);
         }
-    }
 
-    // A strip, where cords wait for an outlet or would, if there were a feed to go to.
-    for feed in Feed::BOTH.into_iter().filter(|_| !rack.power.strips.is_empty()) {
-        let coverage = rack.power.coverage(feed);
-        let short = coverage.units.len() > coverage.outlets;
-        let devices: Vec<Id> = match strips(feed) {
-            0 => spare.iter().filter(|d| feeds_of(d) == [feed.other()]).map(|d| d.id.clone()).collect(),
-            _ => Vec::new(),
-        };
-        if !short && devices.is_empty() {
+        // A strip, where cords wait for an outlet or would, if there were a feed to go to.
+        if rack.power.strips.is_empty() {
             continue;
         }
-        let steps = devices.len() + 1;
-        let change = Change::Strip { rack: rack.rack.clone(), feed, devices };
-        if let Some(worth) = worth(&change) {
-            keep(change, Cost::Strip, worth, steps, format!("strip {feed}"), name);
+        let coverage = rack.power.coverage(feed);
+        if coverage.units.len() <= coverage.outlets && waits.is_empty() {
+            continue;
+        }
+        let strip = |devices: Vec<Id>| Change::Strip { rack: rack.rack.clone(), feed, devices };
+        // Those that have a cord there already need nothing but the outlet.
+        let alone = gain(&strip(Vec::new())).map(|gain| (Vec::new(), gain));
+        let best = pick(&strip, &waits).into_iter().chain(alone).max_by_key(|(_, gain)| *gain);
+        if let Some((devices, gain)) = best {
+            let steps = devices.len() + 1;
+            keep(strip(devices), Cost::Strip, gain, steps, format!("strip {feed}"), name);
         }
     }
 
     // A supply, for a unit that has a bay for one.
-    for device in units.iter().filter(|d| known_supplies(d) == 1) {
-        let bay = device.parts.iter().any(|p| p.kind == PartKind::Supply && p.is_empty());
-        let on = feeds_of(device);
-        let Some(feed) = on.first().map(|f| f.other()).filter(|f| bay && there(*f)) else { continue };
-        let change = Change::Supply { rack: rack.rack.clone(), feed, device: device.id.clone() };
-        if let Some(worth) = worth(&change) {
-            keep(change, Cost::Supply, worth, 1, format!("supply {feed}"), display_name(device));
+    for device in units.iter().filter(|d| takes_a_second(d)) {
+        let feeds = Feed::BOTH.into_iter();
+        for feed in
+            feeds.filter(|f| rack.dark[f.other() as usize].contains(&device.id) && has_feed(sums, at, *f))
+        {
+            let change = Change::Supply { rack: rack.rack.clone(), feed, device: device.id.clone() };
+            if let Some(gain) = gain(&change) {
+                keep(change, Cost::Supply, gain, 1, format!("supply {feed}"), display_name(device));
+            }
         }
     }
+}
+
+/// One supply, and an empty bay for another.
+fn takes_a_second(device: &Device) -> bool {
+    known_supplies(device) == 1 && device.parts.iter().any(|p| p.kind == PartKind::Supply && p.is_empty())
+}
+
+/// Whether there is such a feed in a rack: a strip on it, or something that is on it where no
+/// strip is drawn.
+fn has_feed(sums: &Sums, at: usize, feed: Feed) -> bool {
+    let rack = &sums.racks[at];
+    if !rack.power.strips.is_empty() {
+        return rack.power.strips.iter().any(|s| s.load.feed == feed);
+    }
+    sums.document.devices.iter().any(|d| {
+        d.rack_id.as_ref() == Some(&rack.rack)
+            && (needs_power_cord(d) && feeds_of(d).contains(&feed)
+                || (is_rack_ups(d) || is_pdu(d)) && feed_of_source(d) == feed)
+    })
+}
+
+/// Gear that has two supplies or a bay for a second, in racks where nothing says that there is
+/// another feed. Nothing is promised for it, and it is not said either that nothing helps.
+pub(crate) fn without_another_feed(sums: &Sums) -> usize {
+    let racks = sums.racks.iter().enumerate();
+    let of = |(at, rack): (usize, &Powered)| {
+        let waits = |feed: Feed| {
+            let dark = &rack.dark[feed.other() as usize];
+            let gear = sums.document.devices.iter().filter(|d| dark.contains(&d.id));
+            gear.filter(|d| known_supplies(d) > 1 || takes_a_second(d)).count()
+        };
+        Feed::BOTH.into_iter().filter(|f| !has_feed(sums, at, *f)).map(waits).sum::<usize>()
+    };
+    racks.filter(|(_, rack)| rack.power.strips.is_empty()).map(of).sum()
 }
 
 fn power_of(document: &Document, rack: &Id) -> Option<RackPower> {

@@ -17,7 +17,7 @@ Nothing in the design changes. The bar says what the failure does, such as *8 de
 
 **Reach to** decides what counts as connected:
 
-- **Any exit** is any way out of the network. That is the internet if you drew it, or else a carrier's cloud, or else your routers and firewalls. If you drew none of these, what counts is staying joined to the larger part of the network.
+- **Any exit** is any way out of the network. That is the internet if you drew it, or else a carrier's cloud, or else your routers and firewalls. A load balancer counts only where there is none of those. If you drew none of all these, what counts is staying joined to the larger part of the network.
 - A device: whatever can still reach that one, such as a server.
 
 **Restore all** brings everything back.
@@ -99,7 +99,7 @@ NexMap names no prices. If you gave a device a price, the line about a second on
 
 ### How the order is made
 
-NexMap lets every device, every link, every port channel and each power feed fail, one at a time, and adds up what is lost. The change that lowers this sum most comes first. Among equals, the cheaper one does.
+NexMap lets every device, every link, every port channel and each power feed fail, one at a time, and adds up what is lost. The change that lowers this sum most comes first. Among equals, the cheaper one does. Gear that stays on when a feed fails, but still has no way out because what it hangs on is dark, comes after all of these.
 
 Not everything counts the same:
 
@@ -120,7 +120,7 @@ Not everything counts the same:
 
 If one second device joined to everything is the step, the line says which of those have no free port. One that has two cables to the first device can give one of them to the second.
 
-If nothing would help, it says so, names what still hangs on which device, and says why. When it takes a while, with thousands of devices, the first lines are there early, and it says that it is still looking.
+If nothing would help, it says so, names what still hangs on which device, and says why. Where no device is left that others hang on, it names the link that still has no backup, if there is one. If gear in a rack has no power even now, it says that first. When it takes a while, with thousands of devices, the first lines are there early, and it says that it is still looking.
 
 > [!NOTE]
 > A second way between two switches makes a loop. Switches that are managed cope with that, if spanning tree is on. Simple ones do not.

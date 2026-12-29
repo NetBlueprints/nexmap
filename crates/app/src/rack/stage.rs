@@ -811,6 +811,7 @@ impl RackDesigner {
 
         div()
             .id("rack-stage")
+            .debug_selector(|| "rack-stage".into())
             .key_context("RackStage")
             .track_focus(&self.focus)
             .role(Role::Group)
@@ -828,6 +829,12 @@ impl RackDesigner {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::press))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::press))
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if !over && matches!(this.gesture, Gesture::None) {
+                    this.hover_over(None, cx);
+                }
+            }))
             .on_scroll(cx.listener(|this, event, _, cx| this.scroll(event, cx)))
             .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
                 this.zoom(1. + f64::from(event.delta), Some(this.local(event.position)), cx);
@@ -933,10 +940,18 @@ impl RackDesigner {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .children(wide_button)
-                    .children(self.schedule.is_none().then(|| panel().children(tools)))
+                    .children(
+                        wide_button
+                            .map(|b| div().debug_selector(|| "rack-schedules".into()).occlude().child(b)),
+                    )
+                    .children(
+                        self.schedule
+                            .is_none()
+                            .then(|| panel().debug_selector(|| "rack-tools".into()).children(tools)),
+                    )
                     .child(
                         panel()
+                            .debug_selector(|| "rack-zoom".into())
                             .children(small_button)
                             .child(
                                 tool("rack-zoom-out", Icon::ZoomOut, "Zoom out", false)
@@ -1041,6 +1056,7 @@ impl RackDesigner {
             .bg(theme.popover)
             .shadow_md()
             .text_sm()
+            .debug_selector(|| "rack-hand".into())
             .occlude();
         let cancel = Button::new("rack-hand-cancel")
             .ghost()
@@ -1151,6 +1167,7 @@ impl RackDesigner {
                 .bg(cx.theme().popover)
                 .shadow_md()
                 .text_sm()
+                .debug_selector(|| "rack-failure".into())
                 .occlude()
                 .child(badge(tone, format!("Feed {feed} down"), cx))
                 .child(
@@ -1183,6 +1200,7 @@ impl RackDesigner {
                 .border_1()
                 .border_color(cx.theme().border)
                 .bg(cx.theme().popover)
+                .debug_selector(|| "rack-legend".into())
                 .occlude()
                 .child(eyebrow("Key", cx))
                 .children(legend.into_iter().map(|(colour, name, count)| {
@@ -1240,6 +1258,8 @@ impl RackDesigner {
         let tone = if readout.complete { Tone::Good } else { Tone::Warning };
         Some(
             div()
+                .debug_selector(|| "rack-trace".into())
+                .occlude()
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -1493,5 +1513,40 @@ fn mix(a: Viewport, b: Viewport, t: f64) -> Viewport {
     Viewport {
         scale: blend(a.scale, b.scale),
         offset: Point { x: blend(a.offset.x, b.offset.x), y: blend(a.offset.y, b.offset.y) },
+    }
+}
+
+impl crate::beneath::Beneath for RackDesigner {
+    fn something_at(&self, at: gpui_kit::Point<Pixels>, cx: &App) -> bool {
+        self.on_stage(at) && self.under(at, self.on_floor(at), cx).is_some()
+    }
+
+    fn is_framing(&self) -> bool {
+        self.hover.is_some()
+    }
+
+    fn carry(&mut self, by: gpui_kit::Point<Pixels>, cx: &mut Context<Self>) {
+        let turns = std::mem::replace(&mut self.space.sliding, true);
+        self.pan(by.x.into(), by.y.into(), cx);
+        self.space.sliding = turns;
+    }
+
+    fn stands(&self, cx: &App) -> String {
+        let session = self.session.read(cx);
+        let mut chosen: Vec<_> = session.selection().iter().map(ToString::to_string).collect();
+        chosen.sort();
+        let camera = if self.space.on {
+            self.camera_stands()
+        } else {
+            let view = self.camera.borrow().view;
+            format!("{view:?}")
+        };
+        let revision = session.editor().revision();
+        format!(
+            "{camera} {chosen:?} {:?} {:?} {revision:?} {}",
+            self.picked,
+            self.cable,
+            self.popup.is_some()
+        )
     }
 }

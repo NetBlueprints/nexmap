@@ -254,6 +254,7 @@ impl Plan {
             .items_center()
             .gap_0p5()
             .p(px(4.))
+            .debug_selector(|| "plan-tools".into())
             .child(tool("plan-select", Icon::Select, "Choose and move things", Tool::Select, cx))
             .child(tool("plan-pan", Icon::Pan, "Move the drawing", Tool::Pan, cx))
             .child(
@@ -340,6 +341,7 @@ impl Plan {
             .gap_3()
             .p(px(6.))
             .text_sm()
+            .debug_selector(|| "plan-verdict".into())
             .child(
                 div()
                     .flex()
@@ -378,6 +380,7 @@ impl Plan {
                 .items_center()
                 .p(px(3.))
                 .gap_0p5()
+                .debug_selector(|| "plan-corner".into())
                 .child(
                     icon_button("plan-out", Icon::ZoomOut, "Smaller")
                         .on_click(cx.listener(|this, _, _, cx| this.zoom(1. / 1.25, None, cx))),
@@ -425,6 +428,7 @@ impl Plan {
             .shadow_md()
             .text_sm()
             .occlude()
+            .debug_selector(|| "plan-foot".into())
             .child(dot(said.tone.colour(cx), 7.))
             .child(component::live_region::LiveRegion::new("plan-said", words).min_w_0())
             .when(undo, |el| {
@@ -545,6 +549,7 @@ impl Plan {
             "Say which machines you have and what runs on them, and NexMap works out what stops when one fails."
         };
         let card = afloat(cx)
+            .debug_selector(|| "plan-ways".into())
             .w(px(460.))
             .max_w(px((self.size.0 - 24.).max(200.)))
             .flex()

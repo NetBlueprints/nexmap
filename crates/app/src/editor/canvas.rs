@@ -175,6 +175,8 @@ pub struct Canvas {
     pub(super) plane: Plane,
     pub(super) blueprint: bool,
     pub(super) minimap: bool,
+    /// The button went down on the map, and is still held.
+    pub(super) on_map: bool,
     pub(super) grid_snap: bool,
     /// Tools and controls float over the drawing. Off when only the drawing is wanted.
     pub(super) chrome: bool,
@@ -261,6 +263,7 @@ impl Canvas {
             plane: Plane::Flat,
             blueprint: false,
             minimap,
+            on_map: false,
             grid_snap,
             chrome: false,
             colour: None,
@@ -1674,6 +1677,7 @@ impl Render for Canvas {
 
         let surface = div()
             .id("canvas")
+            .debug_selector(|| "canvas".into())
             .key_context("Canvas")
             .track_focus(&self.focus)
             .role(Role::Canvas)
@@ -1698,6 +1702,13 @@ impl Render for Canvas {
                     },
                 )
             })
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                let idle = matches!(this.gesture, Gesture::None);
+                if !over && idle && this.hovered.take().is_some() {
+                    cx.notify();
+                }
+            }))
             .on_scroll(cx.listener(|this, event, _, cx| this.scroll(event, cx)))
             .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
                 (this.glide, this.fitted_to) = (None, None);
@@ -1922,5 +1933,31 @@ impl Render for Canvas {
             .when(focused, |el| {
                 el.child(div().absolute().inset_0().border_2().border_color(cx.theme().ring.opacity(0.6)))
             })
+    }
+}
+
+impl crate::beneath::Beneath for Canvas {
+    fn something_at(&self, at: gpui_kit::Point<Pixels>, cx: &App) -> bool {
+        let at = self.local(at);
+        self.object_at(at, false).or_else(|| self.loose_picture_at(at, cx)).is_some()
+    }
+
+    fn is_framing(&self) -> bool {
+        self.hovered.is_some()
+    }
+
+    fn carry(&mut self, by: gpui_kit::Point<Pixels>, cx: &mut Context<Self>) {
+        self.viewport.pan(by.x.into(), by.y.into());
+        (self.glide, self.fitted_to) = (None, None);
+        cx.notify();
+    }
+
+    fn stands(&self, cx: &App) -> String {
+        let session = self.session.read(cx);
+        let mut chosen: Vec<_> = session.selection().iter().map(ToString::to_string).collect();
+        chosen.sort();
+        let failed = self.stress.as_ref().map_or(0, |s| s.failed.len());
+        let revision = session.editor().revision();
+        format!("{:?} {chosen:?} {failed} {revision:?} {}", self.viewport, self.popup.is_some())
     }
 }

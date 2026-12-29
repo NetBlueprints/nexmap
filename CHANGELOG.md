@@ -106,6 +106,7 @@ Your whole network on one page, what runs on it, and what helps most.
 
 - **A console, a screen cable or a USB cable is no way for the network.** What stops was worked out as if it were.
 - A device with a link of the type PoE stops with the switch that feeds it.
+- A load balancer behind a router or a firewall no longer counts as a way out of the network. **The health score of some designs changes with that.**
 - **Colour by VLAN** uses the colours that the VLANs have in their list.
 - **Add a subnet** offers one for the first VLAN that has none, numbered like the others.
 - Japanese, Chinese and Korean in a PDF or a picture have the letters that your system shows them in.

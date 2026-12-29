@@ -134,6 +134,7 @@ impl Canvas {
         let roomy = width > 700.;
         let strip = afloat(cx)
             .id("tools")
+            .debug_selector(|| "tools".into())
             .role(Role::Toolbar)
             .aria_label("Tools")
             .flex()
@@ -200,8 +201,7 @@ impl Canvas {
         div().absolute().top_3().left_0().right_0().flex().justify_center().child(strip).into_any_element()
     }
 
-    /// Zoom, and the map of the whole design.
-    fn corner(&self, width: f64, height: f64, cx: &mut Context<Self>) -> AnyElement {
+    fn shows_map(&self, width: f64, height: f64) -> bool {
         // With everything in sight there is nothing a map could add.
         let shown = self.viewport.visible(width, height);
         let out_of_sight = self.scene.bounds.is_some_and(|b| {
@@ -209,7 +209,14 @@ impl Canvas {
             let right = shown.x + shown.width < b.x + b.width - 1.;
             left || top || right || shown.y + shown.height < b.y + b.height - 1.
         });
-        let show_map = self.minimap && out_of_sight && height > 340. && width > 520.;
+        // What a test says needs the room more.
+        let least = if self.stress.is_some() { 800. } else { 520. };
+        self.minimap && out_of_sight && height > 340. && width > least
+    }
+
+    /// Zoom, and the map of the whole design.
+    fn corner(&self, width: f64, height: f64, cx: &mut Context<Self>) -> AnyElement {
+        let show_map = self.shows_map(width, height);
         let percent = match self.scale() * 100. {
             tiny if tiny < 0.1 => "<0.1%".to_owned(),
             small if small < 1. => format!("{small:.1}%"),
@@ -217,6 +224,7 @@ impl Canvas {
         };
         let zoom = afloat(cx)
             .id("zoom")
+            .debug_selector(|| "zoom".into())
             .role(Role::Toolbar)
             .aria_label("Zoom")
             .flex()
@@ -277,18 +285,26 @@ impl Canvas {
         afloat(cx).overflow_hidden().child(
             div()
                 .id("minimap")
+                .debug_selector(|| "minimap".into())
                 .w(px(MAP.0 as f32))
                 .h(px(MAP.1 as f32))
                 .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, _, cx| jump(this, event.position, cx)),
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.on_map = true;
+                        jump(this, event.position, cx);
+                    }),
                 )
                 .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                    if event.pressed_button == Some(MouseButton::Left) {
+                    // What is dragged over it from elsewhere moves nothing.
+                    this.on_map &= event.pressed_button == Some(MouseButton::Left);
+                    if this.on_map {
                         drag(this, event.position, cx);
                     }
                 }))
+                .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.on_map = false))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.on_map = false))
                 .child(
                     canvas(
                         move |bounds, _, _| known.set(bounds),
@@ -318,6 +334,7 @@ impl Canvas {
         let (locked, grouped) = (session.is_locked(), session.is_grouped());
         let bar = afloat(cx)
             .id("selection-bar")
+            .debug_selector(|| "selection-bar".into())
             .role(Role::Toolbar)
             .aria_label("Selection")
             .flex()
@@ -486,6 +503,8 @@ impl Canvas {
     }
 
     fn stress_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let (width, height) = self.window_size();
+        let map = self.shows_map(width, height);
         let Some(stress) = &self.stress else { return div().into_any_element() };
         let document = self.session.read(cx).document().clone();
         let verdict = stress.blast.verdict(&document);
@@ -519,6 +538,8 @@ impl Canvas {
         let muted = cx.theme().muted_foreground;
         let bar = afloat(cx)
             .id("stress-test")
+            .max_w_full()
+            .debug_selector(|| "stress-test".into())
             .role(Role::Status)
             .aria_label(format!("{} {}", verdict.sentence, verdict.counts))
             .flex()
@@ -604,7 +625,8 @@ impl Canvas {
             .absolute()
             .bottom(px(52.))
             .left_3()
-            .right_3()
+            // Beside the map, which would lie over its last button.
+            .right(px(if map { MAP.0 as f32 + 24. } else { 12. }))
             .flex()
             .justify_center()
             .child(bar)
@@ -712,6 +734,7 @@ impl Canvas {
                 .child(
                     afloat(cx)
                         .id("legend")
+                        .debug_selector(|| "legend".into())
                         .role(Role::Group)
                         .aria_label("Legend")
                         .w(px(216.))

@@ -517,6 +517,10 @@ impl Plan {
     }
 
     pub(super) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.popup.take().is_some() {
+            self.focus.focus(window, cx);
+            return cx.notify();
+        }
         // From a search it is only back to the drawing, with what was found.
         for input in [self.find.clone(), self.library.clone()] {
             if input.focus_handle(cx).is_focused(window) {

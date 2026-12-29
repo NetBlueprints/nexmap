@@ -574,6 +574,24 @@ fn the_rooms_show_the_same_design(cx: &mut TestAppContext) {
     assert!(cx.update(|_, cx| bench.shell.read(cx).running().unwrap().read(cx).rooms().is_none()));
 }
 
+/// On a small laptop too, what would help is seen without scrolling.
+#[gpui_kit::test]
+fn what_would_help_is_not_cut_off_beside_the_rooms(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::home());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    click(cx, "running-face-Rooms");
+    click(cx, "running-choice-0");
+    cx.executor().advance_clock(Duration::from_secs(20));
+    settle(cx);
+    for (width, height) in [(1440., 900.), (1280., 800.), (1280., 720.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        settle(cx);
+        let (offer, below) = (bounds(cx, "running-try").unwrap(), bounds(cx, "rooms-life").unwrap());
+        assert!(offer.bottom() <= below.top(), "{width} by {height}: {offer:?} under {below:?}");
+    }
+}
+
 #[gpui_kit::test]
 fn everything_is_there_for_the_keyboard(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, examples::home());
@@ -1250,4 +1268,38 @@ fn every_place_says_the_same_number_of_services(cx: &mut TestAppContext) {
     let told = cx.update(|_, cx| plan.read(cx).told()).unwrap();
     assert_eq!(told, "Deleted mini, and 3 services that ran there.");
     assert_eq!(cx.update(|_, cx| plan.read(cx).counted(cx)), "2 services \u{b7} 1 host \u{b7} 2 devices");
+}
+
+/// Escape closes the menu of the right button and leaves what is chosen alone. The next one
+/// is for the drawing.
+#[gpui_kit::test]
+fn escape_closes_the_menu_of_the_plan_first(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::home());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    let at = bench.at(cx, "Home server");
+    let ask = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        settle(cx);
+        assert!(bounds(cx, "plan-menu").is_some());
+        assert_eq!(bench.picked(cx), ["Home server"]);
+    };
+    ask(cx);
+    // The arrows go through the menu, and not through the drawing.
+    press(cx, "down");
+    assert_eq!(bench.picked(cx), ["Home server"]);
+    press(cx, "escape");
+    assert!(bounds(cx, "plan-menu").is_none());
+    assert_eq!(bench.picked(cx), ["Home server"]);
+    press(cx, "escape");
+    assert!(bench.picked(cx).is_empty());
+    // And so it is with the keyboard back on the drawing while the menu is there.
+    ask(cx);
+    bench
+        .plan(cx)
+        .update_in(cx, |plan, window, cx| gpui_kit::Focusable::focus_handle(plan, cx).focus(window, cx));
+    press(cx, "escape");
+    assert!(bounds(cx, "plan-menu").is_none());
+    assert_eq!(bench.picked(cx), ["Home server"]);
 }

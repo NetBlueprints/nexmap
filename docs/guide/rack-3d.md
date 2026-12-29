@@ -13,6 +13,8 @@ Choose **3D** at the top of the rack designer, or press <kbd>3</kbd> for **See t
 | Zoom | Wheel | Pinch | <kbd>Ctrl</kbd>+<kbd>=</kbd> and <kbd>Ctrl</kbd>+<kbd>-</kbd> |
 | Show everything | The button at the bottom right | The same | <kbd>Ctrl</kbd>+<kbd>0</kbd> |
 
+On Linux with X11, a touchpad counts as a wheel, so two fingers up and down zoom. Drag with the right button to turn.
+
 The compass at the top right shows where you stand. Click a mark on it to go there, or use these:
 
 | Command | Key |

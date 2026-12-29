@@ -88,13 +88,17 @@ pub struct Line {
     pub note: Option<String>,
     pub cost: Cost,
     pub trouble: Trouble,
-    /// How many devices are lost when that fails, today and with this.
+    /// How many devices are lost when that fails, today and with this. For a feed that is
+    /// alike when all that stays on by it still has no way out.
     pub before: usize,
     pub after: usize,
-    /// The devices that are lost today and are not with this, as far as it is for them.
+    /// The devices that are lost today and are not with this, as far as it is for them. When a
+    /// feed fails, also those that stay on.
     pub saved: Vec<Id>,
-    /// Those of them that go dark themselves, when a feed fails.
+    /// Those of them that go dark themselves today, when a feed fails, and stay on with this.
     pub dark: Vec<Id>,
+    /// Those of [`Self::dark`] that stay on, and are still cut off by what else goes dark.
+    pub still: Vec<Id>,
     /// How much less is lost over everything that can fail, by [`weight`].
     pub worth: usize,
 }
@@ -154,6 +158,9 @@ pub(crate) struct Tried {
     /// The failure it is mainly for.
     pub trouble: Trouble,
     pub worth: usize,
+    /// What stays on when a feed fails, by weight and by number, whether or not it still has a
+    /// way out. It decides only where nothing less is lost.
+    pub stays_on: (usize, usize),
     /// The devices it is for, where the test would count others in that gain nothing by it.
     pub only: Option<HashSet<Id>>,
     /// It keeps little, and is only told where nothing keeps more.
@@ -176,9 +183,11 @@ pub(crate) fn natural(name: &str) -> (usize, &str) {
 /// breaks a rule that is kept, is not told.
 fn settle(sums: &sums::Sums, found: &[Tried], stop: &dyn Fn() -> bool) -> Option<Vec<Line>> {
     let mut order: Vec<&Tried> = found.iter().collect();
+    let on = |t: &Tried| if t.worth == 0 { t.stays_on } else { Default::default() };
     order.sort_by(|a, b| {
-        (b.worth, a.cost, a.steps, natural(&a.name), &a.kin).cmp(&(
+        (b.worth, on(b), a.cost, a.steps, natural(&a.name), &a.kin).cmp(&(
             a.worth,
+            on(a),
             b.cost,
             b.steps,
             natural(&b.name),

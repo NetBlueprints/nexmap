@@ -158,7 +158,7 @@ pub(super) struct Space {
     /// The pointer went down on nothing that can be picked up.
     pressed: Option<(Flat, Option<Hit>)>,
     /// Dragging slides the picture instead of turning it.
-    sliding: bool,
+    pub(in crate::rack) sliding: bool,
     greeted: bool,
     rest: Task<()>,
     parts: Option<part::Parts>,
@@ -637,6 +637,11 @@ impl RackDesigner {
     pub fn bearing(&self) -> (f32, f32) {
         let eye = self.space.eye.borrow();
         (eye.now.yaw, eye.now.pitch)
+    }
+
+    /// Where the camera is and looks. Used by tests.
+    pub(in crate::rack) fn camera_stands(&self) -> String {
+        format!("{:?}", self.space.eye.borrow().to)
     }
 
     /// What a screen reader says about where the camera is.

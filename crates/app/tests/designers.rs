@@ -237,10 +237,107 @@ fn whoever_has_lifelines_off_is_not_offered_it_for_something_new(cx: &mut TestAp
         s.edit("Add", cx, |d| drop(d.services.insert(nexmap_model::Service::new("Films"))));
     });
     settle(cx);
-    assert_eq!(found(cx), [true, true]);
+    assert_eq!(found(cx), [false, true], "what is there can be gone to, and nothing new is begun");
     switch(true, cx);
     press(cx, "secondary-n");
     assert!(shown(cx, "make-services"));
+}
+
+/// What stands in the list for these words.
+fn listed_for(words: &str, cx: &mut VisualTestContext) -> bool {
+    press(cx, "secondary-k");
+    type_in(cx, words);
+    let found = shown(cx, "choice-0");
+    press(cx, "escape");
+    press(cx, "escape");
+    found
+}
+
+fn lifelines_off(library: &mut Library) {
+    library.set_setting("settings", &json!({ "services": false })).unwrap();
+}
+
+#[gpui_kit::test]
+fn on_the_home_screen_nothing_new_of_lifelines_is_offered_while_it_is_off(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |l| {
+        lifelines_off(l);
+        add(l, office());
+    });
+    bench.home(cx);
+    assert_eq!(bench.showing(cx), None);
+    for words in ["lifelines", "new project of what runs", "create services docker", "containers lifelines"] {
+        assert!(!listed_for(words, cx), "{words}");
+    }
+    assert!(listed_for("new network diagram", cx));
+    cx.update(|_, cx| nexmap_app::settings::change(cx, |s| s.services = true));
+    assert!(listed_for("lifelines", cx));
+}
+
+/// Each command there is, in the library, in a diagram and in racks. Whatever it does, it leads
+/// neither to that side nor to what a project of it begins with.
+#[gpui_kit::test]
+fn with_lifelines_off_no_command_leads_there(cx: &mut TestAppContext) {
+    /// These leave the window, or ask the system for a file or a website.
+    const ELSEWHERE: [&str; 7] = [
+        "Quit",
+        "Open a file",
+        "Save settings to a file",
+        "Read settings from a file",
+        "Read the guide",
+        "Compare with a file",
+        "Full screen",
+    ];
+    let mut kept = None;
+    let (bench, cx) = open(cx, |l| {
+        lifelines_off(l);
+        kept = Some(add(l, office()));
+    });
+    let kept = kept.unwrap();
+    let mut tried = 0;
+    for place in [None, Some(Side::Diagram), Some(Side::Racks)] {
+        for command in Command::all().filter(|c| !ELSEWHERE.contains(&c.title)) {
+            match place {
+                None => bench.home(cx),
+                Some(side) => {
+                    bench.go(&kept, Then::Show, cx);
+                    cx.update(|window, cx| bench.shell.update(cx, |s, cx| s.turn_to(side, window, cx)));
+                    settle(cx);
+                }
+            }
+            if !bench.shell.read_with(cx, |shell, _| shell.is_open()) && place.is_some() {
+                panic!("the project is not open for {}", command.title);
+            }
+            cx.update(|window, cx| window.dispatch_action((command.action)(), cx));
+            settle(cx);
+            let what = format!("{} at {place:?}", command.title);
+            assert_ne!(bench.showing(cx), Some(Side::Services), "{what}");
+            for id in ["make-services", "start-runs-home", "side-services", "add-services"] {
+                assert!(!shown(cx, id), "{what}: {id}");
+            }
+            assert!(!cx.update(|_, cx| nexmap_app::settings::get(cx).services), "{what}");
+            tried += 1;
+            for _ in 0..3 {
+                press(cx, "escape");
+            }
+        }
+    }
+    assert!(tried > 300, "{tried}");
+}
+
+/// The welcome comes again to somebody whose profile is gone. What they had set stands.
+#[gpui_kit::test]
+fn the_welcome_leaves_the_settings_there_are(cx: &mut TestAppContext) {
+    let (bench, cx) = open_as(cx, false, |l| {
+        l.set_setting("settings", &json!({ "services": false, "minimap": false })).unwrap();
+    });
+    assert!(shown(cx, "intro-option-2") && !shown(cx, "intro-option-3"), "Lifelines is not offered");
+    press(cx, "escape");
+    assert_eq!(bench.showing(cx), Some(Side::Diagram));
+    let now = cx.update(|_, cx| nexmap_app::settings::get(cx));
+    assert!(!now.services && !now.minimap);
+    let stored = bench.stored("settings", cx).unwrap();
+    assert_eq!((&stored["services"], &stored["minimap"]), (&json!(false), &json!(false)));
+    assert!(!listed_for("lifelines", cx));
 }
 
 #[gpui_kit::test]

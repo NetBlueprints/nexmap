@@ -288,3 +288,25 @@ fn single_points_match_failing_each_device_in_turn() {
         assert_eq!(single_points(&design.0), want, "round {round}");
     }
 }
+
+/// Behind a firewall it is one of those that lose the way out. On its own it is the way in.
+#[test]
+fn a_load_balancer_is_a_way_out_only_where_there_is_no_other() {
+    use DeviceType::*;
+    let ways = |design: &Design| -> Vec<String> {
+        let graph = Graph::new(&design.0);
+        let devices = graph.devices();
+        exits(devices, graph.all_edges()).into_iter().map(|i| devices[i].id.to_string()).collect()
+    };
+    let alone = Design::new()
+        .device(LoadBalancer, "lb", |_| {})
+        .device(Server, "web-1", |_| {})
+        .device(Server, "web-2", |_| {})
+        .links(&[("lb", "web-1"), ("lb", "web-2")]);
+    assert_eq!(ways(&alone), ["lb"]);
+    let behind = alone.device(Firewall, "fw", |_| {}).link("fw", "lb");
+    assert_eq!(ways(&behind), ["fw"]);
+    let points = single_points(&behind.0);
+    assert_eq!((points[0].device.as_str(), points[0].isolates), ("fw", 3));
+    assert_eq!((points[1].device.as_str(), points[1].isolates), ("lb", 2));
+}

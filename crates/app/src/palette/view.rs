@@ -23,7 +23,7 @@ use crate::{
     assets::icon,
     home::pieces::{KitScale, dot, mono, nothing, quiet, status_tone},
     motion::{self, MotionExt as _, dims},
-    settings::keymap,
+    settings::{self, keymap},
     store::Store,
     theme::MONO,
     ui::{self, eyebrow},
@@ -82,7 +82,9 @@ impl Palette {
             }
         });
         input.update(cx, |input, cx| input.focus(window, cx));
-        let index = Index::new(around);
+        // Asked here, so that no screen that opens it can forget to.
+        let lifelines = settings::with(cx, |s| s.services);
+        let index = Index::new(Around { lifelines, ..around });
         let mut this = Self {
             input,
             entries: index.start(),

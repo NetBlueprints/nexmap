@@ -233,7 +233,7 @@ impl Shell {
             document: Some(session.document().clone()),
             selection: session.selection().clone(),
             alone: self.alone(cx),
-            without_lifelines: !self.has_services(cx).1,
+            has_lifelines: self.has_services(cx).0,
             current: design.project.as_ref().map(|p| p.read(cx).id().clone()),
             ..Around::new(self.scope())
         };
@@ -668,6 +668,8 @@ impl Shell {
             return;
         }
         self.keep(cx);
+        // A key of one's own may still ask for what is off. Then it asks what to make.
+        let making = making.filter(|making| Making::offered(cx).contains(making));
         let view = cx.new(|cx| Starts::new(making, cx));
         let events = vec![
             self.dismisses(&view, window, cx),
@@ -737,9 +739,14 @@ impl Shell {
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenServices, window, cx| {
-                if this.presentation().is_none() {
-                    this.turn_to(Side::Services, window, cx);
+                if this.presentation().is_some() {
+                    return;
                 }
+                if this.design().is_some() && !this.has_services(cx).1 {
+                    let words = "Lifelines is off in the settings. Turn it on there to add what runs here.";
+                    return window.push_notification(Notification::info(words), cx);
+                }
+                this.turn_to(Side::Services, window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenRacks, window, cx| {
                 if this.presentation().is_none() {

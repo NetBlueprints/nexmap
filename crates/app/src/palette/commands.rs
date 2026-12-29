@@ -3,10 +3,10 @@
 
 use std::fmt;
 
-use gpui_kit::Action;
+use gpui_kit::{Action, App};
 use nexmap_art::Icon;
 
-use crate::{editor as e, home as h, keys as k, rack, running as p, transfer};
+use crate::{editor as e, home as h, keys as k, rack, running as p, settings, transfer};
 
 /// Where an action works.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -84,6 +84,25 @@ impl Command {
 
     pub fn named(name: &str) -> Option<&'static Self> {
         COMMANDS.iter().find(|c| c.name() == name)
+    }
+
+    /// Whether it begins something of Lifelines. Whoever has that off is not offered it, also
+    /// in a project that has services.
+    pub fn begins_lifelines(&self) -> bool {
+        self.name() == "app::NewServices"
+    }
+
+    /// The commands there are for somebody with these settings.
+    pub fn offered(cx: &App) -> impl Iterator<Item = &'static Self> {
+        let lifelines = settings::with(cx, |s| s.services);
+        Self::all().filter(move |c| lifelines || !c.begins_lifelines())
+    }
+
+    /// The other words it is found by, without those for what is off.
+    pub fn words(&self, lifelines: bool) -> String {
+        const OF_LIFELINES: [&str; 2] = ["lifelines", "services"];
+        let kept = |w: &&str| lifelines || !OF_LIFELINES.contains(w);
+        self.also.split(' ').filter(kept).collect::<Vec<_>>().join(" ")
     }
 
     pub fn context(&self) -> &'static str {

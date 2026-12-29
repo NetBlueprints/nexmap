@@ -79,6 +79,17 @@ impl FeedLoss {
     }
 }
 
+/// What a change to the power is good for, in the order of what counts: see [`Sums::gain`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Gain {
+    /// How much less is lost, by weight, over both feeds.
+    pub worth: usize,
+    /// What stays on, by weight and by number.
+    pub stays_on: (usize, usize),
+    /// The feed whose failure costs that much less.
+    pub feed: Feed,
+}
+
 /// The power of one rack.
 pub(crate) struct Powered {
     pub rack: Id,
@@ -103,6 +114,8 @@ pub(crate) struct Sums<'a> {
     pub out: Out,
     pub racks: Vec<Powered>,
     pub feeds: [FeedLoss; 2],
+    /// Gear that has no power even with both feeds there.
+    pub unpowered: HashSet<Id>,
     /// Ports with a link or a cable in.
     pub used: HashSet<PortRef>,
     /// Which site each device is at, where that is known.
@@ -120,6 +133,12 @@ pub(crate) fn dark(power: &RackPower) -> [HashSet<Id>; 2] {
     })
 }
 
+/// What has no power in a rack even now, with both feeds there.
+pub(crate) fn unpowered(power: &RackPower) -> HashSet<Id> {
+    let dark = FeedFailure::new(Feed::A, [power]).dark.into_iter();
+    dark.filter(|(_, why)| *why == DarkReason::Unpowered).map(|(id, _)| id).collect()
+}
+
 /// The power of every rack in a design.
 fn powered(document: &Document) -> Vec<Powered> {
     let (fleet, leads) = (Fleet::new(document), leads(document));
@@ -130,12 +149,13 @@ fn powered(document: &Document) -> Vec<Powered> {
     fleet.racks().iter().map(of).collect()
 }
 
-/// Everything that goes dark in the racks when each feed fails.
+/// Everything that is dark in the racks when each feed fails, also what has no power today.
 pub(crate) fn dark_in(document: &Document) -> [HashSet<Id>; 2] {
     let mut all: [HashSet<Id>; 2] = Default::default();
     for rack in powered(document) {
+        let none = unpowered(&rack.power);
         for (all, own) in all.iter_mut().zip(rack.dark) {
-            all.extend(own);
+            all.extend(own.into_iter().chain(none.iter().cloned()));
         }
     }
     all
@@ -196,6 +216,7 @@ impl<'a> Sums<'a> {
             base,
             by_link,
             out,
+            unpowered: racks.iter().flat_map(|r| unpowered(&r.power)).collect(),
             racks,
             feeds,
             used,
@@ -310,8 +331,36 @@ impl<'a> Sums<'a> {
         })
     }
 
-    pub fn weigh_feeds(&self, feeds: &[FeedLoss; 2]) -> usize {
-        feeds.iter().map(|f| self.weigh(&f.dark) + self.weigh(&f.cut)).sum()
+    /// What is better with the feeds like this. Gear that stays on counts by itself: it may
+    /// still have no way out, because what it hangs on went dark. `None` when nothing is, or
+    /// something goes dark or is lost that is not today.
+    pub fn gain(&self, then: &[FeedLoss; 2]) -> Option<Gain> {
+        if !self.feeds_hold(then) {
+            return None;
+        }
+        let of = |feed: Feed| {
+            let (now, then) = (&self.feeds[feed as usize], &then[feed as usize]);
+            let worth = self.weigh(&now.all()).saturating_sub(self.weigh(&then.all()));
+            let on = now.dark.difference(&then.dark);
+            (worth, (self.weigh(on.clone()), on.count()))
+        };
+        let [a, b] = Feed::BOTH.map(of);
+        let gain = Gain {
+            worth: a.0 + b.0,
+            stays_on: (a.1.0 + b.1.0, a.1.1 + b.1.1),
+            feed: if b > a { Feed::B } else { Feed::A },
+        };
+        (gain.stays_on.1 > 0).then_some(gain)
+    }
+
+    /// Whether nothing goes dark, and nothing is lost, that is not today when that feed fails.
+    /// Gear without any power today is no worse off when it has some and that can fail.
+    fn feeds_hold(&self, then: &[FeedLoss; 2]) -> bool {
+        let there = |id: &&Id| self.at(id).is_some() && !self.unpowered.contains(*id);
+        self.feeds.iter().zip(then).all(|(now, then)| {
+            then.dark.iter().filter(there).all(|id| now.dark.contains(id))
+                && then.cut.iter().filter(there).all(|id| now.dark.contains(id) || now.cut.contains(id))
+        })
     }
 
     /// The devices that are lost when something fails, by the tests of the app. Asked again and
@@ -349,6 +398,10 @@ impl<'a> Sums<'a> {
             true => Default::default(),
             false => {
                 let racks = powered(&document);
+                // Gear that lost its power altogether does not go dark any more, and is no better.
+                if racks.iter().any(|r| !unpowered(&r.power).is_subset(&self.unpowered)) {
+                    return None;
+                }
                 feed_losses(&stress, |feed| racks.iter().map(|r| &r.dark[feed]).collect())
             }
         };
@@ -358,13 +411,28 @@ impl<'a> Sums<'a> {
         let (before, after) = (self.lost(&tried.trouble), lost(&stress, &feeds, &tried.trouble));
         let count = after.len();
         let after = old(after);
-        let feeds_hold =
-            self.feeds.iter().zip(&feeds).all(|(now, then)| now.all().is_superset(&old(then.all())));
+        // Gear that stays on counts, also while what it hangs on is dark and it has no way out.
+        let stays_on: Vec<Id> = match &tried.trouble {
+            Trouble::Feed(feed) => {
+                let (now, then) = (&self.feeds[*feed as usize].dark, &feeds[*feed as usize].dark);
+                self.document
+                    .devices
+                    .ids()
+                    .filter(|id| now.contains(*id) && !then.contains(*id))
+                    .cloned()
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        let is_power = matches!(tried.trouble, Trouble::Feed(_));
+        let helps = if is_power { !stays_on.is_empty() } else { after.len() < before.len() };
         // Nobody buys a second device for the one server that would gain by it.
         let kept = before.len().saturating_sub(after.len());
         let least = if tried.small { 1 } else { LEAST_KEPT };
         let pays = !matches!(tried.change, Change::Twin(_)) || kept >= least && kept * 2 >= before.len();
-        if !pays || !feeds_hold || after.len() >= before.len() || !after.is_subset(&before) {
+        let is_worse =
+            after.iter().any(|id| !before.contains(id) && !(is_power && self.unpowered.contains(id)));
+        if !pays || !helps || is_worse || !self.feeds_hold(&feeds) {
             return None;
         }
         // Where no way out is drawn, the larger piece goes on, and one device more can change
@@ -377,14 +445,11 @@ impl<'a> Sums<'a> {
             .document
             .devices
             .ids()
-            .filter(|id| before.contains(*id) && !after.contains(*id))
+            .filter(|id| before.contains(*id) && !after.contains(*id) || stays_on.contains(id))
             .filter(|id| tried.only.as_ref().is_none_or(|only| only.contains(*id)))
             .cloned()
             .collect();
-        // A feed is for what stays on by it, and not only for what then still finds a way.
-        let lit =
-            |feed: &nexmap_rack::Feed| saved.iter().any(|id| self.feeds[*feed as usize].dark.contains(id));
-        if saved.is_empty() || matches!(&tried.trouble, Trouble::Feed(feed) if !lit(feed)) {
+        if saved.is_empty() {
             return None;
         }
         let mut line = Line {
@@ -397,13 +462,8 @@ impl<'a> Sums<'a> {
             trouble: tried.trouble.clone(),
             before: before.len(),
             after: count,
-            dark: match &tried.trouble {
-                Trouble::Feed(feed) => {
-                    let dark = &self.feeds[*feed as usize].dark;
-                    saved.iter().filter(|id| dark.contains(*id)).cloned().collect()
-                }
-                _ => Vec::new(),
-            },
+            still: stays_on.iter().filter(|id| after.contains(*id)).cloned().collect(),
+            dark: stays_on,
             saved,
             worth: tried.worth,
         };

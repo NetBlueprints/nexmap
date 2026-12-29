@@ -114,6 +114,7 @@ impl Plan {
         };
         let y = y.clamp(60., (h - high - 14.).max(60.));
         let card = afloat(cx)
+            .debug_selector(|| "plan-adding".into())
             .absolute()
             .left(px(x))
             .top(px(y))

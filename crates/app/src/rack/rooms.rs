@@ -1229,7 +1229,11 @@ impl RackDesigner {
         let (at, menu, _) = self.popup.as_ref()?;
         let floating = anchored().position(*at).snap_to_window_with_margin(px(8.));
         Some(
-            deferred(floating.child(div().occlude().child(menu.clone()))).with_priority(1).into_any_element(),
+            deferred(
+                floating.child(div().debug_selector(|| "rack-menu".into()).occlude().child(menu.clone())),
+            )
+            .with_priority(1)
+            .into_any_element(),
         )
     }
 

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use nexmap_engine::{LengthUnit, health::is_outside};
+use nexmap_engine::{LengthUnit, health::is_outside, topology::display_name};
 use nexmap_model::*;
 use nexmap_plan::{
     blast::{StressTest, Target},
@@ -12,6 +12,7 @@ use nexmap_rack::{Focus, analyse, power::DarkReason, rooms};
 use nexmap_running::{examples, sizes};
 
 use super::*;
+use crate::sums::is_theirs;
 
 fn ask(document: &Document) -> Advice {
     look(document, Scope::Everything, &|| false, &mut |_| {}).unwrap()
@@ -132,6 +133,41 @@ fn lost(document: &Document, stress: &StressTest, trouble: &Trouble) -> HashSet<
     }
 }
 
+/// What is said of all the devices or links at once is what Health finds, and what it still
+/// finds is named.
+fn holds_what_is_said_without_a_line(document: &Document, advice: &Advice, what: &str) {
+    let said = advice.notes.join(" ");
+    let what = format!("{what}: {said}");
+    let health = nexmap_engine::analyze_health(document);
+    let links = || health.critical_links.iter().map(|id| document.links.get(id.as_str()).unwrap());
+    let name = |id: &Id| display_name(document.devices.get(id.as_str()).unwrap()).to_owned();
+    let named = || {
+        links().any(|l| {
+            let (a, b) = (name(&l.source_id), name(&l.target_id));
+            let between = |a: &str, b: &str| said.contains(&format!("between {a} and {b} has no backup"));
+            between(&a, &b) || between(&b, &a)
+        })
+    };
+    if said.contains("Whatever single device") {
+        assert!(advice.lines.is_empty() && health.single_points.is_empty(), "{what}");
+        let stress = StressTest::new(document);
+        for id in document.devices.ids() {
+            assert!(stress.fail([id], &Target::AnyExit).isolated.is_empty(), "{what} But {id:?}");
+        }
+        assert_eq!(said.contains("Whatever single device or link fails"), links().next().is_none(), "{what}");
+        assert_eq!(named(), links().next().is_some(), "{what}");
+    }
+    if said.contains("has no backup, though") {
+        assert!(named(), "{what}");
+    }
+    let kind = |id: &Id| document.devices.get(id.as_str()).unwrap().device_type.clone();
+    let ours = |l: &&Link| !is_theirs(&kind(&l.source_id)) || !is_theirs(&kind(&l.target_id));
+    if said.contains("there once, and a second provider") {
+        assert_eq!(named(), links().any(|l| ours(&l)), "{what}");
+    }
+    assert!(!said.contains("stay connected") || said.contains("Whatever single device"), "{what}");
+}
+
 /// Holds an answer against the tests of the app, one failure at a time. Returns how many lines
 /// it had.
 fn hold(document: &Document, what: &str) -> usize {
@@ -142,6 +178,7 @@ fn hold(document: &Document, what: &str) -> usize {
     assert_eq!(advice, ask(document), "{what}: the same answer twice");
     assert!(advice.lines.len() <= MOST);
     assert!(!advice.lines.is_empty() || !advice.notes.is_empty(), "{what}: never without a word");
+    holds_what_is_said_without_a_line(document, &advice, what);
     let weigh = |ids: &HashSet<Id>| -> usize {
         ids.iter().filter_map(|id| document.devices.get(id.as_str())).map(|d| weight(&d.device_type)).sum()
     };
@@ -159,6 +196,8 @@ fn hold(document: &Document, what: &str) -> usize {
         _ => lost.is_empty(),
     }) && power.iter().all(|(dark, _)| dark.is_empty());
     assert!(!clear || advice.lines.is_empty(), "{what}: nothing to say about a design without a fault");
+    // Gear that has no power today is no worse off for some that can fail.
+    let none = without_power(document);
     for line in advice.lines.iter().chain(early.iter().flat_map(|a| &a.lines)) {
         let what = format!("{what}: {} {}", line.title, line.says);
         let mut after = document.clone();
@@ -168,9 +207,27 @@ fn hold(document: &Document, what: &str) -> usize {
         let (now, left) = (lost(document, &stress, &line.trouble), lost(&after, &then, &line.trouble));
         assert_eq!((now.len(), left.len()), (line.before, line.after), "{what}");
         assert!(
-            !line.saved.is_empty() && line.saved.iter().all(|id| now.contains(id) && !left.contains(id)),
+            !line.saved.is_empty()
+                && line
+                    .saved
+                    .iter()
+                    .all(|id| now.contains(id) && (!left.contains(id) || line.still.contains(id))),
             "{what}"
         );
+        // What stays on is what the test of the feed says, and so is who still has no way out.
+        if let Trouble::Feed(feed) = line.trouble {
+            let (dark, _) = &power[feed as usize];
+            let (then_dark, then_cut) = &feeds(&after, &then)[feed as usize];
+            let on: HashSet<Id> = dark.difference(then_dark).cloned().collect();
+            let still: HashSet<Id> = on.intersection(then_cut).cloned().collect();
+            assert!(!on.is_empty(), "{what}");
+            assert_eq!(line.dark.iter().cloned().collect::<HashSet<_>>(), on, "{what}");
+            assert_eq!(line.still.iter().cloned().collect::<HashSet<_>>(), still, "{what}");
+            assert_eq!(line.says.contains(" still "), !still.is_empty(), "{what}");
+            assert!(still.is_empty() || !line.says.contains("keep going"), "{what}");
+        } else {
+            assert!(line.dark.is_empty() && line.still.is_empty(), "{what}");
+        }
         // A task that watches it is open today and done with this, and with the reverse undone.
         let promise = line.promise();
         let left = |document: &Document| Today::new(document).left(&promise);
@@ -189,8 +246,16 @@ fn hold(document: &Document, what: &str) -> usize {
         for ((dark, cut), (left, left_cut)) in power.iter().zip(feeds(&after, &then)) {
             let all: HashSet<Id> = dark.union(cut).cloned().collect();
             assert!(
-                left.union(&left_cut).all(|id| all.contains(id) || !document.devices.contains(id.as_str())),
+                left.union(&left_cut).all(|id| all.contains(id)
+                    || none.contains(id)
+                    || !document.devices.contains(id.as_str())),
                 "{what}"
+            );
+            assert!(
+                left.iter().all(|id| dark.contains(id)
+                    || none.contains(id)
+                    || !document.devices.contains(id.as_str())),
+                "{what}: nothing new goes dark"
             );
             gain_in_power += (weigh(dark) + weigh(cut)).saturating_sub(weigh(&left) + weigh(&left_cut));
         }
@@ -340,6 +405,56 @@ fn what_is_promised_holds_in_every_ready_made_design() {
         }
     }
     assert!(lines > 20, "{lines}");
+}
+
+/// Each line done one after the other, until there is none, holds all the way.
+#[test]
+fn what_is_said_at_the_end_of_the_list_is_what_health_finds() {
+    let mut ends = Vec::new();
+    let both = rooms::ready().filter_map(|r| Some((r.key(), r.on_both_sides(LengthUnit::Metres)?)));
+    let drawn = TEMPLATES.iter().map(|t| (t.key, build(t.key).unwrap()));
+    for (key, mut document) in both.chain(drawn) {
+        for step in 0.. {
+            hold(&document, &format!("{key}, step {step}"));
+            let advice = ask(&document);
+            let Some(line) = advice.lines.first() else {
+                ends.push((key, advice.notes.join(" ")));
+                break;
+            };
+            assert!(step < 60, "{key} comes to an end");
+            line.change.apply(&mut document, LengthUnit::Metres);
+        }
+    }
+    let end = |key: &str| ends.iter().find(|(k, _)| *k == key).map(|(_, said)| said.as_str()).unwrap();
+    let sound =
+        "Nothing would make this safer. Whatever single device or link fails, the others keep their way out.";
+    assert_eq!(end("server-room"), sound);
+    assert_eq!(
+        end("site-shop"),
+        "Nothing more stands out. Whatever single device fails, the others keep their way out. The link between fw-01 and backup-line has no backup, though: if it fails, backup-line is cut off from the rest."
+    );
+}
+
+/// The router has one cable, to the firewall. It is a way out of its own, so losing the firewall
+/// does not cut it off by the count of single points, and it is still parted from the rest.
+#[test]
+fn a_link_without_a_backup_is_named_where_no_device_is_left() {
+    let ring = "SW-1>FW-1 SW-1>FW-2 SW-2>FW-1 SW-2>FW-2 SW-1>SW-2 S1>SW-1 S1>SW-2";
+    let mut document = design(
+        "router:R1 firewall:FW-1 firewall:FW-2 switch:SW-1 switch:SW-2 server:S1",
+        &format!("R1>FW-1 {ring}"),
+    );
+    let said = ask(&document);
+    assert!(said.lines.is_empty());
+    assert_eq!(
+        said.notes[0],
+        "Nothing more stands out. Whatever single device fails, the others keep their way out. The link between FW-1 and R1 has no backup, though: if it fails, R1 is cut off from the rest."
+    );
+    join(&mut document, "R1", "FW-2");
+    assert_eq!(
+        ask(&document).notes[0],
+        "Nothing would make this safer. Whatever single device or link fails, the others keep their way out."
+    );
 }
 
 #[test]
@@ -709,6 +824,233 @@ fn it_stops_when_nobody_waits_any_more() {
     assert!(done);
 }
 
+fn without_power(document: &Document) -> HashSet<Id> {
+    let [a, _] = analyse(document, Focus::default()).failures;
+    a.dark.into_iter().filter(|(_, why)| *why == DarkReason::Unpowered).map(|(id, _)| id).collect()
+}
+
+/// Tries every change to the power there is, one by one on a copy, and names one by which fewer
+/// devices go dark when a feed fails, with nothing dark or lost that is not today.
+fn by_force(document: &Document) -> Option<String> {
+    let supplies = |d: &Device, empty: bool| {
+        d.parts.iter().filter(|p| p.kind == PartKind::Supply && p.is_empty() == empty).count()
+    };
+    let today = feeds(document, &StressTest::new(document));
+    if today.iter().all(|(dark, _)| dark.is_empty()) {
+        return None;
+    }
+    let mut all = Vec::new();
+    for rack in document.racks.iter().map(|r| r.id.clone()) {
+        let gear = || document.devices.iter().filter(|d| d.rack_id.as_ref() == Some(&rack));
+        let twice: Vec<Id> = gear().filter(|d| supplies(d, false) > 1).map(|d| d.id.clone()).collect();
+        for feed in Feed::BOTH {
+            // A cord goes over to this feed only from gear that hangs on the other.
+            let other = &today[feed.other() as usize].0;
+            let over: Vec<Id> = twice.iter().filter(|id| other.contains(*id)).cloned().collect();
+            let sets = || over.iter().map(|id| vec![id.clone()]).chain([over.clone()]);
+            for devices in sets() {
+                all.push(Change::Cords { rack: rack.clone(), feed, devices });
+            }
+            for devices in sets().chain([Vec::new()]) {
+                all.push(Change::Strip { rack: rack.clone(), feed, devices });
+            }
+            for d in gear().filter(|d| supplies(d, true) > 0 && supplies(d, false) > 0) {
+                all.push(Change::Supply { rack: rack.clone(), feed, device: d.id.clone() });
+            }
+        }
+    }
+    let none = without_power(document);
+    all.into_iter().find_map(|change| {
+        let mut after = document.clone();
+        change.apply(&mut after, LengthUnit::Metres);
+        let then = feeds(&after, &StressTest::new(&after));
+        let there = |id: &&Id| document.devices.contains(id.as_str()) && !none.contains(*id);
+        // What has no power at all any more does not go dark, and is no better.
+        if !without_power(&after).is_subset(&none) {
+            return None;
+        }
+        let holds = today.iter().zip(&then).all(|((dark, cut), (then_dark, then_cut))| {
+            then_dark.iter().filter(there).all(|id| dark.contains(id))
+                && then_cut.iter().filter(there).all(|id| dark.contains(id) || cut.contains(id))
+        });
+        let fewer =
+            today.iter().zip(&then).any(|((dark, _), (then, _))| dark.iter().any(|id| !then.contains(id)));
+        (holds && fewer).then(|| format!("{change:?}"))
+    })
+}
+
+/// Holds what is said when nothing helps against every change to the power, and what is said of
+/// gear without power against the test of a feed. Returns whether there was the one and the other.
+fn holds_that_nothing_helps(document: &Document, what: &str) -> [usize; 2] {
+    const SAID: [&str; 3] =
+        ["no single change helps", "Nothing single would", "Nothing would make this safer"];
+    let none = without_power(document);
+    let mut said = String::new();
+    for scope in [Scope::Racks, Scope::Everything] {
+        let notes = look(document, scope, &|| false, &mut |_| {}).unwrap().notes;
+        said += &notes.join(" ");
+        said += " ";
+        // Gear without power today comes first, and with the number that the test of a feed shows.
+        let who = match none.iter().next() {
+            None => {
+                assert!(!said.contains("no power even now"), "{what}: {said}");
+                continue;
+            }
+            Some(id) if none.len() == 1 => {
+                format!("{} has", display_name(document.devices.get(id.as_str()).unwrap()))
+            }
+            _ => format!("{} devices have", none.len()),
+        };
+        assert!(notes[0].starts_with(&format!("{who} no power even now")), "{what}: {said}");
+        let see = analyse(document, Focus::default()).suggestions;
+        let see =
+            see.iter().any(|s| s.id.starts_with("pdu-") && s.objects.iter().any(|id| none.contains(id)));
+        assert_eq!(notes[0].contains("See Suggestions"), see, "{what}: {said}");
+        let never = ["Nothing goes dark here", "nothing to add", "Nothing needs adding"];
+        for words in SAID.iter().chain(&never) {
+            assert!(!said.contains(words), "{what}: {said}");
+        }
+    }
+    if !SAID.iter().any(|words| said.contains(words)) {
+        return [0, usize::from(!none.is_empty())];
+    }
+    if let Some(change) = by_force(document) {
+        panic!("{what}: {said}\nBut this helps: {change}");
+    }
+    [1, 0]
+}
+
+/// When it is said that nothing helps, nothing does, for the power as well.
+#[test]
+fn where_nothing_is_said_to_help_every_change_to_the_power_was_no_good() {
+    let (mut held, mut without) = (0, 0);
+    let mut hold = |document: &Document, what: &str| {
+        let [nothing, unpowered] = holds_that_nothing_helps(document, what);
+        (held, without) = (held + nothing, without + unpowered);
+    };
+    for (what, document) in designs() {
+        if !document.racks.is_empty() {
+            hold(&document, &what);
+        }
+    }
+    let mut dice = Dice(std::env::var("NEXMAP_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(7));
+    for case in 0..600 {
+        // Each third one has a rack.
+        let document = random(&mut dice, case * 3);
+        hold(&document, &format!("drawn by chance, {case}"));
+    }
+    assert!(held > 60 && without > 100, "{held} {without}");
+}
+
+/// The one firewall goes dark with feed A, so what a strip keeps on has no way out all the same.
+/// It stays on, and that is what is said.
+#[test]
+fn gear_that_stays_on_counts_also_while_its_way_out_is_dark() {
+    let in_racks = |document: &Document| look(document, Scope::Racks, &|| false, &mut |_| {}).unwrap();
+    let mut document = examples::office();
+    let line = in_racks(&document).lines.remove(0);
+    assert_eq!(line.title, "A power strip on feed B in Rack 1");
+    assert_eq!(
+        line.says,
+        "Today Switch 1 and 3 others go dark if feed A fails. With this, they stay on. They still lose the internet, because what they depend on goes dark too."
+    );
+    assert_eq!(line.note.as_deref(), Some("The second supplies of 4 devices go in it."));
+    assert_eq!((line.worth, line.dark.len(), line.still.len()), (0, 4, 4));
+    // In the whole answer it comes after all that saves the way out.
+    let all = ask(&document).lines;
+    assert_eq!(all.len(), MOST);
+    assert!(all[..4].iter().all(|l| l.worth > 0) && all[4] == line);
+    // With a second firewall the same strip saves the way out too.
+    let mut two = document.clone();
+    all.iter().find(|l| l.title.contains("firewall")).unwrap().change.apply(&mut two, LengthUnit::Metres);
+    assert!(in_racks(&two).lines[0].says.ends_with("With this, all of them keep going."));
+    // The strip leaves outlets on feed A for two that had none, and their second cords go over.
+    line.change.apply(&mut document, LengthUnit::Metres);
+    let line = in_racks(&document).lines.remove(0);
+    assert_eq!(line.title, "Plug the second supplies of 2 devices in Rack 1 into feed B");
+    line.change.apply(&mut document, LengthUnit::Metres);
+    let end = in_racks(&document);
+    assert!(end.lines.is_empty());
+    assert_eq!(
+        end.notes,
+        [
+            "1 device goes dark if its feed fails, and no single change helps that. Only gear with two power supplies stays on."
+        ]
+    );
+    assert_eq!(by_force(&document), None);
+}
+
+/// A strip on each feed, and more units than outlets.
+#[test]
+fn gear_that_has_no_power_today_is_said_first() {
+    let both = |document: &Document| {
+        let racks = look(document, Scope::Racks, &|| false, &mut |_| {}).unwrap();
+        assert!(racks.lines.is_empty());
+        assert_eq!(racks.notes, ask(document).notes);
+        racks.notes
+    };
+    let mut document = racked();
+    assert_eq!(both(&document), ["There is nothing here yet that needs power."]);
+    strip(&mut document, "PDU-A", PowerFeed::A, 8);
+    strip(&mut document, "PDU-B", PowerFeed::B, 8);
+    for n in 1..=8 {
+        unit(&mut document, &format!("Server {n}"), 20 - n, 2);
+        document.devices.update(&format!("Server {n}"), |d| d.power_feed = Some(PowerFeed::Both));
+    }
+    assert_eq!(both(&document), ["Nothing goes dark here, whichever feed fails. There is nothing to add."]);
+    let after = "Whatever else has power stays on, whichever feed fails.";
+    for (n, first) in [
+        (
+            9,
+            "Server 9 has no power even now, because no outlet is left for it. See Suggestions in the racks.",
+        ),
+        (
+            10,
+            "2 devices have no power even now, because no outlet is left for them. See Suggestions in the racks.",
+        ),
+    ] {
+        unit(&mut document, &format!("Server {n}"), 20 - n, 2);
+        document.devices.update(&format!("Server {n}"), |d| d.power_feed = Some(PowerFeed::Both));
+        assert_eq!(both(&document), [first, after]);
+    }
+    // Without the strip on feed B, more than an outlet is missing for the last two.
+    document.devices.remove("PDU-B");
+    let racks = look(&document, Scope::Racks, &|| false, &mut |_| {}).unwrap();
+    assert!(!racks.lines.is_empty());
+    assert_eq!(racks.notes, ["2 devices have no power even now. See Suggestions in the racks."]);
+}
+
+#[test]
+fn a_single_unit_that_does_not_say_its_supplies_is_named() {
+    let mut document = racked();
+    strip(&mut document, "PDU-A", PowerFeed::A, 8);
+    unit(&mut document, "fw-02", 5, 0);
+    let notes = ask(&document).notes;
+    assert_eq!(
+        notes,
+        [
+            "1 device goes dark if its feed fails, and by what is drawn no single change helps that. Only gear with two power supplies stays on.",
+            "fw-02 does not say how many power supplies it has. If it has two, choose A and B under Power."
+        ]
+    );
+}
+
+/// Without a strip and with all of it on feed A, nobody knows whether there is a feed B.
+#[test]
+fn a_feed_that_nobody_has_drawn_is_asked_about() {
+    let mut document = racked();
+    unit(&mut document, "File store", 5, 2);
+    unit(&mut document, "Old box", 7, 1);
+    let advice = look(&document, Scope::Racks, &|| false, &mut |_| {}).unwrap();
+    assert!(advice.lines.is_empty());
+    assert_eq!(
+        advice.notes,
+        [
+            "2 devices go dark if their feed fails. 1 of them has or could have two power supplies, but nothing there says that there is a second feed. If there is one, draw a power strip on each."
+        ]
+    );
+}
+
 /// A campus of 2,000 devices: two cores, 20 floors with two switches each, and desks. Every
 /// other floor hangs on one core.
 fn campus(devices: usize) -> Document {
@@ -848,9 +1190,16 @@ fn a_second_core_is_for_machines_without_a_free_port_too() {
     let room = rooms::ready().into_iter().find(|r| r.key() == "server-room").unwrap();
     let document = room.on_both_sides(LengthUnit::Metres).unwrap();
     let advice = ask(&document);
-    assert_eq!(titles(&advice), ["A second switch beside core-01"]);
+    assert_eq!(
+        titles(&advice),
+        [
+            "A second switch beside core-01",
+            "A second firewall beside fw-01",
+            "A second cable from core-01 to fw-01"
+        ]
+    );
     let line = &advice.lines[0];
-    assert_eq!(line.says, "Today 5 devices lose their way out if core-01 fails. With this, none does.");
+    assert_eq!(line.says, "Today 6 devices lose their way out if core-01 fails. With this, none does.");
     let note = line.note.as_deref().unwrap();
     assert!(
         note.ends_with(
@@ -861,7 +1210,13 @@ fn a_second_core_is_for_machines_without_a_free_port_too() {
     // It is what Health does, and takes the weak point away.
     let mut after = document.clone();
     line.change.apply(&mut after, LengthUnit::Metres);
-    assert_eq!(nexmap_plan::resilience::single_points(&after), []);
+    let left: Vec<Id> =
+        nexmap_plan::resilience::single_points(&after).into_iter().map(|p| p.device).collect();
+    let left: Vec<&str> =
+        left.iter().map(|id| after.devices.get(id.as_str()).unwrap().name.as_str()).collect();
+    // The load balancer behind the firewall is no way out, so the firewall is left, and said.
+    assert_eq!(left, ["fw-01"]);
+    assert_eq!(titles(&ask(&after))[0], "A second firewall beside fw-01");
 }
 
 #[test]
@@ -883,11 +1238,11 @@ fn the_reason_why_nothing_helps_is_that_of_the_design() {
     );
     assert_eq!(
         notes(&desks),
-        "Nothing single would make this safer. PC and 2 others still hang on SW. Each of them has one cable by nature."
+        "Nothing single would make this safer. PC and 2 others still hang on SW. Each of them has one cable by nature. All of it still hangs on Provider. A second provider is a contract and nothing to draw."
     );
     let host = design("isp:Provider server:Host server:S1 server:S2", "Provider>Host Host>S1 Host>S2");
     assert_eq!(
         notes(&host),
-        "Nothing single would make this safer. S1 and S2 still hang on Host. A second server does not take over from Host by a cable alone."
+        "Nothing single would make this safer. S1 and S2 still hang on Host. A second server does not take over from Host by a cable alone. All of it still hangs on Provider. A second provider is a contract and nothing to draw."
     );
 }

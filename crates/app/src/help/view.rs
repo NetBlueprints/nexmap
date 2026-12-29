@@ -147,7 +147,7 @@ impl Help {
         };
         let mut blocks: Vec<AnyElement> = Vec::new();
         for scope in Scope::ALL {
-            let rows: Vec<_> = Command::all()
+            let rows: Vec<_> = Command::offered(cx)
                 .filter(|c| c.scope == scope && hit(format!("{} {} {}", c.title, c.also, scope.label())))
                 .filter_map(|c| {
                     let keys = keymap::keys_for(&*(c.action)(), cx);
