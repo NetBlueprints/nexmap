@@ -58,7 +58,7 @@ fn status(title: &str, text: &str) -> Option<&'static str> {
         ("Status", "Broken" | "decommissioned") | ("Severity", "Error") => Some("bad"),
         ("Status", "maintenance") | ("Severity", "Warning") => Some("warn"),
         ("Status", "planned") | ("Severity", "Note") => Some("info"),
-        ("Status", "Not checked") => Some("none"),
+        ("Status", "Not checked" | "No device matches" | "No subnets yet") => Some("none"),
         _ => None,
     }
 }

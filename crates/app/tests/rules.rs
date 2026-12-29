@@ -6,7 +6,8 @@ use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AppContext as _, Entity, Focusable as _, Modifiers, TestAppContext, VisualTestContext, px, size,
+    AppContext as _, Entity, Focusable as _, Modifiers, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px, size,
 };
 use nexmap_app::editor::{
     AddressPorts, AllowRefused, AssignAddresses, ConnectToInternet, DistributeAcross, Event, FixRules,
@@ -390,4 +391,49 @@ fn the_inspector_says_what_a_device_holds_up(cx: &mut TestAppContext) {
     bench.select("core", cx);
     bench.press("Fix: Every “core” is named like “CORE-#”", cx);
     assert_eq!(bench.shown(cx)[0].1, ["Rename core to CORE-1"]);
+}
+
+#[gpui_kit::test]
+fn a_rule_that_matches_no_device_does_not_say_it_is_kept(cx: &mut TestAppContext) {
+    let mut document = design("server:nvr", "");
+    document.subnets.insert(Subnet { name: Some("Doors".into()), ..Subnet::new("10.0.0.0/24") });
+    rule(&mut document, "doors", RuleKind::Placement, "server", "Doors", 0);
+    let (bench, cx) = Bench::open(document, cx);
+    bench.view.update(cx, |b, cx| b.open_tab(Tab::Rules, cx));
+    settle(cx);
+    let sees = |name: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(name).is_some();
+    assert!(sees("rule-is-1 to fix", cx));
+    bench.session.update(cx, |s, cx| {
+        s.edit("Role", cx, |d| {
+            d.devices.update("nvr", |d| d.role = Some("Recording".into()));
+        })
+    });
+    settle(cx);
+    assert!(sees("rule-is-No device matches", cx) && !sees("rule-is-Kept", cx));
+    assert!(sees("rules-say-No rule is broken.", cx));
+    run(FixRules, cx);
+    assert_eq!(bench.view.read_with(cx, |b, _| b.notice_words()).unwrap(), "No rule is broken.");
+    assert!(!sees("rule-why-doors", cx));
+    // The row is below the ones that every design has.
+    let list = cx.debug_bounds("rule-list").unwrap().center();
+    cx.simulate_event(ScrollEvent {
+        position: list,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-500.))),
+        ..ScrollEvent::default()
+    });
+    settle(cx);
+    bench.press("Why", cx);
+    assert!(sees("rule-why-doors", cx));
+
+    // Given its type back, it is a server again, and at its place it keeps the rule.
+    bench.session.update(cx, |s, cx| {
+        s.edit("Role", cx, |d| {
+            d.devices.update("nvr", |d| (d.role, d.management_ip) = (None, Some("10.0.0.5".into())));
+        })
+    });
+    settle(cx);
+    assert!(sees("rule-is-Kept", cx) && !sees("rule-why-doors", cx));
+    assert!(sees("rules-say-Every rule is kept.", cx));
+    run(FixRules, cx);
+    assert_eq!(bench.view.read_with(cx, |b, _| b.notice_words()).unwrap(), "Every rule is kept.");
 }

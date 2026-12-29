@@ -32,7 +32,7 @@ use crate::{
 
 pub struct State {
     typed: Entity<InputState>,
-    /// The broken rule whose reasons are shown.
+    /// The rule whose reasons are shown.
     opened: Option<String>,
     _typing: Subscription,
 }
@@ -98,12 +98,19 @@ impl Panel {
     ) -> AnyElement {
         let theme = cx.theme();
         let (muted, border, hover, ring) = (theme.muted_foreground, theme.border, theme.accent, theme.ring);
-        let status = match (declared, checkable, broken) {
+        let analysis = self.analysis.read(cx);
+        let unmatched = analysis.unmatched.iter().find(|u| declared && u.rule == id).cloned();
+        let status = match (declared, checkable, broken, &unmatched) {
             (false, ..) => None,
-            (_, false, _) => Some(badge(Tone::Neutral, "Not checked", cx)),
-            (_, _, Some(v)) => Some(badge(Tone::Bad, v.todo(), cx)),
-            _ => Some(badge(Tone::Good, "Kept", cx)),
+            (_, false, ..) => Some((Tone::Neutral, "Not checked".to_owned())),
+            (_, _, Some(v), _) => Some((Tone::Bad, v.todo())),
+            (_, _, _, Some(nothing)) => Some((Tone::Neutral, nothing.word.to_owned())),
+            _ => Some((Tone::Good, "Kept".to_owned())),
         };
+        let status = status.map(|(tone, word)| {
+            let seen = word.clone();
+            badge(tone, word, cx).debug_selector(move || format!("rule-is-{seen}"))
+        });
         let opened = self.rules.opened.as_ref() == Some(&id);
         // Worked out with the rest of the checks. Devices that are gone since are left out.
         let mut reasons = Vec::new();
@@ -127,7 +134,7 @@ impl Panel {
             .py_1()
             .children(tail)
             .children(status)
-            .when(broken.is_some_and(|v| !v.objects.is_empty()), |el| {
+            .when(unmatched.is_some() || broken.is_some_and(|v| !v.objects.is_empty()), |el| {
                 el.child(
                     Button::new(ElementId::Name(format!("why-{id}").into()))
                         .outline()
@@ -205,6 +212,19 @@ impl Panel {
                             .child(controls),
                     ),
             )
+            .children(unmatched.filter(|_| opened && broken.is_none()).map(|nothing| {
+                // Under the name.
+                div()
+                    .debug_selector(|| format!("rule-why-{id}"))
+                    .flex()
+                    .gap_3()
+                    .px_4()
+                    .pb_2()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(div().flex_none().w(px(30.)))
+                    .child(div().flex_1().min_w_0().child(nothing.why))
+            }))
             .when(!reasons.is_empty(), |el| {
                 el.child(
                     div()
@@ -398,12 +418,21 @@ impl Panel {
         let quiet = ideas.is_empty();
         let said = match (violations.len(), has_rules(&document)) {
             (_, false) => "Turn on a rule, or say one in plain words.",
-            (0, _) => "Every rule is kept.",
+            (0, _) => self.analysis.read(cx).none_broken(&document),
             (1, _) => "One rule is not kept.",
             _ => "Some rules are not kept.",
         };
         let header = bar(cx)
-            .child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(said))
+            .child(
+                div()
+                    .debug_selector(|| format!("rules-say-{said}"))
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(said),
+            )
             .child(
                 Button::new("load-rules")
                     .outline()

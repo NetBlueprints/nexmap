@@ -135,6 +135,13 @@ fn a_rule_that_is_off_is_not_kept() {
     }
     design.devices.insert(router);
     assert_eq!(sight(&design, &wish), Some(Sight::Left(0)));
+    // Nobody the rule is about is left, which is not the same as keeping it.
+    let switches: Vec<Id> =
+        design.devices.iter().filter(|d| d.device_type == DeviceType::Switch).map(|d| d.id.clone()).collect();
+    for switch in switches {
+        design.devices.update(switch.as_str(), |d| d.role = Some("Access".into()));
+    }
+    assert_eq!(sight(&design, &wish), Some(Sight::Lost(Lost::RuleOff)));
 }
 
 #[test]

@@ -119,6 +119,9 @@ What NexMap says about your design is now the same everywhere, and true.
   not fit, the room is named.
 - **The menu of the plan closes when a key does what stands in it.** After W, M, F2 or Delete it stayed open, even
   over the question before deleting.
+- **A rule that matches no device says so**, in the panel, the documents and the exports. It said "Kept". **Why** tells
+  what is missing, such as a server that goes by its role now and no longer by its type. A task about such a rule asks
+  you, and is not ticked.
 - **The Rules panel fits a narrow window.** Its right side was cut off, and the buttons of a rule squeezed its name into
   a narrow column. Now they go below it when there is no room beside it.
 - **In Rooms, the names no longer cover the cupboard** when the cat or the cleaner is there.

@@ -92,6 +92,8 @@ NexMap says what it leaves alone, and why. It never makes a repair that would br
 
 **-** and **+** change the number a rule asks for. The cross removes the rule. **Not checked** means that a rule is half written, or comes from a newer version.
 
+**No device matches** means that a rule found nothing to check, so it is neither kept nor broken. **Why** says what is missing. A device that has a role goes by its role, and no longer by its type: once a server has the role "Recording", "every server lives in Doors" passes it by. A rule that asks for a number, such as "at least 2 firewalls", is broken when there are none.
+
 **Make a task** beside a broken rule puts it on the list of the project, and [NexMap ticks it](tasks.md#make-a-task-of-what-nexmap-finds) once the rule is kept.
 
 ## Enforce a rule

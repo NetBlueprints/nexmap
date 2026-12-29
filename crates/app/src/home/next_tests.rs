@@ -404,7 +404,7 @@ fn loose_ends_come_in_an_order_of_their_own() {
     let mut asks = task("Barn", "Connect AP-3", |t| t.watch = Some(Watch::new(Subject::default(), "", 1)));
     asks = asks.seen(Seen::Lost(Lost::RuleOff), 1).expect("a change").0;
     data.tasks.push(asks);
-    assert_eq!(said(&data), ["Connect AP-3. Barn. The rule is not checked any more. Is this still to do?"]);
+    assert_eq!(said(&data), ["Connect AP-3. Barn. The rule checks nothing any more. Is this still to do?"]);
 }
 
 #[test]

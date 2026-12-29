@@ -55,7 +55,11 @@ pub fn suggest_rules(document: &Document) -> Vec<Suggestion> {
     let facts = Facts::new(document);
     let roles = roles(&facts);
 
-    let holds = |rule: &CustomRule| find_restated(document, rule).is_none() && facts.check(rule).is_none();
+    let holds = |rule: &CustomRule| {
+        find_restated(document, rule).is_none()
+            && facts.check(rule).is_none()
+            && facts.unmatched(rule).is_none()
+    };
     let custom = |rules: Vec<CustomRule>| {
         // Checked only as they are picked.
         rules
@@ -66,9 +70,8 @@ pub fn suggest_rules(document: &Document) -> Vec<Suggestion> {
     let built_in = BuiltIn::ALL
         .into_iter()
         .filter(|rule| !document.invariants.iter().any(|id| id == rule.id()))
-        // With no subnets the rule holds, but says nothing.
-        .filter(|rule| *rule != BuiltIn::EverySubnetHasGateway || !document.subnets.is_empty())
-        .filter(|rule| facts.check_built_in(*rule).is_none())
+        // With no subnets nothing breaks the rule about them, but it says nothing.
+        .filter(|rule| facts.check_built_in(*rule).is_none() && facts.unmatched_built_in(*rule).is_none())
         .map(|rule| Suggestion { label: rule.label().to_owned(), rule: Suggested::BuiltIn(rule) });
 
     // One of each kind in turn, so a busy kind cannot crowd out the rest.

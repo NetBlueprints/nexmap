@@ -36,7 +36,7 @@ An eye beside a task says that NexMap watches it. Put the design right, and the 
 - **It waits for two seconds without a change**, or until you save. What is only half done does not count, and nor does a pause while you hold something or have a menu open.
 - **If the fault comes back**, for example because you undo the change, the task opens again and NexMap says so once.
 - **You have the last word.** A task that you tick stays ticked, also while the fault is there. One that you open again stays open, until the fault has come and gone once more.
-- **If you delete the device**, NexMap does not guess. The task asks: *The device is gone. Is this still to do?* Choose **Done** or **Keep**. A rule that you switch off asks the same.
+- **If you delete the device**, NexMap does not guess. The task asks: *The device is gone. Is this still to do?* Choose **Done** or **Keep**. A rule that you switch off, or that matches no device any more, asks the same.
 - Tasks about racks are looked at once you have opened the racks.
 - **A task from What helps most?** is done when what it promises is so, and not only when you did what it says. *Add a second link from ACC-2 to CORE-2* is done as soon as ACC-2 keeps the internet when CORE-1 fails.
 

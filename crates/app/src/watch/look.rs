@@ -1,6 +1,9 @@
 //! Which tasks go with what the checks have found, worked out without a window.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    cell::OnceCell,
+    collections::{HashMap, HashSet},
+};
 
 use nexmap_advice::{Change, Line, Promise, Today, When};
 use nexmap_engine::{
@@ -342,6 +345,10 @@ impl Index {
         let settled = |code: Code| code.is_settled(document, &limits);
         // The tests for these are made once for all of them, and only if there are any.
         let today = Today::new(document);
+        // A rule that finds nothing to check any more is not kept.
+        let unmatched = OnceCell::new();
+        let finds_nothing =
+            |rule: &str| unmatched.get_or_init(|| rules::unmatched(document)).iter().any(|u| u.rule == rule);
         let judge = |at: usize, watch: &Watch| -> Option<Sight> {
             let subject = &watch.subject;
             match kind_of(subject)? {
@@ -362,7 +369,9 @@ impl Index {
                 }
                 Kind::Rule => match violations.iter().find(|v| v.rule == subject.code) {
                     Some(broken) => Some(Sight::Left(rule_left(broken))),
-                    None if is_kept(document, &subject.code) => Some(Sight::Left(0)),
+                    None if is_kept(document, &subject.code) && !finds_nothing(&subject.code) => {
+                        Some(Sight::Left(0))
+                    }
                     None => Some(Sight::Lost(Lost::RuleOff)),
                 },
                 Kind::Racks => {

@@ -1479,8 +1479,11 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &FixSafe, window, cx| this.propose(Ask::Safe, window, cx)))
             .on_action(cx.listener(|this, _: &FixRules, window, cx| {
                 if this.analysis.read(cx).violations.is_empty() {
-                    let kept = nexmap_engine::rules::has_rules(this.session.read(cx).document());
-                    let text = if kept { "Every rule is kept." } else { "There are no rules yet." };
+                    let document = this.session.read(cx).document();
+                    let text = match nexmap_engine::rules::has_rules(document) {
+                        true => this.analysis.read(cx).none_broken(document),
+                        false => "There are no rules yet.",
+                    };
                     return this.say(Notice::remark(text), cx);
                 }
                 this.propose(Ask::AllRules, window, cx);

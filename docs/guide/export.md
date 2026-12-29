@@ -90,7 +90,7 @@ A blue number beside a device marks links that lead to another page. The list on
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/pages-dark.webp"><img src="images/pages-light.webp" alt="The export window with the page of one site: its drawing, blue numbers beside devices, and the text that names print at 6 points"></picture>
 
-If your design has [rules](rules.md), they follow with whether each is kept.
+If your design has [rules](rules.md), they follow with whether each is met, broken, or matches no device.
 
 ### Interactive page
 
@@ -123,7 +123,7 @@ These are CSV files. They open in any spreadsheet.
 | **Devices** | Every device with all its details |
 | **Links** | Every connection |
 | **Ports** | Every port with its device, connector, module, speed, VLAN, address, side and part. It can be [imported](import-spreadsheets.md#ports) again. |
-| **Rules** | Every rule, whether it holds, and what breaks it |
+| **Rules** | Every rule, whether it holds or matches no device, and what breaks it |
 | **Cables** | Every patch cable with both ends, their racks and rooms, colour, label, length, kind, modules and feed. The heading says `length_m` or `length_ft`, by your [settings](settings.md#canvas). |
 | **Power cords** | Which device plugs into which outlet, and whether that cord is drawn or planned |
 | **Power strips** | The load on every strip and UPS |

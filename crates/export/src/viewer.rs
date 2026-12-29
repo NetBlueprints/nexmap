@@ -92,7 +92,7 @@ fn rules_panel(document: &Document, out: &mut String) {
         let class = match entry.status {
             Status::Met => "met",
             Status::Broken => "broken",
-            Status::NotChecked => "unchecked",
+            Status::Unmatched(_) | Status::NotChecked => "unchecked",
         };
         let _ = write!(
             out,

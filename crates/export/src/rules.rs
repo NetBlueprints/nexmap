@@ -10,6 +10,8 @@ use crate::names;
 pub enum Status {
     Met,
     Broken,
+    /// Nothing in the design to check, with the words for it.
+    Unmatched(&'static str),
     /// Half written, or from a newer version.
     NotChecked,
 }
@@ -19,6 +21,7 @@ impl Status {
         match self {
             Self::Met => "Met",
             Self::Broken => "Broken",
+            Self::Unmatched(word) => word,
             Self::NotChecked => "Not checked",
         }
     }
@@ -32,7 +35,7 @@ pub struct Entry {
     pub status: Status,
     pub offenders: Vec<Offender>,
     /// "1 present, 1 short", for a rule broken by what is missing, or why a rule
-    /// is not checked.
+    /// matches nothing or is not checked.
     pub detail: String,
 }
 
@@ -41,6 +44,7 @@ const UNKNOWN: &str = "This rule is unfinished or comes from a newer NexMap.";
 /// Every declared rule: built-in ones first, then the author's, in order.
 pub fn report(document: &Document) -> Vec<Entry> {
     let violations = rules::evaluate(document);
+    let unmatched = rules::unmatched(document);
     let entry = |id: &str, label: String, kind: &str, minimum: usize| {
         let mut entry = Entry {
             label,
@@ -55,6 +59,9 @@ pub fn report(document: &Document) -> Vec<Entry> {
             if let Some(short) = violation.shortfall {
                 entry.detail = format!("{} present, {short} short", minimum.saturating_sub(short));
             }
+        } else if let Some(nothing) = unmatched.iter().find(|u| u.rule == id) {
+            entry.status = Status::Unmatched(nothing.word);
+            entry.detail = nothing.why.clone();
         }
         entry
     };
@@ -84,10 +91,12 @@ pub fn report(document: &Document) -> Vec<Entry> {
     out
 }
 
-/// "3 of 5 rules met"
+/// "3 of 5 rules met", or "3 of 5 rules met, 1 with nothing to check"
 pub fn verdict(entries: &[Entry]) -> String {
     let met = entries.iter().filter(|e| e.status == Status::Met).count();
-    format!("{met} of {} met", names::plural(entries.len(), "rule"))
+    let idle = entries.iter().filter(|e| matches!(e.status, Status::Unmatched(_))).count();
+    let rest = if idle > 0 { format!(", {idle} with nothing to check") } else { String::new() };
+    format!("{met} of {} met{rest}", names::plural(entries.len(), "rule"))
 }
 
 #[cfg(test)]
@@ -105,6 +114,23 @@ mod tests {
         assert_eq!((report[1].status, report[2].status), (Status::Met, Status::NotChecked));
         assert_eq!(report[4].label, nexmap_engine::rules::rule_label(design.custom_rules.at(1).unwrap()));
         assert!(verdict(&report).ends_with("of 6 rules met"));
+    }
+
+    #[test]
+    fn a_rule_that_matches_nothing_is_not_met() {
+        let mut design = Document::new("Office");
+        design.custom_rules.insert(rules::make_rule(nexmap_model::RuleKind::Naming, "server", "SRV-#", 0));
+        design.invariants.push(BuiltIn::EverySubnetHasGateway.id().into());
+        let report = report(&design);
+        let told: Vec<_> = report.iter().map(|e| (e.status.label(), e.detail.as_str())).collect();
+        assert_eq!(
+            told,
+            [
+                ("No subnets yet", "This design has no subnets yet."),
+                ("No device matches", "This design has no “server”."),
+            ]
+        );
+        assert_eq!(verdict(&report), "0 of 2 rules met, 2 with nothing to check");
     }
 
     #[test]

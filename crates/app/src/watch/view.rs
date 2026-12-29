@@ -181,7 +181,7 @@ pub fn says(task: &Task) -> Option<String> {
 /// The question about a task whose subject is gone.
 pub fn question(task: &Task) -> Option<String> {
     let why = match task.question()? {
-        Lost::RuleOff => "The rule is not checked any more.".to_owned(),
+        Lost::RuleOff => "The rule checks nothing any more.".to_owned(),
         Lost::Gone => {
             let subject = task.watch.as_ref().map(|w| &w.subject);
             let code = subject.map(|s| s.code.as_str()).unwrap_or_default();

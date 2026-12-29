@@ -532,3 +532,58 @@ fn a_small_or_unwired_design_gets_no_empty_suggestions() {
     let labels = suggested(&apart.0);
     assert!(!labels.iter().any(|l| l.contains("reach") || l.contains("gateway")), "{labels:?}");
 }
+
+/// Why a rule finds nothing to check, if so.
+fn nothing(design: &Design, rule: &CustomRule) -> Option<String> {
+    let mut document = design.0.clone();
+    document.custom_rules.insert(rule.clone());
+    let found = unmatched(&document);
+    assert_eq!(all_checked(&document, &found), found.is_empty());
+    found.into_iter().next().map(|u| u.why)
+}
+
+#[test]
+fn a_rule_that_finds_nothing_to_check_is_not_kept() {
+    let design = Design::new()
+        .device(DeviceType::Server, "nvr", |d| d.role = Some("Recording".into()))
+        .device(DeviceType::Switch, "sw", |_| {})
+        .device(DeviceType::PatchPanel, "pp", |_| {})
+        .subnet("10.0.0.0/24", "Doors", |_| {});
+    let role =
+        Some("A device with a role goes by its role, and no longer by its type: nvr is “Recording”.".into());
+    let no = |what: &str| Some(format!("This design has no “{what}”."));
+    // The type counts only without a role.
+    assert_eq!(nothing(&design, &place("server", "Doors")), role);
+    assert_eq!(nothing(&design, &connect("server", "switch", 1)), role);
+    assert_eq!(nothing(&design, &place("Recording", "Doors")), None);
+    // A name goes by either.
+    assert_eq!(nothing(&design, &make_rule(RuleKind::Naming, "server", "SRV-#", 0)), None);
+    assert_eq!(nothing(&design, &make_rule(RuleKind::Naming, "camera", "CAM-#", 0)), no("camera"));
+    // Both sides are needed to keep them apart, but one is enough to miss the other.
+    assert_eq!(nothing(&design, &isolate("switch", "camera")), no("camera"));
+    assert_eq!(nothing(&design, &isolate("camera", "switch")), no("camera"));
+    assert_eq!(nothing(&design, &connect("switch", "camera", 1)), None);
+    assert_eq!(broken(&design, &connect("switch", "camera", 1)), ["sw"]);
+    // Nothing there is too few.
+    let two = make_rule(RuleKind::Count, "firewall", "", 2);
+    assert_eq!(nothing(&design, &two), None);
+    assert_eq!(evaluate_rule(&design.0, &two).and_then(|v| v.shortfall), Some(2));
+    let panels = place("patch-panel", "Doors");
+    assert_eq!(nothing(&design, &panels), Some("No “patch-panel” can have an address of its own.".into()));
+
+    let more = design.device(DeviceType::Server, "db", |d| d.role = Some("Data".into()));
+    assert!(
+        nothing(&more, &place("server", "Doors"))
+            .unwrap()
+            .ends_with("“Recording”, and 1 more has a role too.")
+    );
+}
+
+#[test]
+fn built_in_rules_say_nothing_about_an_empty_design() {
+    let mut document = Document::new("Empty");
+    assert_eq!(unmatched(&document), []);
+    document.invariants = BuiltIn::ALL.iter().map(|r| r.id().into()).collect();
+    let words: Vec<_> = unmatched(&document).iter().map(|u| u.word).collect();
+    assert_eq!(words, ["No device matches", "No device matches", "No device matches", "No subnets yet"]);
+}

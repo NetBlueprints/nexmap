@@ -11,7 +11,7 @@ use std::{
 use gpui_kit::{AppContext as _, Context, Entity, Subscription, Task};
 use nexmap_engine::{
     HealthReport, Issue, PathRedundancy, analyze_health, path_redundancy,
-    rules::{self, Offender, Suggestion, Support, Violation},
+    rules::{self, Offender, Suggestion, Support, Unmatched, Violation},
     validate,
 };
 use nexmap_model::{Document, Id};
@@ -114,6 +114,7 @@ struct Answers {
     soundness: Soundness,
     no_power: Vec<Id>,
     violations: Vec<Violation>,
+    unmatched: Vec<Unmatched>,
     suggestions: Vec<Suggestion>,
     colour: Option<ColourView>,
     path: Option<Reach>,
@@ -136,6 +137,8 @@ pub struct Analysis {
     /// name it, so nothing is all clear while there is any.
     pub no_power: Rc<Vec<Id>>,
     pub violations: Rc<Vec<Violation>>,
+    /// The rules that find nothing to check, so they are not kept either.
+    pub unmatched: Rc<Vec<Unmatched>>,
     pub suggestions: Rc<Vec<Suggestion>>,
     pub colour: Option<Arc<ColourView>>,
     pub path: Option<Rc<Reach>>,
@@ -177,6 +180,7 @@ impl Analysis {
             soundness: Soundness::default(),
             no_power: Rc::default(),
             violations: Rc::default(),
+            unmatched: Rc::default(),
             suggestions: Rc::default(),
             colour: None,
             path: None,
@@ -236,6 +240,14 @@ impl Analysis {
         }
     }
 
+    /// What to say of the rules while none is broken.
+    pub fn none_broken(&self, document: &Document) -> &'static str {
+        match rules::all_checked(document, &self.unmatched) {
+            true => "Every rule is kept.",
+            false => "No rule is broken.",
+        }
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.working.is_some() {
             self.stale = true;
@@ -272,6 +284,7 @@ impl Analysis {
         self.soundness = answers.soundness;
         self.no_power = Rc::new(answers.no_power);
         self.violations = Rc::new(answers.violations);
+        self.unmatched = Rc::new(answers.unmatched);
         self.suggestions = Rc::new(answers.suggestions);
         // An answer to an earlier question is left out.
         if let Some(colour) = answers.colour.filter(|c| Some(c.by) == self.ask.colour) {
@@ -338,6 +351,7 @@ fn answer(document: &Document, ask: &Ask, before: Option<&ColourView>, held: Opt
         health,
         no_power: nexmap_rack::without_power(document),
         violations,
+        unmatched: rules::unmatched(document),
         suggestions: rules::suggest_rules(document),
         colour: ask.colour.map(|by| colour_view(document, by, before)),
         path: ask.path.as_ref().map(|(from, to)| reach::trace(document, from, to)),

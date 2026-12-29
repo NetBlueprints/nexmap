@@ -10,6 +10,7 @@ mod parse;
 mod repair;
 mod stakes;
 mod suggest;
+mod unmatched;
 
 use std::{cell::OnceCell, collections::HashSet};
 
@@ -26,6 +27,7 @@ pub use stakes::{
     supports,
 };
 pub use suggest::{Suggested, Suggestion, suggest_rules};
+pub use unmatched::{Unmatched, all_checked, unmatched};
 
 use crate::{
     graph::Graph,
@@ -171,7 +173,8 @@ pub fn find_restated<'a>(document: &'a Document, rule: &CustomRule) -> Option<&'
 }
 
 /// Every declared rule the design does not keep: built-in rules first, then
-/// custom ones in the order they were written.
+/// custom ones in the order they were written. The rest is kept only if it is not among
+/// the [`unmatched()`].
 pub fn evaluate(document: &Document) -> Vec<Violation> {
     if document.invariants.is_empty() && document.custom_rules.is_empty() {
         return Vec::new();
@@ -186,7 +189,7 @@ pub fn evaluate(document: &Document) -> Vec<Violation> {
 }
 
 /// Checks one custom rule, declared or not. `None` when it is kept, or when it
-/// cannot be checked; see [`is_checkable`].
+/// cannot be checked, or finds nothing to check; see [`is_checkable`] and [`unmatched()`].
 pub fn evaluate_rule(document: &Document, rule: &CustomRule) -> Option<Violation> {
     Facts::new(document).check(rule)
 }
