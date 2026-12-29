@@ -45,6 +45,8 @@ pub struct Tale {
     pub again: bool,
     /// Everything has come back, and this is that.
     pub waking: bool,
+    /// What it began with, while everything comes back. It is told apart from what went with it.
+    pub mended: Vec<usize>,
     /// Devices that run on and are cut off, and people who notice only that. See
     /// [`Self::and_cut`].
     pub cut: Vec<usize>,
@@ -74,6 +76,7 @@ impl Tale {
             batteries: Vec::new(),
             again: false,
             waking: false,
+            mended: Vec::new(),
             cut: Vec::new(),
             cut_people: Vec::new(),
         }
@@ -146,6 +149,7 @@ impl Tale {
             batteries,
             again: false,
             waking: false,
+            mended: Vec::new(),
             cut: Vec::new(),
             cut_people: Vec::new(),
         }
@@ -166,6 +170,8 @@ impl Tale {
             calm.turns[node] = Turn { at, from: self.level(node, clock), to: 1. };
         }
         calm.waking = true;
+        calm.mended = self.upset.broken.iter().copied().collect();
+        calm.mended.sort_unstable();
         calm
     }
 
@@ -306,6 +312,12 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
             if hosts.len() == 1 { "stops" } else { "stop" }
         )),
         (0, 0) if tale.batteries.is_empty() && offline.is_some() => {}
+        (0, 0) if people == 0 && other_supplies(net, tale) > 0 => {
+            then.push(match other_supplies(net, tale) {
+                1 => "It has a second power supply, and goes on.".into(),
+                n => format!("It has {} more power supplies, and goes on.", count(n)),
+            })
+        }
         (0, 0) if people == 0 && tale.batteries.is_empty() => then.push("Nothing has stopped yet.".into()),
         (0, 0) if people > 0 && mishap == Mishap::Digger => then.push("Everything inside goes on.".into()),
         (0, 0) if people > 0 => then.push("Nothing else stops.".into()),
@@ -326,6 +338,17 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
     }
     then.extend(offline);
     Words { what, then: then.join(" ") }
+}
+
+/// How many other supplies keep a machine on whose plug is out.
+fn other_supplies(net: &Net, tale: &Tale) -> usize {
+    let Some(Mishap::Pulled(lead)) = tale.mishap else { return 0 };
+    let Some(to) = net.leads.get(lead).filter(|l| l.power).map(|l| l.to) else { return 0 };
+    let goes_on = tale.state.up[to] && matches!(net.nodes[to].kind, Kind::Gear { own_battery: false, .. });
+    let live = |(i, l): &(usize, &crate::net::Lead)| {
+        l.power && l.to == to && !tale.upset.pulled.contains(i) && tale.state.up[l.from]
+    };
+    if goes_on { net.leads.iter().enumerate().filter(live).count() } else { 0 }
 }
 
 /// "The till and the camera are cut off." When the line itself is gone, all of it is, and that
@@ -408,18 +431,27 @@ fn woken(net: &Net, tale: &Tale) -> String {
     let mut back: Vec<(f32, usize)> =
         (0..net.nodes.len()).filter_map(|i| tale.turn(i).filter(|t| t.1).map(|t| (t.0, i))).collect();
     back.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let of = |i: usize| net.nodes.get(i);
-    let gear: Vec<String> = back
-        .iter()
-        .filter_map(|(_, i)| of(*i))
-        .filter(|n| matches!(n.kind, Kind::Gear { .. } | Kind::Ups { .. } | Kind::Line))
-        .map(|n| named(&n.name))
-        .collect();
+    let names = |mended: bool| -> Vec<String> {
+        back.iter()
+            .filter(|(_, i)| tale.mended.contains(i) == mended)
+            .filter_map(|(_, i)| net.nodes.get(*i))
+            .filter(|n| matches!(n.kind, Kind::Gear { .. } | Kind::Ups { .. } | Kind::Line))
+            .map(|n| named(&n.name))
+            .collect()
+    };
+    // What went dark was counted without what it began with, and is so here.
+    let (cause, gear) = (names(true), names(false));
     let services = back.iter().filter(|(_, i)| net.counts_as_service(*i)).count();
-    let first = match gear.len() {
-        0 => return "Whoever noticed goes on where they were.".into(),
-        1..=3 => list(&gear),
-        n => format!("{} devices", count(n)),
+    let went = match gear.len() {
+        0 if cause.is_empty() => return "Whoever noticed goes on where they were.".into(),
+        0 => None,
+        1..=3 => Some(list(&gear)),
+        n => Some(format!("{} devices", count(n))),
+    };
+    let first = match went {
+        Some(went) if !cause.is_empty() => format!("{}, then {went}", list(&cause)),
+        Some(went) => went,
+        None => list(&cause),
     };
     let then = match services {
         0 => String::new(),

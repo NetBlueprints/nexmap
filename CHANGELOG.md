@@ -16,6 +16,8 @@ Whatever NexMap says about your design is so.
 - **At home nobody is offered a second router.** The panel beside the drawing had a button for it, while **What helps
   most?** said that it rarely pays.
 - **Weak points alike are in the order of their names**, and stay in it.
+- **Pull one of two plugs in Rooms, and it says that there is a second power supply.** It said "Nothing has stopped
+  yet." After lightning, as many devices wake up as went dark.
 
 ## 0.7.1
 
