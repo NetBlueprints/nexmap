@@ -461,9 +461,11 @@ fn a_link_without_a_backup_is_named_where_no_device_is_left() {
 fn what_is_promised_holds_in_random_designs() {
     let mut seen = [0; 5];
     let mut lines = 0;
-    // The last two found designs without a way out in which a second device made things worse.
+    // All but the first found designs without a way out in which a second device made things worse,
+    // the last two when the link to one device by itself was cut.
     let own = std::env::var("NEXMAP_SEED").ok().and_then(|seed| seed.parse().ok());
-    let runs = own.map_or(vec![(20, 1000), (77, 200), (1234, 1000)], |seed| vec![(seed, 1500)]);
+    let runs =
+        own.map_or(vec![(20, 1000), (77, 200), (1234, 1000), (2, 600), (17, 250)], |seed| vec![(seed, 1500)]);
     for (seed, cases) in runs {
         let mut dice = Dice(seed);
         for case in 0..cases {

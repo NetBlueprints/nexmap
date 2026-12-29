@@ -482,11 +482,15 @@ fn lost(stress: &StressTest, feeds: &[FeedLoss; 2], trouble: &Trouble) -> HashSe
 
 impl Sums<'_> {
     /// Goes through every single failure that costs something with the stress test of a changed
-    /// design. A link to one device by itself costs that device, whatever else changes.
+    /// design. A link to one device by itself costs that device, whatever else changes. Only in a
+    /// piece of a few devices is that not sure: with one more in it, another side may go on.
     fn is_worse_somewhere(&self, then: &StressTest) -> bool {
         let devices = self.devices.iter().filter(|d| !self.edges_of(d).is_empty());
         let devices = devices.map(|d| Trouble::Device(d.id.clone()));
-        let links = self.base.links.iter().filter(|(_, loss)| loss.devices > 1);
+        let few = self.in_few();
+        let links = self.base.links.iter().filter(|(link, loss)| {
+            loss.devices > 1 || self.at(&self.links[*link].source_id).is_some_and(|i| few[i])
+        });
         let links = links.map(|(link, _)| Trouble::Links(self.cable(*link)));
         let none = Default::default();
         devices.chain(links).any(|trouble| {
@@ -495,6 +499,31 @@ impl Sums<'_> {
             then.retain(|id| self.at(id).is_some());
             then.len() > now.len() || self.weigh(&then) > self.weigh(&*now)
         })
+    }
+
+    /// Which devices are in a piece of the network that has only a few.
+    fn in_few(&self) -> Vec<bool> {
+        const FEW: usize = 8;
+        let mut few = vec![false; self.edges.len()];
+        let mut seen = vec![false; self.edges.len()];
+        for start in 0..self.edges.len() {
+            if std::mem::replace(&mut seen[start], true) {
+                continue;
+            }
+            let (mut piece, mut next) = (vec![start], 0);
+            while let Some(&at) = piece.get(next) {
+                next += 1;
+                for edge in &self.edges[at] {
+                    if !std::mem::replace(&mut seen[edge.to], true) {
+                        piece.push(edge.to);
+                    }
+                }
+            }
+            if piece.len() <= FEW {
+                piece.into_iter().for_each(|i| few[i] = true);
+            }
+        }
+        few
     }
 
     /// What a device is joined to, for one that more than one link goes to.

@@ -15,6 +15,8 @@ Whatever NexMap says about your design is so.
   server with both its cords on one feed is no longer called single-corded.
 - **At home nobody is offered a second router.** The panel beside the drawing had a button for it, while **What helps
   most?** said that it rarely pays.
+- **What helps most?** no longer offers a second switch that makes another failure worse, which could happen in a
+  small design without a way out.
 - **Weak points alike are in the order of their names**, and stay in it.
 - **Pull one of two plugs in Rooms, and it says that there is a second power supply.** It said "Nothing has stopped
   yet." After lightning, as many devices wake up as went dark.
