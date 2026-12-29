@@ -47,13 +47,23 @@ click() {
 click $((width - 40)) $((height - 33))
 sleep 5
 shot 1-library
-# What the app has written down, but for what it notes about updates and its window.
+# What the app has written down, but for what it notes about updates, its window and what it
+# found in a project. The same as in packaging/update-test/kept.py.
 kept() {
   python3 - "$data/catalogue.sqlite" <<'PY'
-import sqlite3, sys
+import json, sqlite3, sys
+def lasting(row):
+    if not str(row[0]).startswith("design:"):
+        return row
+    found = json.loads(row[1])
+    for part in ("looked", "faults", "warranty"):
+        found.pop(part, None)
+    return (row[0], json.dumps(found, sort_keys=True), *row[2:])
 db = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True)
 for (table,) in db.execute("select name from sqlite_master where type = 'table' order by 1").fetchall():
     rows = [r for r in db.execute('select * from "%s"' % table) if r[0] not in ("updates", "place", "window", "issues-counted-by")]
+    if table == "settings":
+        rows = list(map(lasting, rows))
     print(table, len(rows), sorted(map(repr, rows)))
 PY
   (cd "$projects" && find . -type f -exec sha256sum {} + | sort)
