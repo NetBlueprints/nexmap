@@ -4,7 +4,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## 0.7.2
 
-Whatever NexMap says about your design is so.
+What NexMap says about your design is now the same everywhere, and true.
 
 - **Racks tell the truth about power, so scores can change.** Gear without power now weighs more than anything a
   failure could do. Before, a rack with full strips could still score 95. Taking a power
@@ -48,7 +48,7 @@ Whatever NexMap says about your design is so.
 - **The plan and the sheet know it too.** They no longer say that such gear runs, lasts for minutes on a battery, or
   stops when something else does. The plan shows it as off and says why, and the sheet names it at its foot.
 - **The sheet says what one feed or one strip takes with it**, also where there is no other. It said "Nothing here takes
-  much else with it".
+  much else with it", or that no device takes anything else with it, where a strip or a UPS took just one.
 - **Pull one of two plugs in Rooms, and it says that there is a second power supply.** It said "Nothing has stopped
   yet." Click again for the second plug, and the first one stays out. After lightning, as many devices wake up as went dark.
 - **The lists of power cords say which are drawn and which are planned**, on the screen, in the PDF and in the file. The
@@ -115,6 +115,8 @@ Whatever NexMap says about your design is so.
   you what it is.
 - **Names of zones, rings and rooms stay readable when you zoom out**, and are no longer cut or lost. Two power strips
   on one side of a rack no longer print their names over each other.
+- **Names of rooms next to each other in the plan** no longer print over each other. Where the building and the room do
+  not fit, the room is named.
 - **The menu of the plan closes when a key does what stands in it.** After W, M, F2 or Delete it stayed open, even
   over the question before deleting.
 - **The Rules panel fits a narrow window.** Its right side was cut off, and the buttons of a rule squeezed its name into

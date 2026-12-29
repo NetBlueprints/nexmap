@@ -26,7 +26,7 @@ A tour points at the real thing, one step at a time. Each step is a sentence, an
 
 - In your first design a tour comes by itself, and another when racks with something in them open for the first time, and a third when [what runs](services.md) on your machines does. Each comes once, and only right after opening: once you have done anything, none comes by itself.
 - **Take the tour** shows it again, for the diagram, the racks or what runs, whichever you are in. It is in the menu with three dots, in the **Help** menu on a Mac, and in **Search and commands**.
-- **Tour of what's new** goes through what the newest version brought: the one change that would help your network most, what to do next, your whole network on one page, a list to type it in, and how much moves. After an update, **Show me** in the window **What's new** does the same.
+- **Tour of what's new** goes through what the newest version brought: the one change that would help your network most, what to do next, your whole network on one page, a list to type it in, and how much moves. After an update that has a tour, **Show me** in the window **What's new** does the same.
 
 These two use a small sample that is thrown away afterwards. **Back to my work** brings you back to where you were, with everything as you left it. A design you open from a file never starts a tour.
 

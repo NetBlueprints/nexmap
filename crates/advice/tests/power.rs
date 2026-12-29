@@ -319,12 +319,44 @@ fn agree(document: &Document, what: &str) {
         let named = ask.back(&design).into_iter().chain(ask.cut.clone()).chain(ask.cut_people.clone());
         assert!(named.into_iter().all(|i| !off.contains(&i)), "{what}: without {}", thing.name);
         assert!(off.iter().all(|i| ask.is_broken(*i) || !ask.notices(*i)), "{what}: without {}", thing.name);
+        // Nor does the sheet say of all single devices what is not so of this one. The internet is none.
+        let own = thing.key.device().and_then(|id| document.devices.get(id.as_str()));
+        let is_device = own.is_some_and(|d| d.device_type != nexmap_model::DeviceType::Isp);
+        if let Some(said) = tolls.alone().filter(|_| is_device) {
+            let takes = ask.dark(&design).max(ask.cut.len());
+            let most = usize::from(!said.contains("anything else"));
+            assert!(takes <= most && now + later <= most, "{what}: {} takes {takes}, but {said}", thing.name);
+        }
         let is_mains = thing.key == Key::Mains;
         assert!(!is_mains || ask.dark(&design) + off.len() >= dark.len(), "{what}");
     }
     let weights = Weights::new(&design, &Default::default()).unwrap();
     assert!(weights.all.iter().all(|w| !off.contains(&w.0)), "{what}: {:?}", weights.all);
     assert!(powered > 0 || dark.is_empty() && open.is_empty(), "{what}");
+}
+
+/// A strip, a transfer switch and a UPS with a single device on them: the sheet said that no device takes
+/// anything else with it, and right below that one goes dark with the feed.
+#[test]
+fn what_takes_exactly_one_device_is_not_said_to_take_none() {
+    let project = |name: &str, gone: &[&str]| {
+        let text = PROJECTS.iter().find(|p| p.0 == name).unwrap().1;
+        let document = nexmap_model::load(text.as_bytes()).unwrap().document;
+        without(&document, |d| gone.contains(&d.name.as_str()))
+    };
+    let strip = project("atst", &["PB", "ATS", "N2"]);
+    let switch = project("atst", &["N2"]);
+    let mut ups = project("atsups", &["PA", "PB", "ATS", "N2", "N3"]);
+    let id = ups.devices.iter().find(|d| d.name == "UPS").unwrap().id.clone();
+    ups.devices.update(id.as_str(), |d| d.power_feed = Some(nexmap_model::PowerFeed::A));
+    for (name, source, document) in [("strip", "PA", strip), ("switch", "ATS", switch), ("ups", "UPS", ups)] {
+        agree(&document, name);
+        let design = Design::new(&document);
+        let own = design.things.iter().find(|t| t.name.as_ref() == source).unwrap();
+        assert_eq!(Ask::whole(&design, std::slice::from_ref(&own.key)).unwrap().dark(&design), 1, "{name}");
+        let tolls = Tolls::new(&Facts::read(&document));
+        assert_eq!(tolls.alone(), Some("No single device takes more than one other with it."), "{name}");
+    }
 }
 
 /// The second supply was offered the same strip, where both go dark together.
