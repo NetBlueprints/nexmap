@@ -23,6 +23,7 @@ use crate::{
     assets::icon,
     home::pieces::{KitScale, dot, mono, nothing, quiet, status_tone},
     motion::{self, MotionExt as _, dims},
+    notes,
     settings::{self, keymap},
     store::Store,
     theme::MONO,
@@ -419,7 +420,7 @@ fn matches(text: &str, words: &[String]) -> Vec<Range<usize>> {
 
 impl Render for Palette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let room = f32::from(window.viewport_size().height) * 0.86 - 110.;
+        let room = f32::from(window.viewport_size().height - notes::strip(cx)) * 0.86 - 110.;
         let mut rows = Vec::new();
         for (i, entry) in self.entries.iter().enumerate() {
             if let Some(heading) = self.heading(i) {
@@ -547,7 +548,7 @@ impl Render for Palette {
             // From the bar at the top, where one also presses for it.
             .opens("palette-arrives", -6.);
         KitScale(
-            div()
+            notes::window_ground(cx)
                 .track_focus(&self.focus)
                 .key_context("Palette")
                 .on_action(cx.listener(|this, _: &Previous, _, cx| this.step(-1, cx)))
@@ -556,9 +557,6 @@ impl Render for Palette {
                 .on_action(cx.listener(|this, _: &PageDown, _, cx| this.leap(8, cx)))
                 .on_action(cx.listener(|this, _: &Choose, _, cx| this.choose(this.at, cx)))
                 .on_action(cx.listener(|_, _: &Dismiss, _, cx| cx.emit(PaletteEvent::Closed)))
-                .absolute()
-                .inset_0()
-                .occlude()
                 .flex()
                 .flex_col()
                 .items_center()

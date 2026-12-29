@@ -27,7 +27,7 @@ impl Home {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let gaps = 12. * (Status::ALL.len() - 1) as f32;
-        let width = ((Self::room(window) - gaps) / Status::ALL.len() as f32).max(COLUMN);
+        let width = ((Self::room(window, cx) - gaps) / Status::ALL.len() as f32).max(COLUMN);
         let columns: Vec<_> =
             Status::ALL.iter().enumerate().map(|(i, s)| self.render_column(i, *s, width, cx)).collect();
         div()

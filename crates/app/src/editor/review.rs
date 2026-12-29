@@ -48,7 +48,7 @@ use super::{
 use crate::{
     audio::{self, Sound},
     motion::{MotionExt as _, dims},
-    overlay,
+    notes, overlay,
     transfer::{first_folder, save},
     ui::{Tone, badge, eyebrow},
 };
@@ -381,7 +381,7 @@ impl Workbench {
     pub(super) fn render_review(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let review = self.review.as_ref().filter(|r| r.shown)?;
         let (muted, border) = (cx.theme().muted_foreground, cx.theme().border);
-        let size = overlay::space(window);
+        let size = overlay::space(window, cx);
         let quiet = |text: &str| div().text_sm().text_color(muted).child(text.to_owned());
         let cancel = |label: &'static str, cx: &mut Context<Self>| {
             Button::new("review-cancel")
@@ -548,10 +548,7 @@ impl Workbench {
             )
             .opens("review-arrives", 6.);
         Some(
-            div()
-                .absolute()
-                .inset_0()
-                .occlude()
+            notes::window_ground(cx)
                 .flex()
                 .items_center()
                 .justify_center()

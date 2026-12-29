@@ -20,6 +20,7 @@ pub mod logo;
 mod memory;
 pub mod menus;
 pub mod motion;
+pub mod notes;
 pub mod origin;
 #[cfg(target_os = "linux")]
 mod outputs;

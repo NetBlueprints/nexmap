@@ -19,6 +19,7 @@ use crate::{
     home::pieces::{KitScale, icon_button},
     keys,
     motion::{MotionExt as _, dims},
+    notes,
     theme::SANS,
     ui::eyebrow,
 };
@@ -34,11 +35,12 @@ pub fn init(cx: &mut App) {
 
 /// The space under the title bar, for what opens over the rest of the window. A window that
 /// draws its own frame counts the shadow round it as its own size.
-pub fn space(window: &Window) -> Size<Pixels> {
+/// Notes that are up take their strip along the lower edge from it.
+pub fn space(window: &Window, cx: &App) -> Size<Pixels> {
     let all = window.viewport_size();
     let whole = window.is_maximized() || window.is_fullscreen();
     let edge = if whole { px(0.) } else { window.client_inset().unwrap_or_default() };
-    size(all.width - edge * 2., all.height - edge * 2. - TITLE_BAR_HEIGHT)
+    size(all.width - edge * 2., all.height - edge * 2. - TITLE_BAR_HEIGHT - notes::strip(cx))
 }
 
 /// Close this and go back to what was underneath.
@@ -189,14 +191,11 @@ pub fn veil<T: EventEmitter<Dismissed>>(
 ) -> AnyElement {
     let card = card.opens("over-arrives", 6.);
     KitScale(
-        div()
+        notes::window_ground(cx)
             .track_focus(focus)
             .key_context("Overlay")
             .on_action(cx.listener(|_, _: &Close, _, cx| cx.emit(Dismissed)))
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(Dismissed)))
-            .absolute()
-            .inset_0()
-            .occlude()
             .flex()
             .items_center()
             .justify_center()

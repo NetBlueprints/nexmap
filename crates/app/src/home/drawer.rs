@@ -38,7 +38,7 @@ use crate::{
     assets::icon,
     logo,
     motion::{Beat, Mark, MarkLook, MotionExt as _, dims},
-    secrets,
+    notes, secrets,
     store::{Changed, Store},
     theme::Signal,
     ui::{Tone, badge, eyebrow},
@@ -1509,7 +1509,7 @@ impl Render for Drawer {
             .occlude()
             .absolute()
             .top_0()
-            .bottom_0()
+            .bottom(notes::strip(cx))
             .right_0()
             .w(px(width))
             .flex()
@@ -1579,12 +1579,9 @@ impl Render for Drawer {
             .comes("drawer-arrives", Beat::Open, |el, way| el.right(px(-8. * way.left)).opacity(way.clear))
             .card();
         let home = self.home.clone();
-        div()
+        notes::window_ground(cx)
             .track_focus(&self.focus)
             .key_context("HomeDrawer")
-            .absolute()
-            .inset_0()
-            .occlude()
             .child(dims("drawer-dims", cx))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 let home = home.clone();

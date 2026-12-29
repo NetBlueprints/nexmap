@@ -43,7 +43,7 @@ use crate::{
     intro::{Finished, Intro, Place},
     keys::{CompareFile, GoHome, Save, ShowHistory},
     logo::{self, Followed},
-    origin,
+    notes, origin,
     project::{self, Kept, OldCopies, OriginalKept, Project, SaveState, StateChanged},
     rack::{Changes, PartsEditor, RackDesigner, RackEvent, ShowChange},
     running::{
@@ -231,7 +231,7 @@ impl Shell {
                     }
                     if let Some((title, words)) = origin::left_out(&left_out) {
                         let said = Notification::info(words).title(title).autohide(false);
-                        window.push_notification(said, cx);
+                        notes::tell(said, window, cx);
                     }
                     updates::opened(true, cx);
                     if let Some(store) = Store::global(cx).filter(|store| store.read(cx).rebuilt) {
@@ -1069,7 +1069,7 @@ impl Shell {
                                     });
                                 })
                         });
-                        window.push_notification(notice, cx);
+                        notes::tell(notice, window, cx);
                     }
                     Some(Other(Some(what))) if !is_ours => warn(
                         format!(
@@ -1282,7 +1282,7 @@ impl Shell {
                                 Ok(()) => {
                                     forget_warnings(window, cx);
                                     let text = "Task added. You find it under Tasks in the project library.";
-                                    window.push_notification(Notification::success(text), cx);
+                                    notes::tell(Notification::success(text), window, cx);
                                 }
                                 Err(error) => {
                                     warn(format!("The task was not added. {error}"), window, cx);
@@ -2229,11 +2229,11 @@ fn add(library: &mut Library, path: &Path, ours: bool) -> Result<Id, Error> {
 
 /// Says where a file as it was has been kept.
 fn tell_kept(words: SharedString, window: &mut Window, cx: &mut App) {
-    window.push_notification(Notification::info(words).autohide(false), cx);
+    notes::tell(Notification::info(words).autohide(false), window, cx);
 }
 
 fn inform(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
-    window.push_notification(Notification::info(text), cx);
+    notes::tell(Notification::info(text), window, cx);
 }
 
 /// Says which files are not there. Those out of reach have a word of their own.
@@ -2257,7 +2257,7 @@ fn out_of_reach(window: &mut Window, cx: &mut Context<Shell>) {
             let _ = shell.update(cx, |shell, cx| shell.open_file(window, cx));
         })
     });
-    window.push_notification(notice, cx);
+    notes::tell(notice, window, cx);
 }
 
 /// Names the notice of a file that is out of reach.
@@ -2340,7 +2340,7 @@ fn ask_which(copy: Rc<Copied>, window: &mut Window, cx: &mut Context<Shell>) {
 fn found_copy(error: &Error, window: &mut Window, cx: &mut App) {
     const STAY: Duration = Duration::from_secs(12);
     let said = Notification::warning(error.to_string()).id::<FoundCopy>().autohide(false);
-    window.push_notification(said, cx);
+    notes::tell(said, window, cx);
     let gone = window.spawn(cx, async move |cx| {
         cx.background_executor().timer(STAY).await;
         let _ = cx.update(forget_copy);
@@ -2369,7 +2369,7 @@ struct StillOpen;
 /// Says that the work could not be kept, or could not be saved to its file.
 fn not_safe(reason: SharedString, unkept: bool, window: &mut Window, cx: &mut App) {
     let said = Notification::warning(reason).autohide(false);
-    window.push_notification(if unkept { said.id::<NotKept>() } else { said.id::<NotSaved>() }, cx);
+    notes::tell(if unkept { said.id::<NotKept>() } else { said.id::<NotSaved>() }, window, cx);
 }
 
 fn forget_trouble(window: &mut Window, cx: &mut App) {
@@ -2387,7 +2387,7 @@ fn forget_trouble(window: &mut Window, cx: &mut App) {
 pub(crate) fn warn(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let key = NEXT.fetch_add(1, Ordering::Relaxed);
-    window.push_notification(Notification::warning(text).id1::<Passing>(key).autohide(false), cx);
+    notes::tell(Notification::warning(text).id1::<Passing>(key).autohide(false), window, cx);
 }
 
 /// Names the notices of [`warn`].
@@ -2403,7 +2403,7 @@ fn forget_warnings(window: &mut Window, cx: &mut App) {
 
 /// Says something about all of NexMap. It stays until the person closes it, whatever they open.
 fn warn_of_all(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
-    window.push_notification(Notification::warning(text).autohide(false), cx);
+    notes::tell(Notification::warning(text).autohide(false), window, cx);
 }
 
 /// Shown once, after a damaged catalogue has been replaced.
@@ -2449,7 +2449,7 @@ fn old_copies(window: &mut Window, cx: &mut App) {
             )
         },
     );
-    window.push_notification(notice, cx);
+    notes::tell(notice, window, cx);
 }
 
 /// Says the file changed on disk, and offers to keep this version. The other one
@@ -2470,7 +2470,7 @@ fn conflict(project: &Entity<Project>, reason: SharedString, window: &mut Window
                 )
             },
         );
-    window.push_notification(notice, cx);
+    notes::tell(notice, window, cx);
 }
 
 /// The last edits could not be stored, so closing would lose them. That is only
@@ -2536,7 +2536,7 @@ fn lose(
             let go = go.clone();
             Button::new("close-anyway").danger().label(answer).on_click(move |_, window, cx| go(window, cx))
         });
-    window.push_notification(notice, cx);
+    notes::tell(notice, window, cx);
 }
 
 impl Shell {
@@ -2704,6 +2704,8 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.show_menus(cx);
+        let files = self.transfer.read(cx).has_news();
+        notes::begin(files, window, cx);
         let tour = self.render_tour(window, cx);
         let presenting = self.presentation().is_some();
         let screen = match &self.stage {
@@ -2718,7 +2720,9 @@ impl Render for Shell {
             },
         };
         // Only at the library, where it interrupts nothing.
-        let notice = self.is_home().then(|| self.render_notice(cx)).flatten();
+        // It waits behind a window, whose buttons it would lie on.
+        let clear = matches!(&self.stage, Stage::Home { view, .. } if !view.read(cx).has_window());
+        let notice = clear.then(|| self.render_notice(cx)).flatten();
         let root = div().key_context("Shell").relative().size_full().flex().flex_col();
         self.listen(root, cx)
             .bg(cx.theme().background)

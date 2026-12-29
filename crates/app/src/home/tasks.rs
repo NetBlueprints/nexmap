@@ -39,7 +39,7 @@ impl Home {
             "tasks",
             rows,
             cx.processor(|this: &mut Self, range: std::ops::Range<usize>, window, cx| {
-                let narrow = Self::room(window) < 760.;
+                let narrow = Self::room(window, cx) < 760.;
                 let rows = this.task_rows.clone();
                 range
                     .filter_map(|i| Some((i, rows.get(i)?)))

@@ -16,7 +16,7 @@ use crate::{
     intro::{Finished, Intro, Look},
     keys::{self, *},
     logo::{self, How, LogoChanged, LogoView, Whose},
-    menus,
+    menus, notes,
     overlay::{self, Dismissed},
     palette::{self, Around, Choice, Palette, PaletteEvent, commands::Scope},
     present::{self, Begin, Left, Presentation},
@@ -312,7 +312,7 @@ impl Shell {
         let document = session.read(cx).document();
         if !crate::shell::holds(document, &id) {
             let text = "What this is about is no longer in the design.";
-            return window.push_notification(Notification::info(text), cx);
+            return notes::tell(Notification::info(text), window, cx);
         }
         let key = match () {
             () if document.services.contains(id.as_str()) => Some(Key::Service(id.clone())),
@@ -754,7 +754,7 @@ impl Shell {
                 }
                 if this.design().is_some() && !this.has_services(cx).1 {
                     let words = "Lifelines is off in the settings. Turn it on there to add what runs here.";
-                    return window.push_notification(Notification::info(words), cx);
+                    return notes::tell(Notification::info(words), window, cx);
                 }
                 this.turn_to(Side::Services, window, cx);
             }))
@@ -776,7 +776,7 @@ impl Shell {
             .on_action(cx.listener(|_, _: &ToggleSound, window, cx| {
                 settings::change(cx, |s| s.sound = !s.sound);
                 let words = if settings::with(cx, |s| s.sound) { "Sound is on." } else { "Sound is off." };
-                window.push_notification(Notification::info(words), cx);
+                notes::tell(Notification::info(words), window, cx);
             }))
             .on_action(cx.listener(|_, _: &ToggleMotion, window, cx| {
                 use settings::Motion::{Off, System};
@@ -786,7 +786,7 @@ impl Shell {
                 } else {
                     "Motion follows your system again."
                 };
-                window.push_notification(Notification::info(words), cx);
+                notes::tell(Notification::info(words), window, cx);
             }))
             .on_action(cx.listener(|_, _: &ToggleFullScreen, window, _| window.toggle_fullscreen()))
             .on_action(cx.listener(|_, _: &Minimise, window, _| window.minimize_window()))

@@ -33,6 +33,7 @@ use crate::{
     assets::icon,
     audio::{self, Sound},
     motion::{self, MotionExt as _, dims},
+    notes::{self, Whose},
     shell::forget_copy,
     theme::Signal,
     ui::{Tone, eyebrow},
@@ -396,6 +397,7 @@ impl Home {
         });
         let card = div()
             .id("dialog-card")
+            .debug_selector(|| "dialog".into())
             .role(gpui_kit::Role::Dialog)
             .aria_label(dialog.title.clone())
             .occlude()
@@ -453,13 +455,10 @@ impl Home {
             )
             .opens("dialog-arrives", 6.);
         Some(
-            div()
+            notes::window_ground(cx)
                 .track_focus(&dialog.focus)
                 .key_context("HomeDialog")
                 .on_action(cx.listener(|this, _: &Submit, window, cx| this.submit(window, cx)))
-                .absolute()
-                .inset_0()
-                .occlude()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -544,6 +543,7 @@ impl Home {
             .occlude()
             .relative()
             .overflow_hidden()
+            .child(notes::measured(Whose::Screen))
             .w(px(384.))
             .p_3p5()
             .flex()
@@ -602,7 +602,11 @@ impl Home {
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(px(if self.page == Page::Projects && !self.selected.is_empty() { 76. } else { 28. }))
+                .bottom(if self.has_window() {
+                    notes::place(Whose::Screen, cx)
+                } else {
+                    px(if self.page == Page::Projects && !self.selected.is_empty() { 76. } else { 28. })
+                })
                 .flex()
                 .justify_center()
                 .child(card),

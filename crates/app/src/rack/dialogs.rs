@@ -39,6 +39,7 @@ use super::{
 use crate::{
     audio::{self, Sound},
     motion::{MotionExt as _, dims},
+    notes::{self, Whose},
     overlay,
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
@@ -430,6 +431,7 @@ impl RackDesigner {
     }
 
     pub(super) fn render_dialog(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        notes::on_screen(self.dialog.is_some() && self.notice.is_some(), cx);
         let size = window.viewport_size();
         let (title, about, width, body, action) = match self.dialog.as_ref()? {
             Dialog::Templates(form) => {
@@ -563,7 +565,7 @@ impl RackDesigner {
         };
         // This one stays open for the next cable, so there is nothing to cancel.
         let leave = if matches!(self.dialog, Some(Dialog::Ports(_))) { "Done" } else { "Cancel" };
-        let space = overlay::space(window);
+        let space = overlay::space(window, cx);
         let theme = cx.theme();
         let card = div()
             .id("rack-dialog")
@@ -625,10 +627,7 @@ impl RackDesigner {
             }))
             .opens("rack-dialog-arrives", 6.);
         Some(
-            div()
-                .absolute()
-                .inset_0()
-                .occlude()
+            notes::window_ground(cx)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -648,13 +647,16 @@ impl RackDesigner {
                 .child(
                     div()
                         .absolute()
-                        .bottom_3()
+                        .bottom(notes::place(Whose::Screen, cx))
                         .left_0()
                         .right_0()
                         .flex()
                         .justify_center()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .children(self.render_notice(cx)),
+                        .children(
+                            self.render_notice(cx)
+                                .map(|el| el.relative().child(notes::measured(Whose::Screen))),
+                        ),
                 ),
         )
     }

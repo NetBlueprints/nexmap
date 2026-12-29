@@ -1903,7 +1903,7 @@ impl Render for PartsEditor {
         if std::mem::take(&mut self.refocus) {
             self.faces.focus(window, cx);
         }
-        let space = overlay::space(window);
+        let space = overlay::space(window, cx);
         let (wide, tall) =
             // No more of the window than a card takes, or the drawing would run under the panel.
             ((f32::from(space.width) * 0.94).min(1180.), (f32::from(space.height) * 0.92).min(780.));

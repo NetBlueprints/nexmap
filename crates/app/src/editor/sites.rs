@@ -1197,6 +1197,9 @@ impl Render for BySite {
             )
             .child(
                 div()
+                    .id("by-site-body")
+                    .min_h_0()
+                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap_3()
@@ -1228,6 +1231,7 @@ impl Render for BySite {
             )
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .justify_end()
                     .gap_2()

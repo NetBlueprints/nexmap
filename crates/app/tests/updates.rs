@@ -423,6 +423,47 @@ mod installing {
         assert_eq!(draft.unwrap().unwrap().project.description, "Not saved yet");
     }
 
+    /// It lay over the button that installs, and took the press for it.
+    #[gpui_kit::test]
+    fn no_note_lies_on_the_button_that_installs(cx: &mut TestAppContext) {
+        let (server, folder) = (Server::new(), tempfile::tempdir().unwrap());
+        let install = Install::AppImage(image(folder.path()));
+        let (bench, cx) = open(cx, folder.path(), false, Some(server.client()), install);
+        cx.simulate_resize(size(px(1264.), px(832.)));
+        settle(cx);
+        // The window with what is new makes room for one as well.
+        let transfer = bench.shell.read_with(cx, |shell, _| shell.transfer().clone());
+        transfer.update(cx, |t, cx| t.say_one(2, cx));
+        settle(cx);
+        wait(cx, Duration::from_secs(1));
+        let (news, card) = (bounds(cx, "whats-new").unwrap(), bounds(cx, "transfer-card").unwrap());
+        assert!(news.bottom() <= card.top(), "{news:?} {card:?}");
+        button(cx, "whats-new-done");
+        assert!(bounds(cx, "notice").is_some(), "the question is in its corner");
+        transfer.update(cx, |t, cx| t.say_one(2, cx));
+        settle(cx);
+        wait(cx, Duration::from_secs(60));
+        assert!(bounds(cx, "transfer-card").is_some(), "there is something to read, so it stays");
+        fetch(&bench, cx);
+        assert!(bounds(cx, "transfer-card").is_none(), "another window has opened");
+        for kind in 0..5 {
+            transfer.update(cx, |t, cx| t.say_one(kind, cx));
+            settle(cx);
+            wait(cx, Duration::from_secs(1));
+            let (over, card) = (bounds(cx, "updates").unwrap(), bounds(cx, "transfer-card").unwrap());
+            let install = cx.update(|window, _| window.find("updates-install").bounds());
+            assert!(install.bottom() <= over.bottom() && over.bottom() <= card.top(), "{over:?} {card:?}");
+        }
+        assert!(bounds(cx, "notice").is_some(), "it waits behind the window");
+        let at = cx.update(|window, _| window.find("updates-install").bounds().center());
+        cx.simulate_click(at, Modifiers::default());
+        for _ in 0..4 {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+        assert!(cx.windows().is_empty(), "it closes to open the new version");
+    }
+
     #[gpui_kit::test]
     fn a_design_in_no_file_stops_the_installation(cx: &mut TestAppContext) {
         let (server, folder) = (Server::new(), tempfile::tempdir().unwrap());

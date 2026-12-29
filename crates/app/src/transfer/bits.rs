@@ -19,7 +19,7 @@ use nexmap_art::{Icon, Scene, Theme as Ink, scene_svg};
 use crate::{
     assets::icon,
     motion::{Mark, MarkLook, MotionExt as _, dims},
-    overlay,
+    notes, overlay,
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
 };
@@ -57,7 +57,7 @@ impl Frame {
         close: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Div {
         let theme = cx.theme();
-        let room = overlay::space(window);
+        let room = overlay::space(window, cx);
         let edge = if room.width < px(1000.) { 24. } else { 40. };
         let card = div()
             .id(self.id)
@@ -128,10 +128,7 @@ impl Frame {
                     .child(footer),
             )
             .opens("transfer-arrives", 6.);
-        div()
-            .absolute()
-            .inset_0()
-            .occlude()
+        notes::window_ground(cx)
             .flex()
             .items_center()
             .justify_center()

@@ -158,6 +158,8 @@ The same design without its identity: see [Save a safe copy](passwords.md#save-a
 
 Choose **Leave it to run** and carry on. A card at the edge of the window shows how far it is, and says when it is done. While the export window is open, a finished file waits: its card is there when you close the window. **Show in folder** takes you to the file. **Stop** throws it away.
 
+A note at the bottom says where a file went, and **Show in folder** takes you there. It goes by itself, or stays until you open another window if there is something to know about the file. While a window is open, notes keep under it and never cover its buttons.
+
 If a file could not be saved, the message says why. NexMap never replaces a file that it did not ask you about.
 
 ## Your logo on it

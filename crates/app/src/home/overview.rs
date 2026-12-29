@@ -36,7 +36,7 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let room = Self::room(window);
+        let room = Self::room(window, cx);
         let recent = self.render_recent(room, window, cx);
         let content =
             div().id("overview").size_full().overflow_y_scroll().track_scroll(&self.overview_scroll).child(

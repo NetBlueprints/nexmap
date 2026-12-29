@@ -300,8 +300,8 @@ impl Render for PasswordWindow {
                     button.primary()
                 }
             }));
-        let body =
-            div().p_5().flex().flex_col().gap_4().child(body).children(self.problem.clone().map(|p| {
+        let body = div().p_5().flex().flex_col().gap_4().flex_none().child(body).children(
+            self.problem.clone().map(|p| {
                 div()
                     .id("password-problem")
                     .debug_selector(|| "password-problem".into())
@@ -310,8 +310,11 @@ impl Render for PasswordWindow {
                     .text_sm()
                     .text_color(Tone::Bad.colour(cx))
                     .child(p)
-            }));
+            }),
+        );
         let close = cx.entity().downgrade();
+        // In a low window the words give way, not the buttons.
+        let body = div().id("password-body").min_h_0().overflow_y_scroll().child(body);
         Frame { id: "password-window", title: title.into(), about: "".into(), width: 448., height: None }
             .render(&self.focus, body, footer, window, cx, move |_, cx| {
                 let _ = close.update(cx, |_, cx| cx.emit(PasswordEvent::Close));

@@ -27,7 +27,7 @@ use std::{
 };
 
 use gpui_kit::{
-    component::{ActiveTheme as _, Sizable as _, button::Button},
+    component::{ActiveTheme as _, Sizable as _, WindowExt as _, button::Button},
     prelude::FluentBuilder as _,
     *,
 };
@@ -63,6 +63,7 @@ use crate::{
     editor::{Event, Session},
     keys,
     motion::{self, Beat, MotionExt as _},
+    notes::{self, Whose},
     project::Project,
     rack::Schedule,
     store::Store,
@@ -674,6 +675,40 @@ impl Transfer {
         self.cards.iter().filter(|(_, card)| !(exports && matches!(card, Card::Ready(_)))).collect()
     }
 
+    pub(crate) fn has_news(&self) -> bool {
+        !self.shown().is_empty()
+    }
+
+    /// Shows one card of each kind in turn, with as much on it as there may be, for tests.
+    #[doc(hidden)]
+    pub fn say_one(&mut self, kind: usize, cx: &mut Context<Self>) -> bool {
+        let long = "The disk may be full, or NexMap may not write there. ".repeat(9);
+        let file = || {
+            let notes = vec!["2 link labels were left out for lack of room.".to_owned(); 4];
+            Arc::new(Export {
+                file_name: "Home network.pdf".into(),
+                media_type: "application/pdf",
+                bytes: vec![0; 9],
+                notes,
+            })
+        };
+        let card = match kind {
+            0 => Card::Working { what: "Handoff package".into(), progress: Arc::default() },
+            1 => Card::Ready(file()),
+            2 => Card::Saved { path: PathBuf::from("/files/Home network.pdf"), notes: file().notes.clone() },
+            3 => Card::Failed {
+                title: "Home network.pdf was not saved".into(),
+                why: long.into(),
+                again: Some(file()),
+            },
+            4 => Card::Said { title: "Imported".into(), detail: long.into(), undo: None, kept: true },
+            _ => return false,
+        };
+        self.cards.clear();
+        self.say(card, cx);
+        true
+    }
+
     /// What the cards say, for tests.
     pub fn news(&self) -> Vec<String> {
         self.shown()
@@ -707,7 +742,7 @@ impl Transfer {
         }
     }
 
-    fn render_card(&self, id: usize, card: &Card, cx: &mut Context<Self>) -> AnyElement {
+    fn render_card(&self, id: usize, card: &Card, below: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (glyph, tone, title, detail): (Icon, Tone, SharedString, SharedString) = match card {
             Card::Working { what, progress } => (
@@ -783,7 +818,8 @@ impl Transfer {
             .occlude()
             .relative()
             .overflow_hidden()
-            .w(px(440.))
+            .w(px(if below { 600. } else { 440. }))
+            .child(notes::measured(Whose::Files))
             .px_3p5()
             .py_3()
             .flex()
@@ -804,7 +840,7 @@ impl Transfer {
                     .flex_1()
                     .min_w_0()
                     .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(title))
-                    .child(bits::quiet(detail, cx).line_clamp(6)),
+                    .child(bits::quiet(detail, cx).line_clamp(if below { 3 } else { 6 })),
             )
             .children(action)
             .when(!matches!(card, Card::Working { .. }), |el| {
@@ -840,12 +876,23 @@ pub(crate) fn first_folder() -> PathBuf {
 }
 
 impl Render for Transfer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // This is drawn last, so any other window is known by now.
+        let below = self.open.is_some() || notes::has_window(cx) || window.has_active_dialog(cx);
+        if notes::settle(below, cx) {
+            // What was just saved is no news to somebody who has gone on to something else.
+            let before = self.cards.len();
+            self.cards.retain(|(_, card)| !matches!(card, Card::Saved { .. }));
+            if self.cards.len() != before {
+                cx.notify();
+            }
+        }
         let spark = Signal::of(cx).spark;
         let shown = self.shown();
-        let from = shown.len().saturating_sub(MOST_CARDS);
+        let most = if below { 1 } else { MOST_CARDS };
+        let from = shown.len().saturating_sub(most);
         let cards: Vec<AnyElement> =
-            shown[from..].iter().map(|(id, card)| self.render_card(*id, card, cx)).collect();
+            shown[from..].iter().map(|(id, card)| self.render_card(*id, card, below, cx)).collect();
         let open = self.open.as_ref().map(|open| match open {
             Open::Export(view) => view.clone().into_any_element(),
             Open::Import(view) => view.clone().into_any_element(),
@@ -875,8 +922,8 @@ impl Render for Transfer {
                         .absolute()
                         .left_0()
                         .right_0()
-                        // Clear of the tools along the bottom of a drawing, and of a window's buttons.
-                        .bottom(px(104.))
+                        // Clear of the tools along the bottom of a drawing, and under a window.
+                        .bottom(if below { notes::place(Whose::Files, cx) } else { px(104.) })
                         .flex()
                         .flex_col()
                         .items_center()

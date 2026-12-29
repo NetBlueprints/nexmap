@@ -33,7 +33,7 @@ use super::{
 use crate::{
     audio::{self, Sound},
     intro::Look,
-    motion, overlay,
+    motion, notes, overlay,
     palette::{Around, Choice, Palette, PaletteEvent, Recent, commands::Scope},
     rack::RackRow,
     settings,
@@ -859,7 +859,12 @@ impl Home {
 
     /// Nothing is open over the lists.
     fn clear_of_overlays(&self) -> bool {
-        self.dialog.is_none() && self.palette.is_none() && self.drawer.is_none()
+        !self.has_window()
+    }
+
+    /// Whether something is open over the library that belongs to it.
+    pub fn has_window(&self) -> bool {
+        self.dialog.is_some() || self.palette.is_some() || self.drawer.is_some()
     }
 
     // ---------- drawing ----------
@@ -869,8 +874,8 @@ impl Home {
     }
 
     /// Room for a page's contents, inside its margins.
-    pub(super) fn room(window: &Window) -> f32 {
-        f32::from(overlay::space(window).width) - Self::rail_width(window) - 48.
+    pub(super) fn room(window: &Window, cx: &App) -> f32 {
+        f32::from(overlay::space(window, cx).width) - Self::rail_width(window) - 48.
     }
 
     fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1083,6 +1088,7 @@ impl Wired<'_, '_> {
 
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        notes::on_screen(self.toast.is_some() && self.has_window(), cx);
         let page = self.render_page(window, cx);
         let rail = self.render_rail(window, cx);
         let root = div()

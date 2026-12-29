@@ -83,6 +83,10 @@ Whatever NexMap says about your design is so.
 
 ### Finding your way
 
+- **No note lies on the buttons of a window any more.** "Saved" stayed after an export and covered half of **Install and
+  reopen**, so the press went to the note and nothing was installed. While a window is open, notes keep under it, and
+  the window leaves room for them. "Saved" goes when another window opens.
+- In a low window, **Protect with a password** and **Tidy by site** scroll instead of losing their buttons.
 - **"lifelines" in the search finds the way there.** If that side is off, a line says where to turn it on.
 - **The plan says names from afar.** Where the names are too small to draw, rest the pointer on something and it tells
   you what it is.

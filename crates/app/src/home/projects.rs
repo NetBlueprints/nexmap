@@ -87,7 +87,7 @@ impl Home {
 
     fn render_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let home = cx.weak_entity();
-        let small = Self::room(window) < 760.;
+        let small = Self::room(window, cx) < 760.;
         let status = self.filter.status;
         let sort = self.filter.sort;
         let by_status = {
@@ -520,7 +520,7 @@ impl Home {
     }
 
     fn render_grid(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let room = Self::room(window);
+        let room = Self::room(window, cx);
         let across = (((room + GAP) / (CARD + GAP)) as usize).max(1);
         self.across = across;
         let card = (room - GAP * (across - 1) as f32) / across as f32;
@@ -704,7 +704,7 @@ impl Home {
     // ---------- table ----------
 
     fn render_table(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let columns = Columns::fit(Self::room(window));
+        let columns = Columns::fit(Self::room(window, cx));
         let all = !self.shown.is_empty() && self.selected.len() == self.shown.len();
         let sort = self.filter.sort;
         let head = |label: &'static str, by: Option<ProjectSort>, cx: &mut Context<Self>| {
