@@ -102,6 +102,8 @@ pub struct Rooms {
     size: (f32, f32),
     origin: Point<Pixels>,
     hover: Option<Aim>,
+    /// Where the pointer was last, on the drawing.
+    pointer: (f32, f32),
     held: Option<(Point<Pixels>, (f32, f32), bool)>,
     heard: f32,
     /// A machine that was tried in another place, and what it was plugged into there.
@@ -166,6 +168,7 @@ impl Rooms {
             size: (0., 0.),
             origin: Point::default(),
             hover: None,
+            pointer: (f32::MAX, f32::MAX),
             held: None,
             heard: 0.,
             tried: None,
@@ -562,6 +565,7 @@ impl Rooms {
     }
 
     fn point_at(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.pointer = self.local(at);
         let aim = self.aim(at);
         if aim != self.hover {
             self.hover = aim;
@@ -665,6 +669,7 @@ impl Rooms {
         };
         div()
             .id("running-stage")
+            .debug_selector(|| "rooms-stage".into())
             .relative()
             .flex_1()
             .min_w_0()
@@ -704,6 +709,14 @@ impl Rooms {
                     }
                 }),
             )
+            // Let go of over a button, or outside.
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.held = None))
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if !over && this.hover.take().is_some() {
+                    cx.notify();
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| this.show_in_plan(event.position, cx)),
@@ -785,9 +798,12 @@ impl Rooms {
                 .size_full(),
             )
             .children(hint.map(|text| {
+                // It goes out of the way of the pointer, so that it never hides what is pressed.
+                let near = self.pointer.0 < 480. && self.pointer.1 < 64.;
                 div()
+                    .debug_selector(|| "rooms-hint".into())
                     .absolute()
-                    .top_4()
+                    .map(|el| if near { el.bottom_4() } else { el.top_4() })
                     .left_4()
                     .px_2p5()
                     .py_1()
@@ -801,6 +817,8 @@ impl Rooms {
             .when(!self.alone, |el| {
                 el.child(
                     div()
+                        .debug_selector(|| "rooms-corner".into())
+                        .occlude()
                         .absolute()
                         .right_4()
                         .bottom_4()
@@ -982,6 +1000,7 @@ impl Rooms {
     fn nothing(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div().size_full().absolute().flex().items_center().justify_center().child(
             div()
+                .occlude()
                 .flex()
                 .flex_col()
                 .items_center()
@@ -1383,6 +1402,26 @@ impl Render for Rooms {
     }
 }
 
+impl crate::beneath::Beneath for Rooms {
+    fn something_at(&self, at: Point<Pixels>, _: &App) -> bool {
+        self.aim(at).is_some()
+    }
+
+    fn is_framing(&self) -> bool {
+        self.hover.is_some()
+    }
+
+    fn carry(&mut self, by: Point<Pixels>, cx: &mut Context<Self>) {
+        self.eye.at = (self.eye.at.0 + f32::from(by.x), self.eye.at.1 + f32::from(by.y));
+        (self.fits, self.near) = (false, None);
+        cx.notify();
+    }
+
+    fn stands(&self, _: &App) -> String {
+        format!("{:?} {:?}", self.eye, self.tale.mishap)
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -1564,6 +1603,13 @@ mod tests {
                 nodes.sort_by_key(|n| n.0);
                 for (node, mut points) in nodes.into_iter().take(5) {
                     points.sort_unstable();
+                    // What lies under the buttons is not pressed there.
+                    let origin = rooms.read_with(cx, |r, _| r.origin);
+                    let corner = cx.debug_bounds("rooms-corner").unwrap();
+                    points.retain(|at| !corner.contains(&(origin + point(px(at.0 as f32), px(at.1 as f32)))));
+                    if points.is_empty() {
+                        continue;
+                    }
                     let at = points[points.len() / 2];
                     let p = rooms.read_with(cx, |r, _| r.origin + point(px(at.0 as f32), px(at.1 as f32)));
                     cx.simulate_mouse_move(p, None, Modifiers::default());

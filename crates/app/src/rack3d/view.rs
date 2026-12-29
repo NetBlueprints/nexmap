@@ -63,6 +63,7 @@ impl RackDesigner {
 
         div()
             .id("rack-stage")
+            .debug_selector(|| "rack-stage".into())
             .key_context("RackStage")
             .track_focus(&self.focus)
             .role(Role::Group)
@@ -81,6 +82,12 @@ impl RackDesigner {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::press))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::press))
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if !over && matches!(this.gesture, Gesture::None) {
+                    this.hover_over(None, cx);
+                }
+            }))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 let at = this.local(event.position);
                 this.scroll_room(event, at, cx);
@@ -228,6 +235,7 @@ impl RackDesigner {
             .border_1()
             .border_color(border)
             .bg(page)
+            .debug_selector(|| "room-tools".into())
             .occlude()
             .child(compass)
             .children(many.then(|| {

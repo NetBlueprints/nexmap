@@ -490,6 +490,12 @@ impl Plan {
                     .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                         this.scroll(event, cx);
                     }))
+                    .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+                    .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                        if !over && this.hover.take().is_some() {
+                            cx.notify();
+                        }
+                    }))
                     .on_drop(cx.listener(|this, carried: &Carried, window, cx| {
                         this.dropped(carried, window.mouse_position(), cx);
                         this.focus.focus(window, cx);
@@ -613,5 +619,26 @@ impl Plan {
         if let Some(Key::Device(id)) = self.picked.last() {
             cx.emit(PlanEvent::ShowDevice(id.clone()));
         }
+    }
+}
+
+impl crate::beneath::Beneath for Plan {
+    fn something_at(&self, at: Point<Pixels>, _: &App) -> bool {
+        self.aim(at).is_some()
+    }
+
+    fn is_framing(&self) -> bool {
+        self.hover.is_some()
+    }
+
+    fn carry(&mut self, by: Point<Pixels>, cx: &mut Context<Self>) {
+        self.eye.at = (self.eye.at.0 + f32::from(by.x), self.eye.at.1 + f32::from(by.y));
+        (self.fits, self.near) = (false, None);
+        cx.notify();
+    }
+
+    fn stands(&self, _: &App) -> String {
+        let broken = self.ask.as_ref().map(|a| &a.broken);
+        format!("{:?} {:?} {broken:?} {}", self.eye, self.picked, self.popup.is_some())
     }
 }

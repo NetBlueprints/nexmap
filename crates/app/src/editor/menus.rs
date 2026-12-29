@@ -336,7 +336,11 @@ impl Canvas {
             Popup::Add(picker, _) => picker.clone().into_any_element(),
         };
         let floating = anchored().position(*at).snap_to_window_with_margin(px(8.));
-        Some(deferred(floating.child(div().occlude().child(inner))).with_priority(1).into_any_element())
+        Some(
+            deferred(floating.child(div().debug_selector(|| "canvas-menu".into()).occlude().child(inner)))
+                .with_priority(1)
+                .into_any_element(),
+        )
     }
 }
 

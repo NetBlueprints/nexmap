@@ -489,6 +489,7 @@ impl SheetView {
         };
         let slip = super::super::plan::afloat(cx)
             .id(id)
+            .debug_selector(|| "sheet-slip".into())
             .role(Role::Note)
             .aria_label(words.clone())
             .flex()
@@ -937,6 +938,7 @@ impl SheetView {
             .gap_y_1()
             .p(px(8.))
             .text_sm()
+            .debug_selector(|| "sheet-verdict".into())
             .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(bad).child(first))
             .child(component::live_region::LiveRegion::new("sheet-stops", rest).min_w_0().flex_shrink(1.))
             .children(turns)
@@ -957,6 +959,7 @@ impl SheetView {
         div().absolute().right(px(14.)).bottom(px(14.)).child(
             super::super::plan::afloat(cx)
                 .id("sheet-corner")
+                .debug_selector(|| "sheet-corner".into())
                 .role(Role::Toolbar)
                 .aria_label("Pages and size")
                 .flex()
@@ -1205,7 +1208,10 @@ impl SheetView {
     }
 
     fn on_a_card(&self, body: Div, cx: &App) -> Div {
-        let card = super::super::plan::afloat(cx).w(px(300.)).max_w(px((self.size.0 - 28.).max(180.)));
+        let card = super::super::plan::afloat(cx)
+            .debug_selector(|| "sheet-card".into())
+            .w(px(300.))
+            .max_w(px((self.size.0 - 28.).max(180.)));
         div().absolute().left(px(14.)).bottom(px(14.)).child(card.p_3().text_sm().child(body))
     }
 
@@ -1321,6 +1327,12 @@ impl SheetView {
                         }),
                     )
                     .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| this.scroll(event, cx)))
+                    .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+                    .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                        if !over && this.hover.take().is_some() {
+                            cx.notify();
+                        }
+                    }))
                     .child(
                         canvas(
                             {
@@ -1448,6 +1460,26 @@ impl Render for SheetView {
             .child(header)
             .child(stage)
             .into_any_element()
+    }
+}
+
+impl crate::beneath::Beneath for SheetView {
+    fn something_at(&self, at: Point<Pixels>, _: &App) -> bool {
+        self.aim(at).is_some()
+    }
+
+    fn is_framing(&self) -> bool {
+        self.hover.is_some()
+    }
+
+    fn carry(&mut self, by: Point<Pixels>, cx: &mut Context<Self>) {
+        self.eye.at = (self.eye.at.0 + f32::from(by.x), self.eye.at.1 + f32::from(by.y));
+        self.fits = false;
+        cx.notify();
+    }
+
+    fn stands(&self, _: &App) -> String {
+        format!("{:?} {:?} {:?}", self.eye, self.key, self.stops.as_ref().map(|s| s.ask.minute))
     }
 }
 
