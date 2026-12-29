@@ -444,6 +444,19 @@ impl Plan {
         };
         let mut all =
             div().flex().flex_col().child(self.head(thing, line, window, cx)).child(self.actions(thing, cx));
+        if let Some(off) = self.design.off_words(thing) {
+            let bad = Signal::of(cx).bad;
+            all = all.child(
+                div()
+                    .px_3()
+                    .pt_2()
+                    .flex()
+                    .gap_2p5()
+                    .debug_selector(|| "plan-off".into())
+                    .child(div().pt(px(6.)).child(dot(bad, 7.)))
+                    .child(div().flex_1().min_w_0().text_sm().line_height(px(19.)).child(off)),
+            );
+        }
         match &own.key {
             Key::Service(id) => {
                 if let Some(service) = self.service(id, cx).cloned() {
@@ -1982,15 +1995,18 @@ impl Plan {
             .filter(|p| ask.notices(p.1))
             .map(|p| if let Is::People(n) = things[p.1].is { n } else { 0 })
             .sum();
-        let everybody = !people.is_empty() && people.iter().all(|p| ask.notices(p.1));
+        let everybody = noticing > 0 && people.iter().all(|p| ask.notices(p.1) || design.is_off(p.1));
         let rows: Vec<_> = people
             .iter()
             .take(12)
             .map(|(end, i)| {
                 let own = &things[*i];
                 let Is::People(heads) = own.is else { return div() };
-                let gone = end.is_finite();
-                let tone = if !gone {
+                let before = design.is_off(*i);
+                let gone = end.is_finite() || before;
+                let tone = if before {
+                    bad
+                } else if !gone {
                     good
                 } else if *end <= ask.minute {
                     bad
@@ -2001,6 +2017,7 @@ impl Plan {
                 let missed: Vec<String> =
                     ask.missed(&design, *i).iter().map(|m| things[*m].name.to_string()).collect();
                 let lost = match missed.as_slice() {
+                    _ if before => "Could not go on before that either.".to_owned(),
                     [] if ask.cut_people.contains(i) => "Is cut off.".to_owned(),
                     [] => "Cannot go on.".to_owned(),
                     [one] => format!("Without {one}."),
@@ -2016,7 +2033,7 @@ impl Plan {
                             div()
                                 .flex()
                                 .child(div().flex_1().when(!gone, |el| el.text_color(muted)).child(who))
-                                .when(gone, |el| {
+                                .when(end.is_finite(), |el| {
                                     el.child(
                                         div()
                                             .font_family(MONO)

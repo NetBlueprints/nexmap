@@ -364,6 +364,10 @@ impl Page<'_> {
     }
 
     fn tolls(&mut self, tolls: &stops::Tolls) {
+        if let Some(off) = &tolls.off {
+            self.title("Without power");
+            let _ = write!(self.out, "<p>{}</p>", e(off));
+        }
         if tolls.all.is_empty() && tolls.wide.is_empty() {
             return;
         }

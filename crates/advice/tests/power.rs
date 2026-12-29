@@ -4,7 +4,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use nexmap_advice::{Scope, look};
 use nexmap_export::onesheet::{Facts, Tolls};
@@ -17,7 +17,9 @@ use nexmap_rack::{
     without_power,
 };
 use nexmap_running::{
+    examples::Example,
     net::{Net, Upset},
+    plan::{Ask, Design, Is, Key, Weights},
     tale::{Tale, words},
 };
 
@@ -58,17 +60,61 @@ fn without(document: &Document, gone: impl Fn(&nexmap_model::Device) -> bool) ->
     out
 }
 
+/// Everything that comes with NexMap to begin from.
+fn shipped() -> Vec<(String, Document)> {
+    let mut all = Vec::new();
+    for room in nexmap_rack::rooms::ready() {
+        let key = room.key();
+        all.push((format!("the room {key}"), room.document(Default::default())));
+        all.extend(room.on_both_sides(Default::default()).map(|d| (format!("both sides of {key}"), d)));
+    }
+    for template in nexmap_plan::templates::TEMPLATES {
+        all.push((template.key.into(), nexmap_plan::templates::build(template.key).unwrap()));
+    }
+    all.extend(Example::ALL.iter().map(|e| (e.name().into(), e.document())));
+    all
+}
+
+/// Nothing that comes with NexMap contradicts itself, nor has gear that no outlet is left for.
+#[test]
+fn what_comes_with_it_has_power_everywhere() {
+    let all = shipped();
+    assert!(all.len() > 20, "{}", all.len());
+    for (name, document) in all {
+        assert_eq!(without_power(&document), Vec::<Id>::new(), "{name}");
+        let racks = analyse(&document, Focus::default()).racks;
+        assert!(racks.iter().all(|r| !r.power.is_open()), "{name}: a rack in which nobody can say");
+        in_every_state(&document, &name);
+    }
+}
+
 #[test]
 fn every_place_gives_one_answer_about_power() {
     for (name, text) in PROJECTS {
-        let document = nexmap_model::load(text.as_bytes()).unwrap().document;
+        in_every_state(&nexmap_model::load(text.as_bytes()).unwrap().document, name);
+    }
+    // Projects of one's own, to look at them the same way.
+    let Ok(folder) = std::env::var("NEXMAP_PROJECTS") else { return };
+    for file in std::fs::read_dir(folder).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_some_and(|e| e == "nexmap")
+            && let Ok(loaded) = nexmap_model::load(&std::fs::read(&path).unwrap())
+        {
+            in_every_state(&loaded.document, &path.display().to_string());
+        }
+    }
+}
+
+/// As it is, and with one thing or another taken out.
+fn in_every_state(document: &Document, name: &str) {
+    {
         let is_strip = |d: &nexmap_model::Device| is_pdu(d) && !is_transfer_switch(d);
-        agree(&document, name);
-        agree(&without(&document, is_strip), &format!("{name} without a strip"));
-        agree(&without(&document, |d| is_pdu(d) || is_rack_ups(d)), &format!("{name} without a source"));
+        agree(document, name);
+        agree(&without(document, is_strip), &format!("{name} without a strip"));
+        agree(&without(document, |d| is_pdu(d) || is_rack_ups(d)), &format!("{name} without a source"));
         for feed in Feed::BOTH {
             let own = |d: &nexmap_model::Device| is_strip(d) && feed_of_source(d) == feed;
-            agree(&without(&document, own), &format!("{name} without the strips on {feed}"));
+            agree(&without(document, own), &format!("{name} without the strips on {feed}"));
         }
         let mut bare = document.clone();
         bare.rack_cables = Default::default();
@@ -100,7 +146,7 @@ fn agree(document: &Document, what: &str) {
     let in_rooms = net.dark.iter().filter_map(|n| net.nodes[*n].device.clone());
     assert_eq!(dark, in_rooms.collect(), "{what}: Rooms");
     let calm = Tale::calm(&net);
-    let off = |n: &usize| calm.shown(&net, *n, 0.) == 0.;
+    let off = |n: &usize| calm.level(*n, 0.) == 0.;
     let drawn_off = (0..net.nodes.len()).filter(off).filter_map(|n| net.nodes[n].device.clone());
     assert_eq!(dark, drawn_off.collect(), "{what}: drawn as off in Rooms");
     let rest = words(&net, &calm, 0.);
@@ -170,7 +216,8 @@ fn agree(document: &Document, what: &str) {
                 |id: &Id| matches!(failure.dark[id], DarkReason::UpsOverload | DarkReason::StripTrips);
             held.extend(own.iter().filter(|id| too_much(id)).cloned());
             // A whole score is only for a rack where nothing goes dark.
-            assert!(report.health.score != Some(100) || own.is_empty() && dark.is_empty(), "{what}");
+            let off = report.power.dark_now();
+            assert!(report.health.score != Some(100) || own.is_empty() && off.is_empty(), "{what}");
             goes.extend(own);
         }
         let words = failure.summary();
@@ -188,14 +235,8 @@ fn agree(document: &Document, what: &str) {
                 && (is_pdu(d) || is_rack_ups(d))
                 && cords.feeds_on(&d.id) == Feed::BOTH.map(|f| f == feed)
         });
-        // A UPS that carries a feed and is itself in a transfer switch may feed that switch in
-        // turn. Rooms cuts such a circle, and the racks do not see it.
-        let circle = document.devices.iter().filter(|d| is_rack_ups(d) && d.power_feed.is_some()).any(|d| {
-            let from = cords.inputs_of(&d.id);
-            from.iter().any(|(source, _)| is_transfer_switch(source))
-        });
         let broken: Vec<usize> = sources.filter_map(|d| net.of(&d.id)).collect();
-        if broken.is_empty() || circle {
+        if broken.is_empty() {
             continue;
         }
         let state = net.solve(&Upset { broken: broken.into_iter().collect(), ..Default::default() });
@@ -241,12 +282,48 @@ fn agree(document: &Document, what: &str) {
 
     // The sheet to print says that all is well only where it is.
     let facts = Facts::read(document);
-    for (feed, said) in Feed::BOTH.into_iter().zip(&facts.feeds) {
-        let goes = all.racks.iter().any(|r| !r.power.dark_if(feed).is_empty());
+    let tolls = Tolls::new(&facts);
+    for feed in Feed::BOTH {
+        let goes: usize = all.racks.iter().map(|r| r.power.dark_if(feed).len()).sum();
+        let Some(said) = facts.feeds.iter().find(|f| f.name == format!("Feed {feed}")) else {
+            assert_eq!(goes, 0, "{what}: nothing on the sheet about feed {feed}");
+            continue;
+        };
         let well = said.fine.contains("Everything has the other feed");
-        assert_eq!(well, !goes && open.is_empty() && dark.is_empty(), "{what}: {}", said.fine);
+        let both = facts.feeds.len() == 2;
+        assert_eq!(well, both && goes == 0 && open.is_empty() && dark.is_empty(), "{what}: {}", said.fine);
+        // Either it is said of the feed, or of the one thing that it is.
+        let told = tolls.all.iter().any(|t| said.things.contains(&t.thing) && t.dark >= goes);
+        let told = told || tolls.wide.iter().any(|w| w.name == said.name && w.dark == goes);
+        assert!(told || goes == 0 || tolls.all.len() > 4, "{what}: {goes} go dark with feed {feed}");
     }
-    assert!(Tolls::new(&facts).wide.iter().all(|w| !w.words.is_empty()));
+    assert!(tolls.wide.iter().all(|w| !w.words.is_empty()));
+    assert_eq!(tolls.off.is_some(), !dark.is_empty(), "{what}: {:?}", tolls.off);
+    let on_battery = facts.batteries.iter().flat_map(|b| &b.feeds).map(|(g, _)| &facts.gear[*g].id);
+    assert!(on_battery.into_iter().all(|id| !dark.contains(id)), "{what}: dark gear is on a UPS");
+
+    // Lifelines never says that something runs, stops or is missed which is off all the time.
+    let design = Design::new(document);
+    let is_off = |i: &usize| design.is_off(*i);
+    let off: HashSet<usize> = (0..design.things.len()).filter(is_off).collect();
+    let own = off.iter().filter(|i| matches!(design.things[**i].is, Is::Machine(_)));
+    let own: BTreeSet<Id> = own.filter_map(|i| design.things[*i].key.device().cloned()).collect();
+    assert!(own.is_subset(&dark) && !dark.is_empty() || own.is_empty(), "{what}: Lifelines");
+    assert!(off.iter().all(|i| design.off_words(*i).is_some()), "{what}");
+    let services = design.things.iter().filter(|t| t.is == Is::Service).count();
+    let quiet = off.iter().filter(|i| design.things[**i].is == Is::Service).count();
+    for thing in design.things.iter().filter(|t| !matches!(t.is, Is::Service | Is::People(_))) {
+        let Some(ask) = Ask::whole(&design, std::slice::from_ref(&thing.key)) else { continue };
+        let (now, later, on) = ask.count(&design);
+        assert_eq!(now + later + on + quiet, services, "{what}: without {}", thing.name);
+        let named = ask.back(&design).into_iter().chain(ask.cut.clone()).chain(ask.cut_people.clone());
+        assert!(named.into_iter().all(|i| !off.contains(&i)), "{what}: without {}", thing.name);
+        assert!(off.iter().all(|i| ask.is_broken(*i) || !ask.notices(*i)), "{what}: without {}", thing.name);
+        let is_mains = thing.key == Key::Mains;
+        assert!(!is_mains || ask.dark(&design) + off.len() >= dark.len(), "{what}");
+    }
+    let weights = Weights::new(&design, &Default::default()).unwrap();
+    assert!(weights.all.iter().all(|w| !off.contains(&w.0)), "{what}: {:?}", weights.all);
     assert!(powered > 0 || dark.is_empty() && open.is_empty(), "{what}");
 }
 

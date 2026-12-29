@@ -21,7 +21,7 @@ pub struct Ask {
     pub broken: Vec<Key>,
     /// The same, by their place among the things.
     pub at: Vec<usize>,
-    /// When each thing stops, in minutes. Never is infinite.
+    /// When each thing stops, in minutes. Never is infinite, and so is what is off already.
     pub ends: Vec<f32>,
     /// Those that go on with less.
     pub less: HashSet<usize>,
@@ -64,7 +64,8 @@ fn ends_of(design: &Design, outcome: &Outcome) -> Vec<f32> {
     // A machine that stands for many of the same has no node, and stops with all that is on it.
     for (at, thing) in design.things.iter().enumerate() {
         if design.node(at).is_none() && thing.key != Key::Nowhere && !design.children(at).is_empty() {
-            ends[at] = design.children(at).iter().map(|i| ends[*i]).fold(0., f32::max);
+            let on = design.children(at).iter().filter(|i| !design.is_off(**i));
+            ends[at] = on.map(|i| ends[*i]).reduce(f32::max).unwrap_or(f32::INFINITY);
         }
     }
     ends
@@ -106,9 +107,12 @@ impl Ask {
     /// The same, with what is cut off by it.
     pub fn and_cut(mut self, design: &Design, ways: &Ways) -> Self {
         // What stops with it passes nothing on either.
-        let down = design.things.iter().enumerate().filter(|(i, _)| self.end(*i) <= 0.);
-        let cut = ways.without(down.filter_map(|(_, t)| t.key.device()), &HashSet::new());
-        let at = |key: Key| design.at(&key).filter(|i| self.end(*i) > 0.);
+        let down = design.things.iter().enumerate().filter(|(i, _)| self.end(*i) <= 0. || design.is_off(*i));
+        let mut cut = ways.without(down.filter_map(|(_, t)| t.key.device()), &HashSet::new());
+        let before = ways.dark(&design.net);
+        cut.devices.retain(|id| !before.devices.contains(id));
+        cut.people.retain(|id| !before.people.contains(id));
+        let at = |key: Key| design.at(&key).filter(|i| self.end(*i) > 0. && !design.is_off(*i));
         let mut devices: Vec<usize> = cut.devices.into_iter().filter_map(|id| at(Key::Device(id))).collect();
         let people = cut.people.into_iter().filter_map(|id| at(Key::Person(id)));
         let mut people: Vec<usize> = people.filter(|i| !self.end(*i).is_finite()).collect();
@@ -151,6 +155,9 @@ impl Ask {
             n => Some(format!("{n} {one}s")),
         };
         let missing = design.missing();
+        if let Some(why) = self.off_already(design) {
+            return why;
+        }
         let what: Vec<String> =
             [some(services, "service"), some(dark, "device")].into_iter().flatten().collect();
         let mut said = String::new();
@@ -170,6 +177,15 @@ impl Ask {
             (false, Some(cut)) => format!("{said}, and {cut} {is} cut off."),
         };
         missing.map_or(said.clone(), |why| format!("{said} {why}"))
+    }
+
+    /// What to say of a question about what is off already.
+    pub fn off_already(&self, design: &Design) -> Option<String> {
+        let why = design.off_words(*self.at.first()?)?;
+        self.at.iter().all(|i| design.is_off(*i)).then(|| match self.at.len() {
+            1 => format!("Nothing changes. {why}"),
+            _ => "Nothing changes. All of them are off already.".into(),
+        })
     }
 
     /// Whether a thing is asked about itself.
@@ -204,10 +220,11 @@ impl Ask {
             .collect()
     }
 
-    /// Services that stop by the minute that is shown, that stop later, and that go on.
+    /// Services that stop by the minute that is shown, that stop later, and that go on. Those that
+    /// are off already are none of these.
     pub fn count(&self, design: &Design) -> (usize, usize, usize) {
-        let ends =
-            design.things.iter().enumerate().filter(|(i, t)| t.is == Is::Service && !self.is_broken(*i));
+        let asked = |i: usize| self.is_broken(i) || design.is_off(i);
+        let ends = design.things.iter().enumerate().filter(|(i, t)| t.is == Is::Service && !asked(*i));
         ends.fold((0, 0, 0), |(now, later, on), (i, _)| match self.end(i) {
             e if e <= self.minute => (now + 1, later, on),
             e if e.is_finite() => (now, later + 1, on),
@@ -218,7 +235,7 @@ impl Ask {
     /// What somebody who cannot go on misses: the needs of theirs that are not met any more.
     pub fn missed(&self, design: &Design, person: usize) -> Vec<usize> {
         let Some(thing) = design.things.get(person) else { return Vec::new() };
-        let gone = |i: &usize| self.end(*i).is_finite();
+        let gone = |i: &usize| self.end(*i).is_finite() || design.is_off(*i);
         let mut out: Vec<usize> = Vec::new();
         for need in thing.needs.iter().filter(|n| !n.optional) {
             let left = need.any.iter().filter(|i| !gone(i)).count();
@@ -240,7 +257,7 @@ impl Ask {
         let depth = design.net.depth();
         let turn = |i: usize| design.node(i).and_then(|n| depth.get(n)).copied().unwrap_or(0);
         let mut all: Vec<usize> = (0..design.things.len())
-            .filter(|i| self.end(*i).is_finite())
+            .filter(|i| self.end(*i).is_finite() && !design.is_off(*i))
             .filter(|i| matches!(design.things[*i].is, Is::Service | Is::Host | Is::Machine(_)))
             .filter(|i| design.things[*i].folded.is_none())
             .filter(|i| !matches!(design.things[*i].key, Key::Internet | Key::Nowhere))
@@ -320,7 +337,8 @@ impl Weights {
             if stop.load(Ordering::Relaxed) {
                 return None;
             }
-            if matches!(design.things[at].is, Is::People(_)) || design.things[at].folded.is_some() {
+            let is_none = matches!(design.things[at].is, Is::People(_)) || design.is_off(at);
+            if is_none || design.things[at].folded.is_some() {
                 continue;
             }
             let Some(ask) = Ask::new(design, &[design.things[at].key.clone()]) else { continue };

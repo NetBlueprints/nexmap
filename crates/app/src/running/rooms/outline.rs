@@ -119,9 +119,9 @@ impl Outlines {
     }
 
     /// What is drawn at a point, by what is in front.
-    pub fn at(&self, p: Pt, scale: f32, loose: Option<&Loose>) -> Option<Under> {
+    pub fn at(&self, p: Pt, scale: f32, loose: &[Loose]) -> Option<Under> {
         // It hangs in front of the wall that its cable ran along.
-        if let Some(loose) = loose.filter(|l| l.shapes.iter().any(|s| contains(s, p))) {
+        if let Some(loose) = loose.iter().find(|l| l.shapes.iter().any(|s| contains(s, p))) {
             return Some(Under::Lead(loose.lead));
         }
         let places = (0..self.scene.items.len()).rev().filter(|i| is_in(&self.boxes[*i], p));
@@ -142,7 +142,7 @@ impl Outlines {
             }
             What::Cable { run, from, to } => {
                 let way = self.scene.runs.get(*run)?;
-                if loose.is_some_and(|l| l.lead == way.lead) {
+                if loose.iter().any(|l| l.lead == way.lead) {
                     return None;
                 }
                 let drawn = cable_at(way.points.get(*from..=*to)?, way.look, 1., scale);
@@ -154,7 +154,7 @@ impl Outlines {
 
     /// What is meant at a point: what is drawn there, or else a cable that is seen close by, as
     /// nobody hits a line that thin.
-    pub fn meant(&self, p: Pt, scale: f32, near: f32, loose: Option<&Loose>) -> Option<Under> {
+    pub fn meant(&self, p: Pt, scale: f32, near: f32, loose: &[Loose]) -> Option<Under> {
         let here = self.at(p, scale, loose);
         if !matches!(here, None | Some(Under::Other)) {
             return here;

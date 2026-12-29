@@ -240,6 +240,9 @@ impl Pen<'_, '_> {
 
 impl Scene<'_> {
     fn state(&self, thing: usize) -> State {
+        if self.design.is_off(thing) && !self.ask.is_some_and(|a| a.is_broken(thing)) {
+            return State::Off;
+        }
         let Some(ask) = self.ask else { return State::On };
         let end = ask.end(thing);
         if ask.is_broken(thing) {
@@ -584,6 +587,7 @@ fn machine(scene: &Scene, spot: &Spot, sprites: &mut Sprites, pen: &mut Pen) {
     }
     let kind: SharedString = match state {
         State::Later(end) => minutes(end),
+        State::Off if scene.design.is_dark(spot.thing) => "no power".into(),
         State::Off | State::Broken => "stopped".into(),
         State::On if own.slug.is_empty() => "".into(),
         State::On => kind_name(own.slug).into(),

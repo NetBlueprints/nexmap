@@ -30,6 +30,13 @@ Whatever NexMap says about your design is so.
   in it. New ones from the library have both inlets on the back, and each says that the other carries on.
 - **What hangs on a transfer switch counts on the strip that feeds it**, so an overloaded strip is seen.
 - **After the first power cord of a device, the next one is offered on the other feed**, and no longer in the same strip.
+  If the rack has no outlet on the other feed, no second cord is offered.
+- **A UPS with outlets is a source of power for its rack**, once you say which feed it carries. Small racks with a UPS and
+  no strip, as in the "Home lab", now have a score. They said "no power strip is in this rack", while Lifelines had the
+  same gear on the UPS.
+- **A strip in a transfer switch no longer counts its load twice** while its own cord is not drawn.
+- **A transfer switch on which only one inlet is drawn** says that it stands for both. It said "The other input carries on"
+  beside "no spare".
 - **Gear in a transfer switch no longer counts as uneven feeds**, which **Balance feeds** could not even out.
 - **Units are counted as units, and cords as cords.** Two servers with two cords each were "4 units" that need a cord. A
   server with both its cords on one feed is no longer called single-corded.
@@ -37,10 +44,17 @@ Whatever NexMap says about your design is so.
   it.
 - **The diagram says when gear in a rack has no power**, and shows you where. It said "All clear" and "Nothing needs
   attention" before.
-- **Rooms says when gear has no power yet**, and draws it as off. It said "Everything works".
+- **Rooms says when gear has no power yet**, and draws it as off, with the services on it. It said "Everything works".
+- **The plan and the sheet know it too.** They no longer say that such gear runs, lasts for minutes on a battery, or
+  stops when something else does. The plan shows it as off and says why, and the sheet names it at its foot.
+- **The sheet says what one feed or one strip takes with it**, also where there is no other. It said "Nothing here takes
+  much else with it".
 - **Pull one of two plugs in Rooms, and it says that there is a second power supply.** It said "Nothing has stopped
-  yet." Click again for the second plug. After lightning, as many devices wake up as went dark.
-- **The lists of power cords say which are drawn and which are planned**, on the screen, in the PDF and in the file.
+  yet." Click again for the second plug, and the first one stays out. After lightning, as many devices wake up as went dark.
+- **The lists of power cords say which are drawn and which are planned**, on the screen, in the PDF and in the file. The
+  cords of transfer switches, UPS units and strips are in them as well.
+- **A power strip and a transfer switch are called that** in the parts list, the report and the sheet. They were counted
+  as UPS. A power cord has one name, "C14 to C13", whichever end you drew first.
 - **The sheet says that a feed can fail without harm only where the racks say so too.**
 - **A rack says when some of its gear is not in its power**, because nothing says what that gear draws.
 
@@ -99,6 +113,7 @@ Whatever NexMap says about your design is so.
 - **Put everything back** in Rooms stays where it is while the words above it change.
 - **The card of a tour goes away when you leave for another designer**, and is there again when you come back.
 - **No key changes what is behind a window.** View keys such as Ctrl+Shift+R worked behind an open one.
+- **The line of the feed test stays between the panels** in a window that is not wide, with **Restore** in sight.
 - "Power over the cable" is no longer cut on the sheet.
 - **"Done" goes away when you undo it**, and names keep their capitals.
 - **Your projects say when nothing in them is saved yet**, instead of "Nothing drawn yet" and "0 devices" beside

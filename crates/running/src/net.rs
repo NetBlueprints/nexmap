@@ -123,9 +123,11 @@ enum Root {
 pub struct Net {
     pub nodes: Vec<Node>,
     pub leads: Vec<Lead>,
-    /// Gear that the racks say has no power now, as it found no outlet. Rooms draws it as off. In
-    /// the count of what stops it is on, for that is about what happens next.
+    /// Gear that the racks say has no power now, as it found no outlet.
     pub dark: Vec<usize>,
+    /// How things are before anything happens. What is dark is off, with all that needs it, and it
+    /// is never said to stop: it has.
+    pub rest: State,
     pub services: Vec<Service>,
     pub people: Vec<Person>,
     /// Who needs something that they do not reach even now, as far as the design says, by
@@ -167,7 +169,7 @@ impl Upset {
 }
 
 /// Which nodes work, after how many steps each of the others stopped, and what it missed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct State {
     pub up: Vec<bool>,
     pub step: Vec<usize>,
@@ -176,8 +178,8 @@ pub struct State {
 }
 
 impl State {
-    /// Everything works.
-    pub fn rest(nodes: usize) -> Self {
+    /// Everything works. How a design is before anything happens is [`Net::rest`].
+    fn rest(nodes: usize) -> Self {
         Self { up: vec![true; nodes], step: vec![0; nodes], because: vec![None; nodes] }
     }
 
@@ -350,6 +352,7 @@ impl Net {
         net.running(document);
         net.lean();
         net.settle(document);
+        net.rest = net.solve(&Upset::default());
         net.busy(document);
         net
     }
@@ -410,8 +413,8 @@ impl Net {
     /// What is joined at one moment.
     /// Devices that people use and that work, and have lost their way to the internet.
     pub fn offline(&self, state: &State, upset: &Upset) -> Vec<usize> {
-        let (rest, now) = (State::rest(self.nodes.len()), self.reach(state, upset));
-        let before = self.reach(&rest, &Upset::default());
+        let now = self.reach(state, upset);
+        let before = self.reach(&self.rest, &Upset::default());
         let is_used = |n: &Node| {
             use DeviceType::*;
             n.sort.as_ref().is_some_and(|k| {
@@ -488,7 +491,7 @@ impl Net {
 
     /// Whether a node still works, and if not, what it missed.
     fn stands(&self, node: usize, state: &State, upset: &Upset, reach: &Reach) -> Result<(), Option<usize>> {
-        if upset.broken.contains(&node) {
+        if upset.broken.contains(&node) || self.dark.contains(&node) {
             return Err(None);
         }
         let powered = || {
@@ -799,6 +802,7 @@ impl Net {
     /// The same with something plugged in elsewhere, to see what that would change.
     pub fn moved(&self, device: usize, to: usize) -> Self {
         let mut net = self.clone();
+        net.dark.retain(|n| *n != device);
         for lead in &mut net.leads {
             if lead.power && lead.to == device && device != to {
                 lead.from = to;
@@ -806,6 +810,7 @@ impl Net {
         }
         net.without_circles();
         net.lean();
+        net.rest = net.solve(&Upset::default());
         net
     }
 }

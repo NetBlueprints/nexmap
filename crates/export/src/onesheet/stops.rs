@@ -28,19 +28,17 @@ pub struct Toll {
 
 impl Toll {
     pub fn count_words(&self) -> String {
-        // Where no service stops, the devices that do are counted.
-        both(if self.services > 0 { self.services } else { self.dark }, self.cut)
+        both(self.services, self.dark, self.cut)
     }
 
     pub fn share(&self, of: &Tolls) -> f64 {
-        let part = |n: usize, all: usize| if all == 0 { 0. } else { (n as f64 / all as f64).min(1.) };
-        if self.services > 0 { part(self.services, of.services) } else { part(self.cut, of.devices) }
+        of.part((self.services, self.dark, self.cut))
     }
 }
 
-/// "7 stop, 8 cut off"
-fn both(stop: usize, cut: usize) -> String {
-    match (stop, cut) {
+/// "7 stop, 8 cut off". Where no service stops, the devices that do are counted.
+fn both(services: usize, dark: usize, cut: usize) -> String {
+    match (if services > 0 { services } else { dark }, cut) {
         (n, 0) => format!("{n} stop"),
         (0, n) => format!("{n} cut off"),
         (n, cut) => format!("{n} stop, {cut} cut off"),
@@ -54,6 +52,8 @@ pub struct Wide {
     /// What fails, by its place among the things.
     pub things: Vec<usize>,
     pub services: usize,
+    /// Devices that stop with it.
+    pub dark: usize,
     /// Devices that are cut off, without those that fail.
     pub cut: usize,
     pub words: String,
@@ -61,7 +61,7 @@ pub struct Wide {
 
 impl Wide {
     pub fn count_words(&self) -> String {
-        both(self.services, self.cut)
+        both(self.services, self.dark, self.cut)
     }
 }
 
@@ -78,6 +78,8 @@ pub struct Tolls {
     pub most: usize,
     /// Why all of it is too low, when something is known to be missing.
     pub missing: Option<String>,
+    /// What has no power before anything stops.
+    pub off: Option<String>,
     services: usize,
     devices: usize,
 }
@@ -87,10 +89,10 @@ impl Tolls {
     pub fn new(f: &Facts) -> Self {
         let design = &f.design;
         let ways = design.document.as_ref().map(Ways::new);
+        let gives = |thing: usize| matches!(design.things[thing].is, Is::Power(_) | Is::Strip(_));
         let known: HashMap<usize, (usize, usize, Vec<usize>)> = {
-            let gear = f.gear.iter().filter(|g| {
-                g.services > 0 || f.batteries.iter().any(|b| f.gear[b.gear].id == g.id) || !g.down.is_empty()
-            });
+            let gear =
+                f.gear.iter().filter(|g| g.services > 0 || g.thing.is_some_and(gives) || !g.down.is_empty());
             let things = gear.filter_map(|g| g.thing);
             let count = |thing: usize| {
                 let ask = Ask::new(design, &[design.things[thing].key.clone()])?;
@@ -105,6 +107,7 @@ impl Tolls {
             services: design.count(|is| *is == Is::Service),
             devices: f.gear.len(),
             missing: design.missing(),
+            off: design.without_power(),
             most: known.values().map(|w| w.0).max().unwrap_or(0),
             ..Self::default()
         };
@@ -114,7 +117,13 @@ impl Tolls {
             let (services, dark, mut gone) = known.get(&thing).cloned().unwrap_or_default();
             gone.sort_unstable();
             // What takes one thing with it says little. One of three is much, though.
-            let many = services > 1 || gone.len() > 1;
+            let many = services > 1 || gone.len() > 1 || dark > 1;
+            // Whatever a strip takes goes with the UPS that it is plugged into.
+            let same = |up: &usize| known.get(up).is_some_and(|w| w.0 >= services && w.1 >= dark);
+            if matches!(design.things[thing].is, Is::Strip(_)) && design.things[thing].feeds.iter().any(same)
+            {
+                continue;
+            }
             if many || (services == 1 && out.services < 6) {
                 out.all.push(Toll { thing, services, dark, cut: gone.len(), words: String::new(), gone });
             }
@@ -134,8 +143,13 @@ impl Tolls {
 
     /// The share of the whole that several things at once take.
     pub fn share_of(&self, wide: &Wide) -> f64 {
+        self.part((wide.services, wide.dark, wide.cut))
+    }
+
+    /// Of the services where some stop, and of the devices otherwise.
+    fn part(&self, (services, dark, cut): (usize, usize, usize)) -> f64 {
         let part = |n: usize, all: usize| if all == 0 { 0. } else { (n as f64 / all as f64).min(1.) };
-        if wide.services > 0 { part(wide.services, self.services) } else { part(wide.cut, self.devices) }
+        if services > 0 { part(services, self.services) } else { part(dark.max(cut), self.devices) }
     }
 
     /// What fails together, where it says more than each thing alone.
@@ -166,6 +180,7 @@ impl Tolls {
             name,
             things,
             services,
+            dark: 0,
             cut,
             words,
         };
@@ -198,11 +213,19 @@ impl Tolls {
         }
         for feed in &f.feeds {
             let count = ask(&feed.things);
+            // One UPS or one strip that is the whole feed is said already.
+            let said = |t: &Toll| {
+                feed.things.contains(&t.thing) && (t.services, t.cut) == count && t.dark >= feed.dark
+            };
+            if self.all.iter().any(said) {
+                continue;
+            }
             let words = match count {
                 (0, 0) => feed.fine.clone(),
-                _ => "Not everything has the other feed.".into(),
+                _ => feed.bad.clone(),
             };
-            self.wide.push(made(feed.name.clone(), feed.things.clone(), count, words));
+            let made = made(feed.name.clone(), feed.things.clone(), count, words);
+            self.wide.push(Wide { dark: feed.dark, ..made });
         }
     }
 }
@@ -220,7 +243,11 @@ fn words_of(f: &Facts, toll: &Toll) -> String {
             return "Everything else here.".into();
         }
         let gone = f.those(&toll.gone);
-        return if dark.is_empty() { gone } else { format!("{dark}. Cut off: {gone}") };
+        return match (dark.is_empty(), gone.is_empty()) {
+            (true, _) => gone,
+            (_, true) => format!("{dark}."),
+            _ => format!("{dark}. Cut off: {gone}"),
+        };
     }
     let Some(ask) = Ask::new(design, &[design.things[toll.thing].key.clone()]) else { return dark };
     // Those that most others need are named first.
@@ -313,6 +340,8 @@ pub enum State {
     Later(f32),
     /// Runs, and has no way to the rest.
     Cut,
+    /// Was off before that, because nothing gives it power.
+    Before,
 }
 
 /// The question what stops, and its answer.
@@ -321,18 +350,24 @@ pub struct Stops {
     pub ask: Ask,
     /// What all that fails is called together, such as a rack or a feed.
     pub called: Option<String>,
+    /// What was off before.
+    off: HashSet<usize>,
 }
 
 impl Stops {
     /// `None` when none of it is there any more.
     pub fn new(f: &Facts, broken: &[Key]) -> Option<Self> {
         let design = &f.design;
-        Some(Self { ask: Ask::whole(design, broken)?, called: None })
+        let off = (0..design.things.len()).filter(|i| design.is_off(*i)).collect();
+        Some(Self { ask: Ask::whole(design, broken)?, called: None, off })
     }
 
     pub fn state(&self, thing: usize) -> State {
         if self.ask.is_broken(thing) {
             return State::Broken;
+        }
+        if self.off.contains(&thing) {
+            return State::Before;
         }
         match self.ask.end(thing) {
             end if end <= self.ask.minute => State::Off,
@@ -347,6 +382,10 @@ impl Stops {
         let design = &f.design;
         let name = |i: usize| design.things[i].name.to_string();
         let names: Vec<String> = self.ask.at.iter().map(|i| name(*i)).collect();
+        let what = self.called.clone().unwrap_or_else(|| list(&names, 3));
+        if let Some(why) = self.ask.off_already(design) {
+            return (format!("Without {what}"), why);
+        }
         let (now, later, on) = self.ask.count(design);
         let mut parts = Vec::new();
         if now + later + on > 0 {
@@ -405,7 +444,6 @@ impl Stops {
         if parts.is_empty() {
             parts.push("Nothing else stops, as far as is written down.".into());
         }
-        let what = self.called.clone().unwrap_or_else(|| list(&names, 3));
         (format!("Without {what}"), parts.join(" "))
     }
 }

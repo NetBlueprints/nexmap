@@ -855,22 +855,24 @@ impl<'a> Lay<'a> {
             }
             let words = "Nothing here takes much else with it, as far as is written down.";
             b.text(0., 26., words, w, QUIET, None);
+            if let Some(off) = &tolls.off {
+                b.text(used + 10., 9., off, w - used - 10., BODY, None);
+            }
             b.h = 32.;
             return b;
         }
-        if tolls.all.is_empty() {
-            let words = match tolls.most {
-                0 => "No single device takes anything else with it.",
-                1 => "No single device takes more than one service with it.",
-                _ => "",
-            };
-            b.text(used + 10., 9., words, w - used - 10., BODY, None);
+        let mut said: Vec<String> = tolls.off.iter().cloned().collect();
+        match (&tolls.missing, tolls.most) {
+            (Some(why), _) if !tolls.all.is_empty() => said.push(format!("At least that. {why}")),
+            (_, 0) if tolls.all.is_empty() => {
+                said.push("No single device takes anything else with it.".into());
+            }
+            (_, 1) if tolls.all.is_empty() => {
+                said.push("No single device takes more than one service with it.".into());
+            }
+            _ => {}
         }
-        if let Some(why) = &tolls.missing
-            && !tolls.all.is_empty()
-        {
-            b.text(used + 10., 9., &format!("At least that. {why}"), w - used - 10., BODY, None);
-        }
+        b.text(used + 10., 9., &said.join(" "), w - used - 10., BODY, None);
         const APART: f64 = 14.;
         let cw = ((w + APART) / shown.len() as f64 - APART).min(420.);
         for (n, foot) in shown.into_iter().enumerate() {

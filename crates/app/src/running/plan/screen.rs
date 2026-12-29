@@ -323,6 +323,12 @@ impl Plan {
         if later > 0 {
             text = format!("{now} stopped · {later} will stop · {on} go on");
         }
+        let before = (0..self.design.things.len())
+            .filter(|i| self.design.things[*i].is == Is::Service && self.design.is_off(*i))
+            .count();
+        if before > 0 {
+            text += &format!(" · {before} off before");
+        }
         if !ask.cut.is_empty() {
             text += &format!(" · {} cut off", ask.cut.len());
         }

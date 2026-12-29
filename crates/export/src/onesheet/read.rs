@@ -23,7 +23,7 @@ use nexmap_plan::{
 };
 use nexmap_rack::{gear::is_power_port, trace::Wiring};
 use nexmap_running::{
-    plan::{Design, Is, Key},
+    plan::{Ask, Design, Is, Key},
     scene::look_of,
 };
 
@@ -213,8 +213,12 @@ pub struct Together {
     pub name: String,
     /// Whatever fails, by its place among the things.
     pub things: Vec<usize>,
-    /// What it is about, where nothing at all follows.
+    /// What it is about, where no service stops.
     pub fine: String,
+    /// The same where some do.
+    pub bad: String,
+    /// Devices that go dark with it, as the racks count them.
+    pub dark: usize,
 }
 
 /// A battery, and what is on it.
@@ -267,8 +271,21 @@ fn role(device: &Device) -> String {
     if !own.trim().is_empty() {
         return own;
     }
-    many(&device.device_type, 1).trim_start_matches("1 ").to_owned()
+    many(&kind_of(device), 1).trim_start_matches("1 ").to_owned()
 }
+
+/// The kind of a device. Files keep a power strip and a transfer switch as a UPS.
+fn kind_of(device: &Device) -> DeviceType {
+    use nexmap_rack::gear::{is_pdu, is_transfer_switch};
+    match device {
+        d if is_transfer_switch(d) => DeviceType::Other(SWITCH.into()),
+        d if is_pdu(d) => DeviceType::Other(STRIP.into()),
+        d => d.device_type.clone(),
+    }
+}
+
+const STRIP: &str = "power strip";
+const SWITCH: &str = "transfer switch";
 
 /// What a kind is called when there are several.
 pub fn many(kind: &DeviceType, count: usize) -> String {
@@ -294,6 +311,8 @@ pub fn many(kind: &DeviceType, count: usize) -> String {
         Vm => ("virtual machine", "virtual machines"),
         PointOfSale => ("till", "tills"),
         VideoRecorder => ("recorder", "recorders"),
+        Other(own) if own.as_ref() == STRIP => (STRIP, "power strips"),
+        Other(own) if own.as_ref() == SWITCH => (SWITCH, "transfer switches"),
         Generic | Other(_) => ("device", "devices"),
         _ => {
             let kind = nexmap_art::Device::from_slug(kind.as_str()).map_or(kind.label(), |k| k.label());
@@ -594,9 +613,12 @@ impl Facts {
                 thing,
                 name: names::short(display_name(device), 80),
                 // "NAS, a NAS" says nothing.
-                role: Some(role(device))
-                    .filter(|r| !r.eq_ignore_ascii_case(display_name(device).trim()))
-                    .unwrap_or_default(),
+                role: {
+                    let own = role(device);
+                    let own = Some(own).filter(|r| !r.eq_ignore_ascii_case(display_name(device).trim()));
+                    let dark = thing.filter(|t| design.is_dark(*t)).map(|_| "no power".to_owned());
+                    dark.into_iter().chain(own).collect::<Vec<_>>().join(" \u{b7} ")
+                },
                 look: look_of(device),
                 address: names::short(&address, 60),
                 made: names::short(&made.join(" "), 80),
@@ -613,7 +635,7 @@ impl Facts {
                 up: None,
                 down: Vec::new(),
                 services: 0,
-                kind: device.device_type.clone(),
+                kind: kind_of(device),
                 id: device.id.clone(),
             });
         }
@@ -749,22 +771,24 @@ impl Facts {
                 name: format!("{} and {}", self.gear[*a].name, self.gear[*b].name),
                 things: vec![self.gear[*a].thing?, self.gear[*b].thing?],
                 fine: String::new(),
+                bad: String::new(),
+                dark: 0,
             })
         };
         self.pairs = all.iter().take(12).filter_map(pair).collect();
     }
 
-    /// Each feed with all that gives it, where there are two.
+    /// Each feed with all that gives it.
     fn find_feeds(&mut self, document: &Document) {
         use nexmap_rack::{
-            gear::{Feed, feed_of_source, is_transfer_switch},
+            gear::{Feed, feed_of_source, is_pdu, is_transfer_switch},
             power::RackPower,
         };
         let on = |feed: Feed| -> Vec<usize> {
             let sources = self.gear.iter().filter_map(|g| {
                 let device = document.devices.get(g.id.as_str())?;
                 // A transfer switch goes on from the other feed.
-                let gives = device.device_type == DeviceType::Ups
+                let gives = (device.device_type == DeviceType::Ups || is_pdu(device))
                     && device.rack_id.is_some()
                     && !is_transfer_switch(device);
                 g.thing.filter(|_| gives && feed_of_source(device) == feed)
@@ -772,9 +796,10 @@ impl Facts {
             sources.collect()
         };
         let (a, b) = (on(Feed::A), on(Feed::B));
-        if a.is_empty() || b.is_empty() {
+        if a.is_empty() && b.is_empty() {
             return;
         }
+        let both = !a.is_empty() && !b.is_empty();
         // The racks know what the cords alone do not: what has no strip, no outlet, or too much on
         // the feed that is left.
         let fleet = nexmap_rack::Fleet::new(document);
@@ -784,27 +809,41 @@ impl Facts {
             .into_iter()
             .map(|rack| RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads))
             .collect();
-        let made = |feed: Feed, things| Together {
-            name: format!("Feed {feed}"),
-            things,
-            fine: {
-                let dark: usize = racks.iter().map(|r| r.dark_if(feed).len()).sum();
+        let made = |feed: Feed, mut things: Vec<usize>| {
+            let dark: Vec<Id> = racks.iter().flat_map(|r| r.dark_if(feed)).collect();
+            // What is too much for the feed that is left stops as well, which no cord tells.
+            let keys: Vec<Key> = things.iter().map(|t| self.design.things[*t].key.clone()).collect();
+            if let Some(ask) = Ask::new(&self.design, &keys) {
+                let at = dark.iter().filter_map(|id| self.design.at(&Key::Device(id.clone())));
+                things.extend(at.filter(|t| !ask.end(*t).is_finite() && !self.design.is_off(*t)));
+            }
+            let dark = dark.len();
+            let devices = |n: usize| if n == 1 { "1 device".into() } else { format!("{n} devices") };
+            let go = if dark == 1 { "goes" } else { "go" };
+            let fine = {
                 let off: usize = racks.iter().map(|r| r.dark_now().len()).sum();
-                let devices = |n: usize| if n == 1 { "1 device".into() } else { format!("{n} devices") };
                 if dark > 0 {
-                    let go = if dark == 1 { "goes" } else { "go" };
                     format!("No service stops, but {} {go} dark.", devices(dark))
                 } else if racks.iter().any(RackPower::is_open) {
                     "Nothing stops that is on a power strip. Some racks have none yet.".into()
                 } else if off > 0 {
                     let have = if off == 1 { "has" } else { "have" };
                     format!("Nothing more stops, but {} {have} no power even now.", devices(off))
-                } else {
+                } else if both {
                     "Nothing stops. Everything has the other feed.".into()
+                } else {
+                    "Nothing hangs on it yet.".into()
                 }
-            },
+            };
+            let why = if both { "Not everything has the other feed" } else { "There is no other feed" };
+            let bad = match dark {
+                0 => format!("{why}."),
+                n => format!("{why}: {} {go} dark.", devices(n)),
+            };
+            Together { name: format!("Feed {feed}"), things, fine, bad, dark }
         };
-        self.feeds = vec![made(Feed::A, a), made(Feed::B, b)];
+        let all = [(Feed::A, a), (Feed::B, b)].into_iter().filter(|(_, things)| !things.is_empty());
+        self.feeds = all.map(|(feed, things)| made(feed, things)).collect();
     }
 
     /// Where everything is at one site, its name in front of every place says nothing.

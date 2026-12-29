@@ -558,6 +558,60 @@ impl Design {
         self.nodes.get(thing).copied().flatten()
     }
 
+    /// Whether something is off before anything happens, because no outlet is left for it or for
+    /// what it runs on.
+    pub fn is_off(&self, thing: usize) -> bool {
+        match self.node(thing) {
+            Some(node) => !self.net.rest.up.get(node).copied().unwrap_or(true),
+            // A machine that stands for many of the same.
+            None => {
+                let on = self.children(thing);
+                !on.is_empty() && on.iter().all(|i| self.is_off(*i))
+            }
+        }
+    }
+
+    /// Whether it is itself without power, and not what runs on something without.
+    pub fn is_dark(&self, thing: usize) -> bool {
+        self.node(thing).is_some_and(|n| self.net.dark.contains(&n))
+    }
+
+    /// Why a thing is off before anything happens, as a sentence about it.
+    pub fn off_words(&self, thing: usize) -> Option<String> {
+        if !self.is_off(thing) {
+            return None;
+        }
+        if self.is_dark(thing) {
+            return Some("It has no power, because no outlet is left for it in its rack.".into());
+        }
+        let on = self.machine(thing);
+        let on =
+            if on == thing { self.node(thing).and_then(|n| self.net.rest.because[n]) } else { self.node(on) };
+        Some(match on.and_then(|n| self.net.nodes.get(n)) {
+            Some(on) => format!("It is off, because {} has no power.", on.name),
+            None => "It is off, because what it needs has no power.".into(),
+        })
+    }
+
+    /// What has no power before anything happens. `None` when all of it has.
+    pub fn without_power(&self) -> Option<String> {
+        let dark: Vec<&str> =
+            self.things.iter().enumerate().filter(|(i, _)| self.is_dark(*i)).map(|(_, t)| &*t.name).collect();
+        let (who, them) = match dark.as_slice() {
+            [] => return None,
+            [one] => (format!("{one} has"), "it in its"),
+            [a, b] => (format!("{a} and {b} have"), "them in their"),
+            [a, b, more @ ..] => (format!("{a}, {b} and {} more have", more.len()), "them in their"),
+        };
+        let off = |i: &usize| self.things[*i].is == Is::Service && self.is_off(*i);
+        let services = match (0..self.things.len()).filter(off).count() {
+            0 => String::new(),
+            1 => " One service does not run because of that.".into(),
+            n => format!(" {n} services do not run because of that."),
+        };
+        Some(format!("{who} no power, because no outlet is left for {them} rack.{services}"))
+    }
+
     pub fn thing_of(&self, node: usize) -> Option<usize> {
         self.things_of.get(node).copied().flatten()
     }

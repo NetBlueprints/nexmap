@@ -9,6 +9,8 @@ use crate::net::{Kind, Net, State, Upset};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fate {
     GoesOn,
+    /// It is off before anything happens, because nothing in its rack gives it power.
+    Off,
     /// It goes on without something that it does better with, or with none to spare.
     Less,
     Stops {
@@ -36,7 +38,8 @@ pub struct Outcome {
 pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
     let count = net.nodes.len();
     let mut upset = upset.clone();
-    let mut fates = vec![Fate::GoesOn; count];
+    let mut fates: Vec<Fate> =
+        net.rest.up.iter().map(|up| if *up { Fate::GoesOn } else { Fate::Off }).collect();
     let mut held: Vec<f32> = net
         .nodes
         .iter()
@@ -80,7 +83,7 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
 
 fn note(fates: &mut [Fate], state: &State, now: f32) {
     for (i, fate) in fates.iter_mut().enumerate() {
-        if !state.up[i] && !matches!(fate, Fate::Stops { .. }) {
+        if !state.up[i] && !matches!(fate, Fate::Stops { .. } | Fate::Off) {
             *fate = Fate::Stops { after: now, step: state.step[i], because: state.because[i] };
         }
     }

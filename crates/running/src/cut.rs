@@ -6,6 +6,8 @@ use std::collections::HashSet;
 use nexmap_model::{Document, Id};
 use nexmap_plan::blast::{StressTest, Target};
 
+use crate::net::Net;
+
 /// The ways through a design. Keep one for as long as the design stays the same.
 pub struct Ways {
     test: StressTest,
@@ -28,6 +30,12 @@ impl Ways {
             test: StressTest::new(document),
             seats: seats.map(|p| (p.id.clone(), p.devices.clone())).collect(),
         }
+    }
+
+    /// What is cut off before anything happens, because its way leads through gear without power.
+    pub fn dark(&self, net: &Net) -> Cut {
+        let off = net.nodes.iter().zip(&net.rest.up).filter(|(_, up)| !**up);
+        self.without(off.filter_map(|(n, _)| n.device.as_ref()), &HashSet::new())
     }
 
     /// What is cut off while these devices are down and these links are out.

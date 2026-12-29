@@ -348,7 +348,9 @@ impl Rooms {
         let Some(mishap) = self.tale.mishap else { return };
         self.net = Rc::new(self.net.moved(device, to));
         self.tried = Some((device, to));
-        let calm = Tale::calm(&self.net);
+        // With all that is pulled out, however many cables that are.
+        let mut calm = Tale::calm(&self.net);
+        (calm.mishap, calm.upset.pulled) = (self.tale.mishap, self.tale.upset.pulled.clone());
         self.tale = Rc::new(Tale::happen(&self.net, mishap, 0., &calm).and_cut(&self.net, &self.ways));
         self.start();
         self.say(Sound::Connect, cx);
@@ -542,17 +544,19 @@ impl Rooms {
         }
     }
 
-    /// The cable that was pulled, as it hangs in the end.
-    fn loose(&self) -> Option<Loose> {
-        let Some(Mishap::Pulled(lead)) = self.tale.mishap else { return None };
-        let run = self.seen().runs.iter().position(|w| w.lead == lead)?;
-        Some(Loose { lead, shapes: self.seen().hanging(run, 1., 0.).shapes })
+    /// The cables that were pulled, as they hang in the end.
+    fn loose(&self) -> Vec<Loose> {
+        let out = |lead: &usize| {
+            let run = self.seen().runs.iter().position(|w| w.lead == *lead)?;
+            Some(Loose { lead: *lead, shapes: self.seen().hanging(run, 1., 0.).shapes })
+        };
+        self.tale.upset.pulled.iter().filter_map(out).collect()
     }
 
     /// What is drawn under the pointer.
     fn under(&self, at: Point<Pixels>) -> Option<Under> {
         let p = self.eye.back(self.local(at));
-        self.outlines().meant(p, self.eye.scale, 7. / self.eye.scale, self.loose().as_ref())
+        self.outlines().meant(p, self.eye.scale, 7. / self.eye.scale, &self.loose())
     }
 
     /// What a press there would unplug, or plug in again. That is framed before.
@@ -576,7 +580,7 @@ impl Rooms {
     /// A line along both sides of a cable, wherever it is now.
     fn round_lead(&self, lead: usize) -> Vec<Vec<Pt>> {
         let wide = |own: f32| own + 6. / self.eye.scale;
-        if let Some(loose) = self.loose().filter(|l| l.lead == lead) {
+        if let Some(loose) = self.loose().into_iter().find(|l| l.lead == lead) {
             return loose.shapes.into_iter().map(|s| s.points).collect();
         }
         let own = self.seen().runs.iter().filter(|w| w.lead == lead);
@@ -598,12 +602,11 @@ impl Rooms {
         self.leads_of(node).first().copied()
     }
 
-    /// Which cord a press on a machine pulls, by its place among them all: each in turn. `None`
-    /// is after the last one, when the press puts it back.
+    /// Which cord a press on a machine pulls, by its place among them all: the first that is still
+    /// in. `None` when all of them are out, and the press puts them back.
     fn turn(&self, node: usize) -> (Option<usize>, Vec<usize>) {
         let leads = self.leads_of(node);
-        let out = leads.iter().position(|l| self.tale.mishap == Some(Mishap::Pulled(*l)));
-        (Some(out.map_or(0, |i| i + 1)).filter(|i| *i < leads.len()), leads)
+        (leads.iter().position(|l| !self.tale.upset.pulled.contains(l)), leads)
     }
 
     /// The next thing that can be unplugged, for the keyboard.
@@ -647,22 +650,24 @@ impl Rooms {
     }
 
     fn pull(&mut self, aim: Option<Aim>, cx: &mut Context<Self>) {
-        let lead = match aim {
-            Some(Aim::Lead(lead)) => lead,
+        let back = match aim {
+            Some(Aim::Lead(lead)) if self.tale.upset.pulled.contains(&lead) => vec![lead],
+            Some(Aim::Lead(lead)) => return self.happen(Mishap::Pulled(lead), cx),
             Some(Aim::Node(node)) => match self.turn(node) {
-                (Some(next), leads) => leads[next],
-                (None, leads) => match leads.last() {
-                    Some(last) => *last,
-                    None => return,
-                },
+                (Some(next), leads) => return self.happen(Mishap::Pulled(leads[next]), cx),
+                (None, leads) => leads,
             },
             None => return,
         };
-        if self.tale.mishap == Some(Mishap::Pulled(lead)) {
-            self.mend(cx);
-        } else {
-            self.happen(Mishap::Pulled(lead), cx);
+        if back.is_empty() {
+            return;
         }
+        // Others that were pulled stay out.
+        let Some(tale) = self.tale.plug_in(&self.net, &back, self.clock()) else { return self.mend(cx) };
+        self.tale = Rc::new(tale.and_cut(&self.net, &self.ways));
+        self.start();
+        self.say(Sound::Connect, cx);
+        cx.notify();
     }
 
     // ---- drawing ------------------------------------------------------------
@@ -1705,12 +1710,17 @@ mod tests {
                 let node = rooms.net.nodes.iter().position(is_switch).unwrap();
                 let leads = rooms.leads_of(node);
                 assert_eq!(leads.len(), 2);
-                for lead in &leads {
+                for (n, lead) in leads.iter().enumerate() {
                     rooms.pull(Some(Aim::Node(node)), cx);
                     assert_eq!(rooms.tale.mishap, Some(Mishap::Pulled(*lead)));
+                    assert_eq!(rooms.tale.upset.pulled.len(), n + 1, "the one before stays out");
                 }
+                assert!(!rooms.tale.state.up[node], "with both out it is off");
+                rooms.pull(Some(Aim::Lead(leads[0])), cx);
+                assert!(rooms.tale.state.up[node] && !rooms.is_calm(), "one is back, and one is out");
+                rooms.pull(Some(Aim::Lead(leads[0])), cx);
                 rooms.pull(Some(Aim::Node(node)), cx);
-                assert!(rooms.is_calm(), "and then it is back");
+                assert!(rooms.is_calm(), "and then both are back");
                 // Where both come out of the wall, each of them is seen and can be hit.
                 if leads.iter().all(|l| rooms.net.leads[*l].from == 0) {
                     let all = painted(rooms);

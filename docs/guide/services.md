@@ -75,6 +75,7 @@ Choose something and then **What stops without it?**, or run **What stops if…?
 
 - What stops turns red, and so does the way there.
 - **When** says what stops at once and what stops when a battery is empty. Press a line to see that moment.
+- Gear for which [no outlet is left in its rack](rack-power.md) is off before you ask, and so is what runs on it. The plan shows it like that and says why. It does not count as stopping.
 - **Cut off** names what still runs but has no way to the rest, such as everything behind a switch. Only if nothing stops and nothing is cut off does it say **Nothing else stops**.
 - **Who notices** says for each team what they miss.
 - **What would help** has one piece of advice.
@@ -111,8 +112,8 @@ Under **Let life happen** something goes wrong: the cat finds the power strip, a
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/roomscat-dark.webp"><img src="images/roomscat-light.webp" alt="The cat lies on the power strip. The server and the PC are dark, four people are listed with what they cannot do, and NexMap suggests to put the server on the UPS"></picture>
 
-- Click a machine or a cable to pull its plug. What a click will pull has a frame first. Click it again to put it back. On the keyboard, <kbd>Right</kbd> goes to the next machine and <kbd>U</kbd> pulls the plug. A machine with a second power supply goes on, and that is said. The next click pulls its second plug instead, and the one after puts it back. The words beside the frame say which: *cord 2 of 2*.
-- What has no power in its rack yet is dark from the start, and the words at the side say so.
+- Click a machine or a cable to pull its plug. What a click will pull has a frame first. Click it again to put it back. On the keyboard, <kbd>Right</kbd> goes to the next machine and <kbd>U</kbd> pulls the plug. A machine with a second power supply goes on, and that is said. The next click pulls its second plug as well, and the one after puts them all back. Click a cord that hangs to put only that one back. The words beside the frame say which: *cord 2 of 2*.
+- What has no power in its rack yet is dark from the start, with all that runs on it, and the words at the side say so.
 - **Put everything back**, or <kbd>Esc</kbd>, does what it says.
 - **What would help** may offer to try something. That changes nothing until you choose **Keep it in the design**.
 - Right-click a machine to go to it in the plan. **See it as a plan** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd>) goes back.

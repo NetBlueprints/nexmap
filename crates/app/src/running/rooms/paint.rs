@@ -325,7 +325,7 @@ pub fn paint(view: &View, kept: &mut Kept, bounds: Bounds<Pixels>, window: &mut 
             .map(|item| if let What::Still(solid) = &item.what { batches(&solid.shapes) } else { Vec::new() })
             .collect();
     }
-    let level = |node: usize| view.tale.shown(view.net, node, view.clock);
+    let level = |node: usize| view.tale.level(node, view.clock);
     // The lights in the house are on the mains.
     let night = 1. - level(0);
     let mood = |owner: u16| {
@@ -483,15 +483,18 @@ pub fn paint(view: &View, kept: &mut Kept, bounds: Bounds<Pixels>, window: &mut 
                 let Some(way) = scene.runs.get(*run) else { continue };
                 let taken =
                     matches!(mishap, Some(Mishap::Cleaner(strip)) if way.from == 0 && way.to == strip);
-                let pulled = taken || matches!(mishap, Some(Mishap::Pulled(lead)) if way.lead == lead);
+                let pulled = taken || view.tale.upset.pulled.contains(&way.lead);
+                // One that was pulled earlier hangs still by now.
+                let is_new = taken || mishap == Some(Mishap::Pulled(way.lead));
                 let live = if way.look == Cable::Power {
                     level(way.from)
                 } else {
                     level(way.from).min(level(way.to))
                 };
                 if pulled {
-                    let slack = ease(arrived(0.7));
-                    let swing = if view.still { 0. } else { (since * 4.2).sin() * (-since * 0.7).exp() };
+                    let slack = if is_new { ease(arrived(0.7)) } else { 1. };
+                    let swing =
+                        if view.still || !is_new { 0. } else { (since * 4.2).sin() * (-since * 0.7).exp() };
                     let hang = scene.hanging(*run, slack, swing);
                     // All of it, once, where its first stretch is.
                     if *from == hang.first {

@@ -77,12 +77,12 @@ impl Net {
                     continue;
                 }
                 if is_transfer_switch(device) {
-                    // An input on each feed that there is, as the racks count it. With no strip
-                    // in the rack both are in the wall.
+                    // An input on each feed that there is, in what the racks have it in. With no
+                    // strip in the rack both are in the wall.
                     let on = power.inputs.get(&device.id).map_or([false; 2], |(_, on)| *on);
                     for feed in Feed::BOTH.into_iter().filter(|f| on == [false; 2] || on[*f as usize]) {
-                        let strip = strips.iter().find(|s| s.0 == feed).map(|s| s.1);
-                        let from = strip.or_else(|| behind(feed).first().copied()).unwrap_or(0);
+                        let planned = power.input_on(&device.id, feed).filter(|_| on[feed as usize]);
+                        let from = planned.and_then(|strip| self.of(strip)).unwrap_or(0);
                         found.push((from, node, input(feed as usize)));
                     }
                     continue;
@@ -92,10 +92,9 @@ impl Net {
                     continue;
                 }
                 let mut count = 0;
-                let dark = dark.contains(&device.id);
                 for cord in power.cords_of(&device.id) {
                     // One without an outlet carries nothing, as the racks have it.
-                    if !dark && !power.is_live(cord) {
+                    if !power.is_live(cord) {
                         continue;
                     }
                     // Where none has an outlet it is in the same strip as the others, somehow.
@@ -162,7 +161,8 @@ impl Net {
                 self.nodes[node].kind,
                 Kind::Gear { own_battery: false, .. } | Kind::Strip | Kind::Ups { .. }
             );
-            if has_plug && !fed.contains(&node) {
+            // What found no outlet in its rack is not in the wall either.
+            if has_plug && !fed.contains(&node) && !self.dark.contains(&node) {
                 self.cord(0, node, None, None);
             }
         }

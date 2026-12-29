@@ -889,6 +889,7 @@ impl SheetView {
                     State::Off => ", stops",
                     State::Later(_) => ", stops later",
                     State::Cut => ", cut off",
+                    State::Before => ", was off before",
                     State::On => ", goes on",
                 };
             }

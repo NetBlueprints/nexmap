@@ -771,6 +771,37 @@ fn what_is_on_a_battery_is_the_same_on_the_sheet_as_in_the_racks() {
     assert!(words.contains("are on a UPS 2"), "{words}");
 }
 
+/// With one strip nothing has another feed, and the foot says what goes with it. What no outlet is
+/// left for is said there and on its own card.
+#[test]
+fn a_design_with_one_strip_says_what_hangs_on_it() {
+    use nexmap_model::{DeviceType::Server, Rack};
+    let kinds = [(Server, "one"), (Server, "two"), (Server, "three")];
+    let mut document = joined(&kinds, &[("one", "two"), ("two", "three")]);
+    let rack = Rack::new("R1", 24);
+    let rack_id = rack.id.clone();
+    document.racks.insert(rack);
+    for (n, (_, name)) in kinds.iter().enumerate() {
+        document.devices.update(name, |d| {
+            (d.rack_id, d.ru, d.watts) = (Some(rack_id.clone()), Some(1 + 3 * n as i32), Some(100.));
+        });
+    }
+    let strip = nexmap_rack::suggestions::add_strip(&mut document, &rack_id, nexmap_rack::Feed::A).unwrap();
+    let read = |document: &Document| {
+        let phone = super::phone::column(document).html;
+        (written_on(&laid(document, Paper::A3)).join(" "), phone)
+    };
+    let (paper, phone) = read(&document);
+    assert!(!paper.contains("Nothing here takes much") && !paper.contains("no power"), "{paper}");
+    assert!(paper.contains("3 stop") && paper.contains("3 devices stop with it."), "{paper}");
+    assert!(phone.contains("3 stop") && !phone.contains("Without power"));
+    document.devices.update(strip.as_str(), |d| d.interfaces.truncate(2));
+    let (paper, phone) = read(&document);
+    let said = "has no power, because no outlet is left for it in its rack.";
+    assert!(paper.contains(said) && phone.contains(said), "{paper}");
+    assert!(paper.contains("no power \u{b7}") && paper.contains("2 stop"), "{paper}");
+}
+
 /// Words that are each unlike the others, so that none can be missing unseen.
 fn long_note(letters: usize) -> String {
     let mut out = String::from("If the internet is gone, call Ines, 0555 0100, or Piotr.");

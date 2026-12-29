@@ -265,6 +265,17 @@ fn a_second_power_supply_is_told_when_a_plug_is_out() {
         words(&net, &after(&net, Mishap::Pulled(lead(&net, from, to, true))), 60.).then
     };
     assert_eq!(then("PDU A", "srv-01"), "It has a second power supply, and goes on.");
+    // The second one leaves the first where it is: out.
+    let plugs = ["PDU A", "PDU B"].map(|from| lead(&net, from, "srv-01", true));
+    let one = after(&net, Mishap::Pulled(plugs[0]));
+    let both = Tale::happen(&net, Mishap::Pulled(plugs[1]), 60., &one);
+    let said = words(&net, &both, 60.);
+    assert_eq!(said.what, "Two plugs of srv-01 are out.");
+    assert!(said.then.ends_with("-01 goes dark."), "{}", said.then);
+    assert_eq!(down(&net, &both), ["srv-01"]);
+    let back = both.plug_in(&net, &plugs[1..], 60.).unwrap();
+    assert_eq!(words(&net, &back, 60.).then, "It has a second power supply, and goes on.");
+    assert!(both.plug_in(&net, &plugs, 60.).is_none(), "then all is as it was");
     assert!(then("PDU A", "srv-02").ends_with("-02 goes dark."));
 
     // A transfer switch has one plug on each strip, and what is in it goes on with either.

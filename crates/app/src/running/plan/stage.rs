@@ -421,6 +421,8 @@ impl Plan {
             let end = ask.end(at);
             words += &if ask.is_broken(at) {
                 ", asked about".to_owned()
+            } else if self.design.is_off(at) {
+                ", was off before".into()
             } else if end <= 0. {
                 ", stops at once".into()
             } else if end.is_finite() {
@@ -431,6 +433,9 @@ impl Plan {
         } else {
             let (needs, users) = (thing.needs.len(), self.design.users(at).len());
             words += &format!(", needs {needs}, needed by {users}");
+            if let Some(off) = self.design.off_words(at) {
+                words += &format!(". {off}");
+            }
         }
         words.into()
     }

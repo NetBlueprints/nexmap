@@ -1,6 +1,6 @@
 //! The course of a mishap in time, and what is said about it.
 
-use nexmap_model::DeviceType;
+use nexmap_model::{DeviceType, Id};
 
 use crate::cut::Ways;
 use crate::net::{Kind, Net, Node, State, Upset};
@@ -60,6 +60,12 @@ struct Turn {
     to: f32,
 }
 
+impl Turn {
+    fn still(level: f32) -> Self {
+        Self { at: 0., from: level, to: level }
+    }
+}
+
 fn ease(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
@@ -67,12 +73,11 @@ fn ease(t: f32) -> f32 {
 
 impl Tale {
     pub fn calm(net: &Net) -> Self {
-        let n = net.nodes.len();
         Self {
             mishap: None,
             upset: Upset::default(),
-            state: State::rest(n),
-            turns: vec![Turn { at: 0., from: 1., to: 1. }; n],
+            state: net.rest.clone(),
+            turns: net.rest.up.iter().map(|up| Turn::still(f32::from(u8::from(*up)))).collect(),
             batteries: Vec::new(),
             again: false,
             waking: false,
@@ -88,9 +93,14 @@ impl Tale {
         let leads = self.upset.pulled.iter().filter_map(|l| net.leads.get(*l)).filter(|l| !l.power);
         let links = leads.filter_map(|l| l.id.clone()).collect();
         let cut = ways.without(down.filter_map(|(n, _)| n.device.as_ref()), &links);
-        let is_cut = |n: &Node| n.device.as_ref().is_some_and(|d| cut.devices.contains(d));
+        let was = ways.dark(net);
+        let is_cut = |n: &Node| {
+            let is = |d| cut.devices.contains(d) && !was.devices.contains(d);
+            n.device.as_ref().is_some_and(is)
+        };
         self.cut = (0..net.nodes.len()).filter(|i| is_cut(&net.nodes[*i])).collect();
-        let people = net.people.iter().filter(|p| cut.people.contains(&p.id)).map(|p| p.node);
+        let is_new = |p: &Id| cut.people.contains(p) && !was.people.contains(p);
+        let people = net.people.iter().filter(|p| is_new(&p.id)).map(|p| p.node);
         self.cut_people = people.filter(|n| self.state.up[*n]).collect();
         self
     }
@@ -100,7 +110,8 @@ impl Tale {
         self.level(person, clock) > 0.5 && (clock < ARRIVES || !self.cut_people.contains(&person))
     }
 
-    /// Something happens now. The clock starts again at zero.
+    /// Something happens now. The clock starts again at zero. A cable that was pulled before stays
+    /// out when the next one is pulled.
     pub fn happen(net: &Net, mishap: Mishap, clock: f32, before: &Self) -> Self {
         let mut upset = Upset::default();
         match mishap {
@@ -112,6 +123,9 @@ impl Tale {
                 upset.broken.insert(0);
             }
             Mishap::Pulled(lead) => {
+                if let Some(Mishap::Pulled(_)) = before.mishap {
+                    upset = before.upset.clone();
+                }
                 upset.pulled.insert(lead);
             }
             Mishap::Storm => {
@@ -121,6 +135,15 @@ impl Tale {
         }
         let wait = if matches!(mishap, Mishap::Pulled(_) | Mishap::Outage) { 0.35 } else { ARRIVES };
         Self::from(net, Some(mishap), upset, before, clock, wait)
+    }
+
+    /// Plugs some cables in again while others stay out. `None` where none does, which is
+    /// [`Self::mend`].
+    pub fn plug_in(&self, net: &Net, leads: &[usize], clock: f32) -> Option<Self> {
+        let mut upset = self.upset.clone();
+        upset.pulled.retain(|l| !leads.contains(l));
+        let last = upset.pulled.iter().copied().max()?;
+        Some(Self::from(net, Some(Mishap::Pulled(last)), upset, self, clock, 0.1))
     }
 
     fn from(net: &Net, mishap: Option<Mishap>, upset: Upset, before: &Self, clock: f32, wait: f32) -> Self {
@@ -159,8 +182,10 @@ impl Tale {
     pub fn mend(&self, net: &Net, clock: f32) -> Self {
         let mut calm = Self::calm(net);
         let depth = net.depth();
-        let mut order: Vec<(usize, usize)> =
-            (0..net.nodes.len()).filter(|i| !self.state.up[*i]).map(|i| (depth[i], i)).collect();
+        let mut order: Vec<(usize, usize)> = (0..net.nodes.len())
+            .filter(|i| !self.state.up[*i] && net.rest.up[*i])
+            .map(|i| (depth[i], i))
+            .collect();
         order.sort_unstable();
         let mut at = 0.35;
         let mut last = order.first().map_or(0, |o| o.0);
@@ -199,11 +224,6 @@ impl Tale {
         turn.from + (turn.to - turn.from) * ease((clock - turn.at) / FADE)
     }
 
-    /// The same as it is drawn: what has no power to begin with is off, whatever happens.
-    pub fn shown(&self, net: &Net, node: usize, clock: f32) -> f32 {
-        if net.dark.contains(&node) { 0. } else { self.level(node, clock) }
-    }
-
     /// When a node changes, and whether it comes on.
     pub fn turn(&self, node: usize) -> Option<(f32, bool)> {
         let turn = self.turns.get(node)?;
@@ -221,9 +241,9 @@ impl Tale {
         if self.mishap.is_some() { last.max(ARRIVES + 0.4) } else { last }
     }
 
-    /// The nodes that have stopped by a time, without what caused it.
+    /// The nodes that have stopped by a time, without what caused it and what was off before.
     pub fn stopped<'n>(&self, net: &'n Net, clock: f32) -> Vec<(usize, &'n Node)> {
-        let down = |i: usize| self.level(i, clock) < 0.5 && !self.upset.broken.contains(&i);
+        let down = |i: usize| self.level(i, clock) < 0.5 && !self.upset.broken.contains(&i) && net.rest.up[i];
         net.nodes.iter().enumerate().filter(|(i, _)| down(*i)).collect()
     }
 }
@@ -269,10 +289,25 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
                 [one] => (format!("{} has", name(one)), "it"),
                 more => (format!("{} devices have", more.len()), "them"),
             };
-            Words {
-                what: format!("{who} no power yet."),
-                then: format!("No outlet is left for {them} in the rack. Everything else has power."),
+            let off = |want: &dyn Fn(usize, &Node) -> bool| {
+                let all = net.nodes.iter().enumerate();
+                all.filter(|(i, n)| !net.rest.up[*i] && !net.dark.contains(i) && want(*i, n)).count()
+            };
+            let services = off(&|i, _| net.counts_as_service(i));
+            let mut then = format!("No outlet is left for {them} in the rack.");
+            match off(&|_, n| matches!(n.kind, Kind::Gear { .. } | Kind::Ups { .. } | Kind::Strip)) {
+                0 => {}
+                1 => then += &format!(" One more device that hangs on {them} is off too."),
+                n => {
+                    then += &format!(" {} more devices that hang on {them} are off too.", capital(&count(n)))
+                }
             }
+            match services {
+                0 => {}
+                1 => then += " One service does not run because of that.",
+                n => then += &format!(" {} services do not run because of that.", capital(&count(n))),
+            }
+            Words { what: format!("{who} no power yet."), then: format!("{then} Everything else has power.") }
         } else {
             Words {
                 what: "Everything works.".into(),
@@ -285,6 +320,7 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
         Mishap::Cleaner(_) => "The cleaner needed a socket.".into(),
         Mishap::Digger => "A digger found the fibre before the map did.".into(),
         Mishap::Outage => "The power is out in the whole street.".into(),
+        Mishap::Pulled(_) if tale.upset.pulled.len() > 1 => out_words(net, tale),
         Mishap::Pulled(lead) => match net.leads.get(lead) {
             Some(l) if l.power => format!("The plug of {} is out.", lower(l.to)),
             Some(l) => format!("The cable from {} to {} is out.", lower(l.from), lower(l.to)),
@@ -321,7 +357,10 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
         .filter(|(i, n)| matches!(n.kind, Kind::Service(_)) && !net.counts_as_service(*i))
         .map(|(i, _)| lower(*i))
         .collect();
+    let was_off = matches!(mishap, Mishap::Pulled(lead)
+        if net.leads.get(lead).is_some_and(|l| l.power && !net.rest.up[l.to]));
     match (gear.len(), services) {
+        (0, 0) if was_off => then.push("It had no power before that either.".into()),
         (0, 0) if (1..=3).contains(&hosts.len()) => then.push(format!(
             "{} {}.",
             capital(&list(&hosts)),
@@ -359,10 +398,31 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
     Words { what, then: then.join(" ") }
 }
 
+/// "Two plugs of the server are out.", when more than one is.
+fn out_words(net: &Net, tale: &Tale) -> String {
+    let mut leads: Vec<usize> = tale.upset.pulled.iter().copied().collect();
+    leads.sort_unstable();
+    let leads: Vec<_> = leads.iter().filter_map(|l| net.leads.get(*l)).collect();
+    let n = capital(&count(leads.len()));
+    let mut of: Vec<usize> = leads.iter().map(|l| l.to).collect();
+    of.dedup();
+    let name = |i: &usize| net.nodes.get(*i).map_or_else(String::new, |n| named(&n.name));
+    match (leads.iter().all(|l| l.power), of.as_slice()) {
+        (true, [one]) => format!("{n} plugs of {} are out.", name(one)),
+        (true, [a, b]) => format!("The plugs of {} and {} are out.", name(a), name(b)),
+        (true, _) => format!("{n} plugs are out."),
+        _ if leads.iter().any(|l| l.power) => format!("{n} plugs and cables are out."),
+        _ => format!("{n} cables are out."),
+    }
+}
+
 /// How many other supplies keep a machine on whose plug is out.
 fn other_supplies(net: &Net, tale: &Tale) -> usize {
     let Some(Mishap::Pulled(lead)) = tale.mishap else { return 0 };
     let Some(to) = net.leads.get(lead).filter(|l| l.power).map(|l| l.to) else { return 0 };
+    if tale.upset.pulled.iter().any(|l| net.leads.get(*l).is_some_and(|l| l.to != to)) {
+        return 0;
+    }
     let has_several = matches!(net.nodes[to].kind, Kind::Gear { own_battery: false, .. } | Kind::Strip);
     let goes_on = tale.state.up[to] && has_several;
     let live = |(i, l): &(usize, &crate::net::Lead)| {
@@ -538,7 +598,7 @@ pub fn advice(net: &Net, tale: &Tale) -> Option<Advice> {
         .nodes
         .iter()
         .enumerate()
-        .filter(|(i, n)| !tale.state.up[*i] && matches!(n.kind, Kind::Gear { .. }))
+        .filter(|(i, n)| !tale.state.up[*i] && net.rest.up[*i] && matches!(n.kind, Kind::Gear { .. }))
         .max_by_key(|(i, _)| net.runs_on(*i))
         .filter(|(i, _)| net.runs_on(*i) > 0)?;
     // Only worth saying when it would have gone on.
