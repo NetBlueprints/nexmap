@@ -340,6 +340,14 @@ impl Index {
         &self.around
     }
 
+    /// Somebody looks for Lifelines by its name, and it is off: where it is turned on.
+    pub fn where_lifelines_is(&self, text: &str) -> Option<&'static str> {
+        let text = text.trim().to_lowercase();
+        let named = text.len() > 3 && "lifelines".starts_with(&text);
+        (named && !self.around.lifelines && !self.around.has_lifelines)
+            .then_some("Lifelines is off. Turn it on in the settings, under Canvas.")
+    }
+
     /// What to offer before anything is typed.
     pub fn start(&self) -> Vec<Entry> {
         let recent = |most: usize| {
@@ -585,12 +593,27 @@ mod tests {
                     assert!(!goes || (has_lifelines && document.is_some()), "{what}: {word}");
                 }
                 assert!(named(true, "lifelines").contains(&"app::NewServices"), "{what}");
+                // The way there is found by that name wherever there is one.
+                let goes = |lifelines| named(lifelines, "lifelines").contains(&"app::OpenServices");
+                assert_eq!(goes(true), document.is_some(), "{what}");
+                assert_eq!(goes(false), document.is_some() && has_lifelines, "{what}");
                 // Where there is nothing of it, nothing is found by its name either.
                 if !has_lifelines && scope != Scope::Plan {
                     assert_eq!(named(false, "lifelines"), Vec::<&str>::new(), "{what}");
                 }
             }
         }
+    }
+
+    #[test]
+    fn with_lifelines_off_its_name_says_where_to_turn_it_on() {
+        let said = |lifelines, has_lifelines, text| {
+            let around = Around { lifelines, has_lifelines, ..Around::new(Scope::Home) };
+            Index::new(around).where_lifelines_is(text).is_some()
+        };
+        assert!(said(false, false, "lifelines") && said(false, false, " Life"));
+        assert!(!said(true, false, "lifelines") && !said(false, true, "lifelines"));
+        assert!(!said(false, false, "") && !said(false, false, "line") && !said(false, false, "lifelines 2"));
     }
 
     #[test]
