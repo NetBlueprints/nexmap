@@ -1389,14 +1389,15 @@ impl RackDesigner {
             out = out.child(fact(format!("Cord on {}", report.power.feed_label(cord)), plug, cx));
         }
         if let Some(strip) = report.power.strips_and_switches().find(|s| s.strip == device.id) {
-            out = out
-                .child(fact("Load now", strip.load.describe(strip.load.normal), cx))
-                .child(fact(
+            // A UPS carries its feed together with the others there, and that is said below.
+            if !strip.is_ups {
+                out = out.child(fact("Load now", strip.load.describe(strip.load.normal), cx)).child(fact(
                     if is_transfer_switch(device) { "If a feed fails" } else { "If the other feed fails" },
                     strip.load.describe(strip.load.failover),
                     cx,
-                ))
-                .child(fact("Outlets", format!("{} of {} used", strip.outlets_used, strip.outlets), cx));
+                ));
+            }
+            out = out.child(fact("Outlets", format!("{} of {} used", strip.outlets_used, strip.outlets), cx));
         }
         for failure in &work.analysis.failures {
             if let Some(fate) = report.power.fate(&device.id, failure) {

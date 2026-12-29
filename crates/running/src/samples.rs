@@ -201,7 +201,7 @@ pub fn office() -> Document {
     let street = m.room("Street");
     m.add(T::Isp, Some("cabinet"), "Fibre line", &street, 0.);
     m.rack(
-        "std-24u",
+        "std-24u-deep",
         "Rack 1",
         &server,
         &[
@@ -219,7 +219,7 @@ pub fn office() -> Document {
             (10, "blank", "blank-02", 0.),
             (9, "server-1u", "Backup host", 90.),
             (8, "pdu-1u", "PDU", 0.),
-            (7, "vented", "vent-02", 0.),
+            (7, "pdu-1u", "PDU 2", 0.),
             (4, "drawer", "drawer-01", 0.),
             (1, "ups-3u", "Rack UPS", 0.),
         ],

@@ -317,7 +317,7 @@ impl Table {
                             plain(vec![
                                 r.quantity.to_string(),
                                 r.name(),
-                                r.device_type.label().to_owned(),
+                                r.kind.clone(),
                                 if r.watts > 0. { kilowatts(r.watts) } else { "–".into() },
                                 if r.weight_kg > 0. {
                                     format!("{:.1} kg", r.weight_kg)

@@ -1917,7 +1917,7 @@ impl Render for PartsEditor {
         let spark = Signal::of(cx).spark;
         let slot = Slot::of(&device);
         let supplies = parts::supplies_of(&device).len();
-        let mut about = vec![device.device_type.label().to_owned(), format!("{}U", slot.span)];
+        let mut about = vec![nexmap_rack::gear::kind_label(&device).to_owned(), format!("{}U", slot.span)];
         about.push(match parts::port_count(&device.parts, &device.interfaces) {
             1 => "1 port".into(),
             n => format!("{n} ports"),
@@ -2139,7 +2139,10 @@ pub(super) fn supply_facts(
         let words = if open {
             "What happens if it fails is not known until a power strip is in the rack."
         } else if stays && nexmap_rack::gear::is_transfer_switch(device) {
-            "If it fails, the other input carries on."
+            match supplies.len() {
+                1 => "It stands for both inputs, one on each feed.",
+                _ => "If it fails, the other input carries on.",
+            }
         } else if supplies.len() == 1 {
             "The only one. Without it the device is off."
         } else if stays && supplies.len() == 2 {

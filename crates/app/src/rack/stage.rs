@@ -1034,7 +1034,7 @@ impl RackDesigner {
                     .items_center()
                     .gap_2()
                     .children(self.render_hand(cx))
-                    .children(self.render_failure(cx))
+                    .children(self.render_failure(cx).map(|bar| div().max_w_full().px_3().child(bar)))
                     .children(self.render_focus_bar(cx))
                     .children(above.map(|el| el.self_start().ml_3().max_w(px(corner)))),
             )
@@ -1235,11 +1235,13 @@ impl RackDesigner {
                     .max_w(px(620.)),
                 )
                 .child(
-                    Button::new("rack-recover")
-                        .outline()
-                        .xsmall()
-                        .label("Restore")
-                        .on_click(cx.listener(|this, _, _, cx| this.fail_feed(None, cx))),
+                    div().flex_none().debug_selector(|| "rack-recover".into()).child(
+                        Button::new("rack-recover")
+                            .outline()
+                            .xsmall()
+                            .label("Restore")
+                            .on_click(cx.listener(|this, _, _, cx| this.fail_feed(None, cx))),
+                    ),
                 ),
         )
     }

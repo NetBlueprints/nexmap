@@ -37,7 +37,7 @@ fn details(document: &Document, device: &Device, links: &[&nexmap_model::Link], 
         out,
         "<article data-for=\"{}\" hidden><div class=\"own\"><p class=\"eyebrow\">{}</p><h2>{}</h2><dl>",
         escape(id.as_str()),
-        e(device.device_type.label()),
+        e(nexmap_rack::gear::kind_label(device)),
         e(display_name(device))
     );
     let make = [&device.vendor, &device.model].map(|t| t.as_deref().unwrap_or_default()).join(" ");

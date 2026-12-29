@@ -1459,7 +1459,7 @@ fn packet_pages(
                 [
                     r.quantity.to_string(),
                     r.name(),
-                    r.device_type.label().into(),
+                    r.kind.as_str().into(),
                     number(r.watts, "W"),
                     number(r.weight_kg, "kg"),
                 ]

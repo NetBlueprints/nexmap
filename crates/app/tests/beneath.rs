@@ -445,6 +445,13 @@ fn device(document: &mut Document, id: &str, rack: &str, ru: i32) {
 }
 
 fn racks(cx: &mut TestAppContext) -> (Entity<RackDesigner>, &mut VisualTestContext) {
+    racks_with(cx, |_| ())
+}
+
+fn racks_with(
+    cx: &mut TestAppContext,
+    more: impl FnOnce(&mut Document),
+) -> (Entity<RackDesigner>, &mut VisualTestContext) {
     init(cx);
     let mut document = Document::new("Test");
     for (i, id) in ["r1", "r2", "r3"].into_iter().enumerate() {
@@ -453,12 +460,39 @@ fn racks(cx: &mut TestAppContext) -> (Entity<RackDesigner>, &mut VisualTestConte
             device(&mut document, &format!("{id}-{ru}"), id, ru);
         }
     }
+    more(&mut document);
     let session = cx.new(|_| Session::new(document));
     let (view, cx) = cx.add_window_view(|window, cx| RackDesigner::new(session, window, cx));
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.update(|window, cx| view.focus_handle(cx).focus(window, cx));
     settle(cx);
     (view, cx)
+}
+
+/// The bar of the feed test keeps to the drawing between the two panels, with its button in sight.
+#[gpui_kit::test]
+fn the_feed_test_keeps_between_the_panels(cx: &mut TestAppContext) {
+    // One rack with a strip that has too few outlets, and two of which nobody knows.
+    let (view, cx) = racks_with(cx, |document| {
+        document.devices.update("r1-12", |d| {
+            (d.device_type, d.look) = (DeviceType::Ups, Some("strip".into()));
+            d.power_feed = Some(nexmap_model::PowerFeed::A);
+            d.interfaces.truncate(4);
+        });
+    });
+    view.update(cx, |v, cx| v.fail_feed(Some(nexmap_rack::Feed::A), cx));
+    for width in [1280., 1100.] {
+        cx.simulate_resize(size(px(width), px(800.)));
+        settle(cx);
+        let stage = cx.debug_bounds("rack-stage").unwrap();
+        for name in ["rack-failure", "rack-recover"] {
+            let own = cx.debug_bounds(name).unwrap();
+            assert!(own.left() >= stage.left() && own.right() <= stage.right(), "{name} {own:?} {stage:?}");
+        }
+        let (bar, button) =
+            (cx.debug_bounds("rack-failure").unwrap(), cx.debug_bounds("rack-recover").unwrap());
+        assert!(button.right() <= bar.right(), "{button:?} {bar:?}");
+    }
 }
 
 fn over_the_racks(view: &Entity<RackDesigner>, cx: &mut VisualTestContext) {

@@ -37,7 +37,7 @@ A device can have [power supplies as parts](rack-ports.md#power-supplies), each 
 - The device's draw is shared by the supplies that have power.
 - If a feed fails, the device stays up as long as enough supplies are left: one less with **N+1**, half with **N+N**. If the ones that are left cannot carry its draw, it goes dark, and NexMap says so.
 - A cable you draw from an outlet to an inlet decides which strip and feed that supply is on. The others follow the plan. Each supply says whether its cord is drawn. If not, it says in which outlet it counts as plugged in.
-- After the first cord, NexMap offers the next supply an outlet on the other feed.
+- After the first cord, NexMap offers the next supply an outlet on the other feed. If the rack has none there, it offers nothing, as two cords on one strip go dark together.
 
 ## Power strips
 
@@ -60,7 +60,7 @@ NexMap plugs gear that hangs on one feed into it first, from the top of the rack
 
 ## UPS units
 
-In the details of a UPS, choose the **Power feed** that it carries. Until you do, nothing counts as being on it, neither in the racks, in Lifelines nor on the sheet: that it stands in the same rack does not say so. Then the gear in the rack that is on that feed is on it everywhere.
+In the details of a UPS, choose the **Power feed** that it carries. Until you do, nothing counts as being on it, neither in the racks, in Lifelines nor on the sheet: that it stands in the same rack does not say so. Then the gear in the rack that is on that feed is on it everywhere. If the UPS has outlets, they count like those of a power strip on that feed, after the strips are full. A small rack with a UPS and no strip has a score that way.
 
 A UPS has an **Output, W**: how much it can supply. That is a number in watts, and not the VA on the front. Several UPS units on one feed share its load. If they cannot carry it, everything on that feed goes dark.
 

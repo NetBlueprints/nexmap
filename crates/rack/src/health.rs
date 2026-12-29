@@ -290,15 +290,20 @@ fn unsure(gear: &[&Device], power: &RackPower) -> Option<String> {
         return None;
     }
     let unrated = |s: &&StripLoad| s.load.rated.is_none() && s.outlets_used > 0;
-    let strips = power.strips.iter().filter(unrated).count();
+    let strips = power.strips.iter().filter(|s| !s.is_ups).filter(unrated).count();
     let switches = power.switches.iter().map(|s| &s.strip).filter(unrated).count();
-    let unsaid = gear.iter().filter(|d| is_rack_ups(d) && !carries_a_feed(d)).count();
-    if unsaid > 0 {
-        let (does, it) = if unsaid == 1 { ("does", "it") } else { ("do", "them") };
-        let who = plural(unsaid, "UPS unit");
-        return Some(format!(
-            "{who} {does} not say which feed is on {it}, so nothing counts as being there."
-        ));
+    let unsaid = || gear.iter().filter(|d| is_rack_ups(d) && !carries_a_feed(d));
+    if unsaid().next().is_some() {
+        let (does, it) = if unsaid().count() == 1 { ("does", "it") } else { ("do", "them") };
+        let who = plural(unsaid().count(), "UPS unit");
+        // A cord that somebody has drawn into it says where that is, and not what else there is.
+        let has = |d: &&Device| power.cords.iter().any(|c| c.plug.as_ref().is_some_and(|p| p.strip == d.id));
+        return Some(match unsaid().any(has) {
+            true => format!(
+                "{who} {does} not say which feed is on {it}, so only what is plugged in there counts as being there."
+            ),
+            false => format!("{who} {does} not say which feed is on {it}, so nothing counts as being there."),
+        });
     }
     let ups = |d: &&&Device| is_rack_ups(d) && !power.ups.iter().any(|u| u.units.contains(&d.id));
     let ups = gear.iter().filter(ups).count();

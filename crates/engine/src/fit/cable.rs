@@ -331,7 +331,13 @@ pub fn plugs(a: (&Device, &Interface), b: (&Device, &Interface)) -> Option<[&'st
             out[i] = Some(size.cord_end(own));
         }
     }
-    Some([out[0]?, out[1]?])
+    let out = [out[0]?, out[1]?];
+    // One cord has one name, whichever end somebody drew first: from the outlet to the unit.
+    Some(if flow(kinds[0]) == Some(Flow::Inlet) || flow(kinds[1]) == Some(Flow::Outlet) {
+        [out[1], out[0]]
+    } else {
+        out
+    })
 }
 
 /// Everything there is to say about one cable.

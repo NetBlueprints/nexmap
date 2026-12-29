@@ -458,8 +458,8 @@ pub fn following(document: &Document, a: &PortRef, b: &PortRef) -> Vec<(PortRef,
 }
 
 /// Where the other supplies of a unit go after the first one is in an outlet: by turns on the
-/// other feed and on this one, as two on one feed go dark together. `None` where this is no such
-/// cord, or the rack has no outlet on another feed.
+/// other feed and on this one, as two on one feed go dark together. Where the other feed has no
+/// outlet in this rack, nothing more is offered. `None` where this is no such cord.
 fn next_cords(document: &Document, supply: &PortRef, outlet: &PortRef) -> Option<Vec<(PortRef, PortRef)>> {
     let unit = document.devices.get(supply.device_id.as_str())?;
     let source = document.devices.get(outlet.device_id.as_str())?;
@@ -498,7 +498,8 @@ fn next_cords(document: &Document, supply: &PortRef, outlet: &PortRef) -> Option
         if document.rack_cables.iter().any(|c| c.a_end == from || c.b_end == from) {
             continue;
         }
-        let to = if turn % 2 == 0 { take(&others, inlet)? } else { take(&[source], inlet)? };
+        let on: &[&Device] = if turn % 2 == 0 { &others } else { &[source] };
+        let Some(to) = take(on, inlet) else { break };
         out.push((from, to));
     }
     Some(out)
@@ -1012,6 +1013,24 @@ mod tests {
         // A cable whose far device has gone can still be moved.
         doc.rack_cables.insert(cable("3", ("a", "a-9"), ("ghost", "x")));
         assert!(move_end(&mut doc, "3", Plug::A, at("c", "c-9"), Feet).is_ok());
+    }
+
+    /// Two supplies on one strip go dark together, so it is not offered there.
+    #[test]
+    fn with_one_strip_no_second_power_cord_is_offered() {
+        use nexmap_model::PowerFeed;
+        let gear = crate::catalogue::gear("server-1u").unwrap();
+        let mut doc = document([rack("r1", 12)], [strip("pa", PowerFeed::A, 8, 12)], []);
+        let unit = crate::placement::mount_new(&mut doc, gear, "r1", &gear.slot(3, 1)).unwrap();
+        let server = doc.devices.get(unit.as_str()).unwrap();
+        let first = server.ports_of(&supplies_of(server)[0].part.id).next().unwrap();
+        let (from, to) = (at(unit.as_str(), first.id.as_str()), at("pa", "pa-1"));
+        let to = PortRef { iface_id: doc.devices.get("pa").unwrap().interfaces[0].id.clone(), ..to };
+        assert_eq!(following(&doc, &from, &to), []);
+        assert_eq!(following(&doc, &to, &from), []);
+        doc.devices.insert(strip("pb", PowerFeed::B, 8, 11));
+        let next = following(&doc, &from, &to);
+        assert_eq!((next.len(), next[0].1.device_id.as_str()), (1, "pb"));
     }
 
     #[test]

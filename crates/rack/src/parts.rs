@@ -16,7 +16,7 @@ use nexmap_model::{
 use crate::{
     cabling::remove_dangling,
     faceplate::{Detail, MAX_PORTS, Socket, face, natural_size},
-    gear::{Feed, Side},
+    gear::{Feed, Side, is_transfer_switch},
     layout::face_size,
     placement::{Fixing, Slot},
 };
@@ -956,6 +956,8 @@ pub fn redundancy_words(device: &Device) -> String {
     let (count, needed) = (supplies_of(device).len(), supplies_needed(device));
     match count {
         0 => "No power supply".into(),
+        // It has one on each feed, however many are drawn on it.
+        1 if is_transfer_switch(device) => "Runs on either of its two inputs".into(),
         1 => "One supply, so no spare".into(),
         _ if needed == count => format!("Needs all {count} supplies"),
         _ if needed == 1 => format!("Runs on any one of {count} supplies"),

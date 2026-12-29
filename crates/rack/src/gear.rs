@@ -221,6 +221,16 @@ pub fn is_transfer_switch(device: &Device) -> bool {
     is_pdu(device) && device.look.as_deref() == Some("transfer")
 }
 
+/// What a device is called by its kind. Files keep a power strip and a transfer switch as a UPS,
+/// which they are not.
+pub fn kind_label(device: &Device) -> &str {
+    match device {
+        d if is_transfer_switch(d) => "Transfer switch",
+        d if is_pdu(d) => "Power strip",
+        d => d.device_type.label(),
+    }
+}
+
 /// A shelf that powers its own chassis, or the batteries and breakers beside one.
 /// Files store it as a UPS too, so it is known by its look or its name.
 pub(crate) fn is_power_shelf(device: &Device) -> bool {

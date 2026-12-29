@@ -19,6 +19,7 @@ use nexmap_plan::colour::parse_vlan_list;
 use nexmap_rack::{
     Fleet, areas,
     budget::{power_words, rack_budget},
+    gear::kind_label,
     mounting,
     power::kilowatts,
     schedules::Scope,
@@ -318,7 +319,7 @@ fn health(document: &Document, points: &[nexmap_engine::health::SinglePoint]) ->
                 let device = document.devices.get(p.device.as_str());
                 vec![
                     device.map_or_else(|| p.device.to_string(), |d| display_name(d).to_owned()),
-                    device.map_or("", |d| d.device_type.label()).to_owned(),
+                    device.map_or("", |d| kind_label(d)).to_owned(),
                     p.isolates.to_string(),
                 ]
             })
@@ -344,7 +345,7 @@ fn inventory(document: &Document) -> Option<Section> {
             .map(|d| {
                 vec![
                     display_name(d).to_owned(),
-                    d.device_type.label().to_owned(),
+                    kind_label(d).to_owned(),
                     own(&d.vendor),
                     own(&d.model),
                     own(&d.role),
@@ -841,7 +842,7 @@ fn racks(document: &Document) -> Option<Section> {
                 vec![
                     slot.units(),
                     display_name(d).to_owned(),
-                    d.device_type.label().to_owned(),
+                    kind_label(d).to_owned(),
                     slot.describe().split(" · ").skip(1).collect::<Vec<_>>().join(", "),
                 ]
             })

@@ -202,7 +202,7 @@ pub fn office() -> Document {
     if let Some(ups) = m.m.id("Rack UPS") {
         m.m.d.devices.update(ups.as_str(), |d| d.battery_wh = Some(350.));
     }
-    // One strip on the UPS, and every cord in it.
+    // Both strips on the UPS, and every cord in one of them.
     for id in m.m.d.devices.ids().cloned().collect::<Vec<_>>() {
         let is_ups = |d: &Device| d.device_type == DeviceType::Ups;
         if m.m

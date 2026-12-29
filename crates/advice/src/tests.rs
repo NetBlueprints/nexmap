@@ -1000,31 +1000,24 @@ fn where_nothing_is_said_to_help_every_change_to_the_power_was_no_good() {
 fn gear_that_stays_on_counts_also_while_its_way_out_is_dark() {
     let in_racks = |document: &Document| look(document, Scope::Racks, &|| false, &mut |_| {}).unwrap();
     let mut document = examples::office();
-    // Two have no power today, and that goes first.
-    let wake = in_racks(&document).lines.remove(0);
-    assert_eq!(wake.title, "A power strip on feed A in Rack 1");
-    assert_eq!(wake.says, "Today File server and Backup host have no power. With this, they are on.");
-    assert_eq!(wake.note.as_deref(), Some("The cords for feed A have no outlet yet."));
-    let line = in_racks(&document).lines.remove(1);
+    let line = in_racks(&document).lines.remove(0);
     assert_eq!(line.title, "A power strip on feed B in Rack 1");
     assert_eq!(
         line.says,
-        "Today Switch 1 and 3 others go dark if feed A fails. With this, they stay on. They still lose the internet, because what they depend on goes dark too."
+        "Today Switch 1 and 5 others go dark if feed A fails. With this, they stay on. They still lose the internet, because what they depend on goes dark too."
     );
-    assert_eq!(line.note.as_deref(), Some("The second supplies of 4 devices go in it."));
-    assert_eq!((line.worth, line.dark.len(), line.still.len()), (0, 4, 4));
+    assert_eq!(line.note.as_deref(), Some("The second supplies of 6 devices go in it."));
+    assert_eq!((line.worth, line.dark.len(), line.still.len()), (0, 6, 6));
     // In the whole answer it comes after all that saves the way out.
     let all = ask(&document).lines;
     assert_eq!(all.len(), MOST);
-    assert!(all[0] == wake && all[1..].iter().all(|l| l.worth > 0) && !all.contains(&line));
+    assert!(all[..MOST - 1].iter().all(|l| l.worth > 0) && all[MOST - 1] == line);
     // With a second firewall the same strip saves the way out too.
     let mut two = document.clone();
     all.iter().find(|l| l.title.contains("firewall")).unwrap().change.apply(&mut two, LengthUnit::Metres);
-    assert!(in_racks(&two).lines[1].says.ends_with("With this, all of them keep going."));
-    // The strip leaves outlets on feed A for two that had none, and their second cords go over.
-    line.change.apply(&mut document, LengthUnit::Metres);
-    let line = in_racks(&document).lines.remove(0);
-    assert_eq!(line.title, "Plug the second supplies of 2 devices in Rack 1 into feed B");
+    let saved = in_racks(&two).lines.remove(0);
+    assert_eq!(saved.title, line.title);
+    assert!(saved.says.ends_with("With this, all of them keep going."), "{}", saved.says);
     line.change.apply(&mut document, LengthUnit::Metres);
     let end = in_racks(&document);
     assert!(end.lines.is_empty());

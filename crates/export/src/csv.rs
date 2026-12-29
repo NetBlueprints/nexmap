@@ -321,7 +321,7 @@ pub fn bill_of_materials(document: &Document, scope: RackScope, unit: LengthUnit
                 r.quantity.to_string(),
                 r.vendor.clone(),
                 r.model.clone(),
-                r.device_type.label().to_owned(),
+                r.kind.clone(),
                 number(r.watts),
                 number(r.weight_kg),
                 r.price_usd.map(number).unwrap_or_default(),

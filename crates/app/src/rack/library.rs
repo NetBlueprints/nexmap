@@ -60,7 +60,11 @@ impl RackDesigner {
             .take(200)
             .map(|d| {
                 let slot = Slot::of(d);
-                (d.id.clone(), d.name.clone(), format!("{} · {}U", d.device_type.label(), slot.span))
+                (
+                    d.id.clone(),
+                    d.name.clone(),
+                    format!("{} · {}U", nexmap_rack::gear::kind_label(d), slot.span),
+                )
             })
             .collect();
         let gear: Vec<&'static Gear> =

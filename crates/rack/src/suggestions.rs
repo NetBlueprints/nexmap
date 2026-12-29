@@ -12,7 +12,7 @@ use crate::{
     cabling::{Lanes, MANAGER_REACH, fill_lengths},
     catalogue::gear,
     checks::{AS_IS, BETWEEN, CAUTION, Finding, MISFIT, NOTES, TOO_LONG, against_the_airflow},
-    gear::{Feed, Side, is_full_depth, plural, positive},
+    gear::{Feed, Side, carries_a_feed, is_full_depth, is_rack_ups, plural, positive},
     joining::unsettled,
     layout::bracket_length,
     models::{fill_depths, known_depth},
@@ -583,7 +583,12 @@ fn power(list: &mut List, fleet: &Fleet, report: &RackReport) {
     };
     // Why there is no score, whether nobody has planned its power or the last strip is gone.
     if power.is_open() {
-        let detail = format!("{name}: add one to see what hangs on which feed, and what a failure stops.");
+        let mut detail =
+            format!("{name}: add one to see what hangs on which feed, and what a failure stops.");
+        let unsaid = fleet.gear_in(id.as_str()).iter().find(|d| is_rack_ups(d) && !carries_a_feed(d));
+        if let Some(ups) = unsaid {
+            detail += &format!(" Or say which feed {} carries.", short(&ups.name));
+        }
         let to_do = format!("Add a power strip to {}", short(name));
         let id_of = format!("pdu-none-{id}");
         let s = list.add(Severity::Info, Topic::Power, id_of, "No power strip yet".into(), detail, to_do);

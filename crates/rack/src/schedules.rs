@@ -16,10 +16,10 @@ use crate::{
     Fleet,
     areas::area_of,
     cabling::Lanes,
-    gear::{figure, positive},
+    gear::{Feed, figure, is_pdu, is_rack_ups, kind_label, positive},
     joining::{CableStock, facts, feed_of, small_parts},
     placement::Slot,
-    power::{BOTH_FEEDS, Load, LoadState, RackPower, kilowatts, leads},
+    power::{BOTH_FEEDS, Load, LoadState, Plug, PowerCord, RackPower, StripLoad, kilowatts, leads},
     trace::Wiring,
 };
 
@@ -262,8 +262,9 @@ pub struct PowerCordRow {
     pub cord: &'static str,
 }
 
-/// Where every power cord plugs in, for racks that have strips. In a rack without
-/// any, power has not been planned yet.
+/// Where every power cord plugs in, for racks that have strips. In a rack without any, power has
+/// not been planned yet. Strips, UPS units and transfer switches have cords as well: after the
+/// gear come those that somebody has drawn, or that a switch has to have.
 pub fn power_cord_rows(document: &Document, scope: Scope) -> Vec<PowerCordRow> {
     let fleet = Fleet::new(document);
     let leads = leads(document);
@@ -273,7 +274,27 @@ pub fn power_cord_rows(document: &Document, scope: Scope) -> Vec<PowerCordRow> {
         if power.strips_and_switches().next().is_none() {
             continue;
         }
-        for cord in &power.cords {
+        let source = |d: &&Device| is_pdu(d) || is_rack_ups(d);
+        let into_source = |d: &Device| {
+            let on = leads.inputs_of(&d.id).iter().map(|(from, port)| (*from, *port));
+            let cord = |(from, port): (&Device, &Id)| PowerCord {
+                device: d.id.clone(),
+                supply: None,
+                // Which feed that is stands in its strip.
+                feed: if leads.feeds_on(&from.id) == [false, true] { Feed::B } else { Feed::A },
+                plug: Some(Plug {
+                    strip: from.id.clone(),
+                    port: port.clone(),
+                    outlet: from.interface(port.as_str()).map_or(String::new(), |p| p.name.clone()),
+                }),
+                drawn: true,
+            };
+            on.map(cord).collect::<Vec<_>>()
+        };
+        let sources: Vec<PowerCord> =
+            fleet.gear_in(rack.id.as_str()).iter().copied().filter(source).flat_map(into_source).collect();
+        let into_switches = power.into_switches().iter().filter(|c| !c.drawn && c.plug.is_some());
+        for cord in power.cords.iter().chain(into_switches).chain(&sources) {
             let Some(device) = fleet.device(&cord.device) else { continue };
             let (strip, outlet) = match &cord.plug {
                 Some(plug) => (fleet.name(&plug.strip).to_owned(), plug.outlet.clone()),
@@ -345,7 +366,9 @@ pub fn power_source_rows(document: &Document, scope: Scope) -> Vec<PowerSourceRo
                 status: status(load, verb),
             });
         };
-        let mut strips: Vec<_> = power.strips.iter().collect();
+        // A UPS with a rating is listed with those of its feed.
+        let listed = |s: &&StripLoad| !s.is_ups || !power.ups.iter().any(|u| u.units.contains(&s.strip));
+        let mut strips: Vec<_> = power.strips.iter().filter(listed).collect();
         strips.sort_by_key(|s| s.load.feed);
         for strip in strips {
             let rating = strip.load.rated.map(|w| format!("{} · {}", strip.rating, kilowatts(w)));
@@ -372,6 +395,8 @@ pub struct MaterialRow {
     pub vendor: String,
     pub model: String,
     pub device_type: DeviceType,
+    /// "Switch", "Power strip"
+    pub kind: String,
     /// For the whole line.
     pub watts: f64,
     pub weight_kg: f64,
@@ -384,7 +409,7 @@ impl MaterialRow {
     pub fn name(&self) -> String {
         let name = format!("{} {}", self.vendor, self.model);
         let name = name.trim();
-        if name.is_empty() { self.device_type.label().to_owned() } else { name.to_owned() }
+        if name.is_empty() { self.kind.clone() } else { name.to_owned() }
     }
 }
 
@@ -407,7 +432,7 @@ pub struct Materials {
 /// What to buy: the gear in a rack, or every device in the project, since gear
 /// that has no place yet still has to be bought.
 pub fn bill_of_materials(document: &Document, scope: Scope) -> Materials {
-    let mut lines: BTreeMap<(&str, &str, &str), MaterialRow> = BTreeMap::new();
+    let mut lines: BTreeMap<(&str, &str, &str, &str), MaterialRow> = BTreeMap::new();
     let mut out = Materials::default();
     let covered = |d: &&Device| match scope {
         Scope::All => true,
@@ -418,7 +443,10 @@ pub fn bill_of_materials(document: &Document, scope: Scope) -> Materials {
         let model = device.model.as_deref().unwrap_or_default().trim();
         let (watts, weight_kg) = (figure(device.watts), figure(device.weight_kg));
         let price = device.price_usd.filter(|p| *p == 0.).or_else(|| positive(device.price_usd));
-        let line = lines.entry((device.device_type.as_str(), vendor, model)).or_insert_with(|| MaterialRow {
+        let kind = kind_label(device);
+        let key = (device.device_type.as_str(), kind, vendor, model);
+        let line = lines.entry(key).or_insert_with(|| MaterialRow {
+            kind: kind.to_owned(),
             quantity: 0,
             vendor: vendor.to_owned(),
             model: model.to_owned(),
@@ -553,6 +581,60 @@ mod tests {
             }
         );
         assert!(power_source_rows(&doc, Scope::Rack("r2")).is_empty());
+    }
+
+    /// The cords of what gives power are cords too, each called the same whichever end was drawn
+    /// first, and none of these is a UPS but the UPS.
+    #[test]
+    fn strips_and_switches_are_called_what_they_are_and_have_cords() {
+        use crate::{catalogue::gear, placement::mount_new};
+        let mut doc = document(
+            [rack("r1", 20)],
+            [strip("pa", PowerFeed::A, 8, 12), strip("pb", PowerFeed::B, 8, 13)],
+            [],
+        );
+        let mut add = |key: &str, ru| {
+            let made = gear(key).unwrap();
+            mount_new(&mut doc, made, "r1", &made.slot(ru, 1)).unwrap()
+        };
+        let (switch, server, ups) = (add("transfer", 8), add("server-1u", 3), add("ups-1u", 1));
+        let get = |id: &Id| doc.devices.get(id.as_str()).unwrap();
+        let end = |id: &Id, port: &nexmap_model::Interface| PortRef {
+            device_id: id.clone(),
+            iface_id: port.id.clone(),
+        };
+        let inlet = |id: &Id| {
+            let supplies = crate::parts::supplies_of(get(id));
+            end(id, get(id).ports_of(&supplies[0].part.id).next().unwrap())
+        };
+        let outlets: Vec<PortRef> = get(&switch)
+            .interfaces
+            .iter()
+            .filter(|p| crate::power::is_outlet(get(&switch), p))
+            .map(|p| end(&switch, p))
+            .collect();
+        let cords = [(inlet(&server), outlets[0].clone()), (outlets[1].clone(), inlet(&ups))];
+        for (a, b) in cords {
+            crate::cabling::connect(&mut doc, a, b, "#2563eb", LengthUnit::Metres).unwrap();
+        }
+        let kinds: Vec<String> =
+            cable_rows(&doc, Scope::All, LengthUnit::Metres).into_iter().map(|r| r.kind).collect();
+        assert_eq!(kinds, ["Power cord, C14 to C13"; 2]);
+        let name = |id: &Id| doc.devices.get(id.as_str()).unwrap().name.clone();
+        let rows = power_cord_rows(&doc, Scope::All);
+        let of = |id: &Id| {
+            rows.iter()
+                .filter(|r| r.device == name(id))
+                .map(|r| (r.strip.clone(), r.cord))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of(&server), [(name(&switch), "drawn"), ("pb".to_owned(), "planned")]);
+        assert_eq!(of(&ups), [(name(&switch), "drawn")]);
+        assert_eq!(of(&switch), [("pa".to_owned(), "planned"), ("pb".to_owned(), "planned")]);
+        let list = bill_of_materials(&doc, Scope::All);
+        let mut kinds: Vec<(&str, usize)> = list.rows.iter().map(|r| (r.kind.as_str(), r.quantity)).collect();
+        kinds.sort_unstable();
+        assert_eq!(kinds, [("Power strip", 2), ("Server", 1), ("Transfer switch", 1), ("UPS", 1)]);
     }
 
     #[test]
