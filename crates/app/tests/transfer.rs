@@ -9,8 +9,9 @@ use std::{
 };
 
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Entity, ExternalPaths, FileDropEvent, Modifiers, Pixels, Point,
-    TestAppContext, VisualTestContext, component::Root, point, px, size, test::TestWindowExt as _,
+    AppContext as _, ClipboardItem, Entity, ExternalPaths, FileDropEvent, Image, ImageFormat, Modifiers,
+    Pixels, Point, TestAppContext, VisualTestContext, component::Root, point, px, size,
+    test::TestWindowExt as _,
 };
 use nexmap_app::{
     project::{Project, SaveState},
@@ -633,6 +634,31 @@ fn a_safe_copy_holds_no_name_or_address_of_the_original(cx: &mut TestAppContext)
     // An address may be drawn again by chance, but not all of them.
     assert!(addresses.iter().any(|a| !text.contains(&format!("\"{a}\""))));
     assert!(nexmap_model::load(text.as_bytes()).is_ok());
+}
+
+/// The smallest picture there is, with these words beside it.
+fn picture_and(words: &str) -> ClipboardItem {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(1, 1).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let picture = ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png.into_inner()));
+    let words = ClipboardItem::new_string(words.into());
+    ClipboardItem { entries: picture.into_entries().chain(words.into_entries()).collect() }
+}
+
+#[gpui_kit::test]
+fn rows_with_a_picture_of_themselves_are_rows(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    let pictures = |bench: &Bench, cx: &mut VisualTestContext| bench.design(cx).objects.len();
+    let before = pictures(&bench, cx);
+    cx.write_to_clipboard(picture_and("A plan of the ground floor"));
+    cx.simulate_keystrokes("secondary-v");
+    settle(cx);
+    assert_eq!(pictures(&bench, cx), before + 1, "a picture with a name to it is a picture");
+    cx.write_to_clipboard(picture_and(CSV));
+    cx.simulate_keystrokes("secondary-v");
+    settle(cx);
+    assert_eq!(pictures(&bench, cx), before + 1);
+    assert!(bench.is_open(cx), "the rows are read");
 }
 
 #[gpui_kit::test]

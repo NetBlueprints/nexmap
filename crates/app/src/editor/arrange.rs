@@ -321,7 +321,7 @@ impl Session {
     /// as it covers nothing. `view` is what is in sight, which it stays in if it can.
     /// Returns false when the clipboard holds nothing from a design.
     pub fn paste(&mut self, at: Option<Point>, view: Option<Rect>, cx: &mut Context<Self>) -> bool {
-        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        let text = crate::clipboard::read(cx).and_then(|item| item.text());
         let held = COPIED.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let (copied, whole) = match held.filter(|(ours, _)| text.as_ref() == Some(ours)) {
             Some((_, copied)) => (copied, true),

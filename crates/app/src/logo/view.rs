@@ -361,7 +361,7 @@ impl LogoView {
     fn paste(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.said = [None, None];
         let side = self.target(window, cx);
-        for entry in cx.read_from_clipboard().iter().flat_map(ClipboardItem::entries) {
+        for entry in crate::clipboard::read(cx).iter().flat_map(ClipboardItem::entries) {
             match entry {
                 ClipboardEntry::Image(image) => {
                     return self.take(side, Source::Bytes(image.bytes.clone()), cx);
@@ -917,7 +917,7 @@ impl Render for LogoView {
             .capture_action(cx.listener(|this, _: &component::input::Paste, window, cx| {
                 let writing = this.organisation.focus_handle(cx).is_focused(window);
                 let is_text =
-                    cx.read_from_clipboard().is_some_and(|c| c.text().is_some_and(|t| !t.is_empty()));
+                    crate::clipboard::read(cx).is_some_and(|c| c.text().is_some_and(|t| !t.is_empty()));
                 if !(writing && is_text) {
                     this.paste(window, cx);
                     cx.stop_propagation();

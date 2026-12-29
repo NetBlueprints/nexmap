@@ -175,7 +175,12 @@ fn by_name(line: &str) -> Option<(usize, &'static Gear)> {
     alone.or_else(|| {
         NAMES.iter().find_map(|(name, gear)| {
             let before = line.strip_suffix(name).and_then(|rest| number(&BEFORE, rest));
-            let quantity = before.or_else(|| number(&AFTER, line.strip_prefix(name)?));
+            // "Patch panel (48) 2" is two of them, and "Router 2" may well be the second one.
+            let after = |rest: &str| {
+                let bare = || rest.strip_prefix(' ')?.trim().parse().ok().filter(|_| name.ends_with(')'));
+                number(&AFTER, rest).or_else(bare)
+            };
+            let quantity = before.or_else(|| after(line.strip_prefix(name)?));
             Some((quantity?, *gear))
         })
     })
@@ -940,6 +945,12 @@ mod tests {
     }
 
     #[test]
+    fn cells_from_a_spreadsheet_keep_their_quantities() {
+        let copied = "Item\tQty\nPatch panel (48)\t2\nLeaf switch\t3\n";
+        assert_eq!(read(copied), [(2, "patch-48", String::new()), (3, "sw-leaf", String::new())]);
+    }
+
+    #[test]
     fn what_is_not_understood_is_said() {
         for (text, quantity, remark) in [
             ("patch panel, 24", 1, ""),
@@ -960,6 +971,8 @@ mod tests {
             ("Patch panel (48)\t48\t2", 1, "Not used: 48, 2"),
             ("2 x PDU 32A 230V", 2, ""),
             ("19\" shelf, 2", 2, ""),
+            ("Patch panel (48) 2", 2, ""),
+            ("Router 2", 1, "Not used: 2"),
             // A height in the rack, in a long row without headings.
             ("A-1;Firewall;Main;R1;42;1;attic", 1, "Not used: A-1, Main R1 42 1 attic"),
         ] {

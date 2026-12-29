@@ -148,7 +148,7 @@ pub fn line(
 /// Several lines were pasted into something of the person's own. All of them stay, and what
 /// looks like a password in them is told as soon as the field is left.
 pub fn pasted(cx: &mut App) {
-    let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return };
+    let Some(text) = crate::clipboard::read(cx).and_then(|c| c.text()) else { return };
     let text = text.replace("\r\n", "\n");
     if !text.trim_end().contains('\n') {
         return;

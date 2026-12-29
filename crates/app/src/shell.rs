@@ -1520,7 +1520,7 @@ impl Shell {
         session.update(cx, |session, cx| session.finish_typing(cx));
         let view = cx.new(|cx| ComposeView::new(session, on, window, cx));
         self.show_compose(&view, window, cx);
-        let pasted = cx.read_from_clipboard().and_then(|c| c.text()).filter(|t| looks_like_compose(t));
+        let pasted = crate::clipboard::read(cx).and_then(|c| c.text()).filter(|t| looks_like_compose(t));
         // One that has just been added is done with, though it is still on the clipboard.
         let pasted = pasted.filter(|t| self.composed.is_none() || mark_of(t) != self.composed);
         view.update(cx, |view, cx| match (file, pasted) {
@@ -2715,6 +2715,9 @@ impl Render for Shell {
         self.listen(root, cx)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .capture_action(|_: &gpui_kit::component::input::Paste, window, cx| {
+                crate::clipboard::into_field(window, cx);
+            })
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::type_in))
             .on_action(cx.listener(Self::what_helps))

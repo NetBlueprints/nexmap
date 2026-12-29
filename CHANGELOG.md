@@ -6,6 +6,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ### Fixed
 
+- Cells copied in LibreOffice Calc can be pasted into every text field on Linux with X11. Before, nothing came. On the
+  diagram, rows from a spreadsheet open **Import**, and no longer become a picture of themselves.
 - **Paste a parts list** takes the quantities of rows from a spreadsheet, also when the item comes first: with a tab,
   a semicolon, a colon or a comma between them, and with names in quotes.
 - With headings above the rows, their columns decide, in any order and with others between them. The headings are no
