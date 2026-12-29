@@ -13,6 +13,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - With headings above the rows, their columns decide, in any order and with others between them. The headings are no
   longer listed as "Not recognised".
 - What it does not understand in a line now stands below it as "Not used", so no number is left out silently.
+- A cable that goes straight from one port to the other no longer says that it **runs through** a cable manager, and
+  the manager does not count it. The same goes for one at the rear, where the manager is at the front.
 
 ## 0.7.1
 

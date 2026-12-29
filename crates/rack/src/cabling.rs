@@ -14,15 +14,17 @@ use nexmap_model::{Device, Document, Id, Interface, PartKind, Point, PortRef, Ra
 
 use crate::{
     Fleet,
-    faceplate::{Detail, Port, face, port_side},
-    gear::{Side, Width, is_cable_manager, is_power_port},
+    faceplate::port_side,
+    gear::{Side, is_cable_manager, is_power_port},
     joining::{facts, legs_of},
-    layout::{CHANNEL_MM, Row, UNIT_MM, slot_rect},
-    parts::own_side,
+    layout::{CHANNEL_MM, Row, UNIT_MM},
     placement::{Fixing, Slot},
     solid::Seat,
     trace::Wiring,
 };
+
+mod ways;
+pub(crate) use ways::{End, Way, Ways};
 
 /// A horizontal manager holds the cords of gear up to this many units away.
 pub const MANAGER_REACH: i64 = 3;
@@ -66,7 +68,8 @@ impl ManagerFill {
 ///
 /// A cord leaves its gear into the nearest horizontal manager, runs along the
 /// vertical one, and leaves by the horizontal manager nearest its other end. One
-/// that stays in a single horizontal manager never reaches the vertical one.
+/// that stays in a single horizontal manager never reaches the vertical one, and one between
+/// two ports straight above each other goes through neither.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Lanes {
     /// Managers by cable, from the A end. A cable without any is left out.
@@ -114,33 +117,28 @@ impl<'a> Managers<'a> {
 
 impl Lanes {
     pub fn new(fleet: &Fleet) -> Self {
-        let managers = Managers::new(fleet);
-        let mut beside: HashMap<&Id, [Option<&Device>; 2]> = HashMap::new();
+        let mut ways = Ways::new(fleet);
         let mut routes = HashMap::new();
         let mut cords: HashMap<&Id, usize> = HashMap::new();
         let mut loose: HashMap<&Id, usize> = HashMap::new();
         for cable in fleet.document.rack_cables.iter() {
-            let ends = [&cable.a_end, &cable.b_end].map(|end| {
-                let device = fleet.device(&end.device_id).filter(|d| fleet.is_mounted(d));
-                let near = device.map(|d| *beside.entry(&d.id).or_insert_with(|| managers.beside(d)));
-                let slot_is_level = |d: &&Device| Slot::of(d).fixing == Fixing::Rack && !is_cable_manager(d);
-                if near == Some([None, None])
-                    && let Some(d) = device.filter(slot_is_level)
-                {
-                    *loose.entry(&d.id).or_default() += 1;
-                }
-                near.unwrap_or_default()
-            });
-            let [[a_level, a_upright], [b_level, b_upright]] = ends;
-            let same =
-                |a: Option<&Device>, b: Option<&Device>| a.is_some() && a.map(|d| &d.id) == b.map(|d| &d.id);
-            let upright = !same(a_level, b_level);
-            let mut via: Vec<&Device> = Vec::new();
-            for manager in [a_level, a_upright.filter(|_| upright), b_upright.filter(|_| upright), b_level] {
-                if let Some(manager) = manager.filter(|m| via.iter().all(|v| v.id != m.id)) {
-                    via.push(manager);
+            let ends = [&cable.a_end, &cable.b_end];
+            for device in ends.iter().filter_map(|end| fleet.device(&end.device_id)) {
+                let holds = Slot::of(device).fixing == Fixing::Rack && !is_cable_manager(device);
+                if holds && fleet.is_mounted(device) && ways.managers.beside(device) == [None, None] {
+                    *loose.entry(&device.id).or_default() += 1;
                 }
             }
+            // One whose other end is nowhere still goes into the managers beside it.
+            let via = match ends.map(|end| ways.end(end)) {
+                [Some(a), Some(b)] => Way::between(&a, &b).managers(&a, &b),
+                ends => {
+                    ends.into_iter().flatten().fold([None; 4], |_, end| [end.level, end.upright, None, None])
+                }
+            };
+            let mut via: Vec<&Device> = via.into_iter().flatten().collect();
+            let mut seen = HashSet::new();
+            via.retain(|manager| seen.insert(&manager.id));
             for manager in &via {
                 *cords.entry(&manager.id).or_default() += 1;
             }
@@ -548,88 +546,32 @@ const LANES: usize = 16;
 /// Height of the first overhead run above the tallest rack.
 const TRAY_MM: f64 = 60.;
 
-/// Ports are as good as straight above each other when they are less than this to one side.
-/// The next port in a row is farther.
-pub(crate) const NEAR_MM: f64 = 12.;
-/// And exactly so when it is less than this.
-pub(crate) const ABOVE_MM: f64 = 4.;
-
 /// Keeps cables that turn at the same height apart.
 fn stagger(index: usize) -> f64 {
     (index % 7) as f64 - 3.
 }
 
-struct End<'a> {
-    device: &'a Device,
-    rack: usize,
-    port: Point,
-    seat: Seat,
-    side: Side,
-    /// Where the cord leaves the front of the gear: in its manager, or just
-    /// under the unit.
-    exit: f64,
-    manager: Option<&'a Id>,
-    /// The side channel its vertical manager is in.
-    channel: Option<Width>,
-}
-
-/// Where the ports of a face are, and what is there for a plug.
-type Sockets = HashMap<Id, (Point, Seat)>;
-
 /// Works out the path of every cable with both ends in a rack: out of the port,
 /// along the manager or the gap under the unit, down a side channel, and back in
 /// at the other end. A run to another rack goes overhead.
 pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
-    let managers = Managers::new(fleet);
-    let mut faces: HashMap<(&Id, Side), Sockets> = HashMap::new();
+    let mut ways = Ways::new(fleet);
     let mut lanes: HashMap<(usize, bool), usize> = HashMap::new();
     let mut overhead = 0usize;
     let mut out = Vec::new();
 
-    let wiring = Wiring::new(fleet.document);
     for (index, cable) in fleet.document.rack_cables.iter().enumerate() {
-        let mut end = |at: &PortRef| -> Option<End> {
-            let (device, port) = wiring.port(at)?;
-            let rack = fleet.place_of(device.rack_id.as_ref()?.as_str())?;
-            device.ru?;
-            let cabinet = row.cabinets.get(rack)?;
-            let slot = Slot::of(device);
-            let rect = slot_rect(fleet.racks()[rack], &slot);
-            let side = port_side(device, port);
-            // Walking round the rack swaps left and right. Side rails are drawn where they are.
-            let x = match slot.fixing {
-                Fixing::Rack if side != slot.side => cabinet.rect.width - rect.x - rect.width,
-                _ => rect.x,
-            };
-            let (left, top) = (cabinet.rect.x + x, cabinet.rect.y + rect.y);
-            let own_side = own_side(device, port);
-            let ports = faces.entry((&device.id, own_side)).or_insert_with(|| {
-                let ports = face(device, own_side, Detail::Full).ports;
-                ports.into_iter().map(|p: Port| (p.id.clone(), (p.centre(), Seat::of(&p)))).collect()
-            });
-            let (centre, seat) = *ports.get(&port.id)?;
-            // The managers on the other side of the rack hold nothing from here.
-            let [level, upright] = if side == slot.side { managers.beside(device) } else { [None, None] };
-            let stagger = stagger(index);
-            let exit = match level {
-                Some(m) => {
-                    let m = slot_rect(fleet.racks()[rack], &Slot::of(m));
-                    cabinet.rect.y + m.y + m.height / 2. + stagger * 3.
-                }
-                None => top + rect.height + stagger * 0.6,
-            };
-            Some(End {
-                device,
-                rack,
-                port: Point { x: left + centre.x, y: top + centre.y },
-                seat,
-                side,
-                exit,
-                manager: level.map(|m| &m.id),
-                channel: upright.map(|m| Slot::of(m).channel()),
-            })
+        let [Some(mut a), Some(mut b)] = [&cable.a_end, &cable.b_end].map(|at| ways.end(at)) else {
+            continue;
         };
-        let (Some(a), Some(b)) = (end(&cable.a_end), end(&cable.b_end)) else { continue };
+        let way = Way::between(&a, &b);
+        let Some(cabinets) = row.cabinets.get(a.rack).zip(row.cabinets.get(b.rack)) else { continue };
+        // From the cabinet to the row, and beside those that leave there too.
+        for (end, cabinet) in [(&mut a, cabinets.0), (&mut b, cabinets.1)] {
+            let apart = if end.level.is_some() { 3. } else { 0.6 };
+            end.port = Point { x: cabinet.rect.x + end.port.x, y: cabinet.rect.y + end.port.y };
+            end.exit += cabinet.rect.y + stagger(index) * apart;
+        }
 
         let areas = [a.rack, b.rack].map(|rack| row.area_of(rack));
         let hidden = [a.rack, b.rack].map(|rack| row.cabinets.get(rack).is_some_and(|c| c.hidden));
@@ -640,10 +582,6 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
 
         let mut gap = None;
         let mut points = vec![a.port];
-        let near_middle = |end: &End| {
-            let cabinet = &row.cabinets[end.rack].rect;
-            end.port.x < cabinet.x + cabinet.width / 2.
-        };
         // A lane in a side channel. The outermost are used first.
         let mut lane = |end: &End, left: bool| {
             let count = lanes.entry((end.rack, left)).or_default();
@@ -652,45 +590,27 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
             let cabinet = &row.cabinets[end.rack].rect;
             if left { cabinet.x + offset } else { cabinet.x + cabinet.width - offset }
         };
-        let is_left = |channel: Option<Width>| channel.map(|c| c == Width::Left);
         let same_rack = a.rack == b.rack;
         let mut channels = [None, None];
         let turned = |end: &End, x: f64| {
             let cabinet = &row.cabinets[end.rack].rect;
             Some((x, 2. * cabinet.x + cabinet.width - x))
         };
-        let shares_manager = a.manager.is_some() && a.manager == b.manager;
-        let on_rail = |end: &End| Slot::of(end.device).fixing == Fixing::Rail;
-        // Rail gear is in the channel already.
-        let leaves = |end: &End| if on_rail(end) { end.port.y } else { end.exit };
-        let own = a.device.id == b.device.id && !on_rail(&a);
-        // Two that leave at the same height, as halves of a unit do, meet there. To a side
-        // channel and back the cable would run over itself.
-        let beside = (leaves(&a) - leaves(&b)).abs() < UNIT_MM / 2.;
-        // From front to back a cable goes round the gear, and never straight through it.
-        let here = same_rack && a.side == b.side;
-        let level = here && (shares_manager || own || beside);
-        // One port nearly straight above the other, and what holds the cables not between them.
-        let (across, up) = ((a.port.x - b.port.x).abs(), (a.port.y - b.port.y).abs());
-        let holds = |end: &End| (leaves(end) - a.port.y) * (leaves(end) - b.port.y) < 0.;
-        let free = |end: &End| end.manager.is_none() && end.channel.is_none() && !on_rail(end);
-        let near =
-            here && across < ABOVE_MM && free(&a) && free(&b) && up < (MANAGER_REACH + 1) as f64 * UNIT_MM;
-        if (level || near) && across < NEAR_MM && across <= up && !(holds(&a) && holds(&b)) {
-            // Out of the one and into the other, as anybody would patch them.
+        if way == Way::Straight {
+            let up = (a.port.y - b.port.y).abs();
             let y = (a.port.y + b.port.y) / 2. + stagger(index) * (up / 12.).min(3.);
             points.extend([Point { y, ..a.port }, Point { y, ..b.port }]);
-        } else if level {
-            let y = if on_rail(&a) { leaves(&b) } else { a.exit };
+        } else if way == Way::Level {
+            // In a manager, if one of them is beside one.
+            let from_a = a.level.is_some() || b.level.is_none() && !a.on_rail();
+            let y = if from_a { a.exit } else { b.leaves() };
             points.extend([Point { y, ..a.port }, Point { y, ..b.port }]);
         } else {
-            let left_a = is_left(a.channel)
-                .or_else(|| is_left(b.channel).filter(|_| same_rack && a.side == b.side))
-                .unwrap_or_else(|| near_middle(&a));
-            let xa = lane(&a, left_a);
+            let shared = (same_rack && a.side == b.side).then_some(&b);
+            let xa = lane(&a, a.goes_left(shared));
             channels[0] = turned(&a, xa);
             let mut go = |end: &End, x: f64, out: bool| {
-                let y = leaves(end);
+                let y = end.leaves();
                 let corners = [Point { x: end.port.x, y }, Point { x, y }];
                 if out { points.extend(corners) } else { points.extend([corners[1], corners[0]]) }
             };
@@ -716,9 +636,9 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
                     points.extend([Point { x: out, y: tray }, Point { x: back, y: tray }]);
                 }
                 if !hidden[1] {
-                    let xb = lane(&b, is_left(b.channel).unwrap_or_else(|| near_middle(&b)));
+                    let xb = lane(&b, b.goes_left(None));
                     channels[1] = turned(&b, xb);
-                    let y = leaves(&b);
+                    let y = b.leaves();
                     points.extend([Point { x: xb, y: tray }, Point { x: xb, y }, Point { x: b.port.x, y }]);
                 }
             }
@@ -736,7 +656,7 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
             gap,
             lanes: channels,
             // Rail gear has no way to go along its own front.
-            reach: [0, 1].map(|i| match (hidden[i], on_rail([&a, &b][i])) {
+            reach: [0, 1].map(|i| match (hidden[i], [&a, &b][i].on_rail()) {
                 (true, _) => 0,
                 (_, true) => 1,
                 _ => 2,
@@ -758,7 +678,11 @@ mod tests {
     use nexmap_engine::LengthUnit::Feet;
 
     use super::*;
-    use crate::{faceplate::Socket, testing::*};
+    use crate::{
+        faceplate::{Detail, Socket, face},
+        layout::slot_rect,
+        testing::*,
+    };
 
     fn gear(id: &str, ru: i32) -> Device {
         with_ports(racked(id, Switch, ru, 1), 48)
@@ -819,6 +743,25 @@ mod tests {
         assert_eq!(route(&all, "patchsw0"), "cm-01 (U22)", "it never leaves the one manager");
         assert_eq!(route(&all, "patchcore0"), "cm-01 (U22) → vm (U1–U42) → cm-02 (U35)");
         assert_eq!(all.1.fill[2].capacity, None);
+    }
+
+    #[test]
+    fn only_a_cord_that_goes_through_a_manager_names_it() {
+        // Port 0 of the switch is right above that of the panel, and port 20 is not.
+        let units = || vec![manager("cm", 20), gear("sw", 22), gear("patch", 21)];
+        let aside = cable("aside", ("sw", "sw-1"), ("patch", "patch-20"));
+        let all = lanes(units(), [cords("sw", "patch", 1), vec![aside]].concat());
+        assert_eq!((route(&all, "swpatch0"), route(&all, "aside")), (String::new(), "cm (U20)".into()));
+        assert_eq!(all.1.fill[0].cords, 1);
+        assert!(all.1.unmanaged.is_empty());
+
+        // What is plugged in at the rear does not come through to a manager at the front.
+        let mut panel = gear("patch", 21);
+        panel.interfaces[0].side = Some(nexmap_model::Face::Rear);
+        panel.ru = Some(31);
+        let units = vec![manager("cm", 20), gear("sw", 22), manager("far", 30), panel];
+        let all = lanes(units, cords("sw", "patch", 1));
+        assert_eq!(route(&all, "swpatch0"), "cm (U20)", "only its other end does");
     }
 
     #[test]

@@ -8,9 +8,10 @@ use nexmap_engine::LengthUnit;
 use nexmap_model::{Bay, Document, Face as Facing, Id, Interface, Mount, PortRef, PostType, Rack, RackCable};
 use nexmap_rack::{
     Fleet, Side,
-    cabling::{cable_paths, connect},
+    cabling::{Lanes, cable_paths, connect},
     catalogue::{GEAR, gear},
-    layout::Row,
+    gear::is_cable_manager,
+    layout::{Row, device_rect},
     placement::{Fixing, Slot, place},
     solid::{Art, Box3, Camera, Hit, Outlook, Room, Stuff, Thing, V3, v3},
     templates::template,
@@ -570,8 +571,29 @@ fn check_ways(document: &Document, what: &str) -> usize {
         }
     }
     let fleet = Fleet::new(document);
-    let paths = cable_paths(&fleet, &Row::new(&fleet));
+    let row = Row::new(&fleet);
+    let paths = cable_paths(&fleet, &row);
+    let lanes = Lanes::new(&fleet);
     for path in &paths {
+        // The words name a manager when the drawing turns in it, and only then.
+        let turns_in = |manager: &nexmap_model::Device| {
+            let rack = fleet.place_of(manager.rack_id.as_ref().unwrap().as_str()).unwrap();
+            let (own, cabinet) = (device_rect(fleet.racks()[rack], manager), row.cabinets[rack].rect);
+            // Where it leaves the gear at one end, and at the other.
+            let exits =
+                [(path.sides[0], path.points[1]), (path.sides[1], path.points[path.points.len() - 2])];
+            exits.iter().any(|(side, p)| {
+                let (x, y) = (p.x - cabinet.x - own.x, p.y - cabinet.y - own.y);
+                // A cord just under a unit is at the edge of what is there.
+                let inside = x > 0. && x < own.width && y > 4. && y < own.height - 4.;
+                *side == Slot::of(manager).side && inside
+            })
+        };
+        let named = |id: &Id| lanes.routes.get(&path.cable).is_some_and(|via| via.contains(id));
+        let managers = document.devices.iter().filter(|d| is_cable_manager(d) && d.rack_id.is_some());
+        for manager in managers.filter(|d| Slot::of(d).fixing == Fixing::Rack) {
+            assert_eq!(turns_in(manager), named(&manager.id), "{what}: {} and {}", path.cable, manager.id);
+        }
         for seen in [Side::Front, Side::Rear].iter().filter_map(|side| path.seen_from(*side)) {
             let back = doubled_flat(&seen.points);
             assert!(back < 1., "{what}: {} runs back for {back} mm: {:?}", path.cable, seen.points);
@@ -598,7 +620,8 @@ fn no_cable_runs_back_over_itself() {
     for (key, tall) in [("sw-48", 1), ("sw-core", 2), ("fibre", 1), ("router", 1), ("sw-spine-64", 2)] {
         for apart in [0, 1, 3, 10] {
             let (low, high) = (10, 10 + tall + apart);
-            for manager in [None, Some(low - 1), Some(high + tall), Some(low + tall), Some(low - 2)] {
+            let between = (apart > 0).then_some(low + tall);
+            for manager in [None, Some(low - 1), Some(high + tall), between, Some(low - 2)] {
                 for step in 0..3 {
                     // Front and rear, with a vertical manager and without, by turns.
                     turn += 1;

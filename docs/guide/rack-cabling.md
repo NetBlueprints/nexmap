@@ -142,7 +142,7 @@ In the diagram's inspector, **Where it leads** on a port says the same.
 
 ## Cable managers
 
-Put a horizontal manager within three units of the gear, and cords go through it. A vertical one carries them up and down. A cable between two ports right above each other goes straight from one to the other. If a manager holds more than it has room for, or a busy switch has none near, the [suggestions](rack-checks.md) say so.
+Put a horizontal manager within three units of the gear, and cords go through it. A vertical one carries them up and down. A cable between two ports right above each other goes straight from one to the other, and counts in no manager. If a manager holds more than it has room for, or a busy switch has none near, the [suggestions](rack-checks.md) say so.
 
 ## Lengths
 
