@@ -261,8 +261,8 @@ pub fn shots() -> Vec<Shot> {
     ));
     shots.extend(tabbed("checks", FULL, untidy, Tab::Checks, |b, _, cx| with_tasks(b, &[0, 2], cx)));
     shots.extend(tabbed("checks-small", SMALL, untidy, Tab::Checks, |b, _, cx| with_tasks(b, &[0, 2], cx)));
-    shots.extend(tabbed("rules", FULL, ruled, Tab::Rules, |_, _, _| {}));
-    shots.extend(tabbed("rules-small", SMALL, ruled, Tab::Rules, |_, _, _| {}));
+    shots.extend(tabbed("rules", FULL, ruled, Tab::Rules, |b, _, cx| with_tasks(b, &[], cx)));
+    shots.extend(tabbed("rules-small", SMALL, ruled, Tab::Rules, |b, _, cx| with_tasks(b, &[], cx)));
     // The badges, and what the inspector says about the core switch.
     shots.extend(tabbed("rules-stakes", FULL, promised, Tab::Rules, |b, _, cx| {
         b.session().update(cx, |s, cx| s.select([Id::from("CORE-1")].into(), false, cx));

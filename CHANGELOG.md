@@ -117,7 +117,8 @@ Whatever NexMap says about your design is so.
   on one side of a rack no longer print their names over each other.
 - **The menu of the plan closes when a key does what stands in it.** After W, M, F2 or Delete it stayed open, even
   over the question before deleting.
-- **The Rules panel fits a narrow window.** Its right side was cut off.
+- **The Rules panel fits a narrow window.** Its right side was cut off, and the buttons of a rule squeezed its name into
+  a narrow column. Now they go below it when there is no room beside it.
 - **In Rooms, the names no longer cover the cupboard** when the cat or the cleaner is there.
 - **Put everything back** in Rooms stays where it is while the words above it change.
 - **The card of a tour goes away when you leave for another designer**, and is there again when you come back.

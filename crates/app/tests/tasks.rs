@@ -16,8 +16,9 @@ use nexmap_app::{
     store::Store,
     watch,
 };
+use nexmap_engine::rules::make_rule;
 use nexmap_library::{ActivityKind, Library, Places, Task, TaskState};
-use nexmap_model::{Device, DeviceType, Document, Id, Link, Rack};
+use nexmap_model::{CustomRule, Device, DeviceType, Document, Id, Link, Rack, RuleKind};
 use serde_json::json;
 
 struct Bench {
@@ -333,6 +334,40 @@ fn a_suggestion_in_the_racks_is_followed_too(cx: &mut TestAppContext) {
     });
     pass(cx, 4);
     assert!(bench.task(cx).is_done_by_design());
+}
+
+#[gpui_kit::test]
+fn the_buttons_of_a_rule_do_not_squeeze_its_name(cx: &mut TestAppContext) {
+    let mut design = office();
+    let long = "switch that somebody described in a whole sentence and never made shorter";
+    for (id, kind, role, target, least) in [
+        ("short", RuleKind::Naming, "switch", "SWITCH-#", 0),
+        ("count", RuleKind::Count, "firewall", "", 2),
+        ("long", RuleKind::Count, long, "", 2),
+    ] {
+        design.custom_rules.insert(CustomRule { id: id.into(), ..make_rule(kind, role, target, least) });
+    }
+    let (bench, cx) = open(design, cx);
+    let diagram = bench.shell.read_with(cx, |shell, _| shell.diagram()).unwrap();
+    diagram.update(cx, |diagram, cx| diagram.open_tab(Tab::Rules, cx));
+    let line = px(40.);
+    for wide in [1920., 1440., 1280., 1100., 900.] {
+        cx.simulate_resize(size(px(wide), px(900.)));
+        settle(cx);
+        settle(cx);
+        let list = bounds(cx, "rule-list").unwrap();
+        for id in ["short", "count", "long"] {
+            let name = bounds(cx, &format!("rule-name-{id}")).unwrap();
+            let controls = bounds(cx, &format!("rule-controls-{id}")).unwrap();
+            let beside = name.right() <= controls.left();
+            assert!(beside || name.bottom() <= controls.top(), "{wide}, {id}: one lies on the other");
+            assert!(!beside || name.size.height < line, "{wide}, {id}: the name is squeezed");
+            assert!(name.right().max(controls.right()) <= list.right(), "{wide}, {id}: cut off");
+            if id != "long" && wide >= 1280. {
+                assert!(name.size.height < line, "{wide}, {id}: more lines than it needs");
+            }
+        }
+    }
 }
 
 #[gpui_kit::test]

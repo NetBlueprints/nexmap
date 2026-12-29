@@ -116,6 +116,61 @@ impl Panel {
         let more = broken.map_or(0, |v| v.objects.len()).saturating_sub(reasons.len());
         let on = is_enforced(document, &id);
         let (key, switch) = (id.clone(), id.clone());
+        let controls = div()
+            .debug_selector(|| format!("rule-controls-{id}"))
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_3()
+            .gap_y_1()
+            .py_1()
+            .children(tail)
+            .children(status)
+            .when(broken.is_some_and(|v| !v.objects.is_empty()), |el| {
+                el.child(
+                    Button::new(ElementId::Name(format!("why-{id}").into()))
+                        .outline()
+                        .xsmall()
+                        .label(if opened { "Hide" } else { "Why" })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.rules.opened = (!opened).then(|| key.clone());
+                            cx.notify();
+                        })),
+                )
+            })
+            .children(broken.and_then(|broken| {
+                let index = self.tasks.as_ref()?.read(cx).index().clone();
+                let button_id = ElementId::Name(format!("task-{id}").into());
+                let (about, made) = (broken.clone(), index.for_rule(&id));
+                let session = self.session.clone();
+                let wish = move |cx: &App| Wish::of_rule(session.read(cx).document(), &about);
+                watch::button(self.tasks.as_ref(), button_id, &label, made, wish, cx)
+            }))
+            .children(broken.map(|_| {
+                let ask = Ask::Rule(id.clone());
+                Button::new(ElementId::Name(format!("fix-{id}").into()))
+                    .outline()
+                    .xsmall()
+                    .label("Fix")
+                    .accessibility_label(format!("Fix: {label}"))
+                    .tooltip("Shows what would change first")
+                    .on_click(cx.listener(move |this, _, _, cx| this.propose(ask.clone(), cx)))
+            }))
+            .when(declared, |el| {
+                el.child(
+                    Switch::new(ElementId::Name(format!("enforce-{switch}").into()))
+                        .small()
+                        .checked(on)
+                        .label("Enforce")
+                        .tooltip("Take back any edit that would break this rule")
+                        .on_change(cx.listener(move |this, on: &bool, _, cx| {
+                            let (id, on) = (switch.clone(), *on);
+                            this.edit("Enforce rule", cx, |document| enforce(document, &id, on));
+                            audio::play(Sound::Toggle, cx);
+                        })),
+                )
+            });
         div()
             .flex()
             .flex_col()
@@ -124,65 +179,31 @@ impl Panel {
             .child(
                 div()
                     .flex()
-                    .items_center()
                     .gap_3()
-                    .min_h(px(36.))
                     .px_4()
-                    .child(div().flex_none().w(px(30.)).child(lead))
+                    .py_0p5()
+                    .child(div().flex_none().w(px(30.)).h(px(32.)).flex().items_center().child(lead))
                     .child(
+                        // The name keeps its width. What does not fit beside it goes below.
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_sm()
-                            .when(!declared, |el| el.text_color(muted))
-                            .child(label.clone()),
-                    )
-                    .children(tail)
-                    .children(status)
-                    .when(broken.is_some_and(|v| !v.objects.is_empty()), |el| {
-                        el.child(
-                            Button::new(ElementId::Name(format!("why-{id}").into()))
-                                .outline()
-                                .xsmall()
-                                .label(if opened { "Hide" } else { "Why" })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.rules.opened = (!opened).then(|| key.clone());
-                                    cx.notify();
-                                })),
-                        )
-                    })
-                    .children(broken.and_then(|broken| {
-                        let index = self.tasks.as_ref()?.read(cx).index().clone();
-                        let button_id = ElementId::Name(format!("task-{id}").into());
-                        let (about, made) = (broken.clone(), index.for_rule(&id));
-                        let session = self.session.clone();
-                        let wish = move |cx: &App| Wish::of_rule(session.read(cx).document(), &about);
-                        watch::button(self.tasks.as_ref(), button_id, &label, made, wish, cx)
-                    }))
-                    .children(broken.map(|_| {
-                        let ask = Ask::Rule(id.clone());
-                        Button::new(ElementId::Name(format!("fix-{id}").into()))
-                            .outline()
-                            .xsmall()
-                            .label("Fix")
-                            .accessibility_label(format!("Fix: {label}"))
-                            .tooltip("Shows what would change first")
-                            .on_click(cx.listener(move |this, _, _, cx| this.propose(ask.clone(), cx)))
-                    }))
-                    .when(declared, |el| {
-                        el.child(
-                            Switch::new(ElementId::Name(format!("enforce-{switch}").into()))
-                                .small()
-                                .checked(on)
-                                .label("Enforce")
-                                .tooltip("Take back any edit that would break this rule")
-                                .on_change(cx.listener(move |this, on: &bool, _, cx| {
-                                    let (id, on) = (switch.clone(), *on);
-                                    this.edit("Enforce rule", cx, |document| enforce(document, &id, on));
-                                    audio::play(Sound::Toggle, cx);
-                                })),
-                        )
-                    }),
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x_3()
+                            .child(
+                                div()
+                                    .debug_selector(|| format!("rule-name-{id}"))
+                                    .flex_auto()
+                                    .min_w_0()
+                                    .py_1p5()
+                                    .text_sm()
+                                    .when(!declared, |el| el.text_color(muted))
+                                    .child(label.clone()),
+                            )
+                            .child(controls),
+                    ),
             )
             .when(!reasons.is_empty(), |el| {
                 el.child(
@@ -417,7 +438,16 @@ impl Panel {
                 .flex()
                 .h_full()
                 .min_w(px(560.))
-                .child(div().id("rule-list").flex_1().min_w_0().h_full().overflow_y_scroll().children(rows))
+                .child(
+                    div()
+                        .id("rule-list")
+                        .debug_selector(|| "rule-list".into())
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .overflow_y_scroll()
+                        .children(rows),
+                )
                 .child(
                     div()
                         .id("new-rule")
