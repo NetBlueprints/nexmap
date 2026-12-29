@@ -38,6 +38,7 @@ click part:0.56,0.35
 
 say Ctrl, Shift and L tidy what you have. Undo takes it back.
 key ctrl-shift-l
+look part:0.42,0.53 1.5
 wait 1.4
 poster
 
@@ -66,7 +67,7 @@ click assign
 wait 1.2
 check addresses 7
 say Ctrl and J put the table away. There they are.
-look part:0.42,0.525 1.5
+look part:0.42,0.565 1.5
 key ctrl-j
 wait 1.6
 say Next, see what happens when something fails.

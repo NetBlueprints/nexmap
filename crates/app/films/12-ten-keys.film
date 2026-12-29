@@ -59,4 +59,4 @@ wait 0.8
 key escape
 key f1
 wait 2.2
-check devices 10
+check devices 12

@@ -32,12 +32,23 @@ wait 0.3
 drag rack-gear-patch-24 to unit:10
 check racked 5
 
-say Press F to walk round to the back, and again to return.
-look unit:7 1.9
+say Press F to walk round to the back. A strip for each power feed goes there.
 key f
-wait 1.4
+wait 0.8
+click "Search gear"
+key ctrl-a
+type pdu
+wait 0.3
+drag rack-gear-pdu to unit:9 + -110,0
+drag rack-gear-pdu to unit:9 + 110,0
+wait 0.4
+check racked 7
+
+say One is on feed A, the other on feed B. Press F again to return.
+look unit:7 1.9
+wait 0.8
 poster
-wait 0.6
+wait 1
 key f
 wait 1
 say Next, ports and cables.

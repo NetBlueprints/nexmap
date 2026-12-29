@@ -42,4 +42,4 @@ wait 0.4
 key enter
 scroll every-subnet-has-gateway + 60,-20 by 0,-200
 wait 1.4
-check devices 10
+check devices 12
