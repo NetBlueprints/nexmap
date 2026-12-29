@@ -74,6 +74,9 @@ $first = Get-Process nexmap | Where-Object Id -NE $second.Id
 [void][Desk]::SetForegroundWindow($first.MainWindowHandle); Start-Sleep 1
 Keys '^+h'; Start-Sleep 2
 $script:Only = $first.Id
+# In 0.7.0 and 0.7.1 the note about the last export lies over the button that installs.
+$note = Parts | Where-Object { $_.Current.Name -eq 'Show in folder' } | Select-Object -Last 1
+if ($note) { $r = $note.Current.BoundingRectangle; ClickAt ([int]($r.Right + 21)) ([int]($r.Y + $r.Height / 2)) }
 Keys '^k'; Start-Sleep 1; Keys 'check for updates'; Start-Sleep 1; Keys '{ENTER}'
 if (WaitFor { @(Tell $first.MainWindowHandle) -match "'Download'" } 30) { Ok "it found the new version" } else { Bad "it found nothing" }
 Shot 10-found

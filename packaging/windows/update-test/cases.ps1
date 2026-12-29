@@ -155,7 +155,7 @@ IsAsBefore
 NoDisk
 
 Begin "No room for the new version"
-Disk 100
+Disk 300
 StartOver '/CURRENTUSER', '/DIR=V:\NexMap'
 Go; [void](UntilSaid '^ready')
 $room = (Get-PSDrive V).Free - 5MB
