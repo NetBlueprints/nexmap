@@ -342,6 +342,12 @@ impl RackDesigner {
         cx.notify();
     }
 
+    /// Shows this gear, with what is suggested beside it.
+    pub fn show_suggested(&mut self, gear: &[Id], cx: &mut Context<Self>) {
+        self.inspector_open = Some(true);
+        self.show_objects(gear, None, cx);
+    }
+
     /// Selects what a suggestion is about, and looks at it.
     fn show_objects(&mut self, objects: &[Id], rack: Option<&Id>, cx: &mut Context<Self>) {
         let devices: Vec<Id> = objects.iter().filter(|id| self.floor.device(id).is_some()).cloned().collect();

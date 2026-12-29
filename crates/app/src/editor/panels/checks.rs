@@ -175,6 +175,21 @@ impl Panel {
         if !ready {
             return div().p_4().text_sm().child("Checking the design.").into_any_element();
         }
+        if let Some(words) = analysis.no_power_words().filter(|_| issues.is_empty()) {
+            let show = Button::new("show-no-power")
+                .debug_selector(|| "show-no-power".into())
+                .outline()
+                .xsmall()
+                .label("Show them")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(super::PanelEvent::WithoutPower)));
+            return nothing(
+                Scene::AllClear,
+                "The diagram is clear",
+                format!("{words}, though. Suggestions beside the racks say what they need."),
+                Some(show.into_any_element()),
+                cx,
+            );
+        }
         if issues.is_empty() {
             return nothing(
                 Scene::AllClear,

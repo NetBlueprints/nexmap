@@ -8,6 +8,8 @@ NexMap checks your design as you work: addresses, subnets, VLANs, links, ports, 
 
 The bottom left of the window says **All clear**, or how many errors and warnings there are. Click it to open **Checks**. The command is **Show problems**.
 
+When gear in a rack has no power, it says that in place of **All clear**, and a click shows you the gear. The inspector says it under **Next**.
+
 | Kind | What it means |
 | --- | --- |
 | **Error** | Something is definitely wrong, such as one address on two devices. |

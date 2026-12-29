@@ -9,7 +9,7 @@ use crate::{
     checks::{Finding, check_cabling},
     gear::Feed,
     health::{Cables, Health},
-    power::{FeedFailure, RackPower},
+    power::{DarkReason, FeedFailure, RackPower},
     suggestions::{Focus, Suggestion, suggest},
     trace::{Comparison, Wiring, compare},
 };
@@ -71,6 +71,17 @@ pub fn analyse(document: &Document, focus: Focus) -> Analysis {
     let budget = FleetBudget::total(racks.iter().map(|r| &r.budget));
     let suggestions = suggest(&fleet, &racks, &cabling, &comparison, &lanes, focus);
     Analysis { racks, fleet: budget, failures, cabling, comparison, lanes, suggestions }
+}
+
+/// The gear that has no power even now, rack by rack. It is the same that the score and the test
+/// of a feed find, for whoever does not look at the racks.
+pub fn without_power(document: &Document) -> Vec<Id> {
+    let (fleet, leads) = (Fleet::new(document), crate::power::leads(document));
+    let dark = fleet.racks().iter().flat_map(|rack| {
+        let power = RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads);
+        power.at_risk().into_iter().filter(|(_, why)| *why == DarkReason::Unpowered).map(|(id, _)| id)
+    });
+    dark.collect()
 }
 
 /// What there is to say about the cables of each rack. A run or a link between two racks

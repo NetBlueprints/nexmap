@@ -112,6 +112,7 @@ struct Answers {
     issues: Vec<Issue>,
     health: HealthReport,
     soundness: Soundness,
+    no_power: Vec<Id>,
     violations: Vec<Violation>,
     suggestions: Vec<Suggestion>,
     colour: Option<ColourView>,
@@ -131,6 +132,9 @@ pub struct Analysis {
     held: Option<Held>,
     pub health: Rc<HealthReport>,
     pub soundness: Soundness,
+    /// Gear in the racks that has no power even now. The checks are about the diagram and do not
+    /// name it, so nothing is all clear while there is any.
+    pub no_power: Rc<Vec<Id>>,
     pub violations: Rc<Vec<Violation>>,
     pub suggestions: Rc<Vec<Suggestion>>,
     pub colour: Option<Arc<ColourView>>,
@@ -171,6 +175,7 @@ impl Analysis {
                 scan_derived: false,
             }),
             soundness: Soundness::default(),
+            no_power: Rc::default(),
             violations: Rc::default(),
             suggestions: Rc::default(),
             colour: None,
@@ -184,6 +189,15 @@ impl Analysis {
         };
         this.refresh(cx);
         this
+    }
+
+    /// "2 devices in the racks have no power", if so.
+    pub fn no_power_words(&self) -> Option<String> {
+        match self.no_power.len() {
+            0 => None,
+            1 => Some("1 device in the racks has no power".into()),
+            n => Some(format!("{n} devices in the racks have no power")),
+        }
     }
 
     /// Which state of the design the checks have an answer about. `None` while they work.
@@ -256,6 +270,7 @@ impl Analysis {
         self.held = Some(answers.held);
         self.health = Rc::new(answers.health);
         self.soundness = answers.soundness;
+        self.no_power = Rc::new(answers.no_power);
         self.violations = Rc::new(answers.violations);
         self.suggestions = Rc::new(answers.suggestions);
         // An answer to an earlier question is left out.
@@ -321,6 +336,7 @@ fn answer(document: &Document, ask: &Ask, before: Option<&ColourView>, held: Opt
         issues,
         soundness: Soundness::of(document, &health),
         health,
+        no_power: nexmap_rack::without_power(document),
         violations,
         suggestions: rules::suggest_rules(document),
         colour: ask.colour.map(|by| colour_view(document, by, before)),

@@ -1365,6 +1365,14 @@ impl Shell {
                         racks.update(cx, |racks, cx| racks.show_rack(rack.clone(), cx));
                     }
                 }
+                WorkbenchEvent::WithoutPower(gear) => {
+                    this.turn_to(Side::Racks, window, cx);
+                    if let Stage::Design(design) = &this.stage
+                        && let Some(racks) = &design.racks
+                    {
+                        racks.update(cx, |racks, cx| racks.show_suggested(gear, cx));
+                    }
+                }
                 WorkbenchEvent::Configs => this.export_as(transfer::Kind::Configs, window, cx),
                 WorkbenchEvent::EditPorts(device) => this.edit_ports(device.clone(), window, cx),
                 WorkbenchEvent::Labels => this.export_as(transfer::Kind::Labels, window, cx),

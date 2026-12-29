@@ -2,13 +2,13 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::time::Duration;
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use gpui_kit::{
     AppContext as _, Entity, Focusable as _, Modifiers, TestAppContext, VisualTestContext, px, size,
 };
 use nexmap_app::{
-    editor::{Session, Tab, Workbench},
+    editor::{Session, Tab, Workbench, WorkbenchEvent},
     helps::sample,
     rack::RackDesigner,
 };
@@ -181,4 +181,38 @@ fn edits_begin_it_anew_and_leaving_ends_it(cx: &mut TestAppContext) {
     assert_eq!(helps(cx), None);
     cx.executor().advance_clock(Duration::from_secs(1));
     settle(cx);
+}
+
+/// The diagram has no fault, and yet two machines in the rack run on nothing.
+#[gpui_kit::test]
+fn nothing_is_all_clear_while_gear_has_no_power(cx: &mut TestAppContext) {
+    let whole = sample();
+    let mut short = whole.clone();
+    let strips: Vec<Id> =
+        short.devices.iter().filter(|d| nexmap_rack::gear::is_pdu(d)).map(|d| d.id.clone()).collect();
+    for strip in strips {
+        short.devices.update(strip.as_str(), |d| d.interfaces.truncate(2));
+    }
+    assert!(nexmap_rack::without_power(&whole).is_empty());
+    let dark = nexmap_rack::without_power(&short);
+    assert_eq!(dark.len(), 2);
+    let (view, session, cx) = bench(short, cx);
+    let words = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).verdict(cx));
+    assert_eq!(words(cx), "2 devices in the racks have no power");
+    assert!(shown(cx, "next-power"));
+    let went = Rc::new(RefCell::new(Vec::new()));
+    let heard = went.clone();
+    let _listening = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &WorkbenchEvent, _| heard.borrow_mut().push(event.clone()))
+    });
+    click(cx, "next-power");
+    view.update(cx, |b, cx| b.open_tab(Tab::Checks, cx));
+    settle(cx);
+    click(cx, "show-no-power");
+    assert_eq!(*went.borrow(), vec![WorkbenchEvent::WithoutPower(dark); 2]);
+    // With power for all of it, it is clear.
+    session.update(cx, |s, cx| s.edit("Power", cx, |d| *d = whole.clone()));
+    settle(cx);
+    assert_eq!(words(cx), "All clear");
+    assert!(!shown(cx, "next-power") && !shown(cx, "show-no-power"));
 }
