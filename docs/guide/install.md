@@ -18,7 +18,7 @@ The names of the files hold the version, such as `nexmap-0.7.2-windows-x86_64-se
 
 On Linux there are files for `x86_64` (Intel and AMD) and `aarch64` (ARM). The Arch package is for `x86_64` only. The AppImage and the archive need the C library (glibc) 2.35 or newer, as in Ubuntu 22.04.
 
-NexMap draws with the graphics card, and can do without one, a little slower. On Linux it uses Vulkan, or OpenGL where there is no Vulkan driver. If the window stays empty or does not open, see [Troubleshooting](troubleshooting.md#nexmap-does-not-open).
+Two processor cores, 4 GB of memory and 200 MB of free disk space are enough. The Flatpak needs about 1.3 GB if your computer has none of the parts it shares with other Flatpaks. NexMap draws with the graphics card, or the graphics part of the processor. It also runs without one: diagrams, racks from the front and lists stay usable, but turning racks in 3D is slow. On Linux it uses Vulkan, or OpenGL where there is no Vulkan driver. If the window stays empty or does not open, see [Troubleshooting](troubleshooting.md#nexmap-does-not-open).
 
 ## Windows
 

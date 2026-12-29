@@ -14,7 +14,7 @@ Find what you see, and try the steps in order. If nothing helps, [report it](hel
 
 **"NexMap could not open its window".** NexMap says this when the graphics of the computer cannot be started. Your projects are safe.
 
-1. Update the driver of your graphics card. Take it from the maker of the card or computer, or from Windows Update.
+1. Update the driver of your graphics card. On Windows, take it from the maker of the card or computer, or from Windows Update. On Ubuntu, Debian and Fedora, install `mesa-vulkan-drivers`, which serves most Intel and AMD cards.
 2. Start the computer again, and open NexMap.
 3. If you reach the computer from another one, try it at the computer itself. Some remote connections have no graphics.
 
