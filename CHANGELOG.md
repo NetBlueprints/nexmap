@@ -57,7 +57,11 @@ Cables and plugs in the racks look like the real ones, from every side.
 - **Connect ports** never joins a port that your search no longer shows.
 - The key of the cables shows fibre in the colours it is drawn in, OM4 apart from OS2.
 - The details of a fibre with a module at one end say "OM4 fibre" and not "OM4 fibre, SFP+ to LC".
-- **Paste a parts list** knows a leaf switch, and every item under its name in the library.
+- **Paste a parts list** knows a leaf switch, and every item under its name in the library: "Patch panel (48)" is one
+  panel with 48 ports, and no longer 48 panels.
+- The words about a cable's run no longer come up under the pointer in the lower corner, where they took the press.
+- **Connect ports** keeps its size after the first cable, so the button stays under the pointer.
+- The tools say how near you are as soon as a design opens. It said 100% at first.
 - The hint at a cable goes away when the view turns.
 
 ## 0.7.0

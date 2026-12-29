@@ -567,6 +567,7 @@ impl RackDesigner {
         let theme = cx.theme();
         let card = div()
             .id("rack-dialog")
+            .debug_selector(|| "rack-dialog".into())
             .role(Role::Dialog)
             .aria_label(title)
             .flex()

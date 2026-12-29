@@ -574,10 +574,25 @@ fn a_run_carries_on_one_pair_or_all_of_them_in_one_step(cx: &mut TestAppContext)
 fn ports_are_joined_from_lists_with_labels_that_count_up(cx: &mut TestAppContext) {
     let mut document = design();
     device(&mut document, "panel", "patch-24", "r2", 12);
-    join(&mut document, "used", port("sw", 0), port("srv", 0));
     let (session, view, _, cx) = open(document, cx);
-    cx.simulate_keystrokes("p");
-    settle(cx);
+    let size_of = |cx: &mut VisualTestContext| cx.debug_bounds("rack-dialog").unwrap().size;
+    let mut before = None;
+    // It is as tall with every port free as with some in use, so no button moves.
+    for used in [false, true] {
+        if used {
+            session.update(cx, |s, cx| {
+                s.edit("Connect", cx, |d| join(d, "used", port("sw", 0), port("srv", 0)));
+            });
+        }
+        cx.simulate_keystrokes("p");
+        settle(cx);
+        let size = size_of(cx);
+        assert_eq!(*before.get_or_insert(size), size);
+        if !used {
+            cx.simulate_keystrokes("escape");
+            settle(cx);
+        }
+    }
     // The first match is taken with Enter, and the other list is next.
     cx.simulate_input("sw gi");
     settle(cx);
@@ -858,6 +873,59 @@ fn resting_on_a_port_lights_the_whole_run_through_a_panel(cx: &mut TestAppContex
         assert_eq!(lit(cx), run.map(Id::from), "from {device}");
         cx.simulate_mouse_move(point(at.x, px(130.)), None, Modifiers::default());
         assert!(lit(cx).is_empty());
+    }
+}
+
+/// The words about the run come up at the foot of the stage. They never lie on the cable that
+/// the pointer is on, and it can be pressed.
+#[gpui_kit::test]
+fn a_cable_in_the_lower_corner_is_not_covered_by_the_words_about_it(cx: &mut TestAppContext) {
+    let mut document = design();
+    join(&mut document, "one", port("sw", 0), port("sw", 23));
+    let (_, view, _, cx) = open(document, cx);
+    let at = at_port(&view, "sw", 0, cx);
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    settle(cx);
+    let (stage, low) = (cx.debug_bounds("rack-stage").unwrap(), cx.debug_bounds("rack-trace").unwrap());
+    assert!(low.center().y > stage.center().y);
+    // Then the same port is moved to the corner, under where the words were.
+    for corner in [low.center(), low.origin + point(px(4.), px(4.)), low.center() - point(px(0.), px(40.))] {
+        let from = at_port(&view, "sw", 0, cx);
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: stage.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(corner - from),
+            ..Default::default()
+        });
+        settle(cx);
+        let at = at_port(&view, "sw", 0, cx);
+        // Straight onto words that are still there from before, they only go away.
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        settle(cx);
+        for _ in 0..3 {
+            cx.simulate_mouse_move(at, None, Modifiers::default());
+            settle(cx);
+            assert_eq!(view.read_with(cx, |v, _| v.lit_run().to_vec()), [Id::from("one")]);
+            assert!(!cx.debug_bounds("rack-trace").unwrap().contains(&at));
+        }
+    }
+}
+
+/// The tools say how near the design is from the first picture on, also when nothing moves.
+#[gpui_kit::test]
+fn the_tools_say_how_near_a_design_is_as_soon_as_it_opens(cx: &mut TestAppContext) {
+    let (_, view, _, cx) = open(design(), cx);
+    for single in [false, true, false] {
+        view.update(cx, |v, cx| v.show_single(single, cx));
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        let scale = view.read_with(cx, |v, _| {
+            let [a, b] = [0., 100.].map(|x| v.window_point(Point { x, y: 0. }));
+            f64::from(f32::from(b.x - a.x)) / 100.
+        });
+        let shown: &'static str = Box::leak(format!("rack-zoom-{}", (scale * 100.).round()).into_boxed_str());
+        assert!(cx.debug_bounds(shown).is_some(), "{shown}, single {single}");
     }
 }
 
