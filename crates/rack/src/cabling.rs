@@ -548,6 +548,17 @@ const LANES: usize = 16;
 /// Height of the first overhead run above the tallest rack.
 const TRAY_MM: f64 = 60.;
 
+/// Ports are as good as straight above each other when they are less than this to one side.
+/// The next port in a row is farther.
+pub(crate) const NEAR_MM: f64 = 12.;
+/// And exactly so when it is less than this.
+pub(crate) const ABOVE_MM: f64 = 4.;
+
+/// Keeps cables that turn at the same height apart.
+fn stagger(index: usize) -> f64 {
+    (index % 7) as f64 - 3.
+}
+
 struct End<'a> {
     device: &'a Device,
     rack: usize,
@@ -599,7 +610,7 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
             let (centre, seat) = *ports.get(&port.id)?;
             // The managers on the other side of the rack hold nothing from here.
             let [level, upright] = if side == slot.side { managers.beside(device) } else { [None, None] };
-            let stagger = (index % 7) as f64 - 3.;
+            let stagger = stagger(index);
             let exit = match level {
                 Some(m) => {
                     let m = slot_rect(fleet.racks()[rack], &Slot::of(m));
@@ -650,11 +661,28 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
         };
         let shares_manager = a.manager.is_some() && a.manager == b.manager;
         let on_rail = |end: &End| Slot::of(end.device).fixing == Fixing::Rail;
+        // Rail gear is in the channel already.
+        let leaves = |end: &End| if on_rail(end) { end.port.y } else { end.exit };
+        let own = a.device.id == b.device.id && !on_rail(&a);
+        // Two that leave at the same height, as halves of a unit do, meet there. To a side
+        // channel and back the cable would run over itself.
+        let beside = (leaves(&a) - leaves(&b)).abs() < UNIT_MM / 2.;
         // From front to back a cable goes round the gear, and never straight through it.
-        let level =
-            same_rack && a.side == b.side && (shares_manager || a.device.id == b.device.id && !on_rail(&a));
-        if level {
-            points.extend([Point { y: a.exit, ..a.port }, Point { y: a.exit, ..b.port }]);
+        let here = same_rack && a.side == b.side;
+        let level = here && (shares_manager || own || beside);
+        // One port nearly straight above the other, and what holds the cables not between them.
+        let (across, up) = ((a.port.x - b.port.x).abs(), (a.port.y - b.port.y).abs());
+        let holds = |end: &End| (leaves(end) - a.port.y) * (leaves(end) - b.port.y) < 0.;
+        let free = |end: &End| end.manager.is_none() && end.channel.is_none() && !on_rail(end);
+        let near =
+            here && across < ABOVE_MM && free(&a) && free(&b) && up < (MANAGER_REACH + 1) as f64 * UNIT_MM;
+        if (level || near) && across < NEAR_MM && across <= up && !(holds(&a) && holds(&b)) {
+            // Out of the one and into the other, as anybody would patch them.
+            let y = (a.port.y + b.port.y) / 2. + stagger(index) * (up / 12.).min(3.);
+            points.extend([Point { y, ..a.port }, Point { y, ..b.port }]);
+        } else if level {
+            let y = if on_rail(&a) { leaves(&b) } else { a.exit };
+            points.extend([Point { y, ..a.port }, Point { y, ..b.port }]);
         } else {
             let left_a = is_left(a.channel)
                 .or_else(|| is_left(b.channel).filter(|_| same_rack && a.side == b.side))
@@ -662,8 +690,7 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
             let xa = lane(&a, left_a);
             channels[0] = turned(&a, xa);
             let mut go = |end: &End, x: f64, out: bool| {
-                // Rail gear is in the channel already.
-                let y = if on_rail(end) { end.port.y } else { end.exit };
+                let y = leaves(end);
                 let corners = [Point { x: end.port.x, y }, Point { x, y }];
                 if out { points.extend(corners) } else { points.extend([corners[1], corners[0]]) }
             };
@@ -691,7 +718,7 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
                 if !hidden[1] {
                     let xb = lane(&b, is_left(b.channel).unwrap_or_else(|| near_middle(&b)));
                     channels[1] = turned(&b, xb);
-                    let y = if on_rail(&b) { b.port.y } else { b.exit };
+                    let y = leaves(&b);
                     points.extend([Point { x: xb, y: tray }, Point { x: xb, y }, Point { x: b.port.x, y }]);
                 }
             }
