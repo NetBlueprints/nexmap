@@ -934,6 +934,28 @@ impl RackPower {
             .sum()
     }
 
+    /// Units with one cord that find no outlet on this feed, as far as the other has one free.
+    pub fn could_move(&self, feed: Feed) -> usize {
+        if self.strips.is_empty() {
+            return 0;
+        }
+        let one = |cords: &&Vec<usize>| {
+            let [cord] = cords.as_slice() else { return false };
+            self.cords[*cord].feed == feed && self.cords[*cord].plug.is_none()
+        };
+        self.by_device.values().filter(one).count().min(self.free_outlets(feed.other()))
+    }
+
+    /// The transfer switches of the rack, where all of their outlets are taken.
+    pub fn full_switches(&self) -> Option<String> {
+        let full = |s: &SwitchLoad| self.is_kept(&s.strip.strip) && s.strip.outlets_used >= s.strip.outlets;
+        match self.switches.as_slice() {
+            [one] if full(one) => Some(one.strip.name.clone()),
+            [_, _, ..] if self.switches.iter().all(full) => Some("a transfer switch".into()),
+            _ => None,
+        }
+    }
+
     /// The rack's units on a feed and the outlets there for them.
     pub fn coverage(&self, feed: Feed) -> FeedCoverage {
         let strips = self.strips.iter().filter(|s| s.load.feed == feed);

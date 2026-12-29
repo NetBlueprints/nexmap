@@ -9,8 +9,9 @@ Whatever NexMap says about your design is so.
 ### Fixed
 
 - **A rack's score goes down when gear loses its power.** Gear without power now weighs more than anything a failure
-  could do. Before, a rack with full strips could still score 95. A power strip
-  or a cord taken away no longer raises it either. Expect other numbers than in 0.7.1.
+  could do. Before, a rack with full strips could still score 95. Taking a power
+  strip or a cord away no longer counts as an improvement. The score rises only where that solves something: an
+  overloaded strip is gone, or gear without an outlet gets the one that is free now. Expect other numbers than in 0.7.1.
 - **A rack without a power strip has no score**, and says "Not weighed yet". It said "No risks" and 100.
 - **A cord you pull is missed.** It stays on its feed in the count, and the rack says how many of its power cords are
   not drawn. Gear with both cords on one feed counts as that, whatever its setting says.
@@ -31,7 +32,8 @@ Whatever NexMap says about your design is so.
   "Unsaved work".
 - **A transfer switch keeps gear with one power supply on.** It counted as a strip on one feed. Now the feed test, the
   score, the lists, the rooms and **What helps most?** know its two inputs, also through a UPS or a strip plugged into
-  it. A second input that is not plugged in is said. New ones from the library have both inlets on the back.
+  it. A second input that is not plugged in is said, and so is gear that found no outlet
+  in it. New ones from the library have both inlets on the back.
 - **What hangs on a transfer switch counts on the strip that feeds it**, so an overloaded strip is seen.
 - **No backup is offered where it would back nothing up**, such as for a switch with only PCs on it.
 - **Put everything back** in Rooms stays where it is while the words above it change.
@@ -50,6 +52,7 @@ Whatever NexMap says about your design is so.
   to the rear.
 - **Names of zones, rings and rooms stay readable when you zoom out**, and are no longer cut or lost. Two power strips
   on one side of a rack no longer print their names over each other.
+- **No name beside a rack goes missing when you scroll.** What was half out at the top took the place of the one below.
 - **The Rules panel fits a narrow window.** Its right side was cut off.
 - **In Rooms, the names no longer cover the cupboard** when the cat or the cleaner is there.
 - **The hint at a rack or in the plan goes away when you scroll on.** The name of a room lies over its racks when you

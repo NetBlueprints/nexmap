@@ -20,7 +20,7 @@ Redundancy goes by the same test as [If a feed fails](rack-power.md#see-what-a-f
 
 A rack without a power strip has no score, unless every cord in it is drawn to an outlet, such as those of a UPS. It says **Not weighed yet: no power strip is in this rack**, whether you have not planned its power yet or took the last strip out. **Add PDU on feed A** among the suggestions puts one in.
 
-Until you draw power cords, NexMap counts each as plugged into the nearest free outlet of its feed. Once you draw one, it goes where you drew it. When you pull it, it still counts on that feed, and the line under the parts says how many are not drawn. So a cord, an outlet or a strip taken away makes no rack look better. There is one exception: when what you take away was too much load for a strip, that risk is gone with it.
+Until you draw power cords, NexMap counts each as plugged into the nearest free outlet of its feed. Once you draw one, it goes where you drew it. When you pull it, it still counts on that feed, and the line under the parts says how many are not drawn. So a cord, an outlet or a strip taken away makes no rack look better. The score rises only where that solves something: an overloaded strip is gone, a faulty cable is out, or gear without an outlet gets the one that is free now.
 
 If a power strip or a UPS has no rating, or gear does not say what it draws, NexMap cannot tell whether what is left can carry the load. It then says so under the parts, and **No risks found. Not everything is known.** in place of **No risks**. Where nothing in a rack says what it draws or weighs, **Power** and **Weight** are *not known*.
 

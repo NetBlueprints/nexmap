@@ -609,17 +609,24 @@ fn power(list: &mut List, fleet: &Fleet, report: &RackReport) {
                 format!("Add a PDU on feed {feed} to {}", short(name)),
             )
         } else if cords > coverage.outlets {
-            let detail = format!(
+            let mut detail = format!(
                 "{name}: {} on feed {feed} and {} for them.",
                 plural(cords, "cord"),
                 plural(coverage.outlets, "outlet")
             );
-            (
-                "outlets",
-                format!("Feed {feed} is short of outlets"),
-                detail,
-                format!("Add outlets on feed {feed} to {}", short(name)),
-            )
+            let mut to_do = format!("Add outlets on feed {feed} to {}", short(name));
+            // What costs nothing comes first.
+            if let moved @ 1.. = power.could_move(feed) {
+                let (has, takes) = if moved == 1 { ("has", "it takes") } else { ("have", "they take") };
+                detail += &format!(
+                    " {} {has} one supply, and {takes} a free outlet on feed {} without a new strip.",
+                    plural(moved, "device"),
+                    feed.other()
+                );
+                to_do =
+                    format!("Move {} in {} to feed {}", plural(moved, "device"), short(name), feed.other());
+            }
+            ("outlets", format!("Feed {feed} is short of outlets"), detail, to_do)
         } else {
             continue;
         };
@@ -772,14 +779,36 @@ fn feeds(list: &mut List, fleet: &Fleet, reports: &[RackReport]) {
     // The score beside it is of one rack, and this is of all of them, so it says how many.
     let (mut single_in, mut few_in) = (BTreeSet::new(), BTreeSet::new());
     for (i, report) in reports.iter().enumerate() {
+        let full = report.power.full_switches();
+        let mut without: Vec<Id> = Vec::new();
         for (device, reason) in report.power.at_risk() {
-            let (list, racks) = match reason {
+            // It would be in the switch, if that had an outlet left.
+            if reason == DarkReason::SingleCorded && full.is_some() {
+                without.push(device);
+                continue;
+            }
+            let (on, racks) = match reason {
                 DarkReason::SingleCorded | DarkReason::OneFeed => (&mut single, &mut single_in),
                 DarkReason::TooFewSupplies => (&mut few, &mut few_in),
                 _ => continue,
             };
-            list.push(device);
+            on.push(device);
             racks.insert(i);
+        }
+        if let Some(switch) = full.filter(|_| !without.is_empty()) {
+            let (has, goes) = if without.len() == 1 { ("has", "it goes") } else { ("have", "they go") };
+            let s = list.add(
+                Severity::Warn,
+                Topic::Power,
+                format!("switch-full-{}", report.rack),
+                format!("{} {has} no outlet in {switch}", plural(without.len(), "device")),
+                format!(
+                    "{}: all of its outlets are taken, so {goes} dark with one feed.",
+                    rack_name(fleet, &report.rack)
+                ),
+                format!("Give {} an outlet in a transfer switch", called(fleet, &without, "devices")),
+            );
+            (s.count, s.rack, s.objects) = (without.len(), Some(report.rack.clone()), without);
         }
     }
     let of = |n: usize, racks: usize| match racks {
@@ -1225,6 +1254,43 @@ mod tests {
         assert!(analysis.suggestions.is_sorted_by_key(|s| s.severity));
         assert!(analysis.suggestions.iter().any(|s| s.id == "asset-s"));
         assert_eq!(suggestions(&Document::new("empty"))[0].id, "clean");
+    }
+
+    #[test]
+    fn gear_that_is_left_out_of_a_full_transfer_switch_is_told_so() {
+        let outlets = |n: usize| (1..=n).map(|i| nexmap_model::Interface::new(format!("C13-{i}"))).collect();
+        let ats = Device {
+            look: Some("transfer".into()),
+            interfaces: outlets(2),
+            device_type: nexmap_model::DeviceType::Ups,
+            power_feed: None,
+            ..server("ats", 1, 0., PowerFeed::A)
+        };
+        let gear = |n: i32| (0..n).map(|i| server(&format!("s{i}"), 9 + i, 100., PowerFeed::A));
+        let strips = || [strip("pa", PowerFeed::A, 8, 30), strip("pb", PowerFeed::B, 8, 30)];
+        for strips in [strips().to_vec(), Vec::new()] {
+            let with = |n| doc(gear(n).chain([ats.clone()]).chain(strips.clone()).collect());
+            assert!(find(&with(2), "switch-full-r1").is_none());
+            let d = with(3);
+            let s = find(&d, "switch-full-r1").unwrap();
+            assert_eq!(s.title, "1 device has no outlet in ats");
+            assert!(find(&d, "single-corded").is_none());
+        }
+    }
+
+    #[test]
+    fn a_free_outlet_on_the_other_feed_comes_before_a_new_strip() {
+        let gear = |feed: PowerFeed| (0..3).map(move |i| server(&format!("s{i}"), 9 + i, 0., feed.clone()));
+        let strips = || [strip("pa", PowerFeed::A, 2, 6), strip("pb", PowerFeed::B, 8, 6)];
+        let s = find(&doc(gear(PowerFeed::A).chain(strips()).collect()), "pdu-outlets-r1-A").unwrap();
+        assert_eq!(
+            s.detail,
+            "r1: 3 cords on feed A and 2 outlets for them. 1 device has one supply, and it takes a free outlet on feed B without a new strip."
+        );
+        assert_eq!(s.to_do, "Move 1 device in r1 to feed B");
+        // What needs both feeds cannot go over.
+        let s = find(&doc(gear(PowerFeed::Both).chain(strips()).collect()), "pdu-outlets-r1-A").unwrap();
+        assert_eq!(s.detail, "r1: 3 cords on feed A and 2 outlets for them.");
     }
 
     #[test]

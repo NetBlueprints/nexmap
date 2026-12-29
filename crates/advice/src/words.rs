@@ -133,7 +133,19 @@ pub(crate) fn tell(sums: &Sums, line: &mut Line) {
         Change::Strip { rack: at, feed, devices } => {
             line.title = format!("A power strip on feed {feed} in {}", rack(at));
             line.note = match devices.as_slice() {
-                [] => Some(format!("The cords for feed {feed} have no outlet yet.")),
+                [] => {
+                    let power = sums.racks.iter().find(|r| r.rack == *at).map(|r| &r.power);
+                    let moved = power.map_or(0, |p| p.could_move(*feed));
+                    let instead = match moved {
+                        0 => String::new(),
+                        n => format!(
+                            " Without a new one, {} with one supply can go on feed {}, which has free outlets.",
+                            plural(n, "device"),
+                            feed.other()
+                        ),
+                    };
+                    Some(format!("The cords for feed {feed} have no outlet yet.{instead}"))
+                }
                 [one] => Some(format!("The second supply of {} goes in it.", name(one))),
                 more => Some(format!("The second supplies of {} go in it.", plural(more.len(), "device"))),
             };
