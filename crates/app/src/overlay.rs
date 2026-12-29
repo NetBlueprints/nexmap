@@ -6,6 +6,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _, TITLE_BAR_HEIGHT,
         input::{Input, InputState},
+        menu::PopupMenu,
         scroll::ScrollableElement as _,
     },
     prelude::FluentBuilder as _,
@@ -42,6 +43,32 @@ pub fn space(window: &Window) -> Size<Pixels> {
 
 /// Close this and go back to what was underneath.
 pub struct Dismissed;
+
+/// Closes a menu over a drawing when a key does something else. The keys that stand in it reach the
+/// drawing past the menu, which hears only of its own.
+pub fn closes_with_a_key<T: 'static>(
+    menu: &Entity<PopupMenu>,
+    back: &FocusHandle,
+    cx: &mut Context<T>,
+    close: impl Fn(&mut T) + 'static,
+) -> Subscription {
+    /// Those go up and down in it, choose and close. The last is what has just opened it.
+    const OWN: [&str; 7] =
+        ["SelectUp", "SelectDown", "SelectLeft", "SelectRight", "Confirm", "Cancel", "OpenMenu"];
+    let (menu, back) = (menu.focus_handle(cx), back.clone());
+    cx.observe_keystrokes(move |this, event, window, cx| {
+        let Some(action) = &event.action else { return };
+        if action.name().rsplit("::").next().is_some_and(|name| OWN.contains(&name)) {
+            return;
+        }
+        close(this);
+        // What the key has opened keeps the keyboard.
+        if menu.contains_focused(window, cx) {
+            back.focus(window, cx);
+        }
+        cx.notify();
+    })
+}
 
 /// A window over the window: places down the left, and what is chosen on the right.
 pub struct Panel {

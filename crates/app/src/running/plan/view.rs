@@ -103,6 +103,8 @@ pub struct Plan {
     pub(super) chosen: Option<usize>,
     pub(super) also: Vec<usize>,
     pub(super) hover: Option<usize>,
+    /// Where the pointer came on it.
+    pub(super) hovered: Point<Pixels>,
     pub(super) ties: Ties,
     pub(super) ask: Option<Ask>,
     pub(super) adding: Option<Adding>,
@@ -219,6 +221,7 @@ impl Plan {
             chosen: None,
             also: Vec::new(),
             hover: None,
+            hovered: Point::default(),
             ties: Ties::default(),
             ask: None,
             adding: None,
