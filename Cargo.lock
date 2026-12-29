@@ -4762,6 +4762,7 @@ dependencies = [
  "resvg",
  "ring",
  "rusqlite",
+ "rustix",
  "serde_json",
  "sys-locale",
  "tempfile",

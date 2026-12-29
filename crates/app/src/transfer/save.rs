@@ -85,19 +85,45 @@ pub fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The folder a file is in, as a person knows it. A Flatpak is handed files elsewhere under
-/// a made-up path, which would only puzzle.
+/// The folder a file is in, as a person knows it.
 pub fn place_of(path: &Path) -> String {
-    let made_up = |folder: &&Path| {
-        let mut parts = folder.components().map(|part| part.as_os_str().to_str());
-        let root = [Some("/"), Some("run"), Some("user")];
-        root.into_iter().all(|part| parts.next() == Some(part)) && parts.nth(1) == Some(Some("doc"))
-    };
-    match path.parent() {
-        Some(folder) if !made_up(&folder) => folder.display().to_string(),
-        Some(_) => "In the folder you chose.".into(),
-        None => String::new(),
+    match known(path) {
+        Some(path) => path.parent().map(|folder| folder.display().to_string()).unwrap_or_default(),
+        None => "In the folder you chose.".into(),
     }
+}
+
+/// The same with the file itself, to say after "Saved".
+pub fn whole_place_of(path: &Path) -> String {
+    let name = || path.file_name().unwrap_or_default().to_string_lossy();
+    known(path)
+        .map_or_else(|| format!("{} in the folder you chose", name()), |path| path.display().to_string())
+}
+
+/// Where a file really is. A Flatpak is handed files elsewhere under a made-up path, which would
+/// only puzzle. Newer systems tell where such a file is, and otherwise it is not known.
+fn known(path: &Path) -> Option<PathBuf> {
+    if !path.parent().is_some_and(is_made_up) {
+        return Some(path.to_owned());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStringExt as _;
+        let mut place = vec![0; 4096];
+        let long = rustix::fs::getxattr(path, "user.document-portal.host-path", &mut place).ok()?;
+        place.truncate(long);
+        place.retain(|byte| *byte != 0);
+        let place = PathBuf::from(std::ffi::OsString::from_vec(place));
+        place.is_absolute().then_some(place)
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+/// Whether a folder is one of those in which a Flatpak finds single files from elsewhere.
+fn is_made_up(folder: &Path) -> bool {
+    let parts: Vec<_> = folder.components().filter_map(|part| part.as_os_str().to_str()).collect();
+    matches!(parts[..], ["/", "run", "flatpak", "doc", ..] | ["/", "run", "user", _, "doc", ..])
 }
 
 /// Why the system's own window for files did not open, and what to do about it.
@@ -179,7 +205,11 @@ mod tests {
     fn a_made_up_folder_is_not_named() {
         let of = |path: &str| place_of(Path::new(path));
         assert_eq!(of("/run/user/1000/doc/849a0419/office.png"), "In the folder you chose.");
+        assert_eq!(of("/run/flatpak/doc/849a0419/office.png"), "In the folder you chose.");
         assert_eq!(of("/files/Documents/office.png"), "/files/Documents");
+        let whole = |path: &str| whole_place_of(Path::new(path));
+        assert_eq!(whole("/run/flatpak/doc/849a0419/office.png"), "office.png in the folder you chose");
+        assert_eq!(whole("/files/Documents/office.png"), "/files/Documents/office.png");
         assert_eq!(of("/run/user/1000/other/office.png"), "/run/user/1000/other");
     }
 

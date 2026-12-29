@@ -438,6 +438,9 @@ fn a_package_waits_to_be_asked_for_and_can_be_left_to_run(cx: &mut TestAppContex
     bench.answer(cx, "All.zip");
     assert!(fs::read(bench.out("All.zip")).unwrap().starts_with(b"PK"));
     assert!(transfer.read_with(cx, |t, _| t.news().iter().all(|n| n.starts_with("Saved"))));
+    press(cx, "secondary-e");
+    settle(cx);
+    assert_eq!(bench.news(cx), "", "it would cover what is said of the next file");
 }
 
 /// The window that exports, on the picture of a sheet that has several pages.
