@@ -99,7 +99,7 @@ NexMap names no prices. If you gave a device a price, the line about a second on
 
 ### How the order is made
 
-NexMap lets every device, every link, every port channel and each power feed fail, one at a time, and adds up what is lost. The change that lowers this sum most comes first. Among equals, the cheaper one does.
+NexMap lets every device, every link, every port channel and each power feed fail, one at a time, and adds up what is lost. The change that lowers this sum most comes first. Among equals, the cheaper one does. Gear that stays on when a feed fails, but still has no way out because what it hangs on is dark, comes after all of these.
 
 Not everything counts the same:
 

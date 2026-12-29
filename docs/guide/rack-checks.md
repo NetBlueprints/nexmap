@@ -42,7 +42,7 @@ Choose **What helps most?** above the suggestions. The list has the few things t
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/rackwhathelps-dark.webp"><img src="images/rackwhathelps-light.webp" alt="The list of what helps most beside a rack: a power strip on feed B, shown on the rack where it would go, with the three devices it keeps on marked in green"></picture>
 
-Each line says what goes dark today and what stays on with it. If something on the network hangs on that gear, it is counted too. Point at a line to see it on the rack, and choose **Add it** to do it, or **Make a task** to do it later. It covers all racks of the project, and goes by the same test as [If a feed fails](rack-power.md#see-what-a-feed-failure-does).
+Each line says what goes dark today and what stays on with it. If something on the network hangs on that gear, it is counted too. Gear can stay on and still lose the internet, because what it hangs on goes dark. Then the line says that as well. Point at a line to see it on the rack, and choose **Add it** to do it, or **Make a task** to do it later. It covers all racks of the project, and goes by the same test as [If a feed fails](rack-power.md#see-what-a-feed-failure-does).
 
 Under **Health** on the diagram, the same button covers the [links and devices of the network](health-and-tests.md#what-helps-most) as well.
 
