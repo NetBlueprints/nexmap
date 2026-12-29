@@ -115,8 +115,8 @@ impl RackDesigner {
         }
         let index = self.floor.row.cabinets.iter().position(|c| !c.hidden && c.rect.contains(at));
         let index = index.filter(|i| self.sees(*i));
+        // The name of a room stays on the stage, over its racks as well.
         if self.only().is_none()
-            && index.is_none()
             && let Some(hit) = self.name_at(at, view)
         {
             return Some(hit);
@@ -657,6 +657,13 @@ impl RackDesigner {
             self.pan(dy, 0., cx);
         } else {
             self.pan(dx, dy, cx);
+        }
+        // Something else is under the pointer now.
+        self.pointer = event.position;
+        if matches!(self.gesture, Gesture::None) && self.placing.is_none() {
+            let at = self.on_floor(event.position);
+            let hit = self.under(event.position, at, cx).filter(|_| self.on_stage(event.position));
+            self.hover_over(hit, cx);
         }
     }
 
@@ -1463,6 +1470,7 @@ impl RackDesigner {
         let above = at.y > size.height - px(140.);
         Some(
             div()
+                .debug_selector(|| "rack-tip".into())
                 .absolute()
                 .when(left_side, |el| el.right(size.width - at.x + px(14.)))
                 .when(!left_side, |el| el.left(at.x + px(16.)))

@@ -289,6 +289,8 @@ pub fn paint(
             labels(pen, floor, work, look, index, &colours, &visible);
         }
     });
+    // Words are drawn over the ground of their own layer, so what covers some has one to itself.
+    layer(&mut pen, |pen| zones::paint_heads(pen, floor, work, look, &colours));
     layer(&mut pen, |pen| {
         for &index in shown.iter().filter(|i| look.picked.contains(i)) {
             let Some(place) = floor.cabinet(index) else { continue };

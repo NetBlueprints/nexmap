@@ -115,6 +115,10 @@ impl Plan {
                 cx.notify();
             }
         }
+        // Something else is under the pointer now.
+        if self.drag.is_none() {
+            (self.hover, self.hovered) = (self.aim(event.position), event.position);
+        }
     }
 
     /// How close the drawing is, in percent.

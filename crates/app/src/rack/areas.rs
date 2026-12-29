@@ -659,6 +659,11 @@ impl RackDesigner {
         self.zone.as_ref()
     }
 
+    /// The area whose name was pressed. Used by tests.
+    pub fn chosen_area(&self) -> Option<&Option<Id>> {
+        self.area.as_ref()
+    }
+
     /// The middle of an area's name, on the floor. Used by tests.
     pub fn area_point(&self, place: Option<&str>) -> Option<Point> {
         let area = self.floor.area_with(place.map(Id::from).as_ref())?;

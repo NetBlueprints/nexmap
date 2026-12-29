@@ -1376,4 +1376,8 @@ fn the_wheel_slides_the_plan_wherever_it_is_pressed_and_from_afar_names_are_said
     assert!(bounds(cx, "plan-hint").is_some());
     let said = bench.plan(cx).read_with(cx, |p, _| p.hint());
     assert!(said.as_deref().is_some_and(|said| said.contains(" on ")), "{said:?}");
+    let away = gpui_kit::ScrollDelta::Pixels(point(px(0.), px(900.)));
+    cx.simulate_event(gpui_kit::ScrollEvent { position: to, delta: away, ..Default::default() });
+    settle(cx);
+    assert!(bounds(cx, "plan-hint").is_none(), "nothing is under the pointer any more");
 }
