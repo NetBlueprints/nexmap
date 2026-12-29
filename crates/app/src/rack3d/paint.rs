@@ -334,7 +334,9 @@ impl<'a> Artist<'a> {
         });
         self.fronts = self.covers.len();
         if scene.panels {
-            self.covers.extend(rack.sides.iter().copied());
+            self.covers.extend(
+                rack.sides.iter().filter(|c| !rack.is_open(Stuff::Panel, &c.area, &self.frame)).copied(),
+            );
         }
     }
 
@@ -666,6 +668,13 @@ impl<'a> Artist<'a> {
         let scale = self.frame.nearest_scale(&b.bounds);
         match b.stuff {
             Stuff::Panel if !self.scene.panels => return,
+            // What would fill the picture is left out.
+            Stuff::Panel | Stuff::Frame
+                if (scene.room.racks.get(rack))
+                    .is_some_and(|r| r.is_open(b.stuff, &b.bounds, &self.frame)) =>
+            {
+                return;
+            }
             Stuff::Door => {
                 if self.scene.doors {
                     self.hang();

@@ -63,8 +63,10 @@ Whatever NexMap says about your design is so.
   pointer, and what is there can be taken.
 - **Click a suggestion beside a rack and the list stays**, so the next one is a click away. It turned to the details.
 - **No name beside a rack goes missing when you scroll.** What was half out at the top took the place of the one below.
-- Turning the racks in 3D from close by no longer ends right in front of a plain side or top, with nothing but grey in
-  view. The camera keeps farther off there.
+- Turning the racks in 3D from close by no longer ends right in front of a plain side or roof, with nothing but grey in
+  view. The camera keeps farther off there, and with **Sides** on, the panel right before you is left out.
+- **The bin beside "Unplaced gear" asks first** when the device is on the diagram too, and says how many links go with
+  it. The same words with **Undo** follow every deletion among the racks.
 - After **Show everything** in 3D the zoom in the corner is right at once, and not only when the pointer moves.
 - In a narrow window, what is offered next after a cable no longer covers the cable tool.
 - **The hint at a rack or in the plan goes away when you scroll on.** The name of a room lies over its racks when you

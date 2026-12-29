@@ -91,7 +91,7 @@ UPS 3000VA
 
 The names of the library count as they are: `Patch panel (48) x 2` is two panels with 48 ports each.
 
-Rows from a spreadsheet work too, with the item or the number first. Copy the headings along when there are more columns: NexMap takes what stands below **Qty**, **Item**, **Make** and **Model**, in any order, and nothing below the others. Without headings, `patch panel, 24` is one panel with 24 ports, because ports are often written that way.
+Rows from a spreadsheet work too, with the item or the number first. Copy the headings along when there are more columns: NexMap takes what stands below **Qty**, **Item**, **Make** and **Model**, in any order, and nothing below the others. Without headings, `patch panel, 24` is one panel with 24 ports, because ports are often written that way. `1U server, 12` is twelve servers.
 
 NexMap shows what it understands before anything goes in. **Not used** below an item names the words and numbers it made nothing of, so you see a quantity it did not take. Heavy gear goes at the bottom and patching at the top. Lines it does not know are listed, not guessed at. It takes up to 100 of one item, and 2,000 lines.
 
@@ -114,6 +114,8 @@ A copy gets new names. Addresses, serial numbers and asset tags stay with the or
 Click a rack's name to choose the rack itself, for example to delete it. Hold <kbd>Shift</kbd> or <kbd>Ctrl</kbd> to [choose several](rack-areas.md#move-racks-from-room-to-room). The right mouse button has a menu for gear, racks and rooms.
 
 Deleting a rack does not delete its gear. That waits under **Unplaced gear**, as do devices you drew that could go in a rack.
+
+The bin beside a device there deletes the device itself. If it is on the diagram too, NexMap first says so, with the number of its links, and asks. Leave a device in the list if it is only not meant for a rack.
 
 ## Describe gear
 

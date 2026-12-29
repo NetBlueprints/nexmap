@@ -13,7 +13,7 @@ use nexmap_rack::{
     gear::is_cable_manager,
     layout::{Row, device_rect},
     placement::{Fixing, Slot, place},
-    solid::{Art, Box3, Camera, Hit, Outlook, Room, Stuff, Thing, V3, v3},
+    solid::{Art, Box3, Camera, Frame, Hit, Outlook, Room, Stuff, Thing, V3, v3},
     templates::template,
 };
 
@@ -424,7 +424,7 @@ fn pointing_at_a_port_finds_it_from_the_front_and_the_rear() {
         let camera = Camera { target: place.at, yaw, pitch, distance: 1200. };
         let frame = camera.frame(900., 700.);
         let (x, y) = frame.project(place.at).unwrap();
-        let shot = room.look_along(frame.eye, frame.ray(x, y).unit(), None, true).unwrap();
+        let shot = room.look_along(frame.eye, frame.ray(x, y).unit(), None, true, Some(&frame)).unwrap();
         let Hit::Face { face, x, y } = shot.hit else { panic!("{:?}", shot.hit) };
         let face = &room.faces[face as usize];
         assert_eq!(room.units[face.unit as usize].id, at.device_id);
@@ -436,13 +436,74 @@ fn pointing_at_a_port_finds_it_from_the_front_and_the_rear() {
         assert_eq!(found.unwrap().id, at.iface_id);
     }
     // From the side, a panel is in the way only while it is on.
-    let sideways = |panels| {
-        let eye = v3(-3000., 800., -200.);
+    let from = |x: f32, panels| {
+        let eye = v3(x, 800., -200.);
+        let (yaw, pitch) = Outlook::Left.angles();
+        let mut frame = Camera { yaw, pitch, ..Camera::default() }.frame(900., 700.);
+        frame.eye = eye;
         let to = room.units.iter().find(|u| u.id == Id::from("a-srv")).unwrap().body.middle();
-        room.look_along(eye, (to - eye).unit(), None, panels).unwrap().hit
+        room.look_along(eye, (to - eye).unit(), None, panels, Some(&frame)).unwrap().hit
     };
-    assert_eq!(sideways(true), Hit::Rack(0));
-    assert!(matches!(sideways(false), Hit::Unit(_)));
+    assert_eq!(from(-3000., true), Hit::Rack(0));
+    assert!(matches!(from(-3000., false), Hit::Unit(_)));
+    assert!(matches!(from(-1400., true), Hit::Unit(_)), "one right before the eye is left out");
+}
+
+/// Whichever way the camera is turned and however near it is, no plain sheet of metal fills the
+/// picture: with side panels and without, one rack or all of them. Doors are mesh, so they hide
+/// nothing.
+#[test]
+fn no_plain_metal_ever_fills_the_picture() {
+    let room = Room::new(&hall(), None);
+    for only in [None, Some(0), Some(1), Some(2)] {
+        let hull = only.map_or(room.bounds().unwrap(), |i: usize| room.racks[i].bounds);
+        let size = hull.max - hull.min;
+        for i in 0..16 * 4 * 3 * 2 * 2 {
+            let yaw = (i % 16) as f32 * std::f32::consts::TAU / 16.;
+            let pitch = (i / 16 % 4) as f32 * 0.4;
+            let part = [0.1, 0.5, 0.9][i / 64 % 3];
+            let target = hull.min + v3(size.x * part, size.y * part, size.z * (1. - part));
+            let mut camera = Camera { target, yaw, pitch, distance: [300., 1900.][i / 192 % 2] };
+            camera.keep_near(&hull);
+            let frame = [camera.frame(700., 640.), camera.frame(1300., 700.)][i / 384];
+            for panels in [false, true] {
+                let share = plain_share(&room, &frame, only, panels);
+                assert!(share < 0.97, "{share} of the picture, panels {panels}, {only:?}, {camera:?}");
+            }
+        }
+    }
+}
+
+/// How much of the picture the one side of a cabinet or of gear takes that takes the most.
+fn plain_share(room: &Room, frame: &Frame, only: Option<usize>, panels: bool) -> f32 {
+    let mut count = std::collections::HashMap::new();
+    for i in 0..9 * 9 {
+        let place = |i: i32, size: f32| size * (0.01 + 0.98 * i as f32 / 8.);
+        let along = frame.ray(place(i % 9, frame.width), place(i / 9, frame.height)).unit();
+        let mut nearest: Option<(f32, &Thing)> = None;
+        for (_, rack) in room.racks.iter().enumerate().filter(|(i, _)| only.is_none_or(|o| o == *i)) {
+            let (eye, along) = rack.sight(frame.eye, along);
+            let own = rack.frame(frame);
+            for thing in rack.order.all() {
+                let left_out = |b: &nexmap_rack::solid::Block| {
+                    b.stuff == Stuff::Door
+                        || b.stuff == Stuff::Panel && !panels
+                        || rack.is_open(b.stuff, &b.bounds, &own)
+                };
+                if !matches!(thing, Thing::Block(b) if left_out(b))
+                    && let Some(far) = met(thing, eye, along)
+                    && nearest.is_none_or(|n| far < n.0)
+                {
+                    nearest = Some((far, thing));
+                }
+            }
+        }
+        // Up close, a front with its ports may well fill the picture.
+        if let Some((_, thing @ Thing::Block(_))) = nearest {
+            *count.entry(std::ptr::from_ref(thing)).or_insert(0) += 1;
+        }
+    }
+    count.into_values().max().unwrap_or(0) as f32 / 81.
 }
 
 #[test]

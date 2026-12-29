@@ -10,6 +10,7 @@ use nexmap_model::{Device, Document, Id, PortRef, PostType, Rack, Rect};
 
 use super::{
     Box3, Frame, Order, Piece, Seat, Turn, V3,
+    camera::fills_until,
     route::{CABLE_ROOM, Cord, Line, Lines, TRAY_CROSSING, routes},
     v3,
 };
@@ -407,6 +408,28 @@ impl RackSolid {
     /// The camera that sees it as it is built.
     pub fn frame(&self, frame: &Frame) -> Frame {
         self.turn.map_or(*frame, |t| t.frame(frame))
+    }
+
+    /// Whether a side panel or the roof is left out for an eye right before it that looks at it,
+    /// as it would fill the picture. The frame is the rack's [own](Self::frame).
+    pub fn is_open(&self, stuff: Stuff, part: &Box3, frame: &Frame) -> bool {
+        let eye = frame.eye;
+        let axis = match stuff {
+            Stuff::Panel => 0,
+            Stuff::Frame if part.max.y > self.own.max.y - 1. => 1,
+            _ => return false,
+        };
+        let above = part.middle().on(axis) > self.own.middle().on(axis);
+        let outside = if above { eye.on(axis) > part.max.on(axis) } else { eye.on(axis) < part.min.on(axis) };
+        // Past its edge there is more to see.
+        if !outside || frame.back.on(axis).abs() < 0.5 {
+            return false;
+        }
+        let near = |axis: usize| eye.on(axis).clamp(part.min.on(axis), part.max.on(axis));
+        let off = (eye - v3(near(0), near(1), near(2))).length();
+        let size = part.max - part.min;
+        let (wide, high) = if axis == 0 { (size.z, size.y) } else { (size.x, size.z) };
+        off < fills_until(wide, high, frame.aspect())
     }
 }
 
@@ -1001,9 +1024,17 @@ impl Room {
     }
 
     /// What a line of sight meets first. Doors are mesh, so it goes through
-    /// them, and it stops at side panels only when they are on.
-    pub fn look_along(&self, eye: V3, along: V3, only: Option<usize>, panels: bool) -> Option<FaceShot> {
-        self.look_among(eye, along, |rack| only.is_none_or(|only| only == rack), panels)
+    /// them, and it stops at side panels only when they are on. What is left out of
+    /// the picture stops nothing.
+    pub fn look_along(
+        &self,
+        eye: V3,
+        along: V3,
+        only: Option<usize>,
+        panels: bool,
+        picture: Option<&Frame>,
+    ) -> Option<FaceShot> {
+        self.look_among(eye, along, |rack| only.is_none_or(|only| only == rack), panels, picture)
     }
 
     /// The same among the racks that `shows` lets through.
@@ -1013,6 +1044,7 @@ impl Room {
         along: V3,
         shows: impl Fn(usize) -> bool,
         panels: bool,
+        picture: Option<&Frame>,
     ) -> Option<FaceShot> {
         let mut best: Option<FaceShot> = None;
         let mut wall = f32::INFINITY;
@@ -1022,13 +1054,18 @@ impl Room {
             if wall < enters {
                 continue;
             }
+            let own = picture.map(|frame| rack.frame(frame));
             let mut found: Option<FaceShot> = None;
             for thing in rack.order.all() {
                 let Some(far) = thing.bounds().meets(eye, along) else { continue };
                 if found.as_ref().is_some_and(|b| b.far <= far) {
                     continue;
                 }
-                if let Some(hit) = self.hit(index, thing, eye, eye + along * far, panels) {
+                let through = |b: &Block| {
+                    b.stuff == Stuff::Panel && !panels
+                        || own.as_ref().is_some_and(|own| rack.is_open(b.stuff, &b.bounds, own))
+                };
+                if let Some(hit) = self.hit(index, thing, eye, eye + along * far, &through) {
                     found = Some(FaceShot { far, hit, wall: far });
                     wall = wall.min(far);
                 }
@@ -1042,9 +1079,16 @@ impl Room {
         best.map(|b| FaceShot { wall, ..b })
     }
 
-    fn hit(&self, rack: usize, thing: &Thing, eye: V3, at: V3, panels: bool) -> Option<Hit> {
+    fn hit(
+        &self,
+        rack: usize,
+        thing: &Thing,
+        eye: V3,
+        at: V3,
+        through: &impl Fn(&Block) -> bool,
+    ) -> Option<Hit> {
         match thing {
-            Thing::Block(b) if b.stuff == Stuff::Door || b.stuff == Stuff::Panel && !panels => None,
+            Thing::Block(b) if b.stuff == Stuff::Door || through(b) => None,
             Thing::Block(b) => Some(match b.units {
                 Some((first, count)) => {
                     let units = first..first + count;

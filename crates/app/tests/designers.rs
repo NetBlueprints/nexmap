@@ -545,6 +545,41 @@ fn what_a_search_finds_opens_on_the_side_it_is_on(cx: &mut TestAppContext) {
     assert!(bench.session(cx).read_with(cx, |s, _| s.selection().contains(&panel)));
 }
 
+#[gpui_kit::test]
+fn a_drawn_device_is_not_deleted_from_the_racks_without_a_word(cx: &mut TestAppContext) {
+    let mut design = office();
+    design.racks.insert(nexmap_model::Rack::new("Rack 1", 24));
+    let links =
+        |d: &Document, id: &Id| d.links.iter().filter(|l| l.source_id == *id || l.target_id == *id).count();
+    let one = nexmap_rack::placement::unplaced(&design).into_iter().find(|d| links(&design, &d.id) > 1);
+    let (device, name) = one.map(|d| (d.id.clone(), d.name.clone())).unwrap();
+    let many = links(&design, &device);
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, design));
+    bench.go(&id, Then::Show, cx);
+    bench.shell.update_in(cx, |shell, window, cx| shell.turn_to(Side::Racks, window, cx));
+    settle(cx);
+    let now = |bench: &Bench, cx: &mut VisualTestContext| {
+        bench.session(cx).read_with(cx, |s, _| s.document().clone())
+    };
+    let before = now(&bench, cx);
+    let bin = format!("rack-waiting-delete-{device}");
+    click(cx, &bin);
+    assert_eq!(now(&bench, cx), before, "it asks first");
+    click(cx, "confirm-cancel");
+    assert_eq!(now(&bench, cx), before);
+    click(cx, &bin);
+    click(cx, "confirm-go");
+    let after = now(&bench, cx);
+    assert!(!after.devices.contains(device.as_str()));
+    assert_eq!(after.links.len(), before.links.len() - many);
+    let said = bench.racks(cx).read_with(cx, |r, _| r.notice_words()).unwrap();
+    assert_eq!(said, format!("Deleted {name} and its {many} links."));
+    bench.session(cx).update(cx, |session, cx| session.undo(cx));
+    settle(cx);
+    assert_eq!(now(&bench, cx).links, before.links);
+}
+
 // ---------- standing alone ----------
 
 #[gpui_kit::test]

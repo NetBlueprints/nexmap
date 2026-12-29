@@ -1,6 +1,6 @@
 //! The gear library, with whatever waits for a rack on top.
 
-use std::rc::Rc;
+use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::{
     component::{ActiveTheme as _, Sizable as _, input::Input, scroll::ScrollableElement as _},
@@ -8,6 +8,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
+use nexmap_engine::topology::display_name;
 use nexmap_model::{Document, Id};
 use nexmap_rack::{
     Side,
@@ -22,7 +23,13 @@ use super::{
     paint,
     view::{Gesture, RackDesigner, What},
 };
-use crate::{assets::icon, theme::MONO, ui::eyebrow};
+use crate::{
+    assets::icon,
+    audio::{self, Sound},
+    theme::MONO,
+    transfer::save,
+    ui::eyebrow,
+};
 
 thread_local! {
     /// One picture of each kind of gear. They never change.
@@ -51,7 +58,56 @@ fn matches(gear: &Gear, wanted: &str) -> bool {
     wanted.split_whitespace().all(|word| text.contains(word))
 }
 
+/// What a design loses with these devices: "CORE-1 and its 6 links".
+pub(super) fn with_its_links(document: &Document, gone: &HashSet<Id>) -> String {
+    let devices: Vec<_> = gone.iter().filter_map(|id| document.devices.get(id.as_str())).collect();
+    let (what, its) = match devices.as_slice() {
+        [one] => (display_name(one).to_owned(), "its"),
+        many => (save::count(many.len(), "device", "devices"), "their"),
+    };
+    let links = document.links.iter().filter(|l| gone.contains(&l.source_id) || gone.contains(&l.target_id));
+    let cables = (document.rack_cables.iter())
+        .filter(|c| gone.contains(&c.a_end.device_id) || gone.contains(&c.b_end.device_id));
+    let lost: Vec<String> = [(links.count(), "link", "links"), (cables.count(), "cable", "cables")]
+        .into_iter()
+        .filter(|(n, _, _)| *n > 0)
+        .map(|(n, one, many)| save::count(n, one, many))
+        .collect();
+    if lost.is_empty() { what } else { format!("{what} and {its} {}", lost.join(" and ")) }
+}
+
 impl RackDesigner {
+    /// Deletes a device from the list of those without a place. One that is on the diagram is
+    /// asked about first, as it goes from there too.
+    fn delete_waiting(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
+        self.disarm(cx);
+        let document = self.document();
+        let Some(device) = document.devices.get(id.as_str()) else { return };
+        let (name, drawn) = (display_name(device).to_owned(), !device.is_parked());
+        let gone = HashSet::from([id]);
+        let what = with_its_links(document, &gone);
+        let runs = document.goes_with(&gone, &HashSet::new()).words(document);
+        let drawn = drawn.then(|| match what == name {
+            true => "It is on the diagram too, and goes from there.".to_owned(),
+            false => format!("It is on the diagram too. {what} go from there."),
+        });
+        let words: Vec<String> = drawn
+            .map(|words| format!("{words} If it is only not for a rack, leave it in this list."))
+            .into_iter()
+            .chain(runs)
+            .collect();
+        let go = move |this: &mut Self, cx: &mut Context<Self>| {
+            if this.edit("Delete", cx, |d: &mut Document| d.remove_devices(&gone)) {
+                audio::play(Sound::Delete, cx);
+                this.say_done(format!("Deleted {what}."), cx);
+            }
+        };
+        if words.is_empty() {
+            return go(self, cx);
+        }
+        crate::running::plan::confirm(format!("Delete {name}?"), words.join(" "), "Delete", go, window, cx);
+    }
+
     pub(super) fn render_library(&mut self, cx: &mut Context<Self>) -> Div {
         let wanted = self.search.read(cx).value().trim().to_lowercase();
         let waiting: Vec<(Id, String, String)> = unplaced(self.document())
@@ -91,16 +147,13 @@ impl RackDesigner {
                             false,
                         )
                         .xsmall()
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .debug_selector({
+                            let id = id.clone();
+                            move || format!("rack-waiting-delete-{id}")
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
-                            let gone = std::collections::HashSet::from([gone.clone()]);
-                            this.disarm(cx);
-                            if this.session.update(cx, |s, cx| s.takes_services(&gone, false, cx)) {
-                                return;
-                            }
-                            if this.edit("Delete", cx, |d: &mut Document| d.remove_devices(&gone)) {
-                                this.say_done("Deleted 1 device.", cx);
-                            }
+                            this.delete_waiting(gone.clone(), window, cx);
                         })),
                     )
                     .into_any_element()

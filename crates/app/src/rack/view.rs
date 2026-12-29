@@ -1326,7 +1326,7 @@ impl RackDesigner {
             }
             return;
         }
-        let count = self.chosen(cx).len();
+        let what = super::library::with_its_links(self.document(), &self.session.read(cx).deletable());
         let asked = self.session.update(cx, |s, cx| {
             let gone = s.deletable();
             s.takes_services(&gone, false, cx)
@@ -1336,9 +1336,7 @@ impl RackDesigner {
         }
         if self.session.update(cx, |s, cx| s.delete_selection(cx)) {
             audio::play(Sound::Delete, cx);
-            let text =
-                if count == 1 { "Deleted 1 device.".into() } else { format!("Deleted {count} devices.") };
-            self.say_done(text, cx);
+            self.say_done(format!("Deleted {what}."), cx);
         }
     }
 

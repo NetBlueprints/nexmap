@@ -60,8 +60,8 @@ impl RackDesigner {
     pub(in crate::rack) fn hit_room(&self, at: Flat, cx: &App) -> Option<Hit> {
         let room = &self.space.room;
         let (from, along) = self.sight(at);
-        let shot = room.look_among(from, along, |i| self.sees(i), self.space.panels);
         let frame = self.frame();
+        let shot = room.look_among(from, along, |i| self.sees(i), self.space.panels, Some(&frame));
         let (mut gear, mut port) = (None, None);
         match shot.as_ref().map(|s| &s.hit) {
             Some(Met::Rack(index)) => gear = Some(Hit::Cabinet(*index)),
@@ -243,7 +243,13 @@ mod tests {
             let inside =
                 |p: (f32, f32)| p.0 > 20. && p.0 < frame.width - 20. && p.1 > 20. && p.1 < frame.height - 20.;
             let wall = |p: (f32, f32)| {
-                let shot = room.look_along(frame.eye, frame.ray(p.0, p.1).unit(), None, view.space.panels);
+                let shot = room.look_along(
+                    frame.eye,
+                    frame.ray(p.0, p.1).unit(),
+                    None,
+                    view.space.panels,
+                    Some(&frame),
+                );
                 shot.map_or(f32::INFINITY, |s| s.wall)
             };
             let mut all = Vec::new();
