@@ -184,6 +184,7 @@ pub(super) fn plan_links(
             from: taken.map(|l| format!("{} ↔ {}", name_of(&l.source_id), name_of(&l.target_id))),
             to: to.into(),
             source: Some(source.into()),
+            about: None,
             needs,
             edits,
         });

@@ -17,7 +17,10 @@ use crate::{
     ImportError,
     kinds::named_look,
     limits,
-    merge::devices::{describe_values, port_changes},
+    merge::{
+        devices::{describe_values, port_changes},
+        host_of,
+    },
     names::{NameIndex, NameMatch, describe_ambiguous},
     preview::{Change, Edit, Group, Plan, PortValues, grid, new_device},
     text::{count, long, same_text, short, thousands, tidy},
@@ -675,9 +678,6 @@ impl Table {
     }
 
     fn plan_devices(&self, document: &Document, plan: &mut Plan) {
-        let key = |name: &str| name.trim().to_lowercase();
-        let own: HashSet<String> = document.devices.iter().map(|d| key(&d.name)).collect();
-        let (mut before, mut repeated) = (HashSet::new(), HashSet::new());
         for (i, row) in self.rows.iter().enumerate() {
             let n = i + 1;
             let Some(name) = self.short(row, Field::Name) else {
@@ -745,25 +745,9 @@ impl Table {
             };
             device.set_look(look.as_deref().unwrap_or_default());
             (device.x, device.y) = grid(plan.changes.len());
-            let name = key(&device.name);
-            if !before.insert(name.clone()) {
-                repeated.insert(name);
-            }
             plan.changes.push(Change::device(format!("row|{n}"), device));
         }
-        let known = before.iter().filter(|name| own.contains(*name)).count();
-        if known > 0 {
-            plan.notes.add(format!(
-                "{} already in your design. They are added as separate devices.",
-                count(known, "of these names is", "of these names are")
-            ));
-        }
-        if !repeated.is_empty() {
-            plan.notes.add(format!(
-                "{} more than once in the table. Each row becomes a device of its own.",
-                count(repeated.len(), "name stands", "names stand")
-            ));
-        }
+        say_doubles(document, plan);
     }
 
     fn plan_links(&self, document: &Document, plan: &mut Plan) {
@@ -1215,6 +1199,69 @@ impl Table {
                 Edit::AddVlan(vlan),
             ));
         }
+    }
+}
+
+/// Says at each new device whether its name or address is in the design already, or stands in
+/// the table twice. One whose name is there is left for the person to tick. An address alone
+/// is not enough for that, as many sites use the same ones.
+fn say_doubles(document: &Document, plan: &mut Plan) {
+    let name_of = |device: &Device| Some(device.name.trim().to_lowercase());
+    let address_of = |device: &Device| host_of(device.management_ip.as_deref()?);
+    let own_names: HashSet<_> = document.devices.iter().filter_map(name_of).collect();
+    let own_addresses: HashSet<_> = document
+        .devices
+        .iter()
+        .flat_map(|d| d.interfaces.iter().filter_map(|p| p.ip.as_deref()).chain(d.management_ip.as_deref()))
+        .filter_map(host_of)
+        .collect();
+    let (mut names, mut addresses) = (HashMap::new(), HashMap::new());
+    let keys: Vec<_> = (plan.changes.iter())
+        .map(|change| match change.edits.first() {
+            Some(Edit::AddDevice(device)) => (name_of(device), address_of(device)),
+            _ => (None, None),
+        })
+        .collect();
+    for (name, address) in &keys {
+        *names.entry(name.as_ref()).or_insert(0) += 1;
+        *addresses.entry(address.as_ref()).or_insert(0) += 1;
+    }
+    let mut known = 0;
+    for (change, (name, address)) in plan.changes.iter_mut().zip(&keys) {
+        let there =
+            |key: &Option<String>, own: &HashSet<String>| key.as_ref().is_some_and(|k| own.contains(k));
+        let twice = |key: &Option<String>, all: &HashMap<Option<&String>, i32>| {
+            key.is_some() && all.get(&key.as_ref()).is_some_and(|n| *n > 1)
+        };
+        let words = match (there(name, &own_names), there(address, &own_addresses)) {
+            (true, true) => "Already in your design",
+            (true, false) => "Name is in your design",
+            (false, true) => "Address is in your design",
+            _ => match (twice(name, &names), twice(address, &addresses)) {
+                (true, true) => "Twice in the table",
+                (true, false) => "Name is twice in the table",
+                (false, true) => "Address is twice in the table",
+                _ => continue,
+            },
+        };
+        change.about = Some(words.into());
+        if there(name, &own_names) {
+            (change.group, change.on) = (Group::Conflict, false);
+            known += 1;
+        }
+    }
+    if known > 0 {
+        plan.notes.add(format!(
+            "{} already in your design. Tick what is to be added as a second device.",
+            count(known, "of these names is", "of these names are")
+        ));
+    }
+    let repeated = names.iter().filter(|(name, n)| name.is_some() && **n > 1).count();
+    if repeated > 0 {
+        plan.notes.add(format!(
+            "{} more than once in the table. Each row becomes a device of its own.",
+            count(repeated, "name stands", "names stand")
+        ));
     }
 }
 

@@ -876,6 +876,67 @@ fn a_dropped_file_opens_its_preview(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, _| v.review().unwrap().totals.devices), 10);
 }
 
+/// The words at each row, the count under Conflicts and what the foot says, before anything is
+/// imported, and what comes in then.
+#[track_caller]
+fn doubles_are_said_first(bench: &Bench, cx: &mut VisualTestContext, before: &Document) {
+    let view = bench.importing(cx);
+    let rows = view.read_with(cx, |view, _| {
+        let review = view.review().unwrap();
+        assert_eq!(review.count(Group::Conflict), 1);
+        assert_eq!(
+            review.doubles().unwrap(),
+            "Leaves out 1 that is in your design already. 2 rows share a name or an address."
+        );
+        let rows = review.rows.iter();
+        rows.map(|r| (r.label.to_string(), r.on, r.about.clone().unwrap_or_default().to_string()))
+            .collect::<Vec<_>>()
+    });
+    let row = |name: &str, on, about: &str| (name.to_owned(), on, about.to_owned());
+    assert_eq!(
+        rows,
+        [
+            row("sw-1", false, "Already in your design"),
+            row("Tablet", true, "Name is twice in the table"),
+            row("Tablet", true, "Name is twice in the table"),
+        ]
+    );
+    button(cx, "import-apply");
+    assert_eq!(devices(&bench.design(cx)), devices(before) + 2);
+}
+
+const DOUBLES: &str = "Name,Type,IP\nsw-1,switch,192.168.1.11\nTablet,phone,192.168.1.40\n\
+                       Tablet,phone,192.168.1.41\n";
+
+fn office_with_an_address() -> Document {
+    let mut design = office();
+    let switch = design.devices.iter().find(|d| d.name == "SW-1").unwrap().id.clone();
+    design.devices.update(switch.as_str(), |d| d.management_ip = Some("192.168.1.11/24".into()));
+    design
+}
+
+#[gpui_kit::test]
+fn pasted_rows_say_what_is_there_already_or_twice(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office_with_an_address());
+    let before = bench.design(cx);
+    copy(cx, &DOUBLES.replace(',', "\t"));
+    press(cx, "secondary-v");
+    doubles_are_said_first(&bench, cx, &before);
+}
+
+#[gpui_kit::test]
+fn a_file_says_what_is_there_already_or_twice(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office_with_an_address());
+    let before = bench.design(cx);
+    let file = bench.out("devices.csv");
+    fs::write(&file, DOUBLES).unwrap();
+    let position = point(px(700.), px(450.));
+    cx.simulate_event(FileDropEvent::Entered { position, paths: ExternalPaths(vec![file].into()) });
+    cx.simulate_event(FileDropEvent::Submit { position });
+    settle(cx);
+    doubles_are_said_first(&bench, cx, &before);
+}
+
 #[gpui_kit::test]
 fn a_file_that_is_a_project_is_opened_instead(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, office());

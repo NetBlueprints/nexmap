@@ -46,7 +46,10 @@ yard-1,camera,Example,V2,cctv,Yard,10.20.30.11,Faces the gate,dome
 | **Owner** | owner, owned by |
 | **Warranty ends** | warranty expiry, warranty ends, warranty |
 
-Rows without a name are skipped. A device whose name is in your design already is added as a second one. So is each row of a name that stands more than once in the table. NexMap says so before you import, and the checks then say that they share a name.
+Rows without a name are skipped. NexMap says at each row what to look at before you import:
+
+- **A name that is in your design already** counts as a conflict and is not ticked. Tick it to add it as a second device of that name.
+- **An address that is in your design already**, or **a name or an address that stands twice in the table**, is said in amber beside the row. The row stays ticked, as many sites use the same addresses. Untick what you don't want twice.
 
 Into an empty design, a list of a dozen devices or more comes in order: each site stands by itself with a zone round it, if the list says where things are. When the links come afterwards, everything is arranged in rows under the way in. What you have moved yourself by then stays where it is.
 

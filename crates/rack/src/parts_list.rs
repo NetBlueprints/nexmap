@@ -107,6 +107,16 @@ patterns! {
     FIBRE = r"fib(er|re)|\blc\b|\bsc\b|\bmpo\b";
 }
 
+/// Whether a number behind this item may well say its ports, outlets, channels or bays, as in
+/// "Patch panel, 24". Behind "1U server" or "24-port switch" it says how many.
+fn may_be_ports(item: &str) -> bool {
+    let lower = item.to_lowercase();
+    let gear = find_model(item).and_then(|m| gear(m.gear)).or_else(|| kind_of(&lower).and_then(gear));
+    let has_many =
+        |g: &Gear| g.ports >= 8 || matches!(g.key, "kvm" | "recorder" | "recorder-1u" | "storage" | "nas-1u");
+    !PORTS.is_match(item) && gear.is_none_or(has_many)
+}
+
 /// Splits "2x", "(2)", "qty 2", "2 pcs", "x2" and the like from the rest.
 fn split_quantity(line: &str) -> (usize, &str) {
     let number = |text: Option<regex::Match>| text.and_then(|m| m.as_str().parse().ok()).unwrap_or(1);
@@ -125,11 +135,11 @@ fn split_quantity(line: &str) -> (usize, &str) {
         }
     }
     let tail = |pattern: &Regex| {
-        // "Patch panel, 24" is a port count.
         let found = pattern.captures(line)?;
         let count = number(found.get(2));
-        let is_ports = [8, 12, 16, 24, 32, 48].contains(&count);
-        (!is_ports).then(|| (count, found.get(1).map_or("", |m| m.as_str())))
+        let item = found.get(1).map_or("", |m| m.as_str());
+        let is_ports = [8, 12, 16, 24, 32, 48].contains(&count) && may_be_ports(item);
+        (!is_ports).then_some((count, item))
     };
     if let Some(found) = tail(&COMMA_TAIL) {
         return found;
@@ -956,6 +966,12 @@ mod tests {
             ("patch panel, 24", 1, ""),
             ("patch panel: 24", 1, ""),
             ("patch panel, 12", 1, "Not used: 12"),
+            ("1U server, 12", 12, ""),
+            ("1U server: 12", 12, ""),
+            ("PowerEdge R750, 24", 24, ""),
+            ("24-port switch, 8", 8, ""),
+            ("Cable manager: 16", 16, ""),
+            ("NAS, 12", 1, "Not used: 12"),
             ("switch, 48", 1, "Not used: 48"),
             ("patch panel\t24", 24, ""),
             ("Server (2U)\t2\t3", 1, "Not used: 2, 3"),

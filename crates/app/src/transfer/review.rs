@@ -54,6 +54,8 @@ pub struct Row {
     pub from: Option<SharedString>,
     pub to: SharedString,
     pub source: Option<SharedString>,
+    /// What to look at before it is added.
+    pub about: Option<SharedString>,
     needs: Vec<usize>,
 }
 
@@ -174,6 +176,7 @@ impl Review {
                     from: change.from.clone().map(Into::into),
                     to: change.to.clone().into(),
                     source: change.source.clone().map(Into::into),
+                    about: change.about.clone().map(Into::into),
                     // One that is missing can never be met, which is what the engine makes of it too.
                     needs: change
                         .needs
@@ -224,6 +227,20 @@ impl Review {
             out.extend(row.needs.iter().copied().filter(|n| *n < self.rows.len()));
         }
         out
+    }
+
+    /// What the rows with something to look at come to, for the line at the foot.
+    pub fn doubles(&self) -> Option<String> {
+        let marked = || self.rows.iter().filter(|r| r.about.is_some());
+        let left = marked().filter(|r| !r.on && r.group == Group::Conflict).count();
+        let shared = marked().filter(|r| r.on).count();
+        let left = (left > 0).then(|| {
+            format!("Leaves out {} in your design already.", save::count(left, "that is", "that are"))
+        });
+        let shared = (shared > 0)
+            .then(|| format!("{} a name or an address.", save::count(shared, "row shares", "rows share")));
+        let said: Vec<String> = left.into_iter().chain(shared).collect();
+        (!said.is_empty()).then(|| said.join(" "))
     }
 
     /// "Needs core-sw1", for a row that is ticked and still would not happen.

@@ -76,10 +76,13 @@ Whatever NexMap says about your design is so.
   a semicolon, a colon or a comma between them, and with names in quotes.
 - With headings above the rows, their columns decide, in any order and with others between them. The headings are no
   longer listed as "Not recognised".
+- "1U server, 12" and "1U server: 12" are twelve servers. A number like 24 is only left alone where it may say
+  the ports, as in "switch, 48".
 - What it does not understand in a line now stands below it as "Not used", so no number is left out silently.
 - Cells copied in LibreOffice Calc can be pasted into every text field on Linux with X11. Before, nothing came. On the
   diagram, rows from a spreadsheet open **Import**, and no longer become a picture of themselves.
-- **A table says when a name is in your design already**, or stands in it twice, before you import it.
+- **A table says at each row when a name or an address is in your design already**, or stands in it twice,
+  before you import it. A device whose name is there already is only added if you tick it.
 - **"pi: server, rack 2 / U14" in a typed list is a server and its place.** It got the picture of a rack server.
 
 ### Finding your way

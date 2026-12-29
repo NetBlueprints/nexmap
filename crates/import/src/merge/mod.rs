@@ -238,7 +238,7 @@ fn place_by_mac(devices: &mut [PastedDevice], links: &mut [Link]) {
 // Matching.
 
 /// The bare address in one spelling, or the text as it is.
-fn host_of(ip: &str) -> Option<String> {
+pub(crate) fn host_of(ip: &str) -> Option<String> {
     let ip = ip.trim();
     (!ip.is_empty()).then(|| canonical_ip(ip).unwrap_or_else(|| strip_prefix(ip).to_lowercase()))
 }
