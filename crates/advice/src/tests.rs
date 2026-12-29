@@ -879,39 +879,67 @@ fn by_force(document: &Document) -> Option<String> {
     })
 }
 
-/// Holds what is said when nothing helps against every change to the power.
-fn holds_that_nothing_helps(document: &Document, what: &str) -> bool {
+/// Holds what is said when nothing helps against every change to the power, and what is said of
+/// gear without power against the test of a feed. Returns whether there was the one and the other.
+fn holds_that_nothing_helps(document: &Document, what: &str) -> [usize; 2] {
     const SAID: [&str; 3] =
         ["no single change helps", "Nothing single would", "Nothing would make this safer"];
+    let none = without_power(document);
     let mut said = String::new();
     for scope in [Scope::Racks, Scope::Everything] {
-        said += &look(document, scope, &|| false, &mut |_| {}).unwrap().notes.join(" ");
+        let notes = look(document, scope, &|| false, &mut |_| {}).unwrap().notes;
+        said += &notes.join(" ");
         said += " ";
+        // Gear without power today comes first, and with the number that the test of a feed shows.
+        let who = match none.iter().next() {
+            None => {
+                assert!(!said.contains("no power even now"), "{what}: {said}");
+                continue;
+            }
+            Some(id) if none.len() == 1 => {
+                format!("{} has", display_name(document.devices.get(id.as_str()).unwrap()))
+            }
+            _ => format!("{} devices have", none.len()),
+        };
+        assert!(notes[0].starts_with(&format!("{who} no power even now")), "{what}: {said}");
+        let see = analyse(document, Focus::default()).suggestions;
+        let see =
+            see.iter().any(|s| s.id.starts_with("pdu-") && s.objects.iter().any(|id| none.contains(id)));
+        assert_eq!(notes[0].contains("See Suggestions"), see, "{what}: {said}");
+        let never = ["Nothing goes dark here", "nothing to add", "Nothing needs adding"];
+        for words in SAID.iter().chain(&never) {
+            assert!(!said.contains(words), "{what}: {said}");
+        }
     }
     if !SAID.iter().any(|words| said.contains(words)) {
-        return false;
+        return [0, usize::from(!none.is_empty())];
     }
     if let Some(change) = by_force(document) {
         panic!("{what}: {said}\nBut this helps: {change}");
     }
-    true
+    [1, 0]
 }
 
 /// When it is said that nothing helps, nothing does, for the power as well.
 #[test]
 fn where_nothing_is_said_to_help_every_change_to_the_power_was_no_good() {
-    let mut held = 0;
+    let (mut held, mut without) = (0, 0);
+    let mut hold = |document: &Document, what: &str| {
+        let [nothing, unpowered] = holds_that_nothing_helps(document, what);
+        (held, without) = (held + nothing, without + unpowered);
+    };
     for (what, document) in designs() {
-        let racked = !document.racks.is_empty();
-        held += usize::from(racked && holds_that_nothing_helps(&document, &what));
+        if !document.racks.is_empty() {
+            hold(&document, &what);
+        }
     }
     let mut dice = Dice(std::env::var("NEXMAP_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(7));
     for case in 0..600 {
         // Each third one has a rack.
         let document = random(&mut dice, case * 3);
-        held += usize::from(holds_that_nothing_helps(&document, &format!("drawn by chance, {case}")));
+        hold(&document, &format!("drawn by chance, {case}"));
     }
-    assert!(held > 100, "{held}");
+    assert!(held > 60 && without > 100, "{held} {without}");
 }
 
 /// The one firewall goes dark with feed A, so what a strip keeps on has no way out all the same.
@@ -924,7 +952,7 @@ fn gear_that_stays_on_counts_also_while_its_way_out_is_dark() {
     assert_eq!(line.title, "A power strip on feed B in Rack 1");
     assert_eq!(
         line.says,
-        "Today Switch 1 and 3 others go dark if feed A fails. With this, they stay on, but still lose the internet until what they hang on stays up too."
+        "Today Switch 1 and 3 others go dark if feed A fails. With this, they stay on. They still lose the internet, because what they depend on goes dark too."
     );
     assert_eq!(line.note.as_deref(), Some("The second supplies of 4 devices go in it."));
     assert_eq!((line.worth, line.dark.len(), line.still.len()), (0, 4, 4));
@@ -950,6 +978,61 @@ fn gear_that_stays_on_counts_also_while_its_way_out_is_dark() {
         ]
     );
     assert_eq!(by_force(&document), None);
+}
+
+/// A strip on each feed, and more units than outlets.
+#[test]
+fn gear_that_has_no_power_today_is_said_first() {
+    let both = |document: &Document| {
+        let racks = look(document, Scope::Racks, &|| false, &mut |_| {}).unwrap();
+        assert!(racks.lines.is_empty());
+        assert_eq!(racks.notes, ask(document).notes);
+        racks.notes
+    };
+    let mut document = racked();
+    assert_eq!(both(&document), ["There is nothing here yet that needs power."]);
+    strip(&mut document, "PDU-A", PowerFeed::A, 8);
+    strip(&mut document, "PDU-B", PowerFeed::B, 8);
+    for n in 1..=8 {
+        unit(&mut document, &format!("Server {n}"), 20 - n, 2);
+        document.devices.update(&format!("Server {n}"), |d| d.power_feed = Some(PowerFeed::Both));
+    }
+    assert_eq!(both(&document), ["Nothing goes dark here, whichever feed fails. There is nothing to add."]);
+    let after = "Whatever else has power stays on, whichever feed fails.";
+    for (n, first) in [
+        (
+            9,
+            "Server 9 has no power even now, because no outlet is left for it. See Suggestions in the racks.",
+        ),
+        (
+            10,
+            "2 devices have no power even now, because no outlet is left for them. See Suggestions in the racks.",
+        ),
+    ] {
+        unit(&mut document, &format!("Server {n}"), 20 - n, 2);
+        document.devices.update(&format!("Server {n}"), |d| d.power_feed = Some(PowerFeed::Both));
+        assert_eq!(both(&document), [first, after]);
+    }
+    // Without the strip on feed B, more than an outlet is missing for the last two.
+    document.devices.remove("PDU-B");
+    let racks = look(&document, Scope::Racks, &|| false, &mut |_| {}).unwrap();
+    assert!(!racks.lines.is_empty());
+    assert_eq!(racks.notes, ["2 devices have no power even now. See Suggestions in the racks."]);
+}
+
+#[test]
+fn a_single_unit_that_does_not_say_its_supplies_is_named() {
+    let mut document = racked();
+    strip(&mut document, "PDU-A", PowerFeed::A, 8);
+    unit(&mut document, "fw-02", 5, 0);
+    let notes = ask(&document).notes;
+    assert_eq!(
+        notes,
+        [
+            "1 device goes dark if its feed fails, and by what is drawn no single change helps that. Only gear with two power supplies stays on.",
+            "fw-02 does not say how many power supplies it has. If it has two, choose A and B under Power."
+        ]
+    );
 }
 
 /// Without a strip and with all of it on feed A, nobody knows whether there is a feed B.

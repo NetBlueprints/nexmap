@@ -120,7 +120,7 @@ Not everything counts the same:
 
 If one second device joined to everything is the step, the line says which of those have no free port. One that has two cables to the first device can give one of them to the second.
 
-If nothing would help, it says so, names what still hangs on which device, and says why. Where no device is left that others hang on, it names the link that still has no backup, if there is one. When it takes a while, with thousands of devices, the first lines are there early, and it says that it is still looking.
+If nothing would help, it says so, names what still hangs on which device, and says why. Where no device is left that others hang on, it names the link that still has no backup, if there is one. If gear in a rack has no power even now, it says that first. When it takes a while, with thousands of devices, the first lines are there early, and it says that it is still looking.
 
 > [!NOTE]
 > A second way between two switches makes a loop. Switches that are managed cope with that, if spanning tree is on. Simple ones do not.

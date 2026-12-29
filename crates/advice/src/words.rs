@@ -9,7 +9,7 @@ use nexmap_plan::{
     blast::{StressTest, Target},
     resilience::{TwinPlan, add_twins, single_points},
 };
-use nexmap_rack::Feed;
+use nexmap_rack::{Feed, power::RackPower};
 
 use crate::{
     Advice, Change, Cost, Line, Scope, Trouble,
@@ -196,23 +196,23 @@ fn feed_words(sums: &Sums, line: &Line, feed: Feed) -> (String, String) {
         line.saved.iter().filter(|id| !line.dark.contains(id)).map(|id| sums.name(id)).collect();
     let goes = if dark.len() == 1 { "goes" } else { "go" };
     let stay = if dark.len() == 1 { "it stays on" } else { "they stay on" };
-    // Power alone does not bring back what hangs on something that is dark.
-    let until = |who: &str| {
-        let (lose, hang) = match (sums.out, still.len()) {
-            (Out::Internet, 1) => ("still loses the internet", "it hangs"),
-            (Out::Internet, _) => ("still lose the internet", "they hang"),
-            (Out::Edge, 1) => ("still loses its way out", "it hangs"),
-            (Out::Edge, _) => ("still lose their way out", "they hang"),
-            (Out::Nowhere, 1) => ("is still cut off", "it hangs"),
-            (Out::Nowhere, _) => ("are still cut off", "they hang"),
+    // Power alone does not bring back what hangs on something that is dark. A sentence of its own.
+    let because = |who: &str| {
+        let (lose, depend) = match (sums.out, still.len()) {
+            (Out::Internet, 1) => ("still loses the internet", "it depends"),
+            (Out::Internet, _) => ("still lose the internet", "they depend"),
+            (Out::Edge, 1) => ("still loses its way out", "it depends"),
+            (Out::Edge, _) => ("still lose their way out", "they depend"),
+            (Out::Nowhere, 1) => ("is still cut off", "it depends"),
+            (Out::Nowhere, _) => ("are still cut off", "they depend"),
         };
-        format!("{who}{lose} until what {hang} on stays up too")
+        format!("{who} {lose}, because what {depend} on goes dark too")
     };
     if cut.is_empty() {
         let then = match still.len() {
             0 => stay.into(),
-            n if n == dark.len() => format!("{stay}, but {}", until("")),
-            _ => format!("{stay}, but {}", until(&format!("{} ", names(&still)))),
+            n if n == dark.len() => format!("{stay}. {}", because(if n == 1 { "It" } else { "They" })),
+            _ => format!("{stay}. {}", because(&names(&still))),
         };
         return (format!("{} {goes} dark if feed {feed} fails", names(&dark)), then);
     }
@@ -227,19 +227,23 @@ fn feed_words(sums: &Sums, line: &Line, feed: Feed) -> (String, String) {
     let today = format!("{} {goes} dark if feed {feed} fails, and {} {lose}", names(&dark), names(&cut));
     let then = match still.is_empty() {
         true => "all of them keep going".into(),
-        false => format!("all of them are on, but {}", until(&format!("{} ", names(&still)))),
+        false => format!("all of them are on. {}", because(&names(&still))),
     };
     (today, then)
 }
 
 /// The whole answer, with what is worth knowing beside the lines, or why there are none.
 pub(crate) fn advice(sums: &Sums, scope: Scope, lines: Vec<Line>) -> Advice {
-    let mut notes = Vec::new();
+    let mut notes: Vec<String> = without_power(sums).into_iter().collect();
     if scope == Scope::Racks {
         power_notes(sums, lines.is_empty(), lines.is_empty(), &mut notes);
         return Advice { lines, notes };
     }
     if lines.is_empty() {
+        if sums.joined().next().is_none() && !sums.document.racks.is_empty() {
+            power_notes(sums, true, true, &mut notes);
+            return Advice { lines, notes };
+        }
         notes.push(nothing(sums));
         // It is said while there is a list, and is as true after the last line of it.
         let said = |name: &str| notes.iter().any(|note| note.contains(name));
@@ -285,21 +289,61 @@ pub(crate) fn advice(sums: &Sums, scope: Scope, lines: Vec<Line>) -> Advice {
     Advice { lines, notes }
 }
 
+/// Gear that has no power today, whatever fails, and where to look for an answer.
+fn without_power(sums: &Sums) -> Option<String> {
+    let none = &sums.unpowered;
+    let one = none.iter().next()?;
+    let in_racks = || {
+        sums.racks.iter().flat_map(|r| {
+            let own = none.iter().filter(|id| r.power.cords_of(id).next().is_some());
+            own.map(move |id| (&r.power, id))
+        })
+    };
+    let waits = |power: &RackPower, id: &Id| {
+        let without = power.cords_of(id).filter(|c| c.plug.is_none());
+        without.map(|c| power.coverage(c.feed)).collect::<Vec<_>>()
+    };
+    // Only where each of its cords waits for a feed that has outlets, and all of them are taken.
+    let full = in_racks().all(|(power, id)| {
+        let waits = waits(power, id);
+        !waits.is_empty() && waits.iter().all(|c| c.outlets > 0 && power.free_outlets(c.feed) == 0)
+    });
+    let (who, has, them) = match none.len() {
+        1 => (sums.name(one).to_owned(), "has", "it"),
+        n => (plural(n, "device"), "have", "them"),
+    };
+    let why = if full { format!(", because no outlet is left for {them}") } else { String::new() };
+    // The suggestions in the racks offer a strip under the same condition.
+    let offered = in_racks().any(|(power, id)| {
+        !power.strips.is_empty()
+            && waits(power, id).iter().any(|c| c.strips == 0 || c.units.len() > c.outlets)
+    });
+    let see = if offered { " See Suggestions in the racks." } else { "" };
+    Some(format!("{who} {has} no power even now{why}.{see}"))
+}
+
 /// What the racks leave open. `alone` is where nothing else is asked about, and `last` where
 /// there is no line.
 fn power_notes(sums: &Sums, alone: bool, last: bool, notes: &mut Vec<String>) {
     let lost: std::collections::BTreeSet<&Id> = sums.feeds.iter().flat_map(|f| &f.dark).collect();
     if lost.is_empty() {
         if alone {
-            notes.push("Nothing goes dark here, whichever feed fails. There is nothing to add.".into());
+            let need: usize = sums.racks.iter().map(|r| r.power.powered()).sum();
+            let words = match sums.unpowered.len() {
+                0 if need == 0 => "There is nothing here yet that needs power.",
+                0 => "Nothing goes dark here, whichever feed fails. There is nothing to add.",
+                none if none == need => return,
+                _ => "Whatever else has power stays on, whichever feed fails.",
+            };
+            notes.push(words.into());
         }
         return;
     }
-    let unknown = lost
+    let silent: Vec<&Device> = lost
         .iter()
         .filter_map(|id| sums.document.devices.get(id.as_str()))
         .filter(|d| !says_its_supplies(d))
-        .count();
+        .collect();
     let waits = without_another_feed(sums);
     if waits > 0 && last {
         // Nothing is promised of a feed that nobody has drawn.
@@ -311,46 +355,50 @@ fn power_notes(sums: &Sums, alone: bool, last: bool, notes: &mut Vec<String>) {
         ));
     } else if alone {
         let (goes, their) = if lost.len() == 1 { ("goes", "its") } else { ("go", "their") };
-        let by_that = if unknown > 0 { "by what is drawn " } else { "" };
+        // Something helps while there is gear without power: an outlet for it.
+        let none = match silent.is_empty() {
+            _ if !sums.unpowered.is_empty() => "",
+            true => ", and no single change helps that",
+            false => ", and by what is drawn no single change helps that",
+        };
         notes.push(format!(
-            "{} {goes} dark if {their} feed fails, and {by_that}no single change helps that. Only gear with two power supplies stays on.",
+            "{} {goes} dark if {their} feed fails{none}. Only gear with two power supplies stays on.",
             plural(lost.len(), "device")
         ));
     }
-    if unknown > 0 {
-        let (say, one) = if unknown == 1 { ("does", "it has") } else { ("do", "one of them has") };
-        notes.push(format!(
-            "{} {say} not say how many power supplies there are. If {one} two, choose A and B under Power.",
-            plural(unknown, "device")
-        ));
+    match silent.as_slice() {
+        [] => {}
+        [one] => notes.push(format!(
+            "{} does not say how many power supplies it has. If it has two, choose A and B under Power.",
+            display_name(one)
+        )),
+        more => notes.push(format!(
+            "{} do not say how many power supplies there are. If one of them has two, choose A and B under Power.",
+            plural(more.len(), "device")
+        )),
     }
 }
 
 /// Why nothing would help, in a sentence.
 fn nothing(sums: &Sums) -> String {
-    if sums.joined().next().is_none() && !sums.document.racks.is_empty() {
-        let mut notes = Vec::new();
-        power_notes(sums, true, true, &mut notes);
-        return notes.join(" ");
-    }
     if sums.joined().next().is_none() {
         return "Nothing is connected yet, so nothing hangs on anything.".into();
     }
+    let unpowered = !sums.unpowered.is_empty();
     if is_home(sums) {
+        let none = if unpowered { "" } else { "Nothing needs adding. " };
         // A modem is the provider's, and is named where nothing else is there once.
         let theirs = || single_points(sums.document).first().and_then(|weak| sums.at(&weak.device));
         return match weak_points(sums).first().copied().or_else(theirs) {
             Some(weak) => format!(
-                "Nothing needs adding. That so much hangs on {} is normal at home, and a second one rarely pays.",
+                "{none}That so much hangs on {} is normal at home, and a second one rarely pays.",
                 display_name(sums.devices[weak])
             ),
-            None => {
-                "Nothing needs adding. One router is normal at home, and a second one rarely pays.".into()
-            }
+            None => format!("{none}One router is normal at home, and a second one rarely pays."),
         };
     }
     // Where the power could still be better, by what nobody has drawn, that is said as well.
-    let open = without_another_feed(sums) > 0;
+    let open = unpowered || without_another_feed(sums) > 0;
     let none_single = if open { "Nothing more stands out." } else { "Nothing single would make this safer." };
     if let Some(left) = what_hangs(sums) {
         return format!("{none_single} {left}");
