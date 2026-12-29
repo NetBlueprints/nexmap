@@ -286,7 +286,7 @@ impl RackDesigner {
 
     /// Shows a change on the racks as it would be, or no longer.
     pub(super) fn propose(&mut self, proposed: Option<Arc<Proposed>>, bring: bool, cx: &mut Context<Self>) {
-        if let Some(shown) = proposed.as_ref().filter(|_| bring)
+        if let Some(shown) = proposed.as_ref().filter(|_| bring && self.shows_helps())
             && let Some(rack) = shown.rack.clone()
         {
             self.go_to_rack(rack, cx);
@@ -300,9 +300,20 @@ impl RackDesigner {
         cx.notify();
     }
 
+    /// The list of what helps most is what one looks at. Beside the details it goes on, and shows
+    /// nothing on the racks.
+    pub(super) fn shows_helps(&self) -> bool {
+        self.tab == super::view::Tab::Checks && self.inspector_open != Some(false)
+    }
+
+    /// Whether a strip that would help is shown on the racks. Used by tests.
+    pub fn is_proposing(&self) -> bool {
+        self.proposed_strip().is_some()
+    }
+
     /// The strip that a proposed change would add, where it would stand.
     pub(super) fn proposed_strip(&self) -> Option<Ghost> {
-        let shown = self.proposed.now()?;
+        let shown = self.proposed.now().filter(|_| self.shows_helps())?;
         let device = shown.device.as_ref()?;
         Some(Ghost {
             rack: self.floor.place_of(shown.rack.as_ref()?)?,

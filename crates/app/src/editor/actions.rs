@@ -171,7 +171,7 @@ pub fn init(cx: &mut App) {
     );
     // These work from the panels too, but never while typing in a field, because
     // a field handles its own keys first.
-    for context in ["Canvas", "Workbench"] {
+    for context in ["Canvas", "Workbench && !Review"] {
         keys::bind(
             cx,
             context,
@@ -187,7 +187,7 @@ pub fn init(cx: &mut App) {
     }
     keys::bind(
         cx,
-        "Workbench",
+        "Workbench && !Review",
         [
             ("secondary-z", Box::new(Undo)),
             ("secondary-shift-z", Box::new(Redo)),

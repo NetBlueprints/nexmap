@@ -79,14 +79,16 @@ actions!(
 /// Sets up the rack designer's shortcuts. Call once, at start-up.
 pub fn init(cx: &mut App) {
     super::space::init(cx);
+    keys::bind(cx, "RackDesigner", [("escape", Box::new(Cancel))]);
+    // Behind a window these would change what one does not look at.
     keys::bind(
         cx,
-        "RackDesigner",
-        [("secondary-f", Box::new(Find)), ("escape", Box::new(Cancel)), ("secondary-0", Box::new(Fit))],
+        "RackDesigner && !RackDialog",
+        [("secondary-f", Box::new(Find)), ("secondary-0", Box::new(Fit))],
     );
     keys::bind(
         cx,
-        "RackDesigner && !Input",
+        "RackDesigner && !Input && !RackDialog",
         [
             ("secondary-z", Box::new(Undo)),
             ("secondary-shift-z", Box::new(Redo)),

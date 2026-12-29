@@ -696,7 +696,7 @@ impl RackDesigner {
         // The room is one picture that is kept, so there it is simply on or off.
         let how = if self.space.on { Motion::still() } else { motion };
         let (helped, helping) = self.proposed.frame(now, how);
-        let helped = if self.failure.is_none() { helped } else { Vec::new() };
+        let helped = if self.failure.is_none() && self.shows_helps() { helped } else { Vec::new() };
         let camera = self.camera.borrow();
         Look {
             view: camera.view,

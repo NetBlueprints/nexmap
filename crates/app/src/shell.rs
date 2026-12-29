@@ -2726,7 +2726,11 @@ impl Render for Shell {
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::type_in))
             .on_action(cx.listener(Self::what_helps))
-            .on_action(cx.listener(|this, _: &GoHome, window, cx| this.go_home(window, cx)))
+            .on_action(cx.listener(|this, _: &GoHome, window, cx| {
+                if !this.is_behind(window, cx) {
+                    this.go_home(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ShowHistory, window, cx| this.show_history(window, cx)))
             .on_action(cx.listener(|this, _: &CompareFile, window, cx| {
                 if !this.is_busy(window, cx) {

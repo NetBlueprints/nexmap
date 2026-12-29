@@ -364,6 +364,11 @@ impl Workbench {
     }
 
     /// Opens the list of what would help most.
+    /// A change is shown before it is made, over all the rest.
+    pub fn has_a_dialog(&self) -> bool {
+        self.review.is_some()
+    }
+
     pub fn ask_what_helps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.panel.update(cx, |panel, cx| panel.ask_what_helps(window, cx));
     }

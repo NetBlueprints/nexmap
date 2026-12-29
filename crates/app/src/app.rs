@@ -158,6 +158,16 @@ impl Shell {
             || self.transfer.read(cx).is_open()
     }
 
+    /// Whether something stands in front of the design, so that keys for it are not to turn to
+    /// another side or leave it: what one does not see is not to change.
+    pub(crate) fn is_behind(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let own = self.design().is_some_and(|design| {
+            design.diagram.read(cx).has_a_dialog()
+                || design.racks.as_ref().is_some_and(|racks| racks.read(cx).has_a_dialog())
+        });
+        own || self.is_covered() || self.is_busy(window, cx) || self.presentation().is_some()
+    }
+
     pub(crate) fn cover<V: Render + Focusable>(
         &mut self,
         view: Entity<V>,
@@ -739,7 +749,7 @@ impl Shell {
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenServices, window, cx| {
-                if this.presentation().is_some() {
+                if this.is_behind(window, cx) {
                     return;
                 }
                 if this.design().is_some() && !this.has_services(cx).1 {
@@ -749,13 +759,13 @@ impl Shell {
                 this.turn_to(Side::Services, window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenRacks, window, cx| {
-                if this.presentation().is_none() {
+                if !this.is_behind(window, cx) {
                     this.turn_to(Side::Racks, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &AddRackGear, window, cx| this.add_rack_gear(window, cx)))
             .on_action(cx.listener(|this, _: &OpenDiagram, window, cx| {
-                if this.presentation().is_none() {
+                if !this.is_behind(window, cx) {
                     this.turn_to(Side::Diagram, window, cx);
                 }
             }))

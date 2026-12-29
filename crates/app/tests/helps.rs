@@ -237,3 +237,42 @@ fn the_suggestions_stay_while_they_show_what_they_are_about(cx: &mut TestAppCont
     assert!(shown(cx, "rack-what-helps"));
     assert_eq!(session.read_with(cx, |s, _| s.selection().len()), 2);
 }
+
+/// Beside the details the list goes on, and neither shows on the racks nor turns them.
+#[gpui_kit::test]
+fn what_helps_shows_nothing_on_the_racks_beside_the_details(cx: &mut TestAppContext) {
+    init(cx);
+    let mut document = nexmap_rack::rooms::room("server-room").unwrap().document(Default::default());
+    let strips = document
+        .devices
+        .iter()
+        .filter(|d| nexmap_rack::gear::is_pdu(d) && d.power_feed == Some(nexmap_model::PowerFeed::B));
+    for id in strips.map(|d| d.id.clone()).collect::<Vec<_>>() {
+        document.devices.remove(id.as_str());
+    }
+    let session = cx.new(|_| Session::new(document));
+    let (view, cx) = cx.add_window_view({
+        let session = session.clone();
+        |window, cx| RackDesigner::new(session, window, cx)
+    });
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    settle(cx);
+    cx.update(|window, cx| view.update(cx, |racks, cx| racks.ask_what_helps(window, cx)));
+    settle(cx);
+    let proposing = |cx: &mut VisualTestContext| view.read_with(cx, |racks, _| racks.is_proposing());
+    assert!(proposing(cx), "a strip helps");
+    assert_eq!(view.read_with(cx, |racks, _| racks.side()), nexmap_rack::Side::Rear);
+    // Something is selected, so the details are shown, and it is looked at from the front.
+    let one = session.read_with(cx, |s, _| s.document().devices.iter().next().unwrap().id.clone());
+    session.update(cx, |s, cx| s.select([one.clone()].into(), false, cx));
+    view.update(cx, |racks, cx| racks.show_side(nexmap_rack::Side::Front, cx));
+    settle(cx);
+    assert!(!proposing(cx));
+    session.update(cx, |s, cx| {
+        s.edit("Name", cx, |d| {
+            d.devices.update(one.as_str(), |d| d.name = "New".into());
+        })
+    });
+    settle(cx);
+    assert_eq!(view.read_with(cx, |racks, _| racks.side()), nexmap_rack::Side::Front);
+}

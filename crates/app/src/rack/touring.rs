@@ -14,6 +14,11 @@ impl RackDesigner {
     }
 
     /// A question, a list or a menu of this side stands over the racks.
+    /// A window of its own is open over the racks.
+    pub fn has_a_dialog(&self) -> bool {
+        self.dialog.is_some()
+    }
+
     pub(crate) fn has_a_window(&self) -> bool {
         self.dialog.is_some()
             || self.popup.is_some()
