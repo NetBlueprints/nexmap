@@ -2950,6 +2950,16 @@ UPS: 2 ports
         assert_eq!(d.devices.at(0).unwrap().name, "Hall, left");
     }
 
+    /// The rack that something stands in is not what it is.
+    #[test]
+    fn a_place_in_a_rack_makes_no_rack() {
+        let (d, told) = entered("pi: server, rack 2 / U14\ncellar: rack 42U\nnas: NAS, rack 3");
+        let kinds: Vec<&DeviceType> = d.devices.iter().map(|d| &d.device_type).collect();
+        assert_eq!(kinds, [&DeviceType::Server, &DeviceType::Rack, &DeviceType::Nas], "{told:#?}");
+        assert_eq!(device(&d, "pi").role.as_deref(), Some("rack 2 / U14"));
+        assert_eq!(device(&d, "nas").role.as_deref(), Some("rack 3"));
+    }
+
     /// Words that people call things, though they could be said of the line above.
     #[test]
     fn ordinary_names_are_things() {

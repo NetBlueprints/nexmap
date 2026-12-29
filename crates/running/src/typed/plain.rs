@@ -237,6 +237,11 @@ pub fn parts(text: &str, is_known: &dyn Fn(&str) -> bool, runs: &dyn Fn(&str) ->
     if words.len() < 2 || words.len() > 14 || text.contains('"') {
         return vec![text.to_owned()];
     }
+    // "rack 2 / U14" is where it stands, and "rack 42U" is a rack.
+    let counted = words[1].trim_end_matches([',', ';', '/']);
+    if words[0].eq_ignore_ascii_case("rack") && counted.bytes().all(|b| b.is_ascii_digit()) {
+        return vec![text.to_owned()];
+    }
     if let Some(n) = words.iter().position(|w| matches!(*w, "on" | "->" | "with")).filter(|n| *n > 0) {
         let head = words[..n].join(" ");
         if runs(&head) {

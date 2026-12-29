@@ -998,8 +998,7 @@ impl Lay<'_> {
             y += b.lines((8., y), &own.made, room, 2, QUIET, None);
         }
         if wires.iter().any(|w| f.wires[*w].power) {
-            b.text(8., y, "power over the cable", room, BODY, None);
-            y += 12.5;
+            y += b.lines((8., y), "power over the cable", room, 2, BODY, None);
         }
         // Joined a second way.
         let up = own.up.as_ref().map(|u| u.0);

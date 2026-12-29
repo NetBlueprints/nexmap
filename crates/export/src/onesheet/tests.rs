@@ -235,6 +235,29 @@ fn no_page_but_the_last_is_a_third_empty() {
     assert!(bare.is_empty(), "{} pages:\n{}", bare.len(), bare.join("\n"));
 }
 
+/// On a narrow card, as that of an access point, the words are longer than one line.
+#[test]
+fn power_over_the_cable_is_said_in_full() {
+    let (mut said, mut cut) = (0, Vec::new());
+    for (name, make) in nexmap_running::sizes::ALL {
+        let mut document = make();
+        for id in document.links.ids().cloned().collect::<Vec<_>>() {
+            document.links.update(id.as_str(), |l| l.poe = Some(true));
+        }
+        for paper in PAPERS {
+            for mark in laid(&document, paper).sheet.pages.iter().flat_map(|p| &p.marks) {
+                if let Shape::Text { text, .. } = &mark.shape
+                    && text.starts_with("power over")
+                {
+                    said += 1;
+                    cut.extend(text.ends_with('\u{2026}').then(|| format!("{name} {paper:?}: {text}")));
+                }
+            }
+        }
+    }
+    assert!(said > 0 && cut.is_empty(), "{cut:#?}");
+}
+
 #[test]
 fn names_take_a_second_line_before_they_are_cut() {
     let mut cut = Vec::new();

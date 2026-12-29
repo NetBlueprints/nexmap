@@ -803,7 +803,10 @@ impl RackDesigner {
                         weight,
                         tone(budget.over_weight(), weight),
                         cx,
-                    )),
+                    ))
+                    .children(
+                        budget.power_missing().map(|words| div().text_xs().text_color(muted).child(words)),
+                    ),
             );
             page = page.child(self.render_health(report, cx));
         }
