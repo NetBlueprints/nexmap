@@ -2,6 +2,16 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.7.2
+
+Whatever NexMap says about your design is so.
+
+### Fixed
+
+- **A rack's score goes down when gear loses its power.** Gear without power now weighs more than anything a failure
+  could do. Before, a rack with full strips could still score 95. Where much hangs on one feed, the score may change by
+  a few points.
+
 ## 0.7.1
 
 Cables and plugs in the racks look like the real ones, from every side.

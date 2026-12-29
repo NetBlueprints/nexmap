@@ -147,6 +147,25 @@ fn capacity(budget: &RackBudget) -> (f64, String) {
     }
 }
 
+/// The most that gear without power leaves of the redundancy, and also what is left where a strip
+/// or a UPS gives out: that is a fault to come, and gear without power is one today.
+const BROKEN: f64 = 0.3;
+
+/// How much hangs on one feed alone, for the feed where that is more: a share of the whole load.
+/// It falls when gear is moved to the emptier feed, and never when gear loses a cord. It weighs
+/// little until most of the rack hangs on one.
+fn one_sided(gear: &[&Device]) -> f64 {
+    let (mut alone, mut all) = ([0_f64; 2], 0_f64);
+    for device in gear {
+        let [a, b] = FeedBalance::of([*device]).normal;
+        alone[0] += (a - b).max(0.);
+        alone[1] += (b - a).max(0.);
+        all += a + b;
+    }
+    if all > 0. { (alone[0].max(alone[1]) / all).powi(3) } else { 0. }
+}
+
+/// The more is lost, the lower it is. What is lost today weighs more than what a failure takes.
 fn redundancy(gear: &[&Device], power: &RackPower) -> (f64, String) {
     let mut reasons: BTreeMap<DarkReason, usize> = BTreeMap::new();
     for reason in power.at_risk().into_values() {
@@ -154,8 +173,16 @@ fn redundancy(gear: &[&Device], power: &RackPower) -> (f64, String) {
     }
     let dark: usize = reasons.values().sum();
     let imbalance = FeedBalance::of(gear.iter().copied()).imbalance();
-    let safe = 1. - dark as f64 / power.powered().max(1) as f64;
-    let score = (safe * 0.7 + (1. - imbalance) * 0.3).clamp(0., 1.);
+    let share = |count: usize| count as f64 / power.powered().max(1) as f64;
+    // What a strip or a UPS takes with it when it gives out is weighed as that, further down.
+    let gives = |reason: &DarkReason| matches!(reason, DarkReason::UpsOverload | DarkReason::StripTrips);
+    let given: usize = reasons.iter().filter(|(reason, _)| gives(reason)).map(|(_, count)| count).sum();
+    let score = (1. - share(dark - given) * 0.7 - one_sided(gear) * 0.3).clamp(0., 1.);
+    if let Some(&none) = reasons.get(&DarkReason::Unpowered) {
+        let has = if none == 1 { "has" } else { "have" };
+        let note = format!("{} {has} no power now.", plural(none, "device"));
+        return (score.min(BROKEN * (1. - share(none))), note);
+    }
 
     // Two cords are no help if what is left cannot carry the load.
     let ups = power.ups.iter().find(|u| u.load.gives_out());
@@ -171,7 +198,7 @@ fn redundancy(gear: &[&Device], power: &RackPower) -> (f64, String) {
         (None, None) => None,
     };
     if let Some(note) = gives_out {
-        return (score.min(0.3), note);
+        return (score.min(BROKEN), note);
     }
     // The most of a kind, and of two kinds with as many the one that comes first.
     let most = reasons.iter().rev().max_by_key(|(_, count)| **count);
@@ -347,6 +374,91 @@ mod tests {
         assert_eq!((h.parts[2].score, h.biggest_risk()), (0.5, "2 cabling issues to review."));
         assert_eq!(health(&r1(), &[healthy("a", 1)], (0, 2, 1)).parts[2].score, 0.8);
         assert_eq!(health(&r1(), &[healthy("a", 1)], (usize::MAX, 0, 0)).parts[2].score, 0.);
+    }
+
+    /// Servers with two cords on strips with too few outlets: it used to say 95.
+    #[test]
+    fn gear_without_power_never_makes_a_good_rack() {
+        let sources = |a| vec![strip("pa", PowerFeed::A, a, 42), strip("pb", PowerFeed::B, 8, 42)];
+        let with = |a, count: i32| {
+            let gear = (1..=count).map(|u| healthy(&format!("s{u:02}"), u));
+            health(&r1(), &[sources(a), gear.collect()].concat(), (0, 0, 0))
+        };
+        assert_eq!(with(8, 8).score, 100);
+        let short = with(8, 10);
+        assert_eq!(short.biggest_risk(), "2 devices have no power now.");
+        assert_eq!((short.score, short.band()), (75, Band::Fair));
+        let more: Vec<u8> = (8..14).map(|n| with(8, n).score).collect();
+        assert!(more.windows(2).all(|w| w[1] <= w[0]), "{more:?}");
+    }
+
+    /// Whatever is taken away, a rack that loses more has no better score: gear without power, and
+    /// what goes dark with either feed.
+    #[test]
+    fn more_loss_never_scores_better() {
+        use std::collections::BTreeSet;
+
+        use nexmap_model::Id;
+
+        use crate::{gear::Feed, power::FeedFailure};
+        // [without power now, dark when A fails, dark when B fails]
+        let losses = |gear: &[Device]| -> [BTreeSet<Id>; 3] {
+            let gear: Vec<&Device> = gear.iter().collect();
+            let power = RackPower::new(&r1(), &gear);
+            let [a, b] = Feed::BOTH.map(|feed| FeedFailure::new(feed, [&power]).dark);
+            let now = a.iter().filter(|(_, why)| **why == DarkReason::Unpowered);
+            [now.map(|(id, _)| id.clone()).collect(), a.into_keys().collect(), b.into_keys().collect()]
+        };
+        let score = |gear: &[Device]| {
+            let h = health(&r1(), gear, (0, 0, 0));
+            (h.score, h.parts[1].score)
+        };
+        let mut state = 7_u64;
+        let mut below = |n: usize| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) as usize % n
+        };
+        let (mut worse, mut darker) = (0, 0);
+        for case in 0..4000 {
+            let mut gear = Vec::new();
+            for (id, feed) in [("pa", PowerFeed::A), ("pb", PowerFeed::B), ("pc", PowerFeed::A)] {
+                if below(4) > 0 {
+                    let rated = (below(2) == 0).then(|| 2. + below(12) as f64);
+                    let strip = strip(id, feed, 1 + below(7), 42);
+                    gear.push(Device { rated_amps: rated, rated_volts: rated.map(|_| 100.), ..strip });
+                }
+            }
+            for u in 1..=1 + below(9) as i32 {
+                let feed = [PowerFeed::A, PowerFeed::B, PowerFeed::Both, PowerFeed::Both][below(4)].clone();
+                let watts = Some(50. * (1 + below(8)) as f64);
+                gear.push(Device { power_feed: Some(feed), watts, ..healthy(&format!("s{u}"), u) });
+            }
+            let mut after = gear.clone();
+            let at = below(gear.len());
+            let one = &mut after[at];
+            if one.power_feed == Some(PowerFeed::Both) {
+                one.power_feed = Some([PowerFeed::A, PowerFeed::B][below(2)].clone());
+            } else if one.device_type == Ups && (one.interfaces.len() < 2 || below(3) == 0) {
+                after.remove(at);
+            } else if one.device_type == Ups {
+                one.interfaces.pop();
+            } else {
+                continue;
+            }
+            let (before, then) = (losses(&gear), losses(&after));
+            let (high, low) = (score(&gear), score(&after));
+            // Nobody has drawn the power of a rack without a strip, so nothing is known of it.
+            let drawn = after.iter().any(|d| d.device_type == Ups);
+            if drawn && before[0].len() < then[0].len() {
+                darker += 1;
+                assert!(low <= high, "{case}: {high:?} {low:?} {before:?} {then:?}");
+            }
+            if before != then && before.iter().zip(&then).all(|(b, t)| b.is_subset(t)) {
+                worse += 1;
+                assert!(low <= high, "{case}: {high:?} {low:?} {before:?} {then:?}");
+            }
+        }
+        assert!(worse > 500 && darker > 200, "{worse} {darker}");
     }
 
     #[test]
