@@ -15,7 +15,7 @@ use nexmap_engine::{
 use nexmap_model::{Device, Document, Id, PartKind};
 use nexmap_rack::{
     Feed,
-    gear::{feed_of_source, feeds_of, has_slot, is_pdu, is_rack_ups, needs_power_cord},
+    gear::{feed_of_source, feeds_of, has_slot, is_pdu, is_rack_ups, is_transfer_switch, needs_power_cord},
     parts::supplies_of,
     power::{RackPower, leads},
 };
@@ -191,7 +191,7 @@ fn has_feed(sums: &Sums, at: usize, feed: Feed) -> bool {
     sums.document.devices.iter().any(|d| {
         d.rack_id.as_ref() == Some(&rack.rack)
             && (needs_power_cord(d) && feeds_of(d).contains(&feed)
-                || (is_rack_ups(d) || is_pdu(d)) && feed_of_source(d) == feed)
+                || (is_rack_ups(d) || is_pdu(d) && !is_transfer_switch(d)) && feed_of_source(d) == feed)
     })
 }
 

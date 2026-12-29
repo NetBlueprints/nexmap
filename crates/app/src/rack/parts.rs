@@ -2112,7 +2112,7 @@ pub(super) fn supply_facts(
     let rows = supplies.iter().map(|supply| {
         let cord =
             power.and_then(|p| p.cords_of(&device.id).find(|c| c.supply.as_ref() == Some(&supply.part.id)));
-        let feed = cord.map_or(supply.feed, |c| c.feed);
+        let feed = cord.and_then(|c| Some(power?.feed_label(c))).unwrap_or(supply.feed.to_string());
         let outlet = cord.and_then(|c| c.plug.as_ref()).map(|p| p.outlet.clone());
         let load = power.and_then(|p| p.supply_load(device, &supply.part.id));
         let mut value = vec![format!("feed {feed}")];

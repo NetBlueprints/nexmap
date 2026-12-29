@@ -215,6 +215,12 @@ pub fn is_pdu(device: &Device) -> bool {
         && (is_mounted_on_rail(device) || matches!(device.look.as_deref(), Some("strip" | "transfer")))
 }
 
+/// A transfer switch: it has two inputs, one on each feed, and keeps what is in it on from
+/// whichever is there. Files from before may name one feed for it, which says nothing.
+pub fn is_transfer_switch(device: &Device) -> bool {
+    is_pdu(device) && device.look.as_deref() == Some("transfer")
+}
+
 /// A shelf that powers its own chassis, or the batteries and breakers beside one.
 /// Files store it as a UPS too, so it is known by its look or its name.
 pub(crate) fn is_power_shelf(device: &Device) -> bool {

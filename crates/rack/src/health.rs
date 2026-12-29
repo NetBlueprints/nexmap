@@ -7,7 +7,7 @@ use nexmap_model::Device;
 use crate::{
     budget::RackBudget,
     gear::{carries_a_feed, is_rack_ups, plural, positive},
-    power::{DarkReason, FeedBalance, RackPower, percent},
+    power::{DarkReason, FeedBalance, RackPower, StripLoad, percent},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -154,13 +154,17 @@ const BROKEN: f64 = 0.3;
 /// How much hangs on one feed alone, for the feed where that is more: a share of the whole load.
 /// It falls when gear is moved to the emptier feed, and never when gear loses a cord. It weighs
 /// little until most of the rack hangs on one.
-fn one_sided(gear: &[&Device]) -> f64 {
+fn one_sided(gear: &[&Device], power: &RackPower) -> f64 {
     let (mut alone, mut all) = ([0_f64; 2], 0_f64);
     for device in gear {
         let [a, b] = FeedBalance::of([*device]).normal;
+        all += a + b;
+        // A transfer switch is on both.
+        if power.cords_of(&device.id).any(|cord| power.is_switched(cord)) {
+            continue;
+        }
         alone[0] += (a - b).max(0.);
         alone[1] += (b - a).max(0.);
-        all += a + b;
     }
     if all > 0. { (alone[0].max(alone[1]) / all).powi(3) } else { 0. }
 }
@@ -179,7 +183,7 @@ fn redundancy(gear: &[&Device], power: &RackPower) -> (f64, String) {
     // What a strip or a UPS takes with it when it gives out is weighed as that, further down.
     let gives = |reason: &DarkReason| matches!(reason, DarkReason::UpsOverload | DarkReason::StripTrips);
     let given: usize = reasons.iter().filter(|(reason, _)| gives(reason)).map(|(_, count)| count).sum();
-    let score = (1. - share(dark - given) * 0.7 - one_sided(gear) * 0.3).clamp(0., 1.);
+    let score = (1. - share(dark - given) * 0.7 - one_sided(gear, power) * 0.3).clamp(0., 1.);
     if let Some(&none) = reasons.get(&DarkReason::Unpowered) {
         let has = if none == 1 { "has" } else { "have" };
         let note = format!("{} {has} no power now.", plural(none, "device"));
@@ -188,7 +192,7 @@ fn redundancy(gear: &[&Device], power: &RackPower) -> (f64, String) {
 
     // Two cords are no help if what is left cannot carry the load.
     let ups = power.ups.iter().find(|u| u.load.gives_out());
-    let strip = power.strips.iter().find(|s| s.load.gives_out());
+    let strip = power.strips_and_switches().find(|s| s.load.gives_out());
     let gives_out = match (ups, strip) {
         (Some(ups), _) => {
             let verb = if ups.names.len() == 1 { "overloads" } else { "overload" };
@@ -231,7 +235,9 @@ fn unsure(gear: &[&Device], power: &RackPower) -> Option<String> {
     if power.powered() == 0 {
         return None;
     }
-    let strips = power.strips.iter().filter(|s| s.load.rated.is_none() && s.outlets_used > 0).count();
+    let unrated = |s: &&StripLoad| s.load.rated.is_none() && s.outlets_used > 0;
+    let strips = power.strips.iter().filter(unrated).count();
+    let switches = power.switches.iter().map(|s| &s.strip).filter(unrated).count();
     let unsaid = gear.iter().filter(|d| is_rack_ups(d) && !carries_a_feed(d)).count();
     if unsaid > 0 {
         let (does, it) = if unsaid == 1 { ("does", "it") } else { ("do", "them") };
@@ -242,17 +248,25 @@ fn unsure(gear: &[&Device], power: &RackPower) -> Option<String> {
     }
     let ups = |d: &&&Device| is_rack_ups(d) && !power.ups.iter().any(|u| u.units.contains(&d.id));
     let ups = gear.iter().filter(ups).count();
-    let sources = match (strips, ups) {
-        (0, 0) => None,
-        (n, 0) => Some(plural(n, "power strip")),
-        (0, n) => Some(plural(n, "UPS unit")),
-        (s, u) => Some(format!("{} and {}", plural(s, "power strip"), plural(u, "UPS unit"))),
+    let kinds = [(strips, "power strip"), (switches, "transfer switch"), (ups, "UPS unit")];
+    let named: Vec<String> = kinds
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(
+            |(n, what)| if what.ends_with("ch") && n > 1 { format!("{n} {what}es") } else { plural(n, what) },
+        )
+        .collect();
+    let who = match named.as_slice() {
+        [] => None,
+        [one] => Some(one.clone()),
+        [rest @ .., last] => Some(format!("{} and {last}", rest.join(", "))),
     };
-    if let Some(who) = sources {
-        let (has, holds) = if strips + ups == 1 { ("has", "it holds") } else { ("have", "they hold") };
+    if let Some(who) = who {
+        let (has, holds) =
+            if strips + switches + ups == 1 { ("has", "it holds") } else { ("have", "they hold") };
         return Some(format!("{who} {has} no rating, so nobody can say whether {holds} the load."));
     }
-    if power.strips.is_empty() && power.ups.is_empty() {
+    if power.strips.is_empty() && power.switches.is_empty() && power.ups.is_empty() {
         return None;
     }
     let blank = gear.iter().filter(|d| power.cords_of(&d.id).next().is_some());

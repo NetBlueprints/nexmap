@@ -21,7 +21,10 @@ use nexmap_rack::{
     Fleet, Side, Width, areas,
     budget::power_words,
     catalogue::{RACK_KINDS, RackKind},
-    gear::{is_cable_manager, is_full_depth, is_pdu, is_rack_ups, needs_power_cord, passes_through},
+    gear::{
+        is_cable_manager, is_full_depth, is_pdu, is_rack_ups, is_transfer_switch, needs_power_cord,
+        passes_through,
+    },
     models::{Model, apply_model, models_for},
     mounting::{self, MOST_LIFT_MM, millimetres, on_wall, usual_lift},
     placement::{Fixing, Slot, place, resize_rack},
@@ -1334,7 +1337,14 @@ impl RackDesigner {
             // Nobody has said it yet, and what hangs on a battery is not to be guessed.
             let unsaid = nexmap_rack::gear::is_rack_ups(device) && device.power_feed.is_none();
             let now = (!unsaid).then_some(feed);
-            out = out.child(self.feed_choice(vec![device.id.clone()], now, !source, cx));
+            if is_transfer_switch(device) {
+                out = out.child(crate::home::pieces::quiet(
+                    "It has an input on feed A and one on feed B. What is in it stays on when one of them fails.",
+                    cx,
+                ));
+            } else {
+                out = out.child(self.feed_choice(vec![device.id.clone()], now, !source, cx));
+            }
             if unsaid {
                 out = out.child(crate::home::pieces::quiet(
                     "Choose the feed that it carries. Until then nothing counts as being on it.",
@@ -1369,12 +1379,16 @@ impl RackDesigner {
                 None if report.power.strips.is_empty() => "No strip in this rack".into(),
                 None => "No free outlet".into(),
             };
-            out = out.child(fact(format!("Cord on {}", cord.feed), plug, cx));
+            out = out.child(fact(format!("Cord on {}", report.power.feed_label(cord)), plug, cx));
         }
-        if let Some(strip) = report.power.strips.iter().find(|s| s.strip == device.id) {
+        if let Some(strip) = report.power.strips_and_switches().find(|s| s.strip == device.id) {
             out = out
                 .child(fact("Load now", strip.load.describe(strip.load.normal), cx))
-                .child(fact("If the other feed fails", strip.load.describe(strip.load.failover), cx))
+                .child(fact(
+                    if is_transfer_switch(device) { "If a feed fails" } else { "If the other feed fails" },
+                    strip.load.describe(strip.load.failover),
+                    cx,
+                ))
                 .child(fact("Outlets", format!("{} of {} used", strip.outlets_used, strip.outlets), cx));
         }
         for failure in &work.analysis.failures {

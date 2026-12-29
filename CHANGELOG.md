@@ -25,6 +25,8 @@ Whatever NexMap says about your design is so.
   attention" before.
 - **Your projects say when nothing in them is saved yet**, instead of "Nothing drawn yet" and "0 devices" beside
   "Unsaved work".
+- **A transfer switch keeps gear with one power supply on.** It counted as a strip on one feed. Now the feed test, the
+  score, the lists, the rooms and **What helps most?** know its two inputs.
 - **"Done" goes away when you undo it**, and names keep their capitals.
 - **A suggestion for several racks says how many they are**, so its number is not held against that of the rack beside
   it.

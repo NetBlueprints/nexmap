@@ -756,11 +756,14 @@ impl Facts {
 
     /// Each feed with all that gives it, where there are two.
     fn find_feeds(&mut self, document: &Document) {
-        use nexmap_rack::gear::{Feed, feed_of_source};
+        use nexmap_rack::gear::{Feed, feed_of_source, is_transfer_switch};
         let on = |feed: Feed| -> Vec<usize> {
             let sources = self.gear.iter().filter_map(|g| {
                 let device = document.devices.get(g.id.as_str())?;
-                let gives = device.device_type == DeviceType::Ups && device.rack_id.is_some();
+                // A transfer switch goes on from the other feed.
+                let gives = device.device_type == DeviceType::Ups
+                    && device.rack_id.is_some()
+                    && !is_transfer_switch(device);
                 g.thing.filter(|_| gives && feed_of_source(device) == feed)
             });
             sources.collect()

@@ -8,7 +8,7 @@ use nexmap_model::{
 };
 use nexmap_rack::{
     Fleet,
-    gear::{Feed, carries_a_feed, feed_of_source, is_pdu, is_power_port, is_rack_ups},
+    gear::{Feed, carries_a_feed, feed_of_source, is_pdu, is_power_port, is_rack_ups, is_transfer_switch},
     parts::supplies_needed,
     power::{RackPower, leads},
     trace::wired_through,
@@ -56,13 +56,23 @@ impl Net {
             let behind = |feed| backups.iter().find(|b| b.0 == feed).map_or(&[][..], |b| b.1.as_slice());
             let strips: Vec<(Feed, usize)> = gear
                 .iter()
-                .filter(|d| is_pdu(d))
+                .filter(|d| is_pdu(d) && !is_transfer_switch(d))
                 .filter_map(|d| Some((feed_of_source(d), self.of(&d.id)?)))
                 .collect();
             let mut found: Vec<(usize, usize, Option<Id>)> = Vec::new();
             for device in gear.iter() {
                 let Some(node) = self.of(&device.id).filter(|n| !fed.contains(n)) else { continue };
                 if is_rack_ups(device) {
+                    continue;
+                }
+                if is_transfer_switch(device) {
+                    // An input on each feed, and what has no UPS comes from the wall.
+                    for feed in Feed::BOTH {
+                        let from = behind(feed).first().copied().unwrap_or(0);
+                        if !found.iter().any(|(f, to, _)| (*f, *to) == (from, node)) {
+                            found.push((from, node, Some(Id::from(format!("input {feed}").as_str()))));
+                        }
+                    }
                     continue;
                 }
                 if is_pdu(device) {

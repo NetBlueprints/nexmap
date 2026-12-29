@@ -119,13 +119,15 @@ pub fn colour_by_kind(document: &mut Document, cables: &[Id], colours: &Colours)
     }
 }
 
-/// The feed a power cord is on: that of the strip or UPS it comes from.
+/// The feed a power cord is on: that of the strip or UPS it comes from. One from a transfer
+/// switch is on no feed alone.
 pub fn feed_of(document: &Document, cable: &RackCable) -> Option<crate::Feed> {
     let ends = [&cable.a_end, &cable.b_end].map(|end| port_at(document, end));
     let source = ends.into_iter().flatten().find(|(device, port)| {
         device.device_type == DeviceType::Ups
             && matches!(connector(device, port), Connector::Power(p) if p.flow != Some(fit::Flow::Inlet))
     });
+    let source = source.filter(|(device, _)| !crate::gear::is_transfer_switch(device));
     source.map(|(device, _)| crate::gear::feed_of_source(device))
 }
 

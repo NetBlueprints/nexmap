@@ -771,7 +771,7 @@ fn a_spare_supply_goes_to_the_other_feed() {
     assert_eq!(
         advice.notes,
         [
-            "1 device goes dark if its feed fails, and no single change helps that. Only gear with two power supplies stays on."
+            "1 device goes dark if its feed fails, and no single change helps that. Only gear with two power supplies, or in a transfer switch, stays on."
         ]
     );
 }
@@ -988,7 +988,7 @@ fn gear_that_stays_on_counts_also_while_its_way_out_is_dark() {
     assert_eq!(
         end.notes,
         [
-            "1 device goes dark if its feed fails, and no single change helps that. Only gear with two power supplies stays on."
+            "1 device goes dark if its feed fails, and no single change helps that. Only gear with two power supplies, or in a transfer switch, stays on."
         ]
     );
     assert_eq!(by_force(&document), None);
@@ -1043,7 +1043,7 @@ fn a_single_unit_that_does_not_say_its_supplies_is_named() {
     assert_eq!(
         notes,
         [
-            "1 device goes dark if its feed fails, and by what is drawn no single change helps that. Only gear with two power supplies stays on.",
+            "1 device goes dark if its feed fails, and by what is drawn no single change helps that. Only gear with two power supplies, or in a transfer switch, stays on.",
             "fw-02 does not say how many power supplies it has. If it has two, choose A and B under Power."
         ]
     );

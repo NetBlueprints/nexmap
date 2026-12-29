@@ -235,7 +235,7 @@ pub fn is_settled(document: &Document, reports: &[RackReport], id: &str) -> bool
     if let Some(unit) = id.strip_prefix("trip-").or_else(|| id.strip_prefix("overload-")) {
         let rated = |unit_id: &Id, load: &Load| !unit.ends_with(unit_id.as_str()) || load.rated.is_some();
         return reports.iter().all(|r| {
-            r.power.strips.iter().all(|s| rated(&s.strip, &s.load))
+            r.power.strips_and_switches().all(|s| rated(&s.strip, &s.load))
                 && r.power.ups.iter().all(|u| u.units.iter().all(|id| rated(id, &u.load)))
         });
     }
@@ -618,7 +618,7 @@ fn power(list: &mut List, fleet: &Fleet, report: &RackReport) {
         (s.rack, s.objects) = (Some(id.clone()), coverage.units);
     }
 
-    for strip in &power.strips {
+    for strip in power.strips_and_switches() {
         let on = format!("a rating of {} ({})", kilowatts(strip.load.rated.unwrap_or(0.)), strip.rating);
         source(list, id, name, &strip.name, std::slice::from_ref(&strip.strip), &strip.load, "trip", &on);
     }

@@ -361,7 +361,7 @@ fn power_notes(sums: &Sums, alone: bool, last: bool, notes: &mut Vec<String>) {
             false => ", and by what is drawn no single change helps that",
         };
         notes.push(format!(
-            "{} {goes} dark if {their} feed fails{none}. Only gear with two power supplies stays on.",
+            "{} {goes} dark if {their} feed fails{none}. Only gear with two power supplies, or in a transfer switch, stays on.",
             plural(lost.len(), "device")
         ));
     }

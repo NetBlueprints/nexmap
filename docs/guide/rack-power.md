@@ -42,6 +42,12 @@ Add strips from **Power and cable** in the library. A new strip takes the feed t
 
 NexMap then shows **Load now**, **If the other feed fails** and how many **Outlets** are used.
 
+### A transfer switch
+
+A **Transfer switch** from the library has two inputs, one on feed A and one on feed B, and gives power from whichever is there. So gear with one power supply stays on in it when a feed fails. It has no feed to choose.
+
+NexMap plugs gear that hangs on one feed into it first, from the top of the rack down, until its outlets are taken. The lists of cords say **A and B** for those. Fill in its rating too: if it trips, all of that gear goes dark, and so it does if the UPS on the feed that is left cannot carry it.
+
 > [!NOTE]
 > A strip without a rating is not checked. NexMap cannot tell that it is overloaded, so give every strip its amps and volts.
 

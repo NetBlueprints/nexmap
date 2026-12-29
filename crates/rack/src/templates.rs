@@ -12,7 +12,7 @@ use crate::{
     cabling::fill_lengths,
     catalogue::{gear, rack_kind},
     gear::{Feed, Names, Side, Width, home_layer, is_pdu, is_rack_ups, needs_power_cord, passes_through},
-    placement::next_strip_feed,
+    placement::{feed_for, next_strip_feed},
     trace::{wire_panel, wired_through},
 };
 
@@ -397,7 +397,7 @@ impl Template {
             };
             let feed = match item.feed {
                 Some(feed) => Some(feed.into()),
-                None if is_pdu(&device) => Some(next_strip_feed(&added).into()),
+                None if is_pdu(&device) => Some(feed_for(&device, next_strip_feed(&added))),
                 None if self.dual_corded && needs_power_cord(&device) => Some(PowerFeed::Both),
                 None if two_feeds && needs_power_cord(&device) => {
                     Some(crate::backs::as_built(&device, &mut turn))

@@ -3,14 +3,14 @@
 
 use std::collections::HashSet;
 
-use nexmap_model::{Device, Document, Id, Mount, Rack};
+use nexmap_model::{Device, Document, Id, Mount, PowerFeed, Rack};
 
 use crate::{
     Fleet,
     catalogue::Gear,
     gear::{
-        Feed, Names, Side, Width, feed_of_source, has_slot, home_layer, is_full_depth, is_pdu, positive,
-        span_of,
+        Feed, Names, Side, Width, feed_of_source, has_slot, home_layer, is_full_depth, is_pdu,
+        is_transfer_switch, positive, span_of,
     },
     mounting::{BRACKET_UNITS, bracket},
 };
@@ -414,21 +414,27 @@ pub fn place(document: &mut Document, device: &str, rack: &str, slot: &Slot) -> 
 pub fn mount_new(document: &mut Document, gear: &Gear, rack: &str, slot: &Slot) -> Result<Id, PlaceError> {
     let space = Space::in_document(document, rack).ok_or(PlaceError::NoRack)?;
     space.fit(slot, None)?;
-    let (rack, feed) = (space.rack.id.clone(), next_strip_feed(space.taken.iter().map(|(_, d)| *d)));
+    let (rack, taken) = (space.rack.id.clone(), space.taken.iter().map(|(_, d)| *d));
+    let feed = next_strip_feed(taken);
     let name = Names::of(document).claim(gear.base_name());
     let mut device = gear.device(name, home_layer(document));
     put(&mut device, &rack, slot);
     if is_pdu(&device) {
-        device.power_feed = Some(feed.into());
+        device.power_feed = Some(feed_for(&device, feed));
     }
     let id = device.id.clone();
     document.devices.insert(device);
     Ok(id)
 }
 
+/// What a new strip is on: the feed that is meant for it, and a transfer switch both.
+pub fn feed_for(strip: &Device, meant: Feed) -> PowerFeed {
+    if is_transfer_switch(strip) { PowerFeed::Both } else { meant.into() }
+}
+
 /// The feed a new strip should take: the one the rack has fewer strips on.
 pub fn next_strip_feed<'a>(gear: impl IntoIterator<Item = &'a Device>) -> Feed {
-    let strips = gear.into_iter().filter(|d| is_pdu(d)).map(feed_of_source);
+    let strips = gear.into_iter().filter(|d| is_pdu(d) && !is_transfer_switch(d)).map(feed_of_source);
     let lead = strips.fold(0i64, |lead, feed| lead + if feed == Feed::A { 1 } else { -1 });
     if lead > 0 { Feed::B } else { Feed::A }
 }
@@ -805,6 +811,9 @@ mod tests {
         assert_eq!(next_strip_feed([&a]), Feed::B);
         assert_eq!(next_strip_feed([&b]), Feed::A);
         assert_eq!(next_strip_feed([&a, &b]), Feed::A);
+        // A transfer switch is on both, and takes nobody's turn.
+        let ats = Device { look: Some("transfer".into()), ..a.clone() };
+        assert_eq!((next_strip_feed([&ats]), feed_for(&ats, Feed::A)), (Feed::A, PowerFeed::Both));
     }
 
     #[test]

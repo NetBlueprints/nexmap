@@ -14,7 +14,7 @@ use crate::{
     catalogue::{GEAR, Gear, gear},
     gear::{Feed, Names, Side, Width, has_word, home_layer, is_pdu, is_rack_ups, plural},
     models::{Model, find_model},
-    placement::{Fixing, Slot, Space, next_strip_feed},
+    placement::{Fixing, Slot, Space, feed_for, next_strip_feed},
 };
 
 /// The most of one line that is mounted, so a stray "1000x" cannot flood a rack.
@@ -540,7 +540,7 @@ pub fn mount(document: &mut Document, rack: &str, lines: &[Line], plan: &MountPl
         }
         if is_pdu(&device) {
             let feed: Feed = next_strip_feed(&strips);
-            device.power_feed = Some(feed.into());
+            device.power_feed = Some(feed_for(&device, feed));
             strips.push(device.clone());
         }
         added.push(device);
