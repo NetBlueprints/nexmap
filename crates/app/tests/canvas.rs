@@ -871,7 +871,7 @@ fn a_design_that_hangs_on_one_box_says_what_would_help_and_does_it(cx: &mut Test
     let mut document = design();
     let layer = document.layers.at(0).unwrap().id.clone();
     for id in ["c", "d", "e"] {
-        let device = Device::new(DeviceType::EndUser, 100., 200., layer.clone());
+        let device = Device::new(DeviceType::Server, 100., 200., layer.clone());
         document.devices.insert(Device { id: id.into(), ..device });
         document.links.insert(Link::new("a".into(), id.into(), layer.clone()));
     }

@@ -1966,7 +1966,9 @@ impl Inspector {
             .enumerate()
             .map(|(n, issue)| {
                 let worth_it = issue.code == Code::SinglePointOfFailure && !said.at_home;
-                let weak = issue.objects.first().filter(|_| worth_it);
+                let weak = issue.objects.first().filter(|id| {
+                    worth_it && nexmap_advice::takes_a_twin(self.session.read(cx).document(), id)
+                });
                 let session = self.session.clone();
                 let backup = weak.cloned().map(move |id| {
                     Button::new(ElementId::Name(format!("raise-{n}").into()))

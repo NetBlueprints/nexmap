@@ -401,6 +401,12 @@ impl Session {
         self.finish_typing(cx);
         let before = self.document().clone();
         let mut after = None;
+        let was = before.clone();
+        let edit = |document: &mut Document| {
+            edit(document);
+            // A cord that is pulled leaves its supply on the feed it was on.
+            nexmap_rack::power::keep_feeds(&was, document);
+        };
         let check = |before: &Document, next: &Document| {
             rules::check_enforced(before, next).inspect_err(|_| after = Some(next.clone()))
         };

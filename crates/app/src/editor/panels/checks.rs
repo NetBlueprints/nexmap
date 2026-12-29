@@ -474,7 +474,7 @@ impl Panel {
             .map(|(i, issue)| {
                 let about = issue.clone();
                 let backup = (issue.code == Code::SinglePointOfFailure && !at_home)
-                    .then(|| issue.objects.first().filter(|id| document.devices.contains(id.as_str())))
+                    .then(|| issue.objects.first().filter(|id| nexmap_advice::takes_a_twin(&document, id)))
                     .flatten()
                     .cloned();
                 div()
@@ -529,7 +529,8 @@ impl Panel {
             })
             .collect();
         let clear = risks.is_empty();
-        let plan = resilience::plan_hardening(&document);
+        let mut plan = resilience::plan_hardening(&document);
+        plan.retain(|twin| nexmap_advice::takes_a_twin(&document, &twin.device));
         let risks = div()
             .flex()
             .flex_col()

@@ -89,13 +89,14 @@ fn racked() -> Document {
 /// What each feed costs, as "If a feed fails" and then a stress test of what is dark say it.
 fn feeds(document: &Document, stress: &StressTest) -> [(HashSet<Id>, HashSet<Id>); 2] {
     analyse(document, Focus::default()).failures.map(|failure| {
+        // What has no power today cuts off the same as what goes dark.
+        let off: HashSet<Id> = failure.dark.keys().cloned().collect();
         let dark = failure.dark.into_iter().filter(|(_, why)| *why != DarkReason::Unpowered);
-        let dark: HashSet<Id> = dark.map(|(id, _)| id).collect();
-        let cut = match dark.is_empty() {
+        let cut = match off.is_empty() {
             true => HashSet::new(),
-            false => stress.fail(&dark, &Target::AnyExit).isolated,
+            false => stress.fail(&off, &Target::AnyExit).isolated,
         };
-        (dark, cut)
+        (dark.map(|(id, _)| id).collect(), cut)
     })
 }
 
@@ -1061,6 +1062,46 @@ fn gear_that_has_no_power_today_is_said_first() {
     assert!(!said.lines[0].wakes.is_empty() && said.notes.iter().all(|n| !n.contains("no power even now")));
 }
 
+/// The strip for a dark firewall was left out, as the whole network would then hang on a feed.
+/// It has no way out today either.
+#[test]
+fn a_firewall_without_power_gets_its_strip_first() {
+    let mut document = racked();
+    strip(&mut document, "PDU-A", PowerFeed::A, 8);
+    strip(&mut document, "PDU-B", PowerFeed::B, 8);
+    for n in 1..=8 {
+        unit(&mut document, &format!("Server {n}"), 20 - n, 2);
+        document.devices.update(&format!("Server {n}"), |d| d.power_feed = Some(PowerFeed::Both));
+    }
+    unit(&mut document, "Firewall 1", 3, 1);
+    document.devices.update("Firewall 1", |d| d.device_type = DeviceType::Firewall);
+    let line = Device {
+        id: "Internet".into(),
+        name: "Internet".into(),
+        ..Device::new(DeviceType::Isp, 0., 0., "l".into())
+    };
+    document.devices.insert(line);
+    document.links.insert(Link::new("Internet".into(), "Firewall 1".into(), "l".into()));
+    for n in 1..=8 {
+        document.links.insert(Link::new(
+            "Firewall 1".into(),
+            format!("Server {n}").as_str().into(),
+            "l".into(),
+        ));
+    }
+    let racks = look(&document, Scope::Racks, &|| false, &mut |_| {}).unwrap();
+    for lines in [&racks.lines, &ask(&document).lines] {
+        assert_eq!(lines[0].title, "A power strip on feed A in Rack 1");
+        assert_eq!(lines[0].says, "Today Firewall 1 has no power. With this, it is on.");
+    }
+    let second = &ask(&document).lines[1];
+    assert_eq!(
+        second.says,
+        "Today 8 devices lose the internet if Firewall 1 fails, also once it has power. With this, none does."
+    );
+    hold(&document, "a dark firewall");
+}
+
 #[test]
 fn a_single_unit_that_does_not_say_its_supplies_is_named() {
     let mut document = racked();
@@ -1286,4 +1327,19 @@ fn the_reason_why_nothing_helps_is_that_of_the_design() {
         notes(&host),
         "Nothing single would make this safer. S1 and S2 still hang on Host. A second server does not take over from Host by a cable alone. All of it still hangs on Provider. A second provider is a contract and nothing to draw."
     );
+}
+
+/// PCs on a switch of their own were offered a second switch, with two cables on each PC.
+#[test]
+fn a_second_one_is_offered_only_where_something_takes_two_cables() {
+    let offered = |devices, links, name: &str| {
+        let document = design(devices, links);
+        let device = document.devices.iter().find(|d| d.name == name).unwrap().id.clone();
+        takes_a_twin(&document, &device)
+    };
+    assert!(!offered("switch:SW end-user:P1 end-user:P2 printer:P3", "SW>P1 SW>P2 SW>P3", "SW"));
+    assert!(!offered("server:S switch:SW end-user:P1 end-user:P2", "S>SW SW>P1 SW>P2", "SW"));
+    assert!(offered("router:R switch:SW server:S end-user:P1", "R>SW SW>S SW>P1", "SW"));
+    assert!(offered("isp:Provider firewall:FW switch:SW", "Provider>FW FW>SW", "FW"));
+    assert!(offered("router:R switch:SW end-user:P1", "R>SW SW>P1", "R"));
 }

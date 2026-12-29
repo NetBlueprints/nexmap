@@ -97,6 +97,32 @@ pub fn at_home(document: &Document) -> bool {
     is_household(&kinds) && document.racks.is_empty()
 }
 
+/// Whether a second one beside a device could keep anything: two things that take a second
+/// cable have to meet on it. Desks alone hang on it as they did.
+pub fn takes_a_twin(document: &Document, id: &Id) -> bool {
+    let beside: BTreeSet<&Id> = document
+        .links
+        .iter()
+        .filter_map(|l| match () {
+            () if l.source_id == *id => Some(&l.target_id),
+            () if l.target_id == *id => Some(&l.source_id),
+            () => None,
+        })
+        .filter(|other| *other != id)
+        .collect();
+    let twice = |id: &&Id| {
+        let kind = document.devices.get(id.as_str()).map(|d| &d.device_type);
+        kind.is_some_and(|kind| takes_two(kind) || is_theirs(kind))
+    };
+    // What is a way out by itself is one with a single neighbour too.
+    let way_out = |d: &Device| {
+        use DeviceType::*;
+        matches!(d.device_type, Router | CellularRouter | Firewall | WebFirewall | SdwanEdge)
+    };
+    let least = if document.devices.get(id.as_str()).is_some_and(way_out) { 1 } else { 2 };
+    beside.into_iter().filter(twice).count() >= least
+}
+
 fn is_household(kinds: &[&DeviceType]) -> bool {
     use DeviceType::*;
     let routers = kinds.iter().filter(|k| matches!(k, Router | CellularRouter)).count();

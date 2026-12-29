@@ -46,6 +46,10 @@ NexMap then shows **Load now**, **If the other feed fails** and how many **Outle
 
 A **Transfer switch** from the library has two inputs, one on feed A and one on feed B, and gives power from whichever is there. So gear with one power supply stays on in it when a feed fails. It has no feed to choose.
 
+As long as you draw no cord to it, NexMap counts both inputs as plugged in where the rack has a strip or a UPS on that feed. Draw a cord to one input, and only what you drew counts. If a single input has power, or both hang on the same feed, the switch is as good as a strip on that feed: the score, the feed test and the suggestions say so. What it gives goes on through a UPS or a power strip that is plugged into it, and its load counts on the strips that feed it.
+
+A switch from the library has both inlets on its back. One you added with 0.7.1 or before has a single one: add a **Power inlet, built in** to its back under [Ports and parts](rack-ports.md#add-parts) to draw its other cord.
+
 NexMap plugs gear that hangs on one feed into it first, from the top of the rack down, until its outlets are taken. The lists of cords say **A and B** for those. Fill in its rating too: if it trips, all of that gear goes dark, and so it does if the UPS on the feed that is left cannot carry it.
 
 > [!NOTE]

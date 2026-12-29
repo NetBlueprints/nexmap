@@ -312,6 +312,9 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
             if hosts.len() == 1 { "stops" } else { "stop" }
         )),
         (0, 0) if tale.batteries.is_empty() && offline.is_some() => {}
+        (0, 0) if other_supplies(net, tale) > 0 && is_strip(net, tale) => {
+            then.push("It goes on from its other input.".into())
+        }
         (0, 0) if people == 0 && other_supplies(net, tale) > 0 => {
             then.push(match other_supplies(net, tale) {
                 1 => "It has a second power supply, and goes on.".into(),
@@ -344,11 +347,18 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
 fn other_supplies(net: &Net, tale: &Tale) -> usize {
     let Some(Mishap::Pulled(lead)) = tale.mishap else { return 0 };
     let Some(to) = net.leads.get(lead).filter(|l| l.power).map(|l| l.to) else { return 0 };
-    let goes_on = tale.state.up[to] && matches!(net.nodes[to].kind, Kind::Gear { own_battery: false, .. });
+    let has_several = matches!(net.nodes[to].kind, Kind::Gear { own_battery: false, .. } | Kind::Strip);
+    let goes_on = tale.state.up[to] && has_several;
     let live = |(i, l): &(usize, &crate::net::Lead)| {
         l.power && l.to == to && !tale.upset.pulled.contains(i) && tale.state.up[l.from]
     };
     if goes_on { net.leads.iter().enumerate().filter(live).count() } else { 0 }
+}
+
+/// Whether the plug that was pulled is one of a transfer switch.
+fn is_strip(net: &Net, tale: &Tale) -> bool {
+    let Some(Mishap::Pulled(lead)) = tale.mishap else { return false };
+    net.leads.get(lead).is_some_and(|l| net.nodes[l.to].kind == Kind::Strip)
 }
 
 /// "The till and the camera are cut off." When the line itself is gone, all of it is, and that

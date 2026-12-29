@@ -81,7 +81,7 @@ fn wake(sums: &Sums, at: usize, found: &mut Vec<Tried>) -> Vec<Feed> {
         let falls = &dark[feed.other() as usize];
         let on: HashSet<Id> =
             none.iter().filter(|id| !left.contains(*id) && !falls.contains(*id)).cloned().collect();
-        let gain = sums.change(&sums.feeds_with(at, &dark)).filter(|_| left.is_subset(&none));
+        let gain = sums.change(&sums.feeds_with(at, &power)).filter(|_| left.is_subset(&none));
         if let Some(gain) = gain.filter(|_| !on.is_empty()) {
             strips.push((feed, on, gain));
         }
@@ -141,7 +141,7 @@ fn in_rack(sums: &Sums, at: usize, woken: &[Feed], found: &mut Vec<Tried>) {
         if !unpowered(&power).is_subset(&sums.unpowered) {
             return None;
         }
-        sums.gain(&sums.feeds_with(at, &dark(&power)))
+        sums.gain(&sums.feeds_with(at, &power))
     };
     // As many as gain by it together. One that finds no outlet, or is too much for the strip,
     // stays where it is.

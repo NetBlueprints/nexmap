@@ -259,9 +259,12 @@ fn a_transfer_switch_goes_on_from_the_other_feed() {
     let net = Net::new(&doc);
     assert_eq!(stops(&net, &["PDU A"]), ["Switch"]);
     add(&mut doc, 10, "transfer", "ATS", None);
+    // With nothing on the other feed it has one input like everything else.
+    assert_eq!(stops(&Net::new(&doc), &["PDU A"]), ["ATS", "Switch"]);
+    add(&mut doc, 12, "pdu-1u", "PDU B", Some(PowerFeed::B));
     let net = Net::new(&doc);
     assert_eq!(stops(&net, &["PDU A"]), Vec::<String>::new());
-    // The other input is in the wall, and goes on when the battery's side is gone.
+    // The other input goes on when the battery's side is gone.
     assert_eq!(stops(&net, &["UPS A", "PDU A"]), Vec::<String>::new());
     assert_eq!(stops(&net, &["ATS", "PDU A"]), ["Switch"]);
 }

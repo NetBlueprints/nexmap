@@ -161,13 +161,20 @@ pub(crate) fn dark_in(document: &Document) -> [HashSet<Id>; 2] {
     all
 }
 
-/// What goes dark when a feed fails, and what a stress test of just that cuts off.
-fn feed_losses<'p>(stress: &StressTest, dark: impl Fn(usize) -> Vec<&'p HashSet<Id>>) -> [FeedLoss; 2] {
+/// What goes dark when a feed fails, and what a stress test of just that cuts off. What hangs on
+/// gear that has no power today is cut off already, and stays so: it is no loss to come when that
+/// gear gets power that can fail.
+fn feed_losses<'p>(
+    stress: &StressTest,
+    none: &HashSet<Id>,
+    dark: impl Fn(usize) -> Vec<&'p HashSet<Id>>,
+) -> [FeedLoss; 2] {
     [0, 1].map(|feed| {
         let dark: BTreeSet<Id> = dark(feed).into_iter().flatten().cloned().collect();
-        let cut = match dark.is_empty() {
+        let off: BTreeSet<&Id> = dark.iter().chain(none).collect();
+        let cut = match off.is_empty() {
             true => BTreeSet::new(),
-            false => stress.fail(&dark, &Target::AnyExit).isolated.into_iter().collect(),
+            false => stress.fail(off, &Target::AnyExit).isolated.into_iter().collect(),
         };
         FeedLoss { dark, cut }
     })
@@ -186,7 +193,8 @@ impl<'a> Sums<'a> {
         base.links.iter().for_each(|(link, loss)| by_link[*link] = *loss);
         let stress = StressTest::new(document);
         let racks = powered(document);
-        let feeds = feed_losses(&stress, |feed| racks.iter().map(|r| &r.dark[feed]).collect());
+        let none: HashSet<Id> = racks.iter().flat_map(|r| unpowered(&r.power)).collect();
+        let feeds = feed_losses(&stress, &none, |feed| racks.iter().map(|r| &r.dark[feed]).collect());
         let ways = exits(&devices, &edges);
         let internet = |i: &usize| {
             use DeviceType::*;
@@ -216,7 +224,7 @@ impl<'a> Sums<'a> {
             base,
             by_link,
             out,
-            unpowered: racks.iter().flat_map(|r| unpowered(&r.power)).collect(),
+            unpowered: none,
             racks,
             feeds,
             used,
@@ -324,11 +332,23 @@ impl<'a> Sums<'a> {
     }
 
     /// What the two feeds cost when one rack is like this.
-    pub fn feeds_with(&self, rack: usize, dark: &[HashSet<Id>; 2]) -> [FeedLoss; 2] {
-        feed_losses(&self.stress, |feed| {
+    pub fn feeds_with(&self, rack: usize, power: &RackPower) -> [FeedLoss; 2] {
+        let dark = dark(power);
+        let others = self.racks.iter().enumerate().filter(|(i, _)| *i != rack);
+        let mut none: HashSet<Id> = others.flat_map(|(_, r)| unpowered(&r.power)).collect();
+        none.extend(unpowered(power));
+        feed_losses(&self.stress, &none, |feed| {
             let racks = self.racks.iter().enumerate();
             racks.map(|(i, r)| if i == rack { &dark[feed] } else { &r.dark[feed] }).collect()
         })
+    }
+
+    /// What is cut off today, because something it hangs on has no power.
+    pub fn cut_today(&self) -> HashSet<Id> {
+        if self.unpowered.is_empty() {
+            return HashSet::new();
+        }
+        self.stress.fail(&self.unpowered, &Target::AnyExit).isolated
     }
 
     /// What is better with the feeds like this. Gear that stays on counts by itself: it may
@@ -416,7 +436,8 @@ impl<'a> Sums<'a> {
                 if racks.iter().any(|r| !unpowered(&r.power).is_subset(&self.unpowered)) {
                     return None;
                 }
-                feed_losses(&stress, |feed| racks.iter().map(|r| &r.dark[feed]).collect())
+                let none = racks.iter().flat_map(|r| unpowered(&r.power)).collect();
+                feed_losses(&stress, &none, |feed| racks.iter().map(|r| &r.dark[feed]).collect())
             }
         };
         let old = |ids: HashSet<Id>| -> HashSet<Id> {

@@ -1092,33 +1092,22 @@ impl Rooms {
                     .min_h_0()
                     .overflow_y_scrollbar()
                     .child(
-                        section()
-                            .child(eyebrow("What stops if…", cx))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_2()
-                                    // Room for the longest, so that nothing below jumps.
-                                    .min_h(px(if short { 60. } else { 118. }))
-                                    .child(
-                                        div()
-                                            .text_size(px(20.))
-                                            .line_height(px(26.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(said.what),
-                                    )
-                                    .child(quiet(said.then, cx).text_sm().line_height(px(20.))),
-                            )
-                            .child(
-                                Button::new("running-mend")
-                                    .primary()
-                                    .w_full()
-                                    .icon(icon(Icon::Power))
-                                    .label("Put everything back")
-                                    .disabled(calm)
-                                    .on_click(cx.listener(|this, _, _, cx| this.mend(cx))),
-                            ),
+                        section().child(eyebrow("What stops if…", cx)).child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                // Room for the longest, so that nothing below jumps.
+                                .min_h(px(if short { 60. } else { 118. }))
+                                .child(
+                                    div()
+                                        .text_size(px(20.))
+                                        .line_height(px(26.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(said.what),
+                                )
+                                .child(quiet(said.then, cx).text_sm().line_height(px(20.))),
+                        ),
                     )
                     .children(below.map(|below| section().child(below)))
                     .when(!people.is_empty(), |el| {
@@ -1171,6 +1160,18 @@ impl Rooms {
                                 ),
                         )
                     })),
+            )
+            // Below what scrolls, so that it stays where it is while the words above it change.
+            .child(
+                div().flex_none().p_4().child(
+                    Button::new("running-mend")
+                        .primary()
+                        .w_full()
+                        .icon(icon(Icon::Power))
+                        .label("Put everything back")
+                        .disabled(calm)
+                        .on_click(cx.listener(|this, _, _, cx| this.mend(cx))),
+                ),
             )
             .when(!tiny, |el| {
                 el.child(

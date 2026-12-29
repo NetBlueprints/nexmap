@@ -9,12 +9,15 @@ Whatever NexMap says about your design is so.
 ### Fixed
 
 - **A rack's score goes down when gear loses its power.** Gear without power now weighs more than anything a failure
-  could do. Before, a rack with full strips could still score 95. Where much hangs on one feed, the score may change by
-  a few points.
+  could do. Before, a rack with full strips could still score 95. A power strip
+  or a cord taken away no longer raises it either. Expect other numbers than in 0.7.1.
+- **A rack without a power strip has no score**, and says "Not weighed yet". It said "No risks" and 100.
+- **A cord you pull is missed.** It stays on its feed in the count, and the rack says how many of its power cords are
+  not drawn. Gear with both cords on one feed counts as that, whatever its setting says.
 - **Units are counted as units, and cords as cords.** Two servers with two cords each were "4 units" that need a cord. A
   server with both its cords on one feed is no longer called single-corded.
-- **What helps most?** starts with the power strip for gear that has no power today. It only sent you to the
-  suggestions of the rack.
+- **What helps most?** starts with the power strip for gear that has no power today, also when that
+  gear is the way to the internet. It only sent you to the suggestions of the rack.
 - **At home nobody is offered a second router.** The panel beside the drawing had a button for it, while **What helps
   most?** said that it rarely pays.
 - **What helps most?** no longer offers a second switch that makes another failure worse, which could happen in a
@@ -27,7 +30,11 @@ Whatever NexMap says about your design is so.
 - **Your projects say when nothing in them is saved yet**, instead of "Nothing drawn yet" and "0 devices" beside
   "Unsaved work".
 - **A transfer switch keeps gear with one power supply on.** It counted as a strip on one feed. Now the feed test, the
-  score, the lists, the rooms and **What helps most?** know its two inputs.
+  score, the lists, the rooms and **What helps most?** know its two inputs, also through a UPS or a strip plugged into
+  it. A second input that is not plugged in is said. New ones from the library have both inlets on the back.
+- **What hangs on a transfer switch counts on the strip that feeds it**, so an overloaded strip is seen.
+- **No backup is offered where it would back nothing up**, such as for a switch with only PCs on it.
+- **Put everything back** in Rooms stays where it is while the words above it change.
 - **Click a suggestion beside a rack and the list stays**, so the next one is a click away. It turned to the details.
 - **"Done" goes away when you undo it**, and names keep their capitals.
 - **A suggestion for several racks says how many they are**, so its number is not held against that of the rack beside

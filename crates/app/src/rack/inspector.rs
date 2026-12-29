@@ -1341,10 +1341,11 @@ impl RackDesigner {
             let unsaid = nexmap_rack::gear::is_rack_ups(device) && device.power_feed.is_none();
             let now = (!unsaid).then_some(feed);
             if is_transfer_switch(device) {
-                out = out.child(crate::home::pieces::quiet(
-                    "It has an input on feed A and one on feed B. What is in it stays on when one of them fails.",
-                    cx,
-                ));
+                let power = self.work.as_ref().zip(device.rack_id.as_ref());
+                let power =
+                    power.and_then(|(work, rack)| work.analysis.rack(rack.as_str())).map(|r| &r.power);
+                let on = power.and_then(|p| p.inputs.get(&device.id)).map(|(_, on)| *on);
+                out = out.child(crate::home::pieces::quiet(nexmap_rack::power::inputs_words(on), cx));
             } else {
                 out = out.child(self.feed_choice(vec![device.id.clone()], now, !source, cx));
             }

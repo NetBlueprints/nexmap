@@ -136,7 +136,7 @@ fn spread(document: &mut Document, id: &Id, unit: LengthUnit) {
     let on: Vec<(Feed, bool)> = supplies
         .iter()
         .map(|(part, feed)| {
-            let lead = device.ports_of(part).find_map(|p| recorded.get(&(&device.id, &p.id)));
+            let lead = device.ports_of(part).find_map(|p| recorded.get(&device.id, &p.id));
             let lead = lead.filter(|(source, _)| !is_transfer_switch(source));
             (lead.map_or(*feed, |(source, _)| feed_of_source(source)), lead.is_some())
         })

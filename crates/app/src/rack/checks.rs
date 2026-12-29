@@ -66,23 +66,24 @@ impl RackDesigner {
                     .child(words),
             );
         }
-        let tone_now = tone(health.band());
+        let score = health.score.zip(health.band()).map(|(score, band)| {
+            let tone_now = tone(band);
+            div()
+                .flex()
+                .items_end()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(24.))
+                        .line_height(px(26.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(score.to_string()),
+                )
+                .child(div().pb(px(1.)).text_color(cx.theme().muted_foreground).child("/ 100"))
+                .child(div().ml_auto().pb(px(3.)).child(bars(score, tone_now, cx)))
+        });
         section("Health", cx)
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(24.))
-                            .line_height(px(26.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(health.score.to_string()),
-                    )
-                    .child(div().pb(px(1.)).text_color(cx.theme().muted_foreground).child("/ 100"))
-                    .child(div().ml_auto().pb(px(3.)).child(bars(health.score, tone_now, cx))),
-            )
+            .children(score)
             .child(div().text_sm().child(health.biggest_risk().to_owned()))
             .child(div().flex().flex_col().gap_2().pt_1().children(health.parts.iter().map(|part| {
                 let percent = part.percent();

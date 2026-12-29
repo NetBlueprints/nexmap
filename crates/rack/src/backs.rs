@@ -122,6 +122,10 @@ fn back(gear: &Gear) -> Vec<ReadyPart> {
             out.push(built_in(if gear.span > 1 { "C20 inlet" } else { "C14 inlet" }));
             out.extend([UPS_OUTLETS, mgmt("Network"), usb(1), SERIAL]);
         }
+        // One input for each feed.
+        Ups if gear.look == Some("transfer") => {
+            out.extend([built_in("C14 inlet"), built_in("C14 inlet")]);
+        }
         Ups if gear.ports > 0 => supplies(&mut out, 1),
         Ups => {}
         Switch | Router | Firewall | LoadBalancer | WirelessController | SdwanEdge | WebFirewall

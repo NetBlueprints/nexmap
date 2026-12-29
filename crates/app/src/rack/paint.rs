@@ -1559,8 +1559,12 @@ fn labels(
         return;
     }
     // Health as signal strength, with the number beside it.
-    let colour = band(report.health.band(), c);
-    let bars = (f32::from(report.health.score) / 20.).ceil() as i32;
+    let (score, colour) = match report.health.score.zip(report.health.band()) {
+        Some((score, of)) => (score, band(of, c)),
+        // Its power is not drawn yet, and a number would say something of it.
+        None => return,
+    };
+    let bars = (f32::from(score) / 20.).ceil() as i32;
     let start = foot + point(px(-22.), px(56.));
     for i in 0..5 {
         let tall = 3. + i as f32 * 2.;
@@ -1569,7 +1573,7 @@ fn labels(
         pen.quad(bar, if i < bars { colour } else { c.off.opacity(0.7) });
     }
     let style = Style { mono: true, weight: FontWeight::MEDIUM, ..style(10.5, colour) };
-    pen.text(&report.health.score.to_string(), start + point(px(24.), px(-5.)), style);
+    pen.text(&score.to_string(), start + point(px(24.), px(-5.)), style);
 }
 
 pub fn band(band: Band, c: &Palette) -> Hsla {
