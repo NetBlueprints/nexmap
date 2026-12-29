@@ -1,0 +1,71 @@
+//! What a line says beyond what was made of it.
+
+use super::{AMPS, HEIGHT, Line, PORTS, THREE_PHASE, VOLTS, WATTS, cells, plain};
+
+/// Words that say what kind of gear it is, or nothing more than that it is gear. In the singular.
+const KNOWN: &str = "a an the and or of for with in to by x item unit device rack rackmount rackmounted mount \
+    mounted port u ru slot automatic transfer switch ats finger wire duct lacing lacer bar external battery \
+    pack module rectifier breaker fuse panel fan tray packet broker media converter time server nvr dvr video \
+    recorder waf web application app firewall sd wan sdwan dslam olt cable manager management mgr mgmt organiser \
+    organizer horizontal vertical patch angled fibre fiber lc sc mpo vented blank blanking filler brush shelf \
+    shelve sliding pdu power strip distribution full half height ups uninterruptible supply psu kvm console \
+    terminal fw ngfw utm load balancer adc wireless lan controller wlc router gateway blade chassi tape lto nas \
+    san storage disk array core spine leaf 10g 25g 40g 100g 10gb 10gbe 10gbit gpu hypervisor compute node host";
+
+fn is_known(word: &str, label: &str) -> bool {
+    let word = plain(word);
+    // The width every rack has.
+    if word.starts_with("19\"") || word == "19-inch" {
+        return true;
+    }
+    // "3000VA" says the same as "3 kVA".
+    if word.strip_suffix("000va").is_some_and(|k| label.contains(&format!(" {k} kva"))) {
+        return true;
+    }
+    let mut parts = word.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty());
+    parts.all(|part| {
+        let one = part.strip_suffix('s').unwrap_or(part);
+        KNOWN.split_whitespace().any(|k| k == part || k == one)
+            || label.split(|c: char| !c.is_alphanumeric()).any(|l| l == part || l == one)
+    })
+}
+
+/// What nothing was made of: words among those that name the gear, and whole cells beside them.
+pub(super) fn words(name: &str, beside: &[String], line: &Line) -> Vec<String> {
+    let Some(gear) = line.gear else { return Vec::new() };
+    let label = plain(&line.label);
+    let mut out = Vec::new();
+    for (i, text) in std::iter::once(name).chain(beside.iter().map(String::as_str)).enumerate() {
+        // Figures that were taken, each only where it says the same as the gear.
+        let mut left = PORTS.replace_all(text, |c: &regex::Captures| {
+            if c[1].parse() == Ok(gear.ports) { " ".to_owned() } else { c[0].to_owned() }
+        });
+        let mut take = |pattern: &regex::Regex| left = pattern.replace_all(&left, " ").into_owned().into();
+        if HEIGHT.captures(text).is_some_and(|c| c[1].parse() == Ok(line.span)) {
+            take(&HEIGHT);
+        }
+        if line.rating.is_some() {
+            [&*THREE_PHASE, &*AMPS, &*VOLTS].into_iter().for_each(&mut take);
+        }
+        if line.output_watts.is_some() {
+            take(&WATTS);
+        }
+        let words: Vec<&str> = left.split([' ', '\t', ';', '|']).filter(|w| !w.is_empty()).collect();
+        // "Patch panel, 24" gives its ports. A cell with only a number in it does not.
+        let is_ports = |w: &str| w.parse() == Ok(gear.ports);
+        let is_unknown = |w: &&str| w.contains(char::is_alphanumeric) && !is_known(w, &label) && !is_ports(w);
+        if i > 0 {
+            if cells::count(text).is_some() || words.iter().any(is_unknown) {
+                out.push(trim(text));
+            }
+            continue;
+        }
+        let runs = words.split(|w| !is_unknown(w)).filter(|run| !run.is_empty());
+        out.extend(runs.map(|run| trim(&run.join(" "))));
+    }
+    out
+}
+
+fn trim(text: &str) -> String {
+    text.trim_matches(|c: char| c.is_whitespace() || ",;:".contains(c)).to_owned()
+}

@@ -5,8 +5,8 @@
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
 use gpui_kit::{
-    AppContext as _, Entity, Focusable as _, Modifiers, MouseButton, Pixels, Point as ScreenPoint,
-    TestAppContext, VisualTestContext, point, px, size, test::TestWindowExt as _,
+    AppContext as _, ClipboardItem, Entity, Focusable as _, Modifiers, MouseButton, Pixels,
+    Point as ScreenPoint, TestAppContext, VisualTestContext, point, px, size, test::TestWindowExt as _,
 };
 use nexmap_app::{
     editor::Session,
@@ -382,6 +382,54 @@ fn a_parts_list_is_mounted_in_the_rack_on_show(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(count(&session, cx), 4);
     session.read_with(cx, |s, _| assert_eq!(s.editor().undo_label(), Some("Mount parts list")));
+}
+
+/// Copies a table, pastes it into the window with the keyboard, and mounts what it finds.
+fn paste_and_mount(table: &str, cx: &mut TestAppContext) -> Vec<(String, usize)> {
+    let mut document = Document::new("Room");
+    document.racks.insert(Rack::new("One", 48));
+    let (session, view, _, cx) = open(document, cx);
+    view.update_in(cx, |v, window, cx| v.open_parts_list(window, cx));
+    settle(cx);
+    cx.write_to_clipboard(ClipboardItem::new_string(table.into()));
+    cx.simulate_keystrokes("secondary-v");
+    settle(cx);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("rack-mount-parts", cx);
+    });
+    settle(cx);
+    session.read_with(cx, |s, _| {
+        let mut found: Vec<(String, usize)> = Vec::new();
+        for device in s.document().devices.iter() {
+            let ports = device.interfaces.len();
+            let name = device.model.clone().unwrap_or(format!("{:?} {ports}", device.device_type));
+            match found.iter_mut().find(|(known, _)| *known == name) {
+                Some((_, count)) => *count += 1,
+                None => found.push((name, 1)),
+            }
+        }
+        found.sort();
+        found
+    })
+}
+
+#[gpui_kit::test]
+fn a_table_copied_from_a_spreadsheet_is_mounted_with_its_quantities(cx: &mut TestAppContext) {
+    let expected = paste_and_mount("2x Patch panel (48)\n1x Voice panel (50)\n3x KVM switch (16)", cx);
+    assert_eq!(expected.iter().map(|(_, n)| n).sum::<usize>(), 6);
+    for table in [
+        "Item\tQty\nPatch panel (48)\t2\nVoice panel (50)\t1\nKVM switch (16)\t3\n",
+        "Item\tQty\r\nPatch panel (48)\t2\r\nVoice panel (50)\t1\r\nKVM switch (16)\t3\r\n",
+        "Patch panel (48)\t2\nVoice panel (50)\t1\nKVM switch (16)\t3",
+        "Qty\tItem\n2\tPatch panel (48)\n1\tVoice panel (50)\n3\tKVM switch (16)",
+        "Item;Qty\nPatch panel (48);2\nVoice panel (50);1\nKVM switch (16);3",
+        "Item,Qty\n\"Patch panel (48)\",2\n\"Voice panel (50)\",\"1\"\nKVM switch (16),3",
+        "Patch panel (48): 2\nVoice panel (50): 1\nKVM switch (16): 3",
+        "Item\tMake\tSerial\tQty\tNotes\nPatch panel (48)\tAcme\t77\t2\t\nVoice panel (50)\t\t\t1\t9 spare\nKVM switch (16)\t\t5\t3\t",
+    ] {
+        assert_eq!(paste_and_mount(table, cx), expected, "{table}");
+    }
 }
 
 #[gpui_kit::test]

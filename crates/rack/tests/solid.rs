@@ -8,9 +8,10 @@ use nexmap_engine::LengthUnit;
 use nexmap_model::{Bay, Document, Face as Facing, Id, Interface, Mount, PortRef, PostType, Rack, RackCable};
 use nexmap_rack::{
     Fleet, Side,
-    cabling::{cable_paths, connect},
+    cabling::{Lanes, cable_paths, connect},
     catalogue::{GEAR, gear},
-    layout::Row,
+    gear::is_cable_manager,
+    layout::{Row, device_rect},
     placement::{Fixing, Slot, place},
     solid::{Art, Box3, Camera, Hit, Outlook, Room, Stuff, Thing, V3, v3},
     templates::template,
@@ -525,5 +526,151 @@ fn a_template_rack_is_a_few_hundred_pieces() {
     };
     for sheet in things.iter().filter_map(|t| if let Thing::Sheet(s) = t { Some(s) } else { None }) {
         assert!(!matches!(sheet.art, Art::Plaque) || whole(&rack.bounds.grown(1.), &sheet.area));
+    }
+}
+
+/// How far a cable runs back along itself: over a stretch that goes the other way and is
+/// nearer than the cable is thick.
+fn doubled(points: &[V3], thick: f32) -> f32 {
+    let mut most = 0_f32;
+    let pieces: Vec<_> = points.windows(2).map(|p| (p[0], p[1])).collect();
+    for (i, (a, b)) in pieces.iter().enumerate() {
+        let (way, long) = ((*b - *a).unit(), (*b - *a).length());
+        for (c, d) in &pieces[i + 1..] {
+            if way.dot((*d - *c).unit()) > -0.95 {
+                continue;
+            }
+            let (from, to) = ((*d - *a).dot(way).max(0.), (*c - *a).dot(way).min(long));
+            // From the middle of where they pass each other.
+            let on = *a + way * ((from + to) / 2.);
+            let apart = (on - *c).cross((*d - *c).unit()).length();
+            if apart < thick {
+                most = most.max(to - from);
+            }
+        }
+    }
+    most
+}
+
+/// The same in the flat drawing, where a line has no thickness.
+fn doubled_flat(points: &[nexmap_model::Point]) -> f32 {
+    let flat: Vec<_> = points.iter().map(|p| v3(p.x as f32, p.y as f32, 0.)).collect();
+    doubled(&flat, 1.)
+}
+
+/// Nothing runs back over itself, and every cable is in its two ports.
+fn check_ways(document: &Document, what: &str) -> usize {
+    let room = Room::new(document, None);
+    for cord in &room.cords {
+        let cable = document.rack_cables.get(cord.id.as_str()).unwrap();
+        let back = doubled(&cord.points, cord.radius * 1.8);
+        assert!(back < 4., "{what}: {} runs back for {back} mm: {:?}", cord.id, cord.points);
+        for (point, end) in [(cord.points.first(), &cable.a_end), (cord.points.last(), &cable.b_end)] {
+            let port = room.port_in_room(document, end).unwrap();
+            assert!((*point.unwrap() - port).length() < 0.1, "{what}: {}", cord.id);
+        }
+    }
+    let fleet = Fleet::new(document);
+    let row = Row::new(&fleet);
+    let paths = cable_paths(&fleet, &row);
+    let lanes = Lanes::new(&fleet);
+    for path in &paths {
+        // The words name a manager when the drawing turns in it, and only then.
+        let turns_in = |manager: &nexmap_model::Device| {
+            let rack = fleet.place_of(manager.rack_id.as_ref().unwrap().as_str()).unwrap();
+            let (own, cabinet) = (device_rect(fleet.racks()[rack], manager), row.cabinets[rack].rect);
+            // Where it leaves the gear at one end, and at the other.
+            let exits =
+                [(path.sides[0], path.points[1]), (path.sides[1], path.points[path.points.len() - 2])];
+            exits.iter().any(|(side, p)| {
+                let (x, y) = (p.x - cabinet.x - own.x, p.y - cabinet.y - own.y);
+                // A cord just under a unit is at the edge of what is there.
+                let inside = x > 0. && x < own.width && y > 4. && y < own.height - 4.;
+                *side == Slot::of(manager).side && inside
+            })
+        };
+        let named = |id: &Id| lanes.routes.get(&path.cable).is_some_and(|via| via.contains(id));
+        let managers = document.devices.iter().filter(|d| is_cable_manager(d) && d.rack_id.is_some());
+        for manager in managers.filter(|d| Slot::of(d).fixing == Fixing::Rack) {
+            assert_eq!(turns_in(manager), named(&manager.id), "{what}: {} and {}", path.cable, manager.id);
+        }
+        for seen in [Side::Front, Side::Rear].iter().filter_map(|side| path.seen_from(*side)) {
+            let back = doubled_flat(&seen.points);
+            assert!(back < 1., "{what}: {} runs back for {back} mm: {:?}", path.cable, seen.points);
+        }
+    }
+    room.cords.len().min(paths.len())
+}
+
+/// Two units over each other, near and far, with a manager in every place it can be, and
+/// cables from the upper one to the ports straight below, or a little to the side.
+#[test]
+fn no_cable_runs_back_over_itself() {
+    use nexmap_model::CableKind::*;
+    let mut dice = Dice(11);
+    for round in 0..20 {
+        let (mut document, cables) = any_racks(&mut dice);
+        for cable in cables {
+            document.rack_cables.insert(cable);
+        }
+        check_ways(&document, &format!("Room {round}"));
+    }
+    let kinds = [Cat6, Os2, Om4, Dac, Aoc, Breakout, Stacking, Power, Console, Coax, Usb, Phone];
+    let (mut count, mut turn) = (0, 0);
+    for (key, tall) in [("sw-48", 1), ("sw-core", 2), ("fibre", 1), ("router", 1), ("sw-spine-64", 2)] {
+        for apart in [0, 1, 3, 10] {
+            let (low, high) = (10, 10 + tall + apart);
+            let between = (apart > 0).then_some(low + tall);
+            for manager in [None, Some(low - 1), Some(high + tall), between, Some(low - 2)] {
+                for step in 0..3 {
+                    // Front and rear, with a vertical manager and without, by turns.
+                    turn += 1;
+                    let mut d = Document::new("Two");
+                    d.racks.insert(Rack { id: "a".into(), ..Rack::new("a", 42) });
+                    add(&mut d, "low", key, "a", low);
+                    add(&mut d, "high", key, "a", high);
+                    if let Some(ru) = manager {
+                        add(&mut d, "cm", "cable-mgr", "a", ru);
+                    }
+                    if turn % 3 == 0 {
+                        add(&mut d, "duct", "vcm", "a", 1);
+                    }
+                    for id in ["low", "high", "cm", "duct"] {
+                        change(&mut d, id, |x| x.side = (turn % 2 == 0).then_some(Facing::Rear));
+                    }
+                    let ports = d.devices.get("low").unwrap().interfaces.len();
+                    for i in 0..ports - step {
+                        let kind = Some(kinds[(i + turn) % kinds.len()].clone());
+                        let (a, b) = (port("high", i), port("low", i + step));
+                        let (a, b) = if i % 2 == 0 { (a, b) } else { (b, a) };
+                        let id = format!("cable-{i}").as_str().into();
+                        d.rack_cables.insert(RackCable { id, kind, ..RackCable::new(a, b, "#2563eb") });
+                    }
+                    let what = format!("{key} U{low} and U{high}, manager {manager:?}, {step} aside");
+                    count += check_ways(&d, &what);
+                }
+            }
+        }
+    }
+    assert!(count > 7_000, "{count}");
+}
+
+/// Whoever patches two ports right above each other leaves the manager out.
+#[test]
+fn ports_above_each_other_get_a_plain_loop() {
+    for ru in [9, 12] {
+        let mut d = Document::new("Two");
+        d.racks.insert(Rack { id: "a".into(), ..Rack::new("a", 24) });
+        add(&mut d, "low", "sw-24", "a", 10);
+        add(&mut d, "high", "sw-24", "a", 11);
+        add(&mut d, "cm", "cable-mgr", "a", ru);
+        d.rack_cables.insert(RackCable::new(port("high", 4), port("low", 4), "#2563eb"));
+        let room = Room::new(&d, None);
+        let (top, bottom) = (room.ports[&port("high", 4)].at.y, room.ports[&port("low", 4)].at.y);
+        assert!(room.cords[0].points.iter().all(|p| p.y < top + 0.1 && p.y > bottom - 0.1));
+        let fleet = Fleet::new(&d);
+        let path = &cable_paths(&fleet, &Row::new(&fleet))[0];
+        let ends = [path.points[0].y, path.points.last().unwrap().y];
+        assert!(path.points.iter().all(|p| p.y >= ends[0] && p.y <= ends[1]), "{:?}", path.points);
     }
 }

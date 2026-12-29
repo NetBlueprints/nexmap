@@ -54,7 +54,7 @@ impl RackDesigner {
     }
 
     pub fn paste(&mut self, cx: &mut Context<Self>) {
-        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        let text = crate::clipboard::read(cx).and_then(|item| item.text());
         let held = COPIED.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let Some((_, copied)) = held.filter(|(ours, _)| text.as_ref() == Some(ours)) else {
             let why = "Nothing from a rack is on the clipboard. Copy gear or a rack here first.";

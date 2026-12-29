@@ -1450,8 +1450,10 @@ impl Canvas {
 
     /// Puts a copied picture, such as a floor plan, under the drawing.
     fn paste_picture(&mut self, at: Point, cx: &mut Context<Self>) {
-        let Some(item) = cx.read_from_clipboard() else { return };
-        let picture = item.entries().iter().find_map(|e| match e {
+        let Some(item) = crate::clipboard::read(cx) else { return };
+        // A spreadsheet offers its rows as a picture too.
+        let rows = item.text().is_some_and(|text| text.trim().contains(['\t', '\n']));
+        let picture = item.entries().iter().filter(|_| !rows).find_map(|e| match e {
             ClipboardEntry::Image(image) => Some(image.clone()),
             _ => None,
         });

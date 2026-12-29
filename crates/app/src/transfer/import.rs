@@ -1819,7 +1819,7 @@ impl ImportWindow {
 
 /// What is on the clipboard that could be imported.
 pub fn copied(cx: &App) -> Option<Input> {
-    let item = cx.read_from_clipboard()?;
+    let item = crate::clipboard::read(cx)?;
     for entry in item.entries() {
         if let ClipboardEntry::ExternalPaths(paths) = entry
             && let Some(path) = paths.paths().first()

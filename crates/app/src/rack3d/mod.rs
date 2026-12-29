@@ -303,9 +303,20 @@ impl RackDesigner {
         }
     }
 
+    /// What the eye stays out of.
+    fn hull(&self) -> Option<Box3> {
+        match self.only().and_then(|i| self.space.room.racks.get(i)) {
+            Some(rack) => Some(rack.bounds),
+            None => self.space.room.bounds(),
+        }
+    }
+
     /// Goes to a camera, smoothly unless motion is reduced.
-    fn fly(&mut self, to: Camera, fits: bool, cx: &mut Context<Self>) {
+    fn fly(&mut self, mut to: Camera, fits: bool, cx: &mut Context<Self>) {
         self.leave_hover(cx);
+        if let Some(hull) = self.hull().filter(|_| !fits) {
+            to.keep_near(&hull);
+        }
         let mut eye = self.space.eye.borrow_mut();
         eye.to = to;
         eye.fits = fits;
@@ -335,10 +346,7 @@ impl RackDesigner {
     /// Changes the camera at once, as when it is dragged.
     fn steer(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Camera, (f32, f32))) {
         self.leave_hover(cx);
-        let hull = match self.only().and_then(|i| self.space.room.racks.get(i)) {
-            Some(rack) => Some(rack.bounds),
-            None => self.space.room.bounds(),
-        };
+        let hull = self.hull();
         let mut eye = self.space.eye.borrow_mut();
         let (mut camera, size) = (eye.now, eye.size);
         change(&mut camera, size);
@@ -463,7 +471,7 @@ impl RackDesigner {
     }
 
     /// Pixels to a millimetre at the middle of the picture.
-    pub(super) fn room_scale(&self) -> f64 {
+    pub fn room_scale(&self) -> f64 {
         let eye = self.space.eye.borrow();
         f64::from(eye.now.frame(eye.size.0, eye.size.1).scale_at(eye.now.distance))
     }

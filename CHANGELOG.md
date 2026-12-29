@@ -6,7 +6,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 Whatever NexMap says about your design is so.
 
-### Fixed
+### Power in the racks
 
 - **A rack's score goes down when gear loses its power.** Gear without power now weighs more than anything a failure
   could do. Before, a rack with full strips could still score 95. Taking a power
@@ -18,64 +18,92 @@ Whatever NexMap says about your design is so.
   not drawn. Gear with both cords on one feed counts as that, whatever its setting says, and pulling a cord does not
   change the setting. Each power supply says whether its cord is drawn, or where it counts as plugged in. Where one feed
   has no cord yet and the other has, the rack says so under its score.
-- **Units are counted as units, and cords as cords.** Two servers with two cords each were "4 units" that need a cord. A
-  server with both its cords on one feed is no longer called single-corded.
-- **What helps most?** starts with the power strip for gear that has no power today, also when that
-  gear is the way to the internet. It only sent you to the suggestions of the rack.
-- **At home nobody is offered a second router.** The panel beside the drawing had a button for it, while **What helps
-  most?** said that it rarely pays.
-- **What helps most?** no longer offers a second switch that makes another failure worse, which could happen in a
-  small design without a way out.
-- **Weak points alike are in the order of their names**, and stay in it.
-- **Pull one of two plugs in Rooms, and it says that there is a second power supply.** It said "Nothing has stopped
-  yet." Click again for the second plug. After lightning, as many devices wake up as went dark.
-- **Rooms says when gear has no power yet**, instead of "Everything works".
-- **The sheet says that a feed can fail without harm only where the racks say so too.**
-- **The diagram says when gear in a rack has no power**, and shows you where. It said "All clear" and "Nothing needs
-  attention" before.
-- **Your projects say when nothing in them is saved yet**, instead of "Nothing drawn yet" and "0 devices" beside
-  "Unsaved work".
 - **A transfer switch keeps gear with one power supply on.** It counted as a strip on one feed. Now the feed test, the
   score, the lists, the rooms and **What helps most?** know its two inputs, also through a UPS or a strip plugged into
   it. A second input that is not plugged in is said, and so is gear that found no outlet
   in it. New ones from the library have both inlets on the back, and each says that the other carries on.
-- **After the first power cord of a device, the next one is offered on the other feed**, and no longer in the same strip.
-- **The cable tool draws power cords too.** Drag from a transfer switch or a strip to a server, or the other way. It
-  said "no free port".
-- **Gear in a transfer switch no longer counts as uneven feeds**, which **Balance feeds** could not even out.
 - **What hangs on a transfer switch counts on the strip that feeds it**, so an overloaded strip is seen.
-- **No backup is offered where it would back nothing up**, such as for a switch with only PCs on it, also when that
-  switch hangs on two others. The buttons, the tasks and **What helps most?** go by the same rule.
-- **Put everything back** in Rooms stays where it is while the words above it change.
-- **Click a suggestion beside a rack and the list stays**, so the next one is a click away. It turned to the details.
-- **"Done" goes away when you undo it**, and names keep their capitals.
+- **After the first power cord of a device, the next one is offered on the other feed**, and no longer in the same strip.
+- **Gear in a transfer switch no longer counts as uneven feeds**, which **Balance feeds** could not even out.
+- **Units are counted as units, and cords as cords.** Two servers with two cords each were "4 units" that need a cord. A
+  server with both its cords on one feed is no longer called single-corded.
 - **A suggestion for several racks says how many they are**, so its number is not held against that of the rack beside
   it.
-- **The menu of the plan closes when a key does what stands in it.** After W, M, F2 or Delete it stayed open, even
-  over the question before deleting.
-- **The plan says names from afar.** Where the names are too small to draw, rest the pointer on something and it tells
-  you what it is.
-- **"lifelines" in the search finds the way there.** If that side is off, a line says where to turn it on.
-- **The card of a tour goes away when you leave for another designer**, and is there again when you come back.
-- **No key changes what is behind a window.** View keys such as Ctrl+Shift+R worked behind an open one.
+- **The diagram says when gear in a rack has no power**, and shows you where. It said "All clear" and "Nothing needs
+  attention" before.
+- **Rooms says when gear has no power yet**, instead of "Everything works".
+- **Pull one of two plugs in Rooms, and it says that there is a second power supply.** It said "Nothing has stopped
+  yet." Click again for the second plug. After lightning, as many devices wake up as went dark.
+- **The sheet says that a feed can fail without harm only where the racks say so too.**
+- **A rack says when some of its gear is not in its power**, because nothing says what that gear draws.
+
+### What helps most, and backups
+
+- **What helps most?** starts with the power strip for gear that has no power today, also when that
+  gear is the way to the internet. It only sent you to the suggestions of the rack.
+- **At home nobody is offered a second router.** The panel beside the drawing had a button for it, while **What helps
+  most?** said that it rarely pays.
+- **No backup is offered where it would back nothing up**, such as for a switch with only PCs on it, also when that
+  switch hangs on two others. The buttons, the tasks and **What helps most?** go by the same rule.
+- **What helps most?** no longer offers a second switch that makes another failure worse, which could happen in a
+  small design without a way out.
 - **A preview of What helps most? ends when you change to the details.** Gear you dropped then did not turn the rack
   to the rear.
-- **Names of zones, rings and rooms stay readable when you zoom out**, and are no longer cut or lost. Two power strips
-  on one side of a rack no longer print their names over each other.
+- **Weak points alike are in the order of their names**, and stay in it.
+
+### Racks and cables
+
+- **The cable tool draws power cords too.** Drag from a transfer switch or a strip to a server, or the other way. It
+  said "no free port".
+- A cable that goes straight from one port to the other no longer says that it **runs through** a cable manager, and
+  the manager does not count it. The same goes for one at the rear, where the manager is at the front.
+- The words at the top while you connect a cable or add gear no longer cover the ports behind them. They fade under the
+  pointer, and what is there can be taken.
+- **Click a suggestion beside a rack and the list stays**, so the next one is a click away. It turned to the details.
 - **No name beside a rack goes missing when you scroll.** What was half out at the top took the place of the one below.
-- **The Rules panel fits a narrow window.** Its right side was cut off.
-- **In Rooms, the names no longer cover the cupboard** when the cat or the cleaner is there.
+- Turning the racks in 3D from close by no longer ends right in front of a plain side or top, with nothing but grey in
+  view. The camera keeps farther off there.
 - **The hint at a rack or in the plan goes away when you scroll on.** The name of a room lies over its racks when you
   are close, and no longer shows between them.
-- **The Flatpak names the folder a file was saved in**, where the system tells it. It showed a path nobody knows.
+
+### Lists and spreadsheets
+
+- **Paste a parts list** takes the quantities of rows from a spreadsheet, also when the item comes first: with a tab,
+  a semicolon, a colon or a comma between them, and with names in quotes.
+- With headings above the rows, their columns decide, in any order and with others between them. The headings are no
+  longer listed as "Not recognised".
+- What it does not understand in a line now stands below it as "Not used", so no number is left out silently.
+- Cells copied in LibreOffice Calc can be pasted into every text field on Linux with X11. Before, nothing came. On the
+  diagram, rows from a spreadsheet open **Import**, and no longer become a picture of themselves.
 - **A table says when a name is in your design already**, or stands in it twice, before you import it.
 - **"pi: server, rack 2 / U14" in a typed list is a server and its place.** It got the picture of a rack server.
-- **A rack says when some of its gear is not in its power**, because nothing says what that gear draws.
+
+### Finding your way
+
+- **"lifelines" in the search finds the way there.** If that side is off, a line says where to turn it on.
+- **The plan says names from afar.** Where the names are too small to draw, rest the pointer on something and it tells
+  you what it is.
+- **Names of zones, rings and rooms stay readable when you zoom out**, and are no longer cut or lost. Two power strips
+  on one side of a rack no longer print their names over each other.
+- **The menu of the plan closes when a key does what stands in it.** After W, M, F2 or Delete it stayed open, even
+  over the question before deleting.
+- **The Rules panel fits a narrow window.** Its right side was cut off.
+- **In Rooms, the names no longer cover the cupboard** when the cat or the cleaner is there.
+- **Put everything back** in Rooms stays where it is while the words above it change.
+- **The card of a tour goes away when you leave for another designer**, and is there again when you come back.
+- **No key changes what is behind a window.** View keys such as Ctrl+Shift+R worked behind an open one.
 - "Power over the cable" is no longer cut on the sheet.
-- On Linux, one line in the terminal says that there is no sound. It was eight for each sound.
-- **On Linux without working graphics, NexMap finds more ways to tell you**, and to bring you to the page that helps.
+- **"Done" goes away when you undo it**, and names keep their capitals.
+- **Your projects say when nothing in them is saved yet**, instead of "Nothing drawn yet" and "0 devices" beside
+  "Unsaved work".
+
+### On your system
+
+- **The Flatpak names the folder a file was saved in**, where the system tells it. It showed a path nobody knows.
 - **The Windows installer says that your unsaved work is kept** before it closes NexMap, and the question before
   uninstalling says that projects and settings stay.
+- **On Linux without working graphics, NexMap finds more ways to tell you**, and to bring you to the page that helps.
+- On Linux, one line in the terminal says that there is no sound. It was eight for each sound.
 
 ## 0.7.1
 
@@ -107,6 +135,8 @@ Cables and plugs in the racks look like the real ones, from every side.
 - **Connect ports** keeps its size after the first cable, so the button stays under the pointer.
 - The tools say how near you are as soon as a design opens. It said 100% at first.
 - The hint at a cable goes away when the view turns.
+- A cable between two ports right above each other goes straight from one to the other. It ran to the cable
+  manager and back on the same line, and looked cut off there.
 
 ## 0.7.0
 

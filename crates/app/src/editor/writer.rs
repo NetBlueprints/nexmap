@@ -469,7 +469,7 @@ impl Writer {
     }
 
     fn paste(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return };
+        let Some(text) = crate::clipboard::read(cx).and_then(|c| c.text()) else { return };
         if text.len() > MOST_PASTED {
             return cx.emit(WriterEvent::TooMuch);
         }

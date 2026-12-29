@@ -809,7 +809,7 @@ impl Plan {
     pub(super) fn paste(&mut self, cx: &mut Context<Self>) {
         let on = self.landing().filter(|_| self.chosen.is_some());
         let target = on.as_ref().and_then(|key| self.target_of(key));
-        let text = cx.read_from_clipboard().and_then(|c| c.text());
+        let text = crate::clipboard::read(cx).and_then(|c| c.text());
         if text.as_deref().is_some_and(super::looks_like_compose) {
             return cx.emit(PlanEvent::Compose(target));
         }

@@ -90,6 +90,7 @@ rustix = { version = "1.1.7", features = ["fs"] }
 uuid = { version = "1", features = ["v5"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+x11rb = "0.13"
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging"] }

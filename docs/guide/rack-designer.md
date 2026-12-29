@@ -91,7 +91,9 @@ UPS 3000VA
 
 The names of the library count as they are: `Patch panel (48) x 2` is two panels with 48 ports each.
 
-NexMap shows what it understands before anything goes in. Heavy gear goes at the bottom and patching at the top. Lines it does not know are listed, not guessed at. It takes up to 100 of one item, and 2,000 lines.
+Rows from a spreadsheet work too, with the item or the number first. Copy the headings along when there are more columns: NexMap takes what stands below **Qty**, **Item**, **Make** and **Model**, in any order, and nothing below the others. Without headings, `patch panel, 24` is one panel with 24 ports, because ports are often written that way.
+
+NexMap shows what it understands before anything goes in. **Not used** below an item names the words and numbers it made nothing of, so you see a quantity it did not take. Heavy gear goes at the bottom and patching at the top. Lines it does not know are listed, not guessed at. It takes up to 100 of one item, and 2,000 lines.
 
 ## Move, copy and remove
 
