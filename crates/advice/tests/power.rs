@@ -99,7 +99,11 @@ fn agree(document: &Document, what: &str) {
     assert_eq!(dark, without_power(document).into_iter().collect(), "{what}");
     let in_rooms = net.dark.iter().filter_map(|n| net.nodes[*n].device.clone());
     assert_eq!(dark, in_rooms.collect(), "{what}: Rooms");
-    let rest = words(&net, &Tale::calm(&net), 0.);
+    let calm = Tale::calm(&net);
+    let off = |n: &usize| calm.shown(&net, *n, 0.) == 0.;
+    let drawn_off = (0..net.nodes.len()).filter(off).filter_map(|n| net.nodes[n].device.clone());
+    assert_eq!(dark, drawn_off.collect(), "{what}: drawn as off in Rooms");
+    let rest = words(&net, &calm, 0.);
     assert_eq!(rest.what.contains("no power yet"), !dark.is_empty(), "{what}: {rest:?}");
     let told: BTreeSet<Id> = helps.lines.iter().flat_map(|l| l.wakes.clone()).collect();
     assert!(told.is_subset(&dark), "{what}: What helps most wakes what is on");
@@ -117,6 +121,15 @@ fn agree(document: &Document, what: &str) {
     for report in &all.racks {
         let is_open = report.power.is_open();
         assert_eq!(report.health.score.is_none(), is_open, "{what}: the score");
+        // Not of gear with a single cord either, unless that is drawn into something.
+        for failure in all.failures.iter().filter(|_| is_open) {
+            for id in fleet.gear_in(report.rack.as_str()).iter().map(|d| &d.id) {
+                let known = report.power.cords_of(id).all(|c| c.plug.is_some());
+                let held =
+                    matches!(failure.dark.get(id), Some(DarkReason::UpsOverload | DarkReason::Unpowered));
+                assert!(known || held || !failure.dark.contains_key(id), "{what}: {id}");
+            }
+        }
         assert_eq!(suggested(format!("pdu-none-{}", report.rack)), is_open, "{what}: suggestions");
     }
     if !open.is_empty() {

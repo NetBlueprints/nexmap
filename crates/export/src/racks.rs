@@ -1419,18 +1419,19 @@ fn packet_pages(
         flow.table(&columns, &rows);
     }
     let cords = schedules::power_cord_rows(document, scope);
-    flow.section("Power cords", "Which outlet each unit plugs into.");
+    flow.section("Power cords", "Which outlet each unit plugs into. A cord that is planned is not drawn yet, and counts as plugged in there.");
     if cords.is_empty() {
         missing(&mut flow, "Power is not planned here: no power strips are mounted.");
     } else {
         let rows: Vec<Vec<Cell>> = cords
             .into_iter()
             .map(|r| {
-                let text = [r.rack, r.device, r.units, r.feed, r.strip, r.outlet].map(Cell::from);
+                let text = [r.rack, r.device, r.units, r.feed, r.strip, r.outlet, r.cord.to_owned()];
+                let text = text.map(Cell::from);
                 std::iter::once(tick()).chain(text).collect()
             })
             .collect();
-        let columns = ["Done", "Rack", "Device", "Unit", "Feed", "Strip", "Outlet"].map(Column::mono);
+        let columns = ["Done", "Rack", "Device", "Unit", "Feed", "Strip", "Outlet", "Cord"].map(Column::mono);
         flow.table(&columns, &rows);
     }
     let sources = schedules::power_source_rows(document, scope);

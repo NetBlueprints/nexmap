@@ -2142,6 +2142,8 @@ pub(super) fn supply_facts(
             "If it fails, the other input carries on."
         } else if supplies.len() == 1 {
             "The only one. Without it the device is off."
+        } else if stays && supplies.len() == 2 {
+            "If it fails, the other carries on."
         } else if stays {
             "If it fails, the others carry on."
         } else {

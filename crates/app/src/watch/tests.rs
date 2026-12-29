@@ -149,6 +149,14 @@ fn what_the_racks_say_waits_until_they_were_looked_at() {
             (Some(at.clone()), Some(3), Some(600.), DeviceType::Server);
         d.power_feed = Some(nexmap_model::PowerFeed::A);
     });
+    // Without a strip nobody could say what goes dark with a feed.
+    let strip = device(&mut design, "PDU-A", None);
+    design.devices.update(strip.as_str(), |d| {
+        (d.rack_id, d.ru, d.device_type) = (Some(at.clone()), Some(1), DeviceType::Ups);
+        d.look = Some("strip".into());
+        d.interfaces = (1..=8).map(|n| nexmap_model::Interface::new(format!("C13-{n}"))).collect();
+        d.power_feed = Some(nexmap_model::PowerFeed::A);
+    });
     let racks = nexmap_rack::analyse(&design, Focus::default());
     let over = racks.suggestions.iter().find(|s| s.id.starts_with("power-cap")).unwrap();
     let wish = Wish::of_racks(&design, over);

@@ -258,6 +258,8 @@ pub struct PowerCordRow {
     /// The strip, or "no free outlet".
     pub strip: String,
     pub outlet: String,
+    /// "drawn", or "planned" where nobody has drawn it and the outlet is the one it counts as in.
+    pub cord: &'static str,
 }
 
 /// Where every power cord plugs in, for racks that have strips. In a rack without
@@ -286,6 +288,11 @@ pub fn power_cord_rows(document: &Document, scope: Scope) -> Vec<PowerCordRow> {
                 feed: power.feed_label(cord),
                 strip,
                 outlet,
+                cord: match cord {
+                    c if c.drawn => "drawn",
+                    c if c.plug.is_some() => "planned",
+                    _ => "",
+                },
             });
         }
     }
@@ -522,6 +529,7 @@ mod tests {
         let doc =
             document([rack("r1", 12), rack("r2", 12)], [pb, strip("pa", PowerFeed::A, 12, 12), server], []);
         let cords = power_cord_rows(&doc, Scope::All);
+        assert!(cords.iter().all(|c| c.cord == if c.outlet.is_empty() { "" } else { "planned" }));
         assert_eq!(cords.len(), 2);
         assert_eq!(
             (cords[0].units.as_str(), cords[0].strip.as_str(), cords[0].outlet.as_str()),

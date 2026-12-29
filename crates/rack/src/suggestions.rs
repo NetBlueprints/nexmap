@@ -1218,7 +1218,8 @@ mod tests {
         let to_do = |d: &Document, id: &str| find(d, id).unwrap().to_do;
         let mut d = doc(vec![strip("pa", PowerFeed::A, 2, 6), server("s", 9, 100., PowerFeed::Both)]);
         assert_eq!(to_do(&d, "pdu-missing-r1-B"), "Add a PDU on feed B to r1");
-        d = doc(vec![server("s", 9, 100., PowerFeed::A), server("t", 5, 100., PowerFeed::A)]);
+        let both = [server("s", 9, 100., PowerFeed::A), server("t", 5, 100., PowerFeed::A)];
+        d = doc(both.into_iter().chain([strip("pa", PowerFeed::A, 2, 6)]).collect());
         assert_eq!(to_do(&d, "single-corded"), "Give s and t a second power feed");
         let long = "a name that somebody pasted from a list of parts and never cut".to_owned();
         assert!(short(&long).chars().count() <= 32);
@@ -1271,14 +1272,16 @@ mod tests {
         };
         let gear = |n: i32| (0..n).map(|i| server(&format!("s{i}"), 9 + i, 100., PowerFeed::A));
         let strips = || [strip("pa", PowerFeed::A, 8, 30), strip("pb", PowerFeed::B, 8, 30)];
-        for strips in [strips().to_vec(), Vec::new()] {
-            let with = |n| doc(gear(n).chain([ats.clone()]).chain(strips.clone()).collect());
-            assert!(find(&with(2), "switch-full-r1").is_none());
-            let d = with(3);
-            let s = find(&d, "switch-full-r1").unwrap();
-            assert_eq!(s.title, "1 device has no outlet in ats");
-            assert!(find(&d, "single-corded").is_none());
-        }
+        let with = |n| doc(gear(n).chain([ats.clone()]).chain(strips()).collect());
+        assert!(find(&with(2), "switch-full-r1").is_none());
+        let d = with(3);
+        let s = find(&d, "switch-full-r1").unwrap();
+        assert_eq!(s.title, "1 device has no outlet in ats");
+        assert!(find(&d, "single-corded").is_none());
+        // With no strip in the rack that is what is missing first, and nobody can say the rest.
+        let d = doc(gear(3).chain([ats.clone()]).collect());
+        assert!(find(&d, "pdu-none-r1").is_some());
+        assert!(find(&d, "switch-full-r1").is_none() && find(&d, "single-corded").is_none());
     }
 
     #[test]
@@ -1355,7 +1358,15 @@ mod tests {
             rack_id: Some(rack.into()),
             ..server(id, ru, 0., PowerFeed::A)
         };
-        let gear = vec![one("s", "r1", 3), one("t", "r1", 5), one("u", "r2", 3)];
+        let strip =
+            |id: &str, rack: &str| Device { rack_id: Some(rack.into()), ..strip(id, PowerFeed::A, 8, 24) };
+        let gear = vec![
+            one("s", "r1", 3),
+            one("t", "r1", 5),
+            one("u", "r2", 3),
+            strip("pa", "r1"),
+            strip("pb", "r2"),
+        ];
         let d = document([rack("r1", 24), rack("r2", 24)], gear, []);
         assert_eq!(find(&d, "single-corded").unwrap().title, "3 devices in 2 racks on one power feed");
     }

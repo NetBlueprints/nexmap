@@ -12,7 +12,7 @@ Choose **A** or **B** beside **If a feed fails** at the top. The commands are **
 
 What goes dark is marked, and the line at the top counts it, with the reasons. **Restore** brings the feed back. Nothing in the design changes.
 
-A rack that has no power strip yet gives no answer. The line then says how many units are *not known*: only gear on one feed is sure to go dark with it. Add a strip, and you know.
+A rack that has no power strip yet gives no answer. The line then says how many units are *not known*, whether they have one cord or two. Add a strip, and you know.
 
 ## Say which feed gear is on
 
@@ -78,7 +78,7 @@ A device with two cords puts half its draw on each. When one feed fails, all of 
 
 ## Lists
 
-**Show the power cords** and **Show the power strips** open [lists](rack-handoff.md#lists) of every cord with its outlet, and of every strip with its load. You can export both.
+**Show the power cords** and **Show the power strips** open [lists](rack-handoff.md#lists) of every cord with its outlet, and of every strip with its load. The list of cords says **drawn** for a cord you drew, and **planned** for one that only counts as plugged in there. You can export both.
 
 ## What NexMap suggests
 

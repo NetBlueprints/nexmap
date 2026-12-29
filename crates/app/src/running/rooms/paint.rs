@@ -325,7 +325,7 @@ pub fn paint(view: &View, kept: &mut Kept, bounds: Bounds<Pixels>, window: &mut 
             .map(|item| if let What::Still(solid) = &item.what { batches(&solid.shapes) } else { Vec::new() })
             .collect();
     }
-    let level = |node: usize| view.tale.level(node, view.clock);
+    let level = |node: usize| view.tale.shown(view.net, node, view.clock);
     // The lights in the house are on the mains.
     let night = 1. - level(0);
     let mood = |owner: u16| {

@@ -1318,7 +1318,14 @@ impl FeedFailure {
             } else {
                 Some(DarkReason::NoStrip)
             };
-            match reason {
+            // With no strip to be in, a cord is on a feed by its setting alone. Whether that feed is
+            // all it has is for the strip to say, unless its cords are drawn into something.
+            let guessed = power.is_open() && cords().any(|c| c.plug.is_none());
+            let by_feed = |reason: &DarkReason| {
+                use DarkReason::*;
+                matches!(reason, SingleCorded | OneFeed | TooFewSupplies | NoStrip | NoOutlet)
+            };
+            match reason.filter(|reason| !guessed || !by_feed(reason)) {
                 Some(reason) => {
                     self.dark.insert(device.clone(), reason);
                 }
@@ -1977,15 +1984,17 @@ mod tests {
     }
 
     #[test]
-    fn a_rack_with_no_strip_drawn_is_judged_by_feed_alone() {
+    fn in_a_rack_with_no_strip_drawn_nobody_can_say() {
         let gear = [server("s", 3, 0., Both), racked("t", Server, 5, 1)];
         let failure = fails(&gear, Feed::A);
-        assert_eq!(dark(&failure), [("t", DarkReason::SingleCorded)]);
-        assert_eq!(fate(&gear, "s", Feed::A).unwrap(), "not known until a power strip is in the rack");
-        assert_eq!(failure.unknown, ["s".into()].into());
+        assert!(failure.dark.is_empty(), "nor of what has a single cord");
+        for unit in ["s", "t"] {
+            assert_eq!(fate(&gear, unit, Feed::A).unwrap(), "not known until a power strip is in the rack");
+        }
+        assert_eq!(failure.unknown, ["s".into(), "t".into()].into());
         assert_eq!(
             failure.summary(),
-            "If feed A fails: 1 unit loses power (1 single-corded) · 1 unit is not known, because no power strip is in its rack"
+            "If feed A fails: nobody can say yet · 2 units are not known, because no power strip is in their rack"
         );
         assert_eq!(
             fails(&[server("s", 1, 0., Both)], Feed::B).summary(),

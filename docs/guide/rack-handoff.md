@@ -23,7 +23,7 @@ Choose **Schedules** at the bottom right, or one of these commands:
 | List | Command | What it holds |
 | --- | --- | --- |
 | **Cables** | Show the cable schedule | Every cable: label, kind, both ends, units, length, the modules at its ends and the managers it runs through |
-| **Power cords** | Show the power cords | Which outlet each device plugs into |
+| **Power cords** | Show the power cords | Which outlet each device plugs into. **Drawn** is a cord you drew, and **planned** one that counts as plugged in there |
 | **Power strips** | Show the power strips | The rating and load of each strip and UPS, now and if the other feed fails |
 | **Materials** | Show the materials | What to order: one line for each make and model, then for each kind of [module](rack-cabling.md#something-in-between), and each kind and length of cable |
 | **Rooms**, **Between rooms** | Show the rooms, Show the cables between rooms | [What each room holds, and the cables from one to another](rack-areas.md#cables-between-rooms) |

@@ -199,6 +199,11 @@ impl Tale {
         turn.from + (turn.to - turn.from) * ease((clock - turn.at) / FADE)
     }
 
+    /// The same as it is drawn: what has no power to begin with is off, whatever happens.
+    pub fn shown(&self, net: &Net, node: usize, clock: f32) -> f32 {
+        if net.dark.contains(&node) { 0. } else { self.level(node, clock) }
+    }
+
     /// When a node changes, and whether it comes on.
     pub fn turn(&self, node: usize) -> Option<(f32, bool)> {
         let turn = self.turns.get(node)?;
@@ -266,7 +271,7 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
             };
             Words {
                 what: format!("{who} no power yet."),
-                then: format!("No outlet is left for {them} in the rack. Everything else works."),
+                then: format!("No outlet is left for {them} in the rack. Everything else has power."),
             }
         } else {
             Words {

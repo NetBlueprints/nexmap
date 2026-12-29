@@ -288,8 +288,9 @@ pub fn areas(document: &Document) -> Export {
 /// Which outlet every power cord goes to.
 pub fn power_cords(document: &Document, scope: RackScope) -> Export {
     let rows = schedules::power_cord_rows(document, scope);
-    let rows = rows.iter().map(|r| vec![r.rack.as_str(), &r.device, &r.units, &r.feed, &r.strip, &r.outlet]);
-    let text = table(&["rack", "device", "u", "feed", "strip", "outlet"], rows);
+    let rows =
+        rows.iter().map(|r| vec![r.rack.as_str(), &r.device, &r.units, &r.feed, &r.strip, &r.outlet, r.cord]);
+    let text = table(&["rack", "device", "u", "feed", "strip", "outlet", "cord"], rows);
     file(document, &suffix(document, scope, "power cords"), text)
 }
 

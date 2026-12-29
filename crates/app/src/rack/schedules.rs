@@ -152,10 +152,11 @@ impl Table {
                     code("Feed", 0.6),
                     words("Strip", 1.6),
                     code("Outlet", 1.),
+                    words("Cord", 0.8),
                 ],
                 power_cord_rows(document, scope)
                     .into_iter()
-                    .map(|r| plain(vec![r.rack, r.device, r.units, r.feed, r.strip, r.outlet]))
+                    .map(|r| plain(vec![r.rack, r.device, r.units, r.feed, r.strip, r.outlet, r.cord.into()]))
                     .collect(),
             ),
             Schedule::Sources => (

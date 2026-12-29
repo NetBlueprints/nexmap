@@ -171,7 +171,7 @@ pub fn to_do_all(code: Code, n: usize) -> String {
         Code::LocationDuplicate => format!("Sort out {n} shared names of places"),
         Code::LocationNesting => format!("Check where {n} places belong"),
         Code::MoreFindings => "Look at what is not listed yet".into(),
-        Code::SinglePointOfFailure => format!("Add {n} backups"),
+        Code::SinglePointOfFailure => format!("Decide what to do when one of {n} devices fails"),
         Code::Fragmented => "Join the separate pieces of the network".into(),
         Code::ConflictingParallelLinks => format!("Set up the links of {n} port channels alike"),
         Code::ScanDerived => "Confirm the links a scan has guessed".into(),
@@ -183,7 +183,20 @@ pub fn to_do_rule(document: &Document, broken: &Violation) -> String {
     let who = |many: &str| all_of(document, &broken.objects, many);
     if let Some(rule) = BuiltIn::from_id(&broken.rule) {
         return match rule {
-            BuiltIn::NoSinglePointOfFailure => format!("Add a backup for {}", who("devices")),
+            // As for one finding: a second one is only named where it helps.
+            BuiltIn::NoSinglePointOfFailure => {
+                let twins = nexmap_advice::Twins::new(document);
+                match broken.objects.as_slice() {
+                    all if !all.is_empty() && all.iter().all(|id| twins.help(id)) => {
+                        format!("Add a backup for {}", who("devices"))
+                    }
+                    [one] => {
+                        let one = name(document, one).unwrap_or_else(|| "it".into());
+                        format!("Decide what to do when {one} fails")
+                    }
+                    all => format!("Decide what to do when one of {} devices fails", all.len()),
+                }
+            }
             BuiltIn::EveryDeviceAddressed => format!("Give {} an address", who("devices")),
             BuiltIn::EveryDeviceNamed => match broken.objects.len() {
                 1 => "Name a device".into(),

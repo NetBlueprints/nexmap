@@ -125,7 +125,7 @@ These are CSV files. They open in any spreadsheet.
 | **Ports** | Every port with its device, connector, module, speed, VLAN, address, side and part. It can be [imported](import-spreadsheets.md#ports) again. |
 | **Rules** | Every rule, whether it holds, and what breaks it |
 | **Cables** | Every patch cable with both ends, their racks and rooms, colour, label, length, kind, modules and feed. The heading says `length_m` or `length_ft`, by your [settings](settings.md#canvas). |
-| **Power cords** | Which device plugs into which outlet |
+| **Power cords** | Which device plugs into which outlet, and whether that cord is drawn or planned |
 | **Power strips** | The load on every strip and UPS |
 | **Services** | Every service with its machine, address, ports, needs, backup and all else that is [written down](services.md#what-the-next-person-has-to-know) |
 | **Parts list** | What to order: one row for each make and model, each kind of module, and each kind and length of cable |

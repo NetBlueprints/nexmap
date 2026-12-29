@@ -1143,7 +1143,7 @@ fn a_feed_that_nobody_has_drawn_is_asked_about() {
     assert_eq!(
         advice.notes,
         [
-            "2 devices go dark if their feed fails. 1 of them has or could have two power supplies, but nothing there says that there is a second feed. If there is one, draw a power strip on each."
+            "Rack 1 has no power strip yet, so nobody can say what goes dark there when a feed fails. Add one to it first."
         ]
     );
 }

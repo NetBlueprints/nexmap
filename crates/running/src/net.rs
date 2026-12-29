@@ -123,8 +123,8 @@ enum Root {
 pub struct Net {
     pub nodes: Vec<Node>,
     pub leads: Vec<Lead>,
-    /// Gear that the racks say has no power now, as it found no outlet. It is shown as on, for what
-    /// stops is about what happens next.
+    /// Gear that the racks say has no power now, as it found no outlet. Rooms draws it as off. In
+    /// the count of what stops it is on, for that is about what happens next.
     pub dark: Vec<usize>,
     pub services: Vec<Service>,
     pub people: Vec<Person>,
