@@ -32,6 +32,8 @@ Cables and plugs in the racks look like the real ones, from every side.
 - **Connect ports** keeps its size after the first cable, so the button stays under the pointer.
 - The tools say how near you are as soon as a design opens. It said 100% at first.
 - The hint at a cable goes away when the view turns.
+- A cable between two ports right above each other goes straight from one to the other. It ran to the cable
+  manager and back on the same line, and looked cut off there.
 
 ## 0.7.0
 

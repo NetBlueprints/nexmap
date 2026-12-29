@@ -14,9 +14,10 @@ use super::{
 use crate::{
     Fleet,
     cable_look::form,
-    cabling::Managers,
+    cabling::{ABOVE_MM, MANAGER_REACH, Managers, NEAR_MM},
     gear::{Side, Width},
     joining::facts,
+    layout::UNIT_MM,
     placement::{Fixing, Slot},
 };
 
@@ -40,6 +41,9 @@ const RING_MM: f32 = 5.;
 /// How tightly a cable turns.
 const BEND: f32 = 34.;
 const STEPS: usize = 2;
+
+/// How far apart two ports are that a plain cable joins where no manager is.
+const REACH: f32 = (MANAGER_REACH + 1) as f32 * UNIT_MM as f32;
 
 /// How far the cables and what holds them stand out from the gear.
 pub(super) const CABLE_ROOM: f32 = 80.;
@@ -367,6 +371,18 @@ pub(super) fn routes(
         let same_side = a.place.side == b.place.side;
         let shares = a.manager.is_some() && a.manager == b.manager;
         let own = a.unit.id == b.unit.id && !on_rail(&a);
+        let middle = |e: &End| e.exits[e.exits.len() / 2];
+        // Two that leave at the same height, as halves of a unit do, meet there. To a side
+        // channel and back the cable would run over itself.
+        let beside = (middle(&a) - middle(&b)).abs() < BEND;
+        let here = same_rack && same_side;
+        let level = here && (shares || own || beside);
+        // One port nearly straight above the other, and what holds the cables not between them.
+        let (across, up) = ((a.place.at.x - b.place.at.x).abs(), (a.place.at.y - b.place.at.y).abs());
+        let holds = |e: &End| (middle(e) - a.place.at.y) * (middle(e) - b.place.at.y) < 0.;
+        let free = |e: &End| e.manager.is_none() && e.channel.is_none() && !on_rail(e);
+        let near = here && across < ABOVE_MM as f32 && free(&a) && free(&b) && up < REACH;
+        let plain = (level || near) && across < NEAR_MM as f32 && across <= up && !(holds(&a) && holds(&b));
         let plugs = [&a, &b].map(|e| Plug::new(family, &e.place.seat, radius));
         // A thick cable with a long plug needs more room to turn, and has fewer layers to go to.
         let need = plugs[0].long.max(plugs[1].long) + STRAIGHT + radius * 3.;
@@ -382,7 +398,10 @@ pub(super) fn routes(
         let slant = |e: &End, y: f32, x: f32| {
             let at = e.place.at;
             let between = if e.place.seat.latch > 0. { e.place.seat.width + 2. } else { 0. };
-            let along = (BEND - (at.y - y).abs()).max(between).min((x - at.x).abs() * 0.5);
+            // It never goes past where it is going, and two that come from both sides stay apart.
+            let far = (x - at.x).abs();
+            let most = if level { (far * 0.5 - radius * 2.).max(0.) } else { far };
+            let along = (BEND - (at.y - y).abs()).max(between).min(far * 0.5).min(most);
             let to = (x - at.x).signum();
             let Some((places, (low, high))) = e.rings else { return along * to };
             // It comes in beside a ring and not through its arm, where it may have begun to turn.
@@ -400,7 +419,8 @@ pub(super) fn routes(
             };
             let free =
                 |along: &f32| places.iter().all(|r| (enters(*along) - r).abs() > RING_HALF + radius + 1.);
-            (0..12).map(|i| along + i as f32 * 2.).find(free).unwrap_or(along) * to
+            (0..12).map(|i| along + i as f32 * 2.).take_while(|by| *by <= most).find(free).unwrap_or(along)
+                * to
         };
         // From the port out to its layer, and along to where it leaves the gear.
         let leave = |e: &End, y: f32, z: f32, x: f32| -> Vec<V3> {
@@ -408,13 +428,16 @@ pub(super) fn routes(
             vec![at, v3(at.x, at.y, z), v3(at.x + slant(e, y, x), y, z), v3(x, y, z)]
         };
         let bed = |(from, to): (V3, V3)| Bed { from, to, radius };
+        // Its plug is where no other cable goes.
+        let start = |e: &End, z: f32| {
+            let at = e.place.at;
+            bed((at.with(2, at.z + e.place.out * (FIRST_LAYER - radius)), at.with(2, z)))
+        };
         // The same as what it takes up in front of the gear.
         let takes = |e: &End, y: f32, z: f32, x: f32| {
             let (at, along) = (e.place.at, slant(e, y, x));
             let (over, down) = (v3(at.x, at.y, z), v3(at.x + along, y, z));
-            // Its plug is where no other cable goes.
-            let end = v3(at.x, at.y, at.z + e.place.out * (FIRST_LAYER - radius));
-            [(end, over), (over, down), (down, v3(x, y, z))].map(bed)
+            [start(e, z), bed((over, down)), bed((down, v3(x, y, z)))]
         };
         // A free place is as good as another, but the nearest looks best.
         let leaving = |beds: &Beds, e: &End, y: f32, z: f32, x: f32| {
@@ -425,7 +448,21 @@ pub(super) fn routes(
         let out_of = |e: &End, p: V3| racks.get(e.place.rack).map_or(p, |r| r.out(p));
         let hangs = |e: &End| racks.get(e.place.rack).is_some_and(|r| r.turn.is_some());
         let mut points;
-        if same_rack && same_side && (shares || own) {
+        if plain {
+            // Out of the one and into the other, as anybody would patch them.
+            let taken = |layer: usize| {
+                let z = depth(&a, layer);
+                let [from, to] = [&a, &b].map(|e| start(e, z));
+                [from, bed((from.to, to.to)), to]
+            };
+            let beds = beds.entry(a.place.rack).or_default();
+            let near = beds.near(layers.clone().flat_map(taken));
+            let cost = |layer: &usize| near.crowd(&taken(*layer)) + deeper(*layer);
+            let Some((_, layer)) = cheapest(layers, cost) else { continue };
+            let way = taken(layer);
+            beds.0.extend(way);
+            points = vec![a.place.at, way[1].from, way[1].to, b.place.at];
+        } else if level {
             let ((xa, xb), rack) = ((a.place.at.x, b.place.at.x), a.place.rack);
             let ways =
                 layers.flat_map(|layer| a.exits.iter().zip(&b.exits).map(move |(ya, yb)| (layer, *ya, *yb)));
@@ -578,7 +615,7 @@ pub(super) fn routes(
                     let over = tray + TRAY_CROSSING + (layer_b % 4) as f32 * LAYER;
                     if same_side {
                         points.pop();
-                        points.extend([v3(xb - (xb - xa).signum() * 60., y, za), v3(xb, y, zb)]);
+                        points.extend([v3(xb - (xb - xa).clamp(-60., 60.), y, za), v3(xb, y, zb)]);
                     } else {
                         points.extend([v3(xb, over, za), v3(xb, over, zb)]);
                     }
