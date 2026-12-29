@@ -1464,7 +1464,7 @@ impl RackDesigner {
     /// Follows the run through a port, both ways, and lights it up.
     pub(super) fn follow(&mut self, port: &PortRef, cx: &mut Context<Self>) {
         let document = self.floor.document.clone();
-        let wiring = Wiring::new(&document);
+        let wiring = Wiring::around(&document, port);
         let onward = wiring.trace(port);
         // A panel port has more of the run behind it.
         let behind = document.devices.get(port.device_id.as_str()).and_then(|device| {

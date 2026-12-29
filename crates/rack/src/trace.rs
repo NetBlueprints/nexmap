@@ -104,9 +104,45 @@ pub struct Wiring<'a> {
 
 impl<'a> Wiring<'a> {
     pub fn new(document: &'a Document) -> Self {
+        Self::of(document, document.rack_cables.iter())
+    }
+
+    /// Only what the runs through one port need, for following those as the pointer moves.
+    pub fn around(document: &'a Document, port: &PortRef) -> Self {
+        let mut found: Vec<&RackCable> = Vec::new();
+        let mut ports = vec![port.clone()];
+        let mut next = 0;
+        // Both ways from the port, each for as long as a run may be.
+        while let Some(here) = ports.get(next).cloned().filter(|_| next < 4 * MAX_HOPS) {
+            next += 1;
+            let on: Vec<&RackCable> =
+                document.rack_cables.iter().filter(|c| c.a_end == here || c.b_end == here).collect();
+            let far = match on[..] {
+                [cable] => Some(if cable.a_end == here { &cable.b_end } else { &cable.a_end }),
+                // A run goes no farther there.
+                _ => None,
+            };
+            let own = document.devices.get(here.device_id.as_str());
+            let through = own.and_then(|d| d.interface(here.iface_id.as_str())?.through_to.clone());
+            let through = through.map(|iface_id| PortRef { device_id: here.device_id.clone(), iface_id });
+            for port in far.cloned().into_iter().chain(through) {
+                if !ports.contains(&port) {
+                    ports.push(port);
+                }
+            }
+            for cable in on {
+                if !found.iter().any(|c| c.id == cable.id) {
+                    found.push(cable);
+                }
+            }
+        }
+        Self::of(document, found.into_iter())
+    }
+
+    fn of(document: &'a Document, all: impl Iterator<Item = &'a RackCable>) -> Self {
         let mut cables: ByPort<Vec<&RackCable>> = HashMap::new();
         let mut ports: ByPort<(&Device, &Interface)> = HashMap::new();
-        for cable in document.rack_cables.iter() {
+        for cable in all {
             // A cable from a port to itself is one cable on that port, not two.
             let ends = if cable.a_end == cable.b_end { 1 } else { 2 };
             for end in [&cable.a_end, &cable.b_end].into_iter().take(ends) {
@@ -471,7 +507,10 @@ mod tests {
         cables: impl IntoIterator<Item = RackCable>,
         start: (&str, &str),
     ) -> Trace {
-        trace(&document([], devices, cables), &at(start.0, start.1))
+        let (design, start) = (document([], devices, cables), at(start.0, start.1));
+        let whole = trace(&design, &start);
+        assert_eq!(Wiring::around(&design, &start).trace(&start), whole);
+        whole
     }
 
     #[test]

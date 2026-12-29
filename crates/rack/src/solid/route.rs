@@ -84,6 +84,8 @@ pub struct Cord {
     pub length: f32,
     /// The plugs at its ends.
     pub plugs: [Line; 2],
+    /// The box round all of it, to pass over it quickly.
+    pub around: Box3,
 }
 
 impl Line {
@@ -616,7 +618,14 @@ pub(super) fn routes(
         });
         let line = Line { cord, points: open, ways, radius, plug: None, from: first, lead: [None; 2], main };
         let (id, colour) = (cable.id.clone(), cable.color.clone());
-        let whole = Cord { id, colour, family, points, radius, length, plugs: ends.clone() };
+        let own = Box3::round(points.iter().copied()).map(|b| b.grown(radius));
+        let plugs = ends.iter().filter_map(|end| {
+            let plug = end.plug.as_ref()?;
+            Some(Box3::round(end.points.iter().copied())?.grown(plug.long + 2. * plug.wide))
+        });
+        let around = own.into_iter().chain(plugs).reduce(|a, b| a.with(&b));
+        let around = around.unwrap_or(Box3 { min: V3::default(), max: V3::default() });
+        let whole = Cord { id, colour, family, points, radius, length, plugs: ends.clone(), around };
         let lines = std::iter::once(line).chain(ends).collect();
         out.push((whole, lines));
     }

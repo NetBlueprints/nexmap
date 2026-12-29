@@ -118,7 +118,15 @@ impl RackDesigner {
         let palette = Palette::of(cx);
         let mut best: Option<Drawn> = None;
         let mut plugs: Vec<(usize, usize)> = Vec::new();
+        let (eye, along) = self.sight(at);
         for (cord, own) in room.cords.iter().enumerate() {
+            // Most are nowhere near. One that is counts from a few pixels beside it on.
+            let middle = own.around.middle();
+            let far = (middle - eye).length() + (own.around.max - middle).length();
+            let beside = (BESIDE as f32 + 1.) / frame.scale_at(far);
+            if own.around.grown(beside).meets(eye, along).is_none() {
+                continue;
+            }
             let run = self.trace.as_ref().is_some_and(|(t, ..)| t.cables.contains(&own.id));
             let lit = run || self.cable.as_ref() == Some(&own.id);
             let shown = self.kinds.of(own.family);
