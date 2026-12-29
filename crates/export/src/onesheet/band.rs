@@ -1185,6 +1185,12 @@ impl Lay<'_> {
             b.text(x, y, &words, w - x - 8., QUIET, None);
             y += 12.5;
         }
+        let dark = all.iter().filter(|g| f.gear[**g].thing.is_some_and(|t| f.design.is_dark(t))).count();
+        if dark > 0 {
+            let words = if dark == all.len() { "no power".into() } else { format!("{dark} without power") };
+            b.text(x, y, &words, w - x - 8., QUIET, None);
+            y += 12.5;
+        }
         y = y.max(56.);
         let mut own: Vec<usize> = all.to_vec();
         own.sort_by(|a, b| natural(&f.gear[*a].name, &f.gear[*b].name));

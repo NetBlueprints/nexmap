@@ -798,7 +798,10 @@ fn a_design_with_one_strip_says_what_hangs_on_it() {
     document.devices.update(strip.as_str(), |d| d.interfaces.truncate(2));
     let (paper, phone) = read(&document);
     let said = "has no power, because no outlet is left for it in its rack.";
-    assert!(paper.contains(said) && phone.contains(said), "{paper}");
+    // On paper it may take two lines, and is not cut.
+    assert!(phone.contains(said), "{phone}");
+    let words = |text: &str| text.split_whitespace().map(str::to_owned).collect::<Vec<_>>().join(" ");
+    assert!(words(&paper).contains(said), "{paper}");
     assert!(paper.contains("no power \u{b7}") && paper.contains("2 stop"), "{paper}");
 }
 

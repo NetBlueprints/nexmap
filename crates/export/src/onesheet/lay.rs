@@ -87,6 +87,14 @@ pub enum Pairs {
     Tight,
 }
 
+/// What is off before anything stops, under all that does.
+fn without_power(b: &mut Block, tolls: &Tolls) {
+    if let Some(off) = &tolls.off {
+        let high = b.lines((0., b.h + 14.), off, b.w, 3, BODY, None);
+        b.h += high + 6.;
+    }
+}
+
 /// One line of what stops, along the foot.
 struct Foot {
     name: String,
@@ -855,24 +863,23 @@ impl<'a> Lay<'a> {
             }
             let words = "Nothing here takes much else with it, as far as is written down.";
             b.text(0., 26., words, w, QUIET, None);
-            if let Some(off) = &tolls.off {
-                b.text(used + 10., 9., off, w - used - 10., BODY, None);
-            }
             b.h = 32.;
+            without_power(&mut b, tolls);
             return b;
         }
-        let mut said: Vec<String> = tolls.off.iter().cloned().collect();
-        match (&tolls.missing, tolls.most) {
-            (Some(why), _) if !tolls.all.is_empty() => said.push(format!("At least that. {why}")),
-            (_, 0) if tolls.all.is_empty() => {
-                said.push("No single device takes anything else with it.".into());
-            }
-            (_, 1) if tolls.all.is_empty() => {
-                said.push("No single device takes more than one service with it.".into());
-            }
-            _ => {}
+        if tolls.all.is_empty() {
+            let words = match tolls.most {
+                0 => "No single device takes anything else with it.",
+                1 => "No single device takes more than one service with it.",
+                _ => "",
+            };
+            b.text(used + 10., 9., words, w - used - 10., BODY, None);
         }
-        b.text(used + 10., 9., &said.join(" "), w - used - 10., BODY, None);
+        if let Some(why) = &tolls.missing
+            && !tolls.all.is_empty()
+        {
+            b.text(used + 10., 9., &format!("At least that. {why}"), w - used - 10., BODY, None);
+        }
         const APART: f64 = 14.;
         let cw = ((w + APART) / shown.len() as f64 - APART).min(420.);
         for (n, foot) in shown.into_iter().enumerate() {
@@ -889,6 +896,7 @@ impl<'a> Lay<'a> {
             b.spots.push(Spot { at: rect(x, 14., cw, 46.), what: foot.what, asks: true, words });
         }
         b.h = 60.;
+        without_power(&mut b, tolls);
         b
     }
 
@@ -2380,7 +2388,8 @@ impl Lay<'_> {
         // What is where has its place under the backbone, as long as there is not too much of it.
         let columns = ((inner + 10.) / 260.).floor().max(1.) as usize;
         let list = 16. + (tiles.len().div_ceil(columns) as f64 * 100.).min((bottom - y) * 0.42);
-        let foot = 74. + if tiles.is_empty() { 0. } else { list };
+        let foot =
+            74. + if tolls.off.is_some() { 30. } else { 0. } + if tiles.is_empty() { 0. } else { list };
         self.brief = true;
         let mut made = Vec::new();
         let base = self.groups.len();
