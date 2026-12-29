@@ -10,12 +10,16 @@ use std::{
 use nexmap_model::{Device, DeviceType, Document, Id};
 use regex::Regex;
 
+use self::cells::{Columns, Row, Told};
 use crate::{
     catalogue::{GEAR, Gear, gear},
     gear::{Feed, Names, Side, Width, has_word, home_layer, is_pdu, is_rack_ups, plural},
     models::{Model, find_model},
     placement::{Fixing, Slot, Space, next_strip_feed},
 };
+
+mod cells;
+mod unused;
 
 /// The most of one line that is mounted, so a stray "1000x" cannot flood a rack.
 pub const MAX_QUANTITY: usize = 100;
@@ -46,6 +50,10 @@ pub struct Line {
     pub number: usize,
     pub text: String,
     pub quantity: usize,
+    /// How many the line says. More than [`MAX_QUANTITY`] are never mounted.
+    pub asked: usize,
+    /// What the line says that nothing was made of, such as "spare" or a second number.
+    pub unused: Vec<String>,
     /// `None` when the line names nothing that mounts in a rack.
     pub gear: Option<&'static Gear>,
     /// The particular model, when the line names one we have figures for.
@@ -58,15 +66,25 @@ pub struct Line {
     pub output_watts: Option<f64>,
 }
 
+impl Line {
+    /// What a person should know of how the line was read.
+    pub fn remark(&self) -> Option<String> {
+        let most = (self.asked > self.quantity)
+            .then(|| format!("The list says {}, and {MAX_QUANTITY} is the most", self.asked));
+        let unused = (!self.unused.is_empty()).then(|| format!("Not used: {}", self.unused.join(", ")));
+        let all: Vec<String> = most.into_iter().chain(unused).collect();
+        (!all.is_empty()).then(|| all.join(". "))
+    }
+}
+
 macro_rules! patterns {
     ($($name:ident = $pattern:literal;)*) => {$(
         static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).expect("the pattern is valid"));
     )*};
 }
 patterns! {
-    HEADER = r"(?i)^(qty|quantity|item|description|part)\b.*\b(description|model|part|qty)\b";
+    HEADER = r"(?i)^(qty|quantity|item|description|part)\b.*\b(description|model|part|qty|quantity|item)\b";
     CELL = r"^(\d{1,4}) *(?:\t\s*(\S.*)|,\s*([A-Za-z].*))$";
-    ROW = r"^(\d{1,4}) *[,\t]\s*(.+)$";
     TIMES = r"(?i)^(?:qty[:\s]*)?(\d{1,4})\s*(?:x|×|pcs?\.?|units?|ea\.?)\s+(.+)$";
     QTY = r"(?i)^qty[:\s]*(\d{1,4})\s+(.+)$";
     DASH = r"^(\d{1,4})\s*[-:]\s+(.+)$";
@@ -74,9 +92,10 @@ patterns! {
     BARE = r"(?i)^(\d{1,3})\s+([a-z][a-z]*)(.*)$";
     COMMA_TAIL = r"(?i)^(.*[a-z].*?)\s*,\s*(\d{1,2})\s*$";
     TAIL = r"(?i)^(.+?)\s+(?:[x×]\s*(\d{1,4})|\((\d{1,4})\)|qty[:\s]*(\d{1,4}))\s*$";
-    BEFORE = r"^(?:\((\d{1,4})\)\s*|(?:qty[:\s]*)?(\d{1,4})(?:\s*(?:x|pcs?\.?|units?|ea\.?)\s+|\s*[-:]\s+|\s*,\s*|\s+))$";
-    AFTER = r"^(?:\s*,\s*(\d{1,4})|\s+(?:x\s*(\d{1,4})|\((\d{1,4})\)|qty[:\s]*(\d{1,4})))$";
-    PORTS = r"(\d{1,3})\s*-?\s*(?:port|p\b)";
+    COLON_TAIL = r"(?i)^(.*[a-z].*?)\s*:\s*(\d{1,2})$";
+    BEFORE = r"^(?:\((\d{1,4})\)\s*|(?:qty[:\s]*)?(\d{1,4})(?:\s*(?:x|pcs?\.?|units?|ea\.?)\s+|\s*[-:]\s+|\s*[,;]\s*|\s+))$";
+    AFTER = r"^(?:\s*[,;:]\s*(\d{1,4})|\s+(?:x\s*(\d{1,4})|\((\d{1,4})\)|qty[:\s]*(\d{1,4})))$";
+    PORTS = r"(?i)(\d{1,3})\s*-?\s*(?:port|p\b)";
     HEIGHT = r"(?i)\b(\d{1,2})\s*r?u\b";
     AMPS = r"(?i)\b(\d{1,3}(?:\.\d)?)\s*a(?:mps?)?\b";
     VOLTS = r"(?i)\b(\d{2,3})\s*v(?:olts?|ac)?\b";
@@ -105,18 +124,21 @@ fn split_quantity(line: &str) -> (usize, &str) {
             return (number(found.get(1)), &line[start..]);
         }
     }
-    if let Some(found) = COMMA_TAIL.captures(line) {
+    let tail = |pattern: &Regex| {
         // "Patch panel, 24" is a port count.
+        let found = pattern.captures(line)?;
         let count = number(found.get(2));
-        if ![8, 12, 16, 24, 32, 48].contains(&count) {
-            return (count, found.get(1).map_or("", |m| m.as_str()));
-        }
+        let is_ports = [8, 12, 16, 24, 32, 48].contains(&count);
+        (!is_ports).then(|| (count, found.get(1).map_or("", |m| m.as_str())))
+    };
+    if let Some(found) = tail(&COMMA_TAIL) {
+        return found;
     }
     if let Some(found) = TAIL.captures(line) {
         let count = found.get(2).or(found.get(3)).or(found.get(4));
         return (number(count), found.get(1).map_or("", |m| m.as_str()));
     }
-    (1, line)
+    tail(&COLON_TAIL).unwrap_or((1, line))
 }
 
 /// Cords, rail kits, licences and optics: listed beside the gear, but they take
@@ -157,16 +179,6 @@ fn by_name(line: &str) -> Option<(usize, &'static Gear)> {
             Some((quantity?, *gear))
         })
     })
-}
-
-/// A quantity, gear by its own name, and more cells after it.
-fn by_cell(line: &str) -> Option<(usize, String, &'static Gear)> {
-    let cells = ROW.captures(line)?;
-    let rest = plain(&cells[2]);
-    let first = |name: &String| rest.strip_prefix(name).is_some_and(|more| more.starts_with([',', '\t']));
-    let (_, gear) = NAMES.iter().find(|(name, _)| first(name))?;
-    // A model in another cell says more than the name.
-    find_model(&cells[2]).is_none().then(|| (cells[1].parse().unwrap_or(1), cells[2].to_owned(), *gear))
 }
 
 /// The kind of gear a line describes. `text` is in lower case.
@@ -337,82 +349,222 @@ fn stated_rating(text: &str) -> Option<Rating> {
 }
 
 /// Reads a list, one item to a line. Blank lines, comments that start with `#`
-/// or `//`, and header rows are skipped.
+/// or `//`, and header rows are skipped. Below headings, their columns decide.
 pub fn parse(text: &str) -> Result<Vec<Line>, ListError> {
     if text.len() > MAX_BYTES {
         return Err(ListError::TooBig);
     }
     let mut out = Vec::new();
-    for (i, raw) in text.lines().enumerate() {
-        let raw = raw.trim_start_matches(|c: char| c.is_whitespace() || "*•-–—".contains(c)).trim_end();
-        let is_header = HEADER.is_match(raw) && !raw.contains(|c: char| c.is_ascii_digit());
-        if raw.is_empty() || raw.starts_with('#') || raw.starts_with("//") || is_header {
+    let mut columns: Option<Columns> = None;
+    for (i, whole) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        let raw = whole.trim_start_matches(|c: char| c.is_whitespace() || "*•-–—".contains(c)).trim_end();
+        // The rule of a Markdown table: whatever stands right above it are headings.
+        if raw.starts_with('|') && raw.chars().all(|c| "|-: ".contains(c)) {
+            if let Some(line) = out.pop_if(|line: &mut Line| line.number == i) {
+                columns = cells::split(&line.text).map(|row| Columns::above_rule(&row));
+            }
+            continue;
+        }
+        // An empty row of a spreadsheet still has its signs.
+        let is_blank = raw.chars().all(|c| c.is_whitespace() || ",;|".contains(c));
+        if is_blank || raw.starts_with('#') && !raw.contains('\t') || raw.starts_with("//") {
+            continue;
+        }
+        if let Some(found) = cells::split(whole).and_then(|row| Columns::of(&row)) {
+            columns = Some(found);
+            continue;
+        }
+        if raw.starts_with('#') || HEADER.is_match(raw) && !raw.contains(|c: char| c.is_ascii_digit()) {
             continue;
         }
         if out.len() == MAX_LINES {
             return Err(ListError::TooManyLines);
         }
-        out.push(read_line(i + 1, raw));
+        let read = columns.as_ref().and_then(|c| c.read(whole)).map(Read::by_columns);
+        out.push(read.unwrap_or_else(|| Read::line(raw)).finish(i + 1, raw));
     }
     Ok(out)
 }
 
-fn read_line(number: usize, raw: &str) -> Line {
-    let named = by_name(raw).map(|(quantity, gear)| (quantity, gear.label.to_owned(), gear));
-    let named = named.or_else(|| by_cell(raw));
-    let own = named.as_ref().map(|(.., gear)| *gear);
-    let (quantity, rest) = match (named, CELL.captures(raw)) {
-        (Some((quantity, rest, _)), _) => (quantity, rest),
-        (None, Some(cells)) => {
-            let rest = cells.get(2).or(cells.get(3)).map_or("", |m| m.as_str());
-            (cells[1].parse().unwrap_or(1), rest.replace('\t', " "))
+/// What a line was taken apart into.
+#[derive(Default)]
+struct Read {
+    quantity: usize,
+    /// The words that say what it is.
+    rest: String,
+    /// Gear that is called by its name in the library.
+    own: Option<&'static Gear>,
+    /// Cells that stand beside those words, and numbers that are no quantity.
+    beside: Vec<String>,
+    /// Those cells may give its height and its rating. Below headings they do not.
+    figures: String,
+}
+
+impl Read {
+    fn line(raw: &str) -> Self {
+        let named = by_name(raw);
+        if named.is_none_or(|(quantity, _)| quantity == 0)
+            && let Some(read) = cells::split(raw).and_then(Self::by_cells)
+        {
+            return read;
         }
-        (None, None) => {
-            let (quantity, rest) = split_quantity(raw);
-            (quantity, rest.to_owned())
+        if let Some((quantity, gear)) = named {
+            return Self { rest: gear.label.to_owned(), own: Some(gear), ..Self::counted(quantity) };
         }
-    };
-    let rest = rest.trim();
-    let lower = rest.to_lowercase();
-    let extra = own.is_none() && is_extra(&lower);
-    let model = if extra || own.is_some() { None } else { find_model(rest) };
-    let found = match model {
-        Some(model) => gear(model.gear),
-        None if extra => None,
-        None => own.or_else(|| kind_of(&lower).and_then(gear)),
-    };
-    let stand_in = |rail: bool| Device {
-        name: rest.to_owned(),
-        mount: Some(if rail { nexmap_model::Mount::Rail } else { nexmap_model::Mount::Rack }),
-        ..Device::new(DeviceType::Ups, 0., 0., Id::from(""))
-    };
-    let is_ups = found.is_some_and(|g| *g.device_type == DeviceType::Ups);
-    let span = match (model, found) {
-        (Some(model), _) => model.span,
-        (None, Some(g)) if g.rail => g.span,
-        (None, g) => stated_height(rest).unwrap_or(g.map_or(1, |g| g.span)),
-    };
-    let watts = || WATTS.captures(rest)?[1].parse::<f64>().ok().filter(|w| *w > 0.);
-    let words = rest.split(" with ").next().unwrap_or(rest).trim_end_matches([',', ' ']);
-    Line {
-        number,
-        text: raw.to_owned(),
-        quantity: quantity.clamp(1, MAX_QUANTITY),
-        gear: found,
-        model,
-        span,
-        label: match (model, found) {
-            (None, Some(g)) => g.label.to_owned(),
-            _ => words.to_owned(),
-        },
-        rating: found
-            .filter(|g| is_ups && g.rail && is_pdu(&stand_in(true)))
-            .and_then(|_| stated_rating(rest)),
-        output_watts: if is_ups && found.is_some_and(|g| !g.rail) && is_rack_ups(&stand_in(false)) {
-            watts()
+        let (quantity, rest) = match CELL.captures(raw) {
+            Some(cells) => {
+                let rest = cells.get(2).or(cells.get(3)).map_or("", |m| m.as_str());
+                (cells[1].parse().unwrap_or(1), rest.replace('\t', " "))
+            }
+            None => {
+                let (quantity, rest) = split_quantity(raw);
+                (quantity, rest.to_owned())
+            }
+        };
+        Self { rest, ..Self::counted(quantity) }
+    }
+
+    /// A line that is there means one at least. Only a cell with 0 in it means none.
+    fn counted(quantity: usize) -> Self {
+        let beside = if quantity == 0 { vec!["0".to_owned()] } else { Vec::new() };
+        Self { quantity: quantity.max(1), beside, ..Self::default() }
+    }
+
+    /// A row without headings: the cell that is only a number says how many. `None` when it
+    /// is a sentence that happens to have such a sign in it.
+    fn by_cells(row: Row) -> Option<Self> {
+        let mut cells: Vec<String> = row.cells.into_iter().filter(|c| !c.is_empty()).collect();
+        if let [only] = &cells[..] {
+            return row.quoted.then(|| Self::line(only));
+        }
+        let own = cells.iter().position(|c| by_name(c).is_some());
+        if row.sep == ',' && own.is_none() && !row.quoted {
+            return None;
+        }
+        // The first cell, or the only number behind the item. A number deep in a long row is
+        // more likely a height in the rack or a VLAN.
+        let numbers: Vec<_> =
+            cells.iter().enumerate().filter_map(|(i, c)| Some((i, cells::count(c)?))).collect();
+        let near = |i: usize| i == 1 || i + 1 == cells.len() || cells.len() <= 4;
+        let at = match numbers[..] {
+            [(0, _), ..] => Some(0),
+            [(i, n)] if n <= MAX_QUANTITY && near(i) => Some(i),
+            _ => None,
+        };
+        if at.is_none() && own != Some(0) && !row.quoted {
+            return None;
+        }
+        let quantity = at.and_then(|at| cells::count(&cells.remove(at)));
+        // Other numbers name nothing.
+        let (numbers, words): (Vec<_>, Vec<_>) = cells.into_iter().partition(|c| cells::count(c).is_some());
+        let figures = words.join(" ");
+        let mut read = Self { figures, ..Self::words(quantity, words) };
+        read.beside.extend(numbers);
+        Some(read)
+    }
+
+    /// From the cells with words in them. A model says more than the name of a kind.
+    fn words(quantity: Option<usize>, mut words: Vec<String>) -> Self {
+        let named = words.iter().enumerate().find_map(|(i, c)| Some((i, by_name(c)?)));
+        if let Some((at, (own, gear))) = named
+            && find_model(&words.join(" ")).is_none()
+        {
+            words.remove(at);
+            if own > 1 && quantity.is_some() {
+                words.push(own.to_string());
+            }
+            let quantity = quantity.unwrap_or(own);
+            return Self {
+                quantity,
+                rest: gear.label.to_owned(),
+                own: Some(gear),
+                beside: words,
+                ..Self::default()
+            };
+        }
+        let rest = words.join(" ");
+        match quantity {
+            Some(quantity) => Self { quantity, rest, ..Self::default() },
+            None => {
+                let (quantity, rest) = split_quantity(&rest);
+                Self { rest: rest.to_owned(), ..Self::counted(quantity) }
+            }
+        }
+    }
+
+    fn by_columns(told: Told) -> Self {
+        let exact = format!("{} {}", told.make, told.model).trim().to_owned();
+        let filled = |cells: Vec<String>| cells.into_iter().filter(|c| !c.is_empty()).collect::<Vec<_>>();
+        let mut read = if find_model(&exact).is_some() {
+            Self {
+                quantity: told.quantity.unwrap_or(1),
+                rest: exact,
+                beside: filled(vec![told.item]),
+                ..Self::default()
+            }
+        } else if find_model(&told.item).is_some() {
+            Self { beside: filled(vec![exact]), ..Self::words(told.quantity, vec![told.item]) }
         } else {
-            None
-        },
+            Self::words(told.quantity, filled(vec![told.item, exact]))
+        };
+        read.beside.extend(told.others);
+        read
+    }
+
+    fn finish(self, number: usize, raw: &str) -> Line {
+        let Self { quantity: asked, own, .. } = self;
+        let rest = self.rest.trim();
+        let lower = rest.to_lowercase();
+        let extra = own.is_none() && is_extra(&lower);
+        let model = if extra || own.is_some() { None } else { find_model(rest) };
+        let found = match model {
+            Some(model) => gear(model.gear),
+            None if extra => None,
+            None => own.or_else(|| kind_of(&lower).and_then(gear)),
+        };
+        let stand_in = |rail: bool| Device {
+            name: rest.to_owned(),
+            mount: Some(if rail { nexmap_model::Mount::Rail } else { nexmap_model::Mount::Rack }),
+            ..Device::new(DeviceType::Ups, 0., 0., Id::from(""))
+        };
+        let is_ups = found.is_some_and(|g| *g.device_type == DeviceType::Ups);
+        let figures = if own.is_some() { format!("{rest} {}", self.figures) } else { rest.to_owned() };
+        let span = match (model, found) {
+            (Some(model), _) => model.span,
+            (None, Some(g)) if g.rail => g.span,
+            (None, g) => stated_height(&figures).unwrap_or(g.map_or(1, |g| g.span)),
+        };
+        let watts = || WATTS.captures(&figures)?[1].parse::<f64>().ok().filter(|w| *w > 0.);
+        let (words, with) = rest.split_once(" with ").unwrap_or((rest, ""));
+        let mut line = Line {
+            number,
+            text: raw.to_owned(),
+            quantity: asked.min(MAX_QUANTITY),
+            asked,
+            unused: Vec::new(),
+            gear: found,
+            model,
+            span,
+            label: match (model, found) {
+                (None, Some(g)) => g.label.to_owned(),
+                _ => words.trim_end_matches([',', ' ']).to_owned(),
+            },
+            rating: found
+                .filter(|g| is_ups && g.rail && is_pdu(&stand_in(true)))
+                .and_then(|_| stated_rating(&figures)),
+            output_watts: if is_ups && found.is_some_and(|g| !g.rail) && is_rack_ups(&stand_in(false)) {
+                watts()
+            } else {
+                None
+            },
+        };
+        let said = if model.is_some() { with } else { rest };
+        if found.is_none() {
+            line.unused = self.beside;
+            return line;
+        }
+        line.unused = unused::words(said, &self.beside, &line);
+        line
     }
 }
 
@@ -713,6 +865,28 @@ mod tests {
             ("{} (3)", 3),
             ("{}  Qty: 2", 2),
             ("{} qty 2", 2),
+            // As a spreadsheet writes them.
+            ("{}\t2", 2),
+            ("{}\t24", 24),
+            ("{}\t2 pcs", 2),
+            ("{}\tAcme\t2", 2),
+            ("{};2", 2),
+            ("{}; 2", 2),
+            ("2;{}", 2),
+            ("{}: 2", 2),
+            ("| {} | 2 |", 2),
+            ("\"{}\"", 1),
+            ("\"{}\",2", 2),
+            ("\"{}\",\"2\"", 2),
+            ("2,\"{}\"", 2),
+            ("\"{}\"\t2", 2),
+            ("Item\tQty\n{}\t2", 2),
+            ("Qty\tItem\n2\t{}", 2),
+            ("Item,Qty\n\"{}\",2", 2),
+            ("Item,Qty\n{},2", 2),
+            ("Notes;Qty;Item;Serial\nspare 7;2;{};12", 2),
+            ("Item\tMake\tModel\tSerial\tQty\tNotes\n{}\tAcme\t\t12\t2\t3 spare", 2),
+            ("| Item | Qty |\n| --- | ---: |\n| {} | 2 |", 2),
         ];
         for gear in &GEAR {
             let typed = gear.label.replace('×', "x");
@@ -727,6 +901,76 @@ mod tests {
         }
         let line = one("2,Firewall,Dell PowerEdge R750");
         assert!(line.model.is_some(), "a model says more than the name of a kind");
+    }
+
+    fn read(text: &str) -> Vec<(usize, &'static str, String)> {
+        let lines = parse(text).unwrap();
+        let key = |l: &Line| l.gear.map_or("-", |g| g.key);
+        lines.iter().map(|l| (l.quantity, key(l), l.remark().unwrap_or_default())).collect()
+    }
+
+    #[test]
+    fn below_headings_their_columns_decide() {
+        let said = |text: &str| text.to_owned();
+        let table = "Item\tMake\tModel\tSerial\tQty\tNotes\n\
+            Server\tDell\tPowerEdge R750\tSN12\t3\tEast\n\
+            Patch panel (48)\t\t\t77\t2\t\n\
+            Switch, 48 port\t\t\t\t4\t\n\
+            Shelf\t\t\t\t0\t\n\
+            Shelf\t\t\t\tsome\t\n";
+        assert_eq!(
+            read(table),
+            [
+                (3, "server-2u", said("Not used: SN12, East")),
+                (2, "patch-48", said("Not used: 77")),
+                (4, "sw-48", said("")),
+                (0, "shelf", said("")),
+                (1, "shelf", said("Not used: some")),
+            ]
+        );
+        // A position is no quantity, and a price may have commas.
+        let quote = "Pos,Description,Qty.,Unit price\n1,\"Patch panel (48)\",2,\"1,200.00\"\n,,,\n";
+        assert_eq!(read(quote), [(2, "patch-48", said("Not used: 1, 1,200.00"))]);
+        // New headings begin a new table, and a line that keeps to none is read as if alone.
+        let two = "Qty\tItem\n2\tFan tray\nItem,Qty\nFan tray,3\nItem\tQty\n4\tFan tray\n5x Fan tray";
+        assert_eq!(read(two).iter().map(|l| l.0).collect::<Vec<_>>(), [2, 3, 4, 5]);
+        // A table of something else has numbers that count nothing here.
+        let other = "| Device | Type | Behind it |\n| --- | --- | --- |\n| edge | Router | 13 |";
+        assert_eq!(read(other), [(1, "router", said("Not used: edge, 13"))]);
+    }
+
+    #[test]
+    fn what_is_not_understood_is_said() {
+        for (text, quantity, remark) in [
+            ("patch panel, 24", 1, ""),
+            ("patch panel: 24", 1, ""),
+            ("patch panel, 12", 1, "Not used: 12"),
+            ("switch, 48", 1, "Not used: 48"),
+            ("patch panel\t24", 24, ""),
+            ("Server (2U)\t2\t3", 1, "Not used: 2, 3"),
+            ("Server (2U)\t500", 1, "Not used: 500"),
+            ("Server (2U)\t0", 0, ""),
+            ("server, 3 (blue)", 1, "Not used: 3 (blue)"),
+            ("5000 servers", 1, "Not used: 5000"),
+            ("1000x server", 100, "The list says 1000, and 100 is the most"),
+            ("2 x Server (2U), spare", 2, "Not used: spare"),
+            ("Core switch East", 1, "Not used: East"),
+            ("UPS 3000VA", 1, ""),
+            ("UPS 1500VA", 1, "Not used: 1500VA"),
+            ("Patch panel (48)\t48\t2", 1, "Not used: 48, 2"),
+            ("2 x PDU 32A 230V", 2, ""),
+            ("19\" shelf, 2", 2, ""),
+            // A height in the rack, in a long row without headings.
+            ("A-1;Firewall;Main;R1;42;1;attic", 1, "Not used: A-1, Main R1 42 1 attic"),
+        ] {
+            let line = one(text);
+            assert!(line.gear.is_some(), "{text}");
+            assert_eq!(
+                (line.quantity, line.remark().unwrap_or_default().as_str()),
+                (quantity, remark),
+                "{text}"
+            );
+        }
     }
 
     #[test]

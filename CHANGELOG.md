@@ -2,6 +2,16 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.7.2
+
+### Fixed
+
+- **Paste a parts list** takes the quantities of rows from a spreadsheet, also when the item comes first: with a tab,
+  a semicolon, a colon or a comma between them, and with names in quotes.
+- With headings above the rows, their columns decide, in any order and with others between them. The headings are no
+  longer listed as "Not recognised".
+- What it does not understand in a line now stands below it as "Not used", so no number is left out silently.
+
 ## 0.7.1
 
 Cables and plugs in the racks look like the real ones, from every side.

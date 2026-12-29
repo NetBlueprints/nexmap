@@ -669,6 +669,7 @@ impl RackDesigner {
             let more = units.clone().count();
             let missed = first.into_iter().chain(units).filter(|u| u.slot.is_none()).count();
             let (tone, place) = match first {
+                None if line.gear.is_some() => (Tone::Neutral, "None".to_owned()),
                 None => (Tone::Neutral, "Not recognised".to_owned()),
                 Some(_) if missed > 0 && missed == more + 1 => (Tone::Bad, "No room".to_owned()),
                 Some(unit) => {
@@ -696,7 +697,13 @@ impl RackDesigner {
                         .text_color(muted)
                         .child(format!("{}×", line.quantity)),
                 )
-                .child(div().flex_1().min_w_0().truncate().child(line.label.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().child(line.label.clone()))
+                        .children(line.remark().map(|said| div().text_xs().text_color(muted).child(said))),
+                )
                 .child(div().flex_none().font_family(MONO).text_xs().text_color(muted).child(place))
         });
         div()

@@ -391,6 +391,15 @@ pub fn shots() -> Vec<Shot> {
             cx,
         );
     });
+    add("parts-table", 1440., 900., site, |this, window, cx| {
+        this.open_parts_list(window, cx);
+        this.paste_parts(
+            "Item\tMake\tQty\tNotes\nPatch panel (48)\t\t2\t\nServer\tDell R750\t3\tfor the east wing, asked for twice, the \
+            second time by telephone\nCable manager\t\t400\t\nFan tray\t\t0\t\nCoffee machine\t\t1\t",
+            window,
+            cx,
+        );
+    });
     add("patch", 1440., 900., site, |this, window, cx| this.open_patch(window, cx));
     add("cable-drag", 1440., 900., site, |this, _, cx| {
         this.show_single(true, cx);
