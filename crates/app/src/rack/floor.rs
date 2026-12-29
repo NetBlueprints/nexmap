@@ -293,6 +293,26 @@ pub enum Hit {
     Tool(usize, super::zones::Tool),
 }
 
+/// A line with its corners cut as far as their bends do, each of which takes so much of the
+/// pieces beside it.
+pub fn bent(points: &[Point], bend: f64) -> Vec<Point> {
+    let mut out: Vec<Point> = points.first().copied().into_iter().collect();
+    for three in points.windows(3) {
+        let (from, at, to) = (three[0], three[1], three[2]);
+        let long = |p: Point| (p.x - at.x).hypot(p.y - at.y);
+        let by = bend.min(long(from) / 2.).min(long(to) / 2.);
+        let towards = |p: Point| {
+            let share = by / long(p).max(1e-9);
+            Point { x: at.x + (p.x - at.x) * share, y: at.y + (p.y - at.y) * share }
+        };
+        let (start, end) = (towards(from), towards(to));
+        let middle = Point { x: (start.x + end.x) / 4. + at.x / 2., y: (start.y + end.y) / 4. + at.y / 2. };
+        out.extend([start, middle, end]);
+    }
+    out.extend(points.last().filter(|_| points.len() > 1));
+    out
+}
+
 /// How far a point is from a line of straight pieces.
 pub fn distance(points: &[Point], to: Point) -> f64 {
     points

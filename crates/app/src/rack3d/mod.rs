@@ -2,6 +2,7 @@
 //! selection and undo as the flat views. This module lives inside the rack
 //! designer; [`Space`] is its state, and the designer hands the pointer over.
 
+mod aim;
 mod cables;
 mod compass;
 mod ink;
@@ -24,7 +25,7 @@ use gpui_kit::*;
 use nexmap_model::{Point as Flat, PortRef};
 use nexmap_rack::{
     Side,
-    solid::{Box3, Camera, Gaps, Hit as Met, NEAR, Outlook, Room, V3, v3},
+    solid::{Box3, Camera, Frame, Gaps, Outlook, Room, V3, v3},
 };
 
 use super::{
@@ -294,8 +295,17 @@ impl RackDesigner {
         Some(whole)
     }
 
+    /// What was under the pointer is somewhere else once the view moves, so its hint goes.
+    /// The next move of the pointer finds what is there then.
+    fn leave_hover(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.gesture, Gesture::None | Gesture::Pan { .. }) {
+            self.hover_over(None, cx);
+        }
+    }
+
     /// Goes to a camera, smoothly unless motion is reduced.
     fn fly(&mut self, to: Camera, fits: bool, cx: &mut Context<Self>) {
+        self.leave_hover(cx);
         let mut eye = self.space.eye.borrow_mut();
         eye.to = to;
         eye.fits = fits;
@@ -324,6 +334,7 @@ impl RackDesigner {
 
     /// Changes the camera at once, as when it is dragged.
     fn steer(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Camera, (f32, f32))) {
+        self.leave_hover(cx);
         let hull = match self.only().and_then(|i| self.space.room.racks.get(i)) {
             Some(rack) => Some(rack.bounds),
             None => self.space.room.bounds(),
@@ -504,7 +515,7 @@ impl RackDesigner {
         if self.placing.is_some() || self.cable_from.is_some() {
             return false;
         }
-        let hit = self.hit_room(at);
+        let hit = self.hit_room(at, cx);
         if matches!(hit, None | Some(Hit::Cabinet(_))) {
             self.space.pressed = Some((at, hit));
             self.gesture = Gesture::Pan { last: at };
@@ -547,97 +558,15 @@ impl RackDesigner {
         self.focused().is_none_or(|only| only == area).then_some(area)
     }
 
+    /// The picture as it is now.
+    pub(super) fn frame(&self) -> Frame {
+        let eye = self.space.eye.borrow();
+        eye.now.frame(eye.size.0, eye.size.1)
+    }
+
     fn sight(&self, at: Flat) -> (V3, V3) {
-        let eye = self.space.eye.borrow();
-        let frame = eye.now.frame(eye.size.0, eye.size.1);
+        let frame = self.frame();
         (frame.eye, frame.ray(at.x as f32, at.y as f32).unit())
-    }
-
-    /// What is under a place in the picture.
-    pub(super) fn hit_room(&self, at: Flat) -> Option<Hit> {
-        let room = &self.space.room;
-        let (from, along) = self.sight(at);
-        let shot = room.look_among(from, along, |i| self.sees(i), self.space.panels);
-        let eye = self.space.eye.borrow();
-        let frame = eye.now.frame(eye.size.0, eye.size.1);
-        let mut hit = None;
-        if let Some(shot) = &shot {
-            let unit = |u: u32| Some(Hit::Device(room.units.get(u as usize)?.id.clone()));
-            hit = match shot.hit {
-                Met::Rack(index) => Some(Hit::Cabinet(index)),
-                Met::Unit(number) => unit(number),
-                Met::Face { face, x, y } => {
-                    let face = room.faces.get(face as usize)?;
-                    let scale = frame.scale_at(frame.look(from + along * shot.far).z);
-                    // A little slack, so small ports are easy to hit.
-                    let slack = f64::from((2. / scale).clamp(0.8, 3.));
-                    let (x, y) = (f64::from(x), f64::from(y));
-                    let port = face
-                        .drawing
-                        .ports
-                        .iter()
-                        .filter(|p| p.rect.width as f32 * scale > 3.5)
-                        .filter(|p| {
-                            let r = p.rect;
-                            x > r.x - slack
-                                && x < r.x + r.width + slack
-                                && y > r.y - slack
-                                && y < r.y + r.height + slack
-                        })
-                        .min_by(|a, b| {
-                            let far = |r: nexmap_model::Rect| (r.center().x - x).hypot(r.center().y - y);
-                            far(a.rect).total_cmp(&far(b.rect))
-                        });
-                    let device = room.units.get(face.unit as usize)?.id.clone();
-                    Some(match port {
-                        Some(port) => Hit::Port(PortRef { device_id: device, iface_id: port.id.clone() }),
-                        None => Hit::Device(device),
-                    })
-                }
-            };
-        }
-        if matches!(hit, Some(Hit::Port(_))) || !self.cables {
-            return hit;
-        }
-        let limit = match (&hit, shot) {
-            (Some(Hit::Cabinet(_)) | None, _) => f32::INFINITY,
-            (_, shot) => shot.map_or(f32::INFINITY, |s| s.far + 20.),
-        };
-        self.cable_at(&frame, at, limit).or(hit)
-    }
-
-    /// The cable that passes nearest a place in the picture, within reach.
-    fn cable_at(&self, frame: &nexmap_rack::solid::Frame, at: Flat, limit: f32) -> Option<Hit> {
-        let room = &self.space.room;
-        let only = self.only().and_then(|i| room.racks.get(i)).map(|r| r.bounds.grown(2.));
-        let (x, y) = (at.x as f32, at.y as f32);
-        let mut best: Option<(f32, usize)> = None;
-        for (index, cord) in room.cords.iter().enumerate() {
-            let mut last: Option<(f32, f32, f32)> = None;
-            for point in &cord.points {
-                let seen = only.is_none_or(|b| point.x >= b.min.x && point.x <= b.max.x);
-                let p = frame.look(*point);
-                if p.z < NEAR || !seen {
-                    last = None;
-                    continue;
-                }
-                let (px, py) = frame.place(p);
-                let far = p.length();
-                if let Some((lx, ly, lf)) = last {
-                    let (dx, dy) = (px - lx, py - ly);
-                    let long = dx * dx + dy * dy;
-                    let t =
-                        if long > 0. { (((x - lx) * dx + (y - ly) * dy) / long).clamp(0., 1.) } else { 0. };
-                    let off = (x - lx - dx * t).hypot(y - ly - dy * t);
-                    let reach = (3.5 * frame.scale_at(p.z)).max(3.5);
-                    if off <= reach && lf + (far - lf) * t < limit && best.is_none_or(|(b, _)| off < b) {
-                        best = Some((off, index));
-                    }
-                }
-                last = Some((px, py, far));
-            }
-        }
-        best.and_then(|(_, i)| room.cords.get(i)).map(|c| Hit::Cable(c.id.clone()))
     }
 
     /// Where a line of sight meets the side of the racks being worked on, as a

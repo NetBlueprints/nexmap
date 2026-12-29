@@ -2,6 +2,7 @@
 //! are powered and cabled, and what to put right.
 
 mod adding;
+mod aim;
 mod areas;
 mod between;
 mod bits;

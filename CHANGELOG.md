@@ -11,15 +11,23 @@ Cables and plugs in the racks look like the real ones, from every side.
 - **Every cable ends in a plug of its own kind**, straight in its port: a latch for copper, two small plugs for
   fibre, a metal end for a DAC, a block for power. You see them in 3D, in **Row** and **Single**, from the front and
   the rear, and in the PDF or picture you export.
-- **Cables in 3D are round and bend as cables do.** They lie beside each other and not through each other, and
-  go through the rings of the managers.
+- **Cables in 3D are round and bend as cables do.** They lie beside each other where there is room,
+  and go through the rings of the managers. A cable you add moves none that is there.
 - **They stay the same while you turn the view.** Before, cables and plugs changed their form as soon as it moved.
 - An empty jack shows on which side its latch goes.
 - A cable you are drawing in 3D is as thick as it will be when it is plugged in.
+- **The drawing you export says which cables go to other racks**, how many and where. They have a plug in their port.
 
 ### Fixed
 
 - The dashes of a console cable and a telephone lead were missing in **Row** and **Single**, though the key showed them.
+- Where cables cross each other or a port, the pointer takes what is in front. While you draw a cable, ports still
+  come first.
+- **Connect ports** never joins a port that your search no longer shows.
+- The key of the cables shows fibre in the colours it is drawn in, OM4 apart from OS2.
+- The details of a fibre with a module at one end say "OM4 fibre" and not "OM4 fibre, SFP+ to LC".
+- **Paste a parts list** knows a leaf switch, and every item under its name in the library.
+- The hint at a cable goes away when the view turns.
 
 ## 0.7.0
 

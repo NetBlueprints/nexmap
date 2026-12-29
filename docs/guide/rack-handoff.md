@@ -39,7 +39,7 @@ A project from elsewhere may have prices for its gear. **Materials** adds them u
 
 **Export** in the rack designer starts with the rack you are looking at, and holds only racks. **Take the whole design** goes to the [sheet](sheet.md), which has the network and the services as well.
 
-- **Rack drawing** has every rack from the front and the back, as PDF, PNG or SVG. Each [kind of cable](rack-cabling.md#kinds-of-cable) has its own form, and a key below the racks names those that are there, so a print in black and white says the same.
+- **Rack drawing** has every rack from the front and the back, as PDF, PNG or SVG. Each [kind of cable](rack-cabling.md#kinds-of-cable) has its own form, and a key below the racks names those that are there, so a print in black and white says the same. Cables to other racks are not drawn. Each rack has a line below it that counts them and names those racks, and the cable list has them all.
 - **Install packet** has that, and then every cable, power cord and part, with a box to tick for each. Racks in [rooms](rack-areas.md#print-it) come room by room, after a list of contents.
 - [Labels](rack-labels.md) go on the cables, devices and panels.
 

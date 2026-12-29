@@ -1159,7 +1159,7 @@ impl RackDesigner {
 
     /// The menu of what is under a place in the window.
     fn open_menu_at(&mut self, at: gpui_kit::Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let hit = self.under_window(at);
+        let hit = self.under_window(at, cx);
         let entries = match hit {
             Some(Hit::Plate(index) | Hit::Cabinet(index)) => {
                 if !self.is_picked(index) {

@@ -255,6 +255,10 @@ fn resting_on_a_port_lights_the_run(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, _| v.lit_run().to_vec()), [Id::from("one")]);
     cx.simulate_mouse_move(point(px(FLOOR.0), px(FLOOR.1)), None, Modifiers::default());
     assert!(view.read_with(cx, |v, _| v.lit_run().is_empty()));
+    // It is somewhere else once the view turns, also when the pointer rests.
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_keystrokes("secondary-right");
+    assert!(view.read_with(cx, |v, _| v.lit_run().is_empty()));
 }
 
 #[gpui_kit::test]

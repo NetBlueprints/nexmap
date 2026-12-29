@@ -17,15 +17,15 @@ use nexmap_rack::{
     placement::Fixing,
     power::{FeedFailure, kilowatts},
     solid::{
-        Art, Block, Box3, Cover, Drawing, Face, Flank, Frame, Line, Loose, NEAR, RackSolid, Room, Sheet,
-        Stuff, Thing, Turn, Unit, V3, clip_near, v3,
+        Art, Block, Box3, Cord, Cover, Drawing, Face, Flank, Frame, Line, Loose, NEAR, RackSolid, Room,
+        Sheet, Stuff, Thing, Turn, Unit, V3, clip_near, v3,
     },
 };
 
 use super::{
     super::{
         floor::{Floor, Hit, Work},
-        kinds::Shown,
+        kinds::{Kinds, Shown},
         paint::Look,
         palette::{Palette, hex},
     },
@@ -112,6 +112,12 @@ fn readable(mut colour: Hsla, c: &Palette) -> Hsla {
     colour
 }
 
+/// The colour a cable is drawn in: its own, or that of its kind.
+pub(super) fn colour_of(cord: &Cord, mark: &Mark, kinds: &Kinds, c: &Palette) -> Hsla {
+    let by_kind = kinds.by_kind.as_ref().and_then(|all| all.get(mark.colour));
+    readable(hex(by_kind.unwrap_or(&cord.colour)).unwrap_or(c.muted), c)
+}
+
 const MATERIALS: [Material; 25] = {
     use Material::*;
     [
@@ -132,14 +138,11 @@ pub fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mu
     let failure = look
         .failure
         .and_then(|(feed, t)| Some((&scene.work?.analysis.failures[usize::from(feed == Feed::B)], t)));
-    let mark = |cord: &nexmap_rack::solid::Cord| {
+    let mark = |cord: &Cord| {
         let known = scene.work.and_then(|w| w.marks.get(&cord.id).copied());
         known.unwrap_or(Mark { family: cord.family, colour: cord.family.key(), feed: None })
     };
-    let own = |cord: &nexmap_rack::solid::Cord| {
-        let by_kind = look.kinds.by_kind.as_ref().and_then(|all| all.get(mark(cord).colour));
-        readable(hex(by_kind.unwrap_or(&cord.colour)).unwrap_or(c.muted), &c)
-    };
+    let own = |cord: &Cord| colour_of(cord, &mark(cord), &look.kinds, &c);
     let mut cords: Vec<(Hsla, Option<f32>)> = scene.room.cords.iter().map(|c0| (own(c0), None)).collect();
     let kinds = scene.room.cords.iter().map(|c0| (c0.family, look.kinds.of(c0.family))).collect();
     if let Some(trace) = &look.trace {

@@ -23,10 +23,10 @@ use nexmap_rack::{
 };
 
 use super::{
+    aim,
     bits::{segments, tool},
-    floor::{Hit, distance},
+    floor::Hit,
     kinds::KEY_BESIDE,
-    kinds::Shown,
     notes,
     paint::{self, Look},
     palette::hex,
@@ -98,7 +98,7 @@ impl RackDesigner {
         self.active().filter(|_| self.single)
     }
 
-    fn hit(&self, at: Point) -> Option<Hit> {
+    fn hit(&self, at: Point, cx: &App) -> Option<Hit> {
         let camera = self.camera.borrow();
         let (view, detail) = (camera.view, camera.detail);
         let scale = view.scale;
@@ -114,7 +114,7 @@ impl RackDesigner {
         {
             return Some(hit);
         }
-        let mut device = None;
+        let (mut device, mut port) = (None, None);
         if let Some(index) = index {
             for id in self.floor.gear.get(index).into_iter().flatten().rev() {
                 let Some(shared) = self.document().devices.get_shared(id.as_str()) else { continue };
@@ -127,15 +127,17 @@ impl RackDesigner {
                     && let Some(plan) = self.faces.borrow_mut().get(shared, self.side, Detail::Full)
                 {
                     // A little slack, so small ports are easy to hit.
-                    let near = plan.ports.iter().find(|p| {
-                        let r = p.rect;
-                        let wide =
-                            Rect { x: r.x - 0.6, y: r.y - 0.8, width: r.width + 1.2, height: r.height + 1.6 };
-                        wide.contains(Point { x: at.x - place.x, y: at.y - place.y })
-                    });
-                    if let Some(port) = near {
-                        return Some(Hit::Port(PortRef { device_id: id.clone(), iface_id: port.id.clone() }));
-                    }
+                    let (x, y) = (at.x - place.x, at.y - place.y);
+                    port = plan
+                        .ports
+                        .iter()
+                        .map(|p| (aim::beside(p.rect, x, y), p))
+                        .filter(|(off, _)| *off < 0.8)
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                        .map(|(off, p)| aim::Near {
+                            what: PortRef { device_id: id.clone(), iface_id: p.id.clone() },
+                            off: off * scale,
+                        });
                 }
                 break;
             }
@@ -147,23 +149,12 @@ impl RackDesigner {
             let at = Point { x: at.x - c.x, y: at.y - c.y };
             device = super::brackets::unit_at(&self.floor, index, at);
         }
-        if self.cables
-            && (detail == Detail::Full || index.is_none())
-            && let Some(work) = &self.work
-        {
-            let reach = 3. / scale;
-            let near = work
-                .paths
-                .iter()
-                .filter_map(|p| p.seen_from(self.side))
-                .filter(|p| self.document().rack_cables.contains(p.cable.as_str()))
-                .filter(|p| self.kinds.of(self.mark(&p.cable).family) != Shown::Hidden)
-                .map(|p| (distance(&p.points, at), p))
-                .filter(|(d, _)| *d <= reach)
-                .min_by(|a, b| a.0.total_cmp(&b.0));
-            if let Some((_, path)) = near {
-                return Some(Hit::Cable(path.cable.clone()));
-            }
+        let work = self.work.as_ref().filter(|_| self.cables);
+        let cable = work.and_then(|work| paint::cable_at(&self.floor, &self.look(cx), work, at, cx));
+        // From afar cables are everywhere, and gear is meant beside them.
+        let cable = cable.filter(|c| c.off == 0. || detail == Detail::Full || index.is_none());
+        if let Some(hit) = self.on_top(port, cable) {
+            return Some(hit);
         }
         // The roof and the base of a cabinet are where it is picked up.
         let edge =
@@ -198,13 +189,24 @@ impl RackDesigner {
     }
 
     /// What is under a place in the window.
-    pub(super) fn under_window(&self, position: gpui_kit::Point<Pixels>) -> Option<Hit> {
-        self.under(position, self.on_floor(position))
+    pub(super) fn under_window(&self, position: gpui_kit::Point<Pixels>, cx: &App) -> Option<Hit> {
+        self.under(position, self.on_floor(position), cx)
     }
 
     /// What is under the pointer, at a window position or its place on the floor.
-    fn under(&self, position: gpui_kit::Point<Pixels>, at: Point) -> Option<Hit> {
-        if self.space.on { self.hit_room(self.local(position)) } else { self.hit(at) }
+    fn under(&self, position: gpui_kit::Point<Pixels>, at: Point, cx: &App) -> Option<Hit> {
+        if self.space.on { self.hit_room(self.local(position), cx) } else { self.hit(at, cx) }
+    }
+
+    /// The port at a place on the stage, whatever lies over it.
+    fn port_beneath(&mut self, local: Point, cx: &App) -> Option<PortRef> {
+        let was = std::mem::replace(&mut self.cable_tool, true);
+        let hit = if self.space.on { self.hit_room(local, cx) } else { self.hit(self.scene(local), cx) };
+        self.cable_tool = was;
+        match hit {
+            Some(Hit::Port(port)) => Some(port),
+            _ => None,
+        }
     }
 
     // ---- the pointer -----------------------------------------------------
@@ -238,7 +240,7 @@ impl RackDesigner {
             }
             return;
         }
-        let hit = self.under(event.position, at);
+        let hit = self.under(event.position, at, cx);
         if let Some(from) = self.cable_from.clone() {
             let port = hit.as_ref().and_then(|h| self.port_meant(h, Some(&from)));
             match (port, &hit) {
@@ -367,7 +369,7 @@ impl RackDesigner {
                 }
             }
             Gesture::None => {
-                let hit = if over { self.under(event.position, at) } else { None };
+                let hit = if over { self.under(event.position, at, cx) } else { None };
                 self.hover_over(hit, cx);
             }
             Gesture::Pan { last } => {
@@ -393,7 +395,7 @@ impl RackDesigner {
                 cx.notify();
             }
             Gesture::Cable { from, moving, .. } => {
-                let port = self.under(event.position, at).and_then(|h| self.port_meant(&h, Some(&from)));
+                let port = self.under(event.position, at, cx).and_then(|h| self.port_meant(&h, Some(&from)));
                 self.hover = port.filter(|p| *p != from).map(Hit::Port);
                 self.gesture = Gesture::Cable { from, to: at, moving };
                 cx.notify();
@@ -418,6 +420,13 @@ impl RackDesigner {
     }
 
     fn start_drag(&mut self, hit: Option<Hit>, from: Point, at: Point, cx: &mut Context<Self>) {
+        // A cable is not dragged, so what is meant is the free port that it lies over.
+        let hit = match hit {
+            Some(Hit::Cable(_)) => {
+                self.port_beneath(from, cx).filter(|p| self.plug_in(p).is_none()).map(Hit::Port)
+            }
+            hit => hit,
+        };
         match hit {
             Some(Hit::Port(port)) => {
                 self.unfollow(cx);
@@ -478,7 +487,7 @@ impl RackDesigner {
         cx.notify();
     }
 
-    fn hover_over(&mut self, hit: Option<Hit>, cx: &mut Context<Self>) {
+    pub(in crate::rack) fn hover_over(&mut self, hit: Option<Hit>, cx: &mut Context<Self>) {
         if hit == self.hover {
             return;
         }
@@ -562,7 +571,8 @@ impl RackDesigner {
                 // Let go over nothing, a cable stays in the port it was in.
                 _ => {
                     if self.on_stage(self.pointer)
-                        && let Some(Hit::Device(id)) = self.under(self.pointer, self.on_floor(self.pointer))
+                        && let Some(Hit::Device(id)) =
+                            self.under(self.pointer, self.on_floor(self.pointer), cx)
                         && id != from.device_id
                     {
                         self.refuse(self.miss(&id), cx);

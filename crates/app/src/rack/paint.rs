@@ -29,8 +29,8 @@ use nexmap_rack::{
 };
 
 use super::{
-    brackets,
-    floor::{Faces, Floor, Hit, Plan, Work},
+    aim, brackets,
+    floor::{Faces, Floor, Hit, Plan, Work, bent, distance},
     kinds::{self, Kinds, Marks, Shown, UNKNOWN},
     notes,
     palette::{Palette, hex},
@@ -444,8 +444,8 @@ fn crossings(pen: &mut Pen, floor: &Floor, look: &Look, work: &Work, c: &Palette
     if look.zone.is_some() {
         return;
     }
-    let width = px(((3. * pen.view.scale) as f32).clamp(1.2, 7.));
-    let busy = look.trace.is_some() || look.cable.is_some() || look.lit.is_some();
+    let width = px(thickness(pen.view.scale));
+    let busy = is_busy(look);
     for path in &work.paths {
         let Some([a, b]) = path.gap.and_then(|at| path.points.get(at..at + 2)) else { continue };
         let Some(cable) = floor.document.rack_cables.get(path.cable.as_str()) else { continue };
@@ -908,14 +908,13 @@ struct Near<'a> {
     shown: Shown,
 }
 
-fn cables(pen: &mut Pen, floor: &Floor, look: &Look, work: &Work, c: &Palette, visible: &Rect) {
-    let s = pen.view.scale;
+/// The cables that show in a part of the drawing.
+fn near<'a>(floor: &Floor, look: &Look, work: &'a Work, c: &Palette, visible: &Rect) -> Vec<Near<'a>> {
     let only = look.only.and_then(|i| floor.cabinet(i));
     let zone = look.zone.and_then(|i| floor.area(i)).map(|z| z.rect);
     let marks: &Marks = &work.marks;
     let mut inks: HashMap<(&str, &str), Hsla> = HashMap::new();
-    let near: Vec<Near> = work
-        .paths
+    work.paths
         .iter()
         .filter(|p| look.lifted.as_ref() != Some(&p.cable))
         .filter_map(|p| p.seen_from(look.side))
@@ -945,27 +944,47 @@ fn cables(pen: &mut Pen, floor: &Floor, look: &Look, work: &Work, c: &Palette, v
                 .or_insert_with(|| look.kinds.colour(cable, &mark, c));
             Some(Near { path, mark, colour, shown })
         })
-        .collect();
-    let width = ((3. * s) as f32).clamp(1.2, 7.);
-    let busy = look.trace.is_some() || look.cable.is_some() || look.lit.is_some();
-    let round = near.len() <= ROUND_LIMIT && s > 0.2;
+        .collect()
+}
 
-    // Cables of a rack that is not shown stop at the edge of the one that is.
-    let clip = only.map(|cabinet| {
-        let area = pen.rect(Rect {
+/// Where cables are drawn, when that is not everywhere. Those of a rack that is not shown stop
+/// at the edge of the one that is.
+fn clip(floor: &Floor, look: &Look) -> Option<Rect> {
+    if let Some(cabinet) = look.only.and_then(|i| floor.cabinet(i)) {
+        return Some(Rect {
             x: cabinet.x - 26.,
             width: cabinet.width + 52.,
             y: cabinet.y - 260.,
             height: cabinet.height + 260.,
         });
-        area.intersect(&pen.bounds)
-    });
-    let clip = clip.or_else(|| {
-        let zone = zone?;
-        let area = pen.rect(Rect { y: -1e5, height: 2e5, ..zone });
-        Some(area.intersect(&pen.bounds))
-    });
-    if let Some(cabinet) = only {
+    }
+    let zone = floor.area(look.zone?)?.rect;
+    Some(Rect { y: -1e5, height: 2e5, ..zone })
+}
+
+/// Whether something else is looked at, so that all other cables step back.
+fn is_busy(look: &Look) -> bool {
+    look.trace.is_some() || look.cable.is_some() || look.lit.is_some()
+}
+
+/// How large the bends of a cable are, in pixels.
+fn bend(scale: f64) -> f64 {
+    (14. * scale).clamp(1., 16.)
+}
+
+/// How thick a patch cable is drawn, in pixels.
+fn thickness(scale: f64) -> f32 {
+    ((3. * scale) as f32).clamp(1.2, 7.)
+}
+
+fn cables(pen: &mut Pen, floor: &Floor, look: &Look, work: &Work, c: &Palette, visible: &Rect) {
+    let s = pen.view.scale;
+    let near = near(floor, look, work, c, visible);
+    let width = thickness(s);
+    let busy = is_busy(look);
+    let round = near.len() <= ROUND_LIMIT && s > 0.2;
+    let clip = clip(floor, look).map(|area| pen.rect(area).intersect(&pen.bounds));
+    if let Some(cabinet) = look.only.and_then(|i| floor.cabinet(i)) {
         leaving(pen, floor, look, &near, cabinet, c);
     }
     let (bounds, view) = (pen.bounds, pen.view);
@@ -1047,9 +1066,16 @@ fn leaving(pen: &mut Pen, floor: &Floor, look: &Look, near: &[Near], cabinet: Re
     }
 }
 
-fn draw_cables(pen: &mut Pen, look: &Look, near: &[Near], width: f32, busy: bool, round: bool, c: &Palette) {
-    // Cables of one look go together, thin ones over thick ones.
-    let mut groups: BTreeMap<(i32, Family, bool, [u32; 3]), Vec<&Near>> = BTreeMap::new();
+/// Cables that are drawn together: of one kind and colour, and shown in full or not. The thick
+/// ones come first, so that thin ones lie over them.
+type Alike = (i32, Family, bool, [u32; 3]);
+
+/// Cables in the order they are drawn, and after them those that are looked at.
+fn in_order<'n, 'a>(
+    look: &Look,
+    near: &'n [Near<'a>],
+) -> (BTreeMap<Alike, Vec<&'n Near<'a>>>, Vec<&'n Near<'a>>) {
+    let mut groups: BTreeMap<Alike, Vec<&Near>> = BTreeMap::new();
     let mut live: Vec<&Near> = Vec::new();
     for one in near {
         if is_live(look, one) {
@@ -1060,6 +1086,42 @@ fn draw_cables(pen: &mut Pen, look: &Look, near: &[Near], width: f32, busy: bool
             groups.entry((thick, one.mark.family, one.shown == Shown::Full, ink)).or_default().push(one);
         }
     }
+    let order = |path: &CablePath| {
+        look.trace.as_ref().and_then(|t| t.cables.iter().position(|c| *c == path.cable)).unwrap_or(0)
+    };
+    live.sort_by_key(|n| order(&n.path));
+    (groups, live)
+}
+
+/// The cable that is drawn on top at a point of the floor, or the one that passes closest by.
+pub fn cable_at(floor: &Floor, look: &Look, work: &Work, at: Point, cx: &App) -> Option<aim::Near<Id>> {
+    let scale = look.view.scale;
+    if clip(floor, look).is_some_and(|area| !area.contains(at)) {
+        return None;
+    }
+    let width = f64::from(thickness(scale));
+    // The thickest there is, with room beside it.
+    let reach = (width * 2. + aim::BESIDE + aim::LEAST) / scale;
+    let around = Rect { x: at.x - reach, y: at.y - reach, width: 2. * reach, height: 2. * reach };
+    let near = near(floor, look, work, &Palette::of(cx), &around);
+    let (groups, live) = in_order(look, &near);
+    let mut best: Option<(f64, f64, &Near)> = None;
+    for one in groups.values().flatten().chain(&live) {
+        let own = width * form(one.mark.family).width;
+        let half = if is_live(look, one) { own.max(2.) } else { own } / 2.;
+        let line = bent(&one.path.points, bend(scale) / scale);
+        let off = (distance(&line, at) * scale - half).max(0.);
+        // Of those that it is on, the last.
+        if best.is_none_or(|(least, ..)| off <= least) {
+            best = Some((off, half, one));
+        }
+    }
+    let (off, half, one) = best?;
+    aim::Near::cable(one.path.cable.clone(), off, half)
+}
+
+fn draw_cables(pen: &mut Pen, look: &Look, near: &[Near], width: f32, busy: bool, round: bool, c: &Palette) {
+    let (groups, live) = in_order(look, near);
     for ((_, family, full, _), group) in &groups {
         let Some(first) = group.first() else { continue };
         let faded = busy || !full;
@@ -1091,10 +1153,6 @@ fn draw_cables(pen: &mut Pen, look: &Look, near: &[Near], width: f32, busy: bool
     // The light runs along the cables one after another.
     let lengths: Vec<f64> = live.iter().map(|n| length(&n.path)).collect();
     let mut left = lengths.iter().sum::<f64>() * f64::from(reach);
-    let order = |path: &CablePath| {
-        look.trace.as_ref().and_then(|t| t.cables.iter().position(|c| *c == path.cable)).unwrap_or(0)
-    };
-    live.sort_by_key(|n| order(&n.path));
     for one in live {
         let own = length(&one.path);
         let share = if own > 0. { (left / own).clamp(0., 1.) } else { 1. };
@@ -1293,7 +1351,7 @@ fn ends<'a>(one: &'a Near) -> [(Option<&'a Point>, Option<&'a Point>); 2] {
 /// Draws paths of one colour as one shape, with their corners rounded. `share`
 /// draws only the first part of each.
 fn stroke(pen: &mut Pen, paths: &[&CablePath], width: f32, colour: Hsla, share: f64) {
-    let radius = (14. * pen.view.scale).clamp(1., 16.);
+    let radius = bend(pen.view.scale);
     for some in paths.chunks(60) {
         let mut shape = PathBuilder::stroke(px(width));
         for path in some {

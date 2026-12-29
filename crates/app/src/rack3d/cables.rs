@@ -9,7 +9,7 @@ use nexmap_engine::fit::cable::Family;
 use nexmap_rack::{
     cable_look::form,
     faceplate::Material,
-    solid::{CORD_LAYER_MM, End, Line, NEAR, Plug, Skin, Slab, V3, v3},
+    solid::{CORD_LAYER_MM, End, Frame, Line, NEAR, Plug, Skin, Slab, V3, v3},
 };
 
 use super::{
@@ -240,10 +240,10 @@ pub(super) enum Across {
 const LIGHT: P2 = (-0.34, -0.94);
 
 /// Half the width of a cable from which it has a darker edge.
-const EDGED: f32 = 1.5;
+pub(super) const EDGED: f32 = 1.5;
 
 /// Half the width of a plug up to which it is drawn as part of its cable.
-const THIN: f32 = 1.1;
+pub(super) const THIN: f32 = 1.1;
 
 /// Half the larger side of a plug in the picture up to which its parts do not show.
 const SMALL: f32 = 3.5;
@@ -857,16 +857,7 @@ impl<'a> Artist<'a> {
     /// The shape of a plug as a whole, in one colour. Its sides are where they are when it is
     /// drawn in full.
     fn silhouette(&self, line: &Line, plug: &Plug, colour: Hsla, painted: &mut Painted) {
-        let way = (line.points[1] - line.points[0]) * (1. / plug.long);
-        let ends = plug.outline.map(|e| {
-            let middle = line.points[0] + way * e.out;
-            corners(&e).map(|(x, y)| self.frame.place(self.frame.look(middle + v3(x, y, 0.))))
-        });
-        for pair in ends.windows(2) {
-            let mut points = [(0., 0.); 16];
-            points[..8].copy_from_slice(&pair[0]);
-            points[8..].copy_from_slice(&pair[1]);
-            let hull = round_about(&mut points);
+        for hull in outlines(&self.frame, line, plug) {
             painted.fill(colour, &hull);
         }
     }
@@ -1060,7 +1051,7 @@ impl Painted {
 }
 
 /// A number for a colour, for putting those that are the same together.
-fn code(c: Hsla) -> u32 {
+pub(super) fn code(c: Hsla) -> u32 {
     ((c.h * 255.) as u32) << 16 | ((c.s * 255.) as u32) << 8 | (c.l * 255.) as u32
 }
 
@@ -1083,6 +1074,21 @@ fn round_about(points: &mut [P2]) -> Vec<P2> {
         out.pop();
     }
     out
+}
+
+/// The two halves of a plug as it is in the picture, one after the other along it.
+pub(super) fn outlines(frame: &Frame, line: &Line, plug: &Plug) -> [Vec<P2>; 2] {
+    let way = (line.points[1] - line.points[0]) * (1. / plug.long);
+    let ends = plug.outline.map(|e| {
+        let middle = line.points[0] + way * e.out;
+        corners(&e).map(|(x, y)| frame.place(frame.look(middle + v3(x, y, 0.))))
+    });
+    [0, 1].map(|i| {
+        let mut points = [(0., 0.); 16];
+        points[..8].copy_from_slice(&ends[i]);
+        points[8..].copy_from_slice(&ends[i + 1]);
+        round_about(&mut points)
+    })
 }
 
 /// The same as if nothing were cut off. The last four are not used.
