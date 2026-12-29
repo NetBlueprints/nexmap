@@ -125,6 +125,25 @@ fn without_a_way_out_the_larger_part_is_what_is_left() {
     assert_eq!(points, [("c".to_owned(), 2), ("b".to_owned(), 1), ("d".to_owned(), 1)]);
 }
 
+/// An id is made at random, so the same drawing listed them in another order each time.
+#[test]
+fn single_points_alike_go_by_their_names() {
+    let row = ["SW-2", "SW-10", "SW-9", "SW-1"];
+    for turn in 0..row.len() {
+        let mut design = Design::new().device(DeviceType::Isp, "isp", |_| {});
+        for (i, name) in row.iter().enumerate() {
+            let id = format!("id-{}", (i + turn) % row.len());
+            design = design.device(DeviceType::Switch, &id, |d| d.name = (*name).into());
+            design = design.device(DeviceType::Server, &format!("on-{id}"), |_| {});
+            design = design.links(&[("isp", &id), (&id, &format!("on-{id}"))]);
+        }
+        let report = analyze_health(&design.0);
+        let name = |id: &Id| design.0.devices.get(id.as_str()).unwrap().name.clone();
+        let names: Vec<_> = report.single_points.iter().map(name).collect();
+        assert_eq!(names, ["SW-1", "SW-2", "SW-9", "SW-10"], "turn {turn}");
+    }
+}
+
 #[test]
 fn only_members_of_one_port_channel_can_conflict() {
     let conflicts = |edits: [fn(&mut nexmap_model::Link); 2]| {
@@ -284,7 +303,10 @@ fn single_points_match_failing_each_device_in_turn() {
                 point.isolates > 0 && !is_outside(kind)
             })
             .collect();
-        want.sort_by(|a, b| b.isolates.cmp(&a.isolates).then_with(|| a.device.cmp(&b.device)));
+        let name = |id: &Id| display_name(design.0.devices.get(id.as_str()).unwrap()).to_owned();
+        want.sort_by_key(|p| {
+            (std::cmp::Reverse(p.isolates), name(&p.device).chars().count(), name(&p.device))
+        });
         assert_eq!(single_points(&design.0), want, "round {round}");
     }
 }

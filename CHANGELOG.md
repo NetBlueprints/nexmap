@@ -13,6 +13,9 @@ Whatever NexMap says about your design is so.
   a few points.
 - **Units are counted as units, and cords as cords.** Two servers with two cords each were "4 units" that need a cord. A
   server with both its cords on one feed is no longer called single-corded.
+- **At home nobody is offered a second router.** The panel beside the drawing had a button for it, while **What helps
+  most?** said that it rarely pays.
+- **Weak points alike are in the order of their names**, and stay in it.
 
 ## 0.7.1
 

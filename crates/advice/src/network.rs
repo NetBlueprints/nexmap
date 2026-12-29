@@ -12,7 +12,7 @@ use nexmap_engine::{
     iface::is_management,
     topology::display_name,
 };
-use nexmap_model::{Device, DeviceType, Id, PortRef};
+use nexmap_model::{Device, DeviceType, Document, Id, PortRef};
 use nexmap_plan::resilience::{TwinPlan, single_points};
 use nexmap_rack::{
     Fleet,
@@ -79,8 +79,26 @@ fn is_wall(kind: &DeviceType) -> bool {
 
 /// One router and what a household has: nothing here is worth a second of anything.
 pub(crate) fn is_home(sums: &Sums) -> bool {
-    use DeviceType::*;
     let kinds: Vec<&DeviceType> = sums.joined().map(|i| &sums.devices[i].device_type).collect();
+    is_household(&kinds) && sums.document.racks.is_empty()
+}
+
+/// The same of a design, for whoever would offer a second one of something: at home it rarely
+/// pays.
+pub fn at_home(document: &Document) -> bool {
+    let ends: HashSet<&Id> = document
+        .links
+        .iter()
+        .filter(|l| l.source_id != l.target_id)
+        .flat_map(|l| [&l.source_id, &l.target_id])
+        .collect();
+    let joined = document.devices.iter().filter(|d| ends.contains(&d.id));
+    let kinds: Vec<&DeviceType> = joined.map(|d| &d.device_type).collect();
+    is_household(&kinds) && document.racks.is_empty()
+}
+
+fn is_household(kinds: &[&DeviceType]) -> bool {
+    use DeviceType::*;
     let routers = kinds.iter().filter(|k| matches!(k, Router | CellularRouter)).count();
     let works = |k: &&DeviceType| {
         matches!(
@@ -100,7 +118,6 @@ pub(crate) fn is_home(sums: &Sums) -> bool {
     };
     kinds.len() <= SMALL
         && routers <= 1
-        && sums.document.racks.is_empty()
         && !kinds.iter().any(works)
         && kinds.iter().any(|k| matches!(k, Router | CellularRouter | Modem | Ont))
 }

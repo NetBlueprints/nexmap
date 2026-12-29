@@ -39,6 +39,9 @@ pub struct Soundness {
     pub says: Option<&'static str>,
     /// Too little is connected for the number to mean anything.
     pub early: bool,
+    /// One router and what a household has. A second one of anything rarely pays there, so
+    /// nobody is offered one.
+    pub at_home: bool,
 }
 
 impl Soundness {
@@ -48,7 +51,8 @@ impl Soundness {
         let drawn = document.devices.iter().filter(|d| !d.is_parked());
         let (drawn, joined) =
             drawn.fold((0, 0), |(all, joined), d| (all + 1, joined + usize::from(ends.contains(&d.id))));
-        let say = |tone, word| Self { tone, word, says: None, early: false };
+        let at_home = nexmap_advice::at_home(document);
+        let say = |tone, word| Self { tone, word, says: None, early: false, at_home };
         if joined * 2 < drawn {
             return Self {
                 says: Some("Most of the devices are not connected to anything yet."),
@@ -58,6 +62,10 @@ impl Soundness {
         }
         match health.score {
             80.. => say(Tone::Good, "Sound"),
+            _ if at_home => Self {
+                says: Some("One router is normal at home, and a second one rarely pays."),
+                ..say(Tone::Neutral, "No backup")
+            },
             _ if joined <= SMALL => Self {
                 says: Some(
                     "Most small networks hang on a box or two, and that is fine. A backup is for what must not stop.",

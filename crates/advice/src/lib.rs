@@ -18,6 +18,7 @@ use nexmap_model::{Document, Id};
 use nexmap_rack::Feed;
 
 pub use change::Change;
+pub use network::at_home;
 pub use promise::{Promise, Today, When};
 pub use sums::{WEIGHTS, weight};
 

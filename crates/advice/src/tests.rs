@@ -483,6 +483,18 @@ fn what_is_promised_holds_in_random_designs() {
     assert!(seen.iter().all(|n| *n > 20), "every kind of change was tried: {seen:?} of {lines}");
 }
 
+/// The panels ask about the design, and the list about its sums. Both mean the same.
+#[test]
+fn what_is_a_home_is_so_everywhere() {
+    let mut homes = 0;
+    for (name, document) in designs() {
+        let at_home = at_home(&document);
+        assert_eq!(at_home, crate::network::is_home(&crate::sums::Sums::new(&document)), "{name}");
+        homes += usize::from(at_home);
+    }
+    assert!(homes > 0);
+}
+
 /// Two cores, access switches on one of them, and what hangs on those.
 fn office() -> Document {
     let mut document = design(

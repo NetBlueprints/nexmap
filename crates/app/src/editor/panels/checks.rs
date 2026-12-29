@@ -384,7 +384,7 @@ impl Panel {
     pub(super) fn health(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let analysis = self.analysis.read(cx);
         let (health, redundancy) = (analysis.health.clone(), analysis.redundancy.clone());
-        let Soundness { tone, word, says, early } = analysis.soundness;
+        let Soundness { tone, word, says, early, at_home } = analysis.soundness;
         let document = self.session.read(cx).document().clone();
         // The list takes the room of all of it: there is enough to read in it.
         if self.helps.read(cx).is_open() {
@@ -458,7 +458,7 @@ impl Panel {
             .enumerate()
             .map(|(i, issue)| {
                 let about = issue.clone();
-                let backup = (issue.code == Code::SinglePointOfFailure)
+                let backup = (issue.code == Code::SinglePointOfFailure && !at_home)
                     .then(|| issue.objects.first().filter(|id| document.devices.contains(id.as_str())))
                     .flatten()
                     .cloned();
@@ -546,7 +546,7 @@ impl Panel {
                         el.child(div().px_2().flex().child(badge(Tone::Good, "Nothing lowers the score", cx)))
                     })
                     .children(risks)
-                    .when(plan.len() > 1, |el| {
+                    .when(plan.len() > 1 && !at_home, |el| {
                         el.child(
                             div().flex().px_2().pt_2().child(
                                 Button::new("harden")

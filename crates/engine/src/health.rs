@@ -162,7 +162,16 @@ pub(crate) fn single_points_in(graph: &Graph) -> Vec<SinglePoint> {
         .filter(|(device, isolates)| *isolates > 0 && !is_outside(&device.device_type))
         .map(|(device, isolates)| SinglePoint { device: device.id.clone(), isolates })
         .collect();
-    points.sort_by(|a, b| b.isolates.cmp(&a.isolates).then_with(|| a.device.cmp(&b.device)));
+    // Equals go by their names, "SW-2" before "SW-10": an id says nothing to anybody, and is
+    // another one in every copy.
+    let name = |id: &Id| {
+        let name = graph.position(id.as_str()).map_or("", |i| display_name(graph.devices()[i]));
+        (name.chars().count(), name)
+    };
+    points.sort_by(|a, b| {
+        let by_name = || name(&a.device).cmp(&name(&b.device));
+        b.isolates.cmp(&a.isolates).then_with(by_name).then_with(|| a.device.cmp(&b.device))
+    });
     points
 }
 

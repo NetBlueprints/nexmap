@@ -1939,7 +1939,8 @@ impl Inspector {
             .take(most)
             .enumerate()
             .map(|(n, issue)| {
-                let weak = issue.objects.first().filter(|_| issue.code == Code::SinglePointOfFailure);
+                let worth_it = issue.code == Code::SinglePointOfFailure && !said.at_home;
+                let weak = issue.objects.first().filter(|_| worth_it);
                 let session = self.session.clone();
                 let backup = weak.cloned().map(move |id| {
                     Button::new(ElementId::Name(format!("raise-{n}").into()))
