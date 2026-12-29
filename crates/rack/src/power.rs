@@ -1,10 +1,13 @@
 //! Power: which outlet each cord takes, the load on every strip and UPS, and
 //! what goes dark when a feed fails.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet, HashMap},
+};
 
 use nexmap_engine::fit::{Connector, Flow, connector};
-use nexmap_model::{Device, DeviceType, Document, Id, Interface, PowerFeed, Rack};
+use nexmap_model::{Device, DeviceType, Document, Id, Interface, PortRef, PowerFeed, Rack};
 
 use crate::{
     Fleet,
@@ -269,10 +272,107 @@ pub fn leads(document: &Document) -> Leads<'_> {
     out
 }
 
+/// The one feed that a cord in a source is on. `None` in one that both feeds keep on, or neither.
+fn feed_of_cord(source: &Device, on: Reach) -> Option<Feed> {
+    match on {
+        _ if !is_transfer_switch(source) => Some(feed_of_source(source)),
+        [true, false] => Some(Feed::A),
+        [false, true] => Some(Feed::B),
+        _ => None,
+    }
+}
+
+/// Gives each supply that is on no feed yet the one that fewer of the others are on. Where that
+/// is even they take turns.
+pub(crate) fn share_feeds(known: &[Option<Feed>]) -> Vec<Feed> {
+    let mut count = Feed::BOTH.map(|feed| known.iter().filter(|k| **k == Some(feed)).count());
+    let mut out: Vec<Feed> = Vec::with_capacity(known.len());
+    for own in known {
+        let feed = own.unwrap_or_else(|| {
+            let feed = match count[0].cmp(&count[1]) {
+                Ordering::Less => Feed::A,
+                Ordering::Greater => Feed::B,
+                Ordering::Equal => out.last().map_or(Feed::A, |last| last.other()),
+            };
+            count[feed as usize] += 1;
+            feed
+        });
+        out.push(feed);
+    }
+    out
+}
+
+/// The feed of each supply of a unit, in the order of [`supplies_of`]: that of its cord where
+/// somebody has drawn one, and else where it is planned. On gear set to both feeds that is the
+/// one the other cords do not use yet, unless the supply names a feed itself. Whatever speaks of
+/// a cord that nobody has drawn goes by this.
+pub fn planned_feeds(device: &Device, leads: &Leads) -> Vec<Feed> {
+    let supplies = supplies_of(device);
+    let shared = device.power_feed == Some(PowerFeed::Both);
+    let known: Vec<Option<Feed>> = supplies
+        .iter()
+        .map(|supply| {
+            let lead = leads.in_supply(device, &supply.part.id);
+            // In a transfer switch that nothing feeds it is in nothing.
+            let lead = lead.filter(|(source, _)| leads.feeds_on(&source.id) != [false; 2]);
+            let meant = (!shared || supply.part.feed.is_some()).then_some(supply.feed);
+            match lead {
+                Some((source, _)) => feed_of_cord(source, leads.feeds_on(&source.id)).or(Some(supply.feed)),
+                None => meant,
+            }
+        })
+        .collect();
+    share_feeds(&known)
+}
+
+/// A supply that has lost its cord names the feed that was on, see [`keep_feeds`]. When the next
+/// cord goes to that same feed, that would leave the unit with all of its cords there, and one of
+/// them only because of what it was once in. It is planned like any other then.
+fn forget_feeds(before: &Document, after: &mut Document) {
+    let was: HashMap<&Id, (&PortRef, &PortRef)> =
+        before.rack_cables.iter().map(|c| (&c.id, (&c.a_end, &c.b_end))).collect();
+    let new = after.rack_cables.iter().filter(|c| was.get(&c.id) != Some(&(&c.a_end, &c.b_end)));
+    let ends: Vec<&PortRef> = new.flat_map(|c| [&c.a_end, &c.b_end]).collect();
+    if ends.is_empty() {
+        return;
+    }
+    let leads = leads(after);
+    let ends: BTreeSet<&Id> = ends
+        .into_iter()
+        .filter(|end| leads.get(&end.device_id, &end.iface_id).is_some())
+        .map(|end| &end.device_id)
+        .collect();
+    let mut free: Vec<(Id, Vec<Id>)> = Vec::new();
+    for id in ends {
+        let (Some(old), Some(now)) = (before.devices.get(id.as_str()), after.devices.get(id.as_str())) else {
+            continue;
+        };
+        if now.power_feed != Some(PowerFeed::Both) || now.parts != old.parts {
+            continue;
+        }
+        let feeds = planned_feeds(now, &leads);
+        if feeds.windows(2).any(|w| w[0] != w[1]) {
+            continue;
+        }
+        let supplies = supplies_of(now);
+        let open = supplies.iter().filter(|s| leads.in_supply(now, &s.part.id).is_none());
+        let named: Vec<Id> = open.filter(|s| s.part.feed.is_some()).map(|s| s.part.id.clone()).collect();
+        if !named.is_empty() && named.len() < supplies.len() {
+            free.push((id.clone(), named));
+        }
+    }
+    for (device, parts) in free {
+        after.devices.update(device.as_str(), |d| {
+            d.parts.iter_mut().filter(|p| parts.contains(&p.id)).for_each(|p| p.feed = None);
+        });
+    }
+}
+
 /// After an edit, puts supplies that lost their cord on the feed the cord was on. The plan would
 /// send it back to the feed the supply was once meant for, and a rack that lost a cord would look
 /// better than before.
 pub fn keep_feeds(before: &Document, after: &mut Document) {
+    forget_feeds(before, after);
     if before.rack_cables.len() <= after.rack_cables.len() {
         return;
     }
@@ -310,10 +410,12 @@ pub fn keep_feeds(before: &Document, after: &mut Document) {
             }
             continue;
         }
+        // Left to itself, would any of its cords be on another feed now?
+        if planned_feeds(device, &old) == planned_feeds(now, &new) && !switched.contains(&device.rack_id) {
+            continue;
+        }
         for supply in &supplies {
-            if let Some(on) = lost(&supply.part.id).and_then(|source| feed(&source))
-                && (on != supply.feed || switched.contains(&device.rack_id))
-            {
+            if let Some(on) = lost(&supply.part.id).and_then(|source| feed(&source)) {
                 kept.push((device.id.clone(), vec![supply.part.id.clone()], on));
             }
         }
@@ -503,18 +605,6 @@ impl<'a> Sources<'a> {
         }
         out
     }
-
-    /// The feed of a cord in a source. What is in a transfer switch keeps the one it is meant for.
-    fn feed_in(&self, source: &Device, meant: Feed) -> Feed {
-        if !is_transfer_switch(source) {
-            return feed_of_source(source);
-        }
-        match self.reach.get(&source.id) {
-            Some([true, false]) => Feed::A,
-            Some([false, true]) => Feed::B,
-            _ => meant,
-        }
-    }
 }
 
 /// Plugs every cord into the free outlet nearest its own height, from the top of
@@ -537,7 +627,7 @@ fn plan_cords(gear: &[&Device], leads: &Leads, sources: &Sources) -> Vec<PowerCo
             wanted.extend(feeds_of(unit).iter().map(|feed| (unit, None, *feed, None)));
             continue;
         }
-        for supply in supplies {
+        for (supply, feed) in supplies.into_iter().zip(planned_feeds(unit, leads)) {
             let lead = unit
                 .ports_of(&supply.part.id)
                 .find_map(|p| leads.cords.get(&(&unit.id, &p.id)))
@@ -547,7 +637,6 @@ fn plan_cords(gear: &[&Device], leads: &Leads, sources: &Sources) -> Vec<PowerCo
                 port: (*port).clone(),
                 outlet: source.interface(port.as_str()).map_or(String::new(), |p| p.name.clone()),
             });
-            let feed = lead.map_or(supply.feed, |(source, _)| sources.feed_in(source, supply.feed));
             wanted.push((unit, Some(supply.part.id.clone()), feed, plug));
         }
     }
@@ -1129,6 +1218,11 @@ impl RackPower {
     /// The cords into the inputs of the transfer switches.
     pub fn into_switches(&self) -> &[PowerCord] {
         &self.input_cords
+    }
+
+    /// Whether something in the rack has outlets on a feed.
+    pub fn has_strip(&self, feed: Feed) -> bool {
+        self.strips.iter().any(|s| s.load.feed == feed)
     }
 
     /// Outlets still free on a feed.

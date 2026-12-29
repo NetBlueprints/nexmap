@@ -28,6 +28,7 @@ use nexmap_rack::{
     layouts::{PARTS, READY, Ready, ReadyPart, add_ready, for_device},
     parts::{self, Given, PartError, arrange, ground, own_side, title},
     placement::Slot,
+    power::{leads, planned_feeds},
 };
 
 use super::{
@@ -1319,7 +1320,8 @@ impl PartsEditor {
         let mut out = div().flex().flex_col().gap_3().children(self.input(Field::Name, cx));
         if part.kind == PartKind::Supply && !part.is_empty() {
             let supplies = parts::supplies_of(device);
-            let feed = supplies.iter().find(|s| s.part.id == part.id).map(|s| s.feed);
+            let feeds = planned_feeds(device, &leads(self.session.read(cx).document()));
+            let feed = supplies.iter().position(|s| s.part.id == part.id).map(|i| feeds[i]);
             let this = cx.entity().downgrade();
             let own = id.clone();
             let now = match &part.feed {
@@ -2118,7 +2120,9 @@ pub(super) fn supply_facts(
             plug.map(|p| p.outlet.clone()).filter(|name| !name.is_empty())
         };
         let load = power.and_then(|p| p.supply_load(device, &supply.part.id));
-        let mut value = vec![format!("feed {feed}")];
+        // Nothing gives it power there, so it is on no feed.
+        let lost = cord.filter(|c| !c.drawn && c.plug.is_none() && power.is_some_and(|p| !p.is_live(c)));
+        let mut value = vec![if lost.is_some() { "no outlet".into() } else { format!("feed {feed}") }];
         value.extend(outlet(true));
         value.extend(load.map(|(now, _)| match supply.part.watts {
             Some(most) if most > 0. => format!("{} of {} W", now.round(), most),
@@ -2126,9 +2130,10 @@ pub(super) fn supply_facts(
         }));
         let stays = power.is_none_or(|p| p.survives_without(&device.id, &supply.part.id));
         let plugged = match cord {
-            Some(cord) if !cord.drawn && cord.plug.is_none() && power.is_some_and(|p| !p.is_live(cord)) => {
-                Some("No outlet is left for it.".to_owned())
-            }
+            Some(cord) if lost.is_some() => Some(match power.is_some_and(|p| p.has_strip(cord.feed)) {
+                true => format!("No cord is drawn, and no outlet on feed {feed} is left for it."),
+                false => format!("No cord is drawn, and this rack has no power strip on feed {feed}."),
+            }),
             Some(cord) if !cord.drawn => Some(match outlet(false) {
                 Some(outlet) => format!("No cord is drawn. It counts as plugged in {outlet}."),
                 None => "No cord is drawn.".into(),

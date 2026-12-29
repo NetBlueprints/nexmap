@@ -11,6 +11,7 @@ use nexmap_export::onesheet::{Facts, Tolls};
 use nexmap_model::{Document, Id};
 use nexmap_rack::{
     Feed, Fleet, Focus, analyse,
+    cabling::{connect, following},
     gear::{feed_of_source, is_pdu, is_rack_ups, is_transfer_switch},
     parts::supplies_of,
     power::{DarkReason, leads},
@@ -280,6 +281,30 @@ fn agree(document: &Document, what: &str) {
         assert_eq!(report.power.drawn, drawn, "{what}: the cords that are drawn");
     }
 
+    // A cord that nobody has drawn yet is planned where the cable tool offers it.
+    for cable in document.rack_cables.iter() {
+        for (a, b) in [(&cable.a_end, &cable.b_end), (&cable.b_end, &cable.a_end)] {
+            let Some(unit) = document.devices.get(a.device_id.as_str()) else { continue };
+            let is_inlet =
+                |s: &nexmap_rack::parts::Supply| unit.ports_of(&s.part.id).any(|p| p.id == a.iface_id);
+            let power = unit.rack_id.as_ref().and_then(|r| all.racks.iter().find(|report| report.rack == *r));
+            let Some(power) = power.map(|r| &r.power).filter(|_| {
+                unit.power_feed == Some(nexmap_model::PowerFeed::Both)
+                    && !is_transfer_switch(unit)
+                    && supplies_of(unit).iter().any(is_inlet)
+            }) else {
+                continue;
+            };
+            for (from, to) in following(document, a, b) {
+                let part = unit.interface(from.iface_id.as_str()).and_then(|p| p.part_id.clone()).unwrap();
+                let cord = power.cord_in(&unit.id, &part).unwrap();
+                let offered = leads(document).feeds_on(&to.device_id);
+                let is_same = offered == [true; 2] || offered == Feed::BOTH.map(|f| f == cord.feed);
+                assert!(is_same, "{what}: {} is planned on {} and offered {to:?}", unit.name, cord.feed);
+            }
+        }
+    }
+
     // The sheet to print says that all is well only where it is.
     let facts = Facts::read(document);
     let tolls = Tolls::new(&facts);
@@ -359,10 +384,234 @@ fn what_takes_exactly_one_device_is_not_said_to_take_none() {
     }
 }
 
+/// A rack with strips, gear and one server set to both feeds with so many supplies.
+fn half_cabled(sources: &[(&str, Feed)], supplies: usize) -> (Document, Id) {
+    use nexmap_rack::{catalogue::gear, placement::mount_new};
+    let mut document = Document::new("Half cabled");
+    let rack = nexmap_model::Rack::new("R1", 24);
+    let rack_id = rack.id.clone();
+    document.racks.insert(rack);
+    let mut add = |key: &str, ru| {
+        let made = gear(key).unwrap();
+        mount_new(&mut document, made, rack_id.as_str(), &made.slot(ru, 1)).unwrap()
+    };
+    let server = add("server-1u", 3);
+    let made: Vec<Id> = (0i32..).zip(sources).map(|(n, (key, _))| add(key, 8 + 3 * n)).collect();
+    for (id, (key, feed)) in made.iter().zip(sources) {
+        document.devices.update(id.as_str(), |d| {
+            (d.name, d.power_feed) = (format!("{key} {feed}"), Some((*feed).into()));
+            // A UPS from the library says nothing of its outlets.
+            if *key == "ups-1u" {
+                for n in 1..=4 {
+                    let kind = Some("C13 outlet".into());
+                    d.interfaces.push(nexmap_model::Interface {
+                        kind,
+                        ..nexmap_model::Interface::new(format!("C13-{n}"))
+                    });
+                }
+            }
+        });
+    }
+    document.devices.update(server.as_str(), |d| {
+        d.name = "Server".into();
+        let one = d.parts.iter().find(|p| p.kind == nexmap_model::PartKind::Supply).unwrap().clone();
+        let port = d.ports_of(&one.id).next().unwrap().clone();
+        let own: Vec<Id> = supplies_of(d).iter().map(|s| s.part.id.clone()).collect();
+        d.parts.retain(|p| !own.contains(&p.id));
+        d.interfaces.retain(|p| p.part_id.as_ref().is_none_or(|id| !own.contains(id)));
+        for n in 1..=supplies {
+            let id = Id::from(format!("psu{n}").as_str());
+            d.parts.push(nexmap_model::DevicePart {
+                id: id.clone(),
+                name: Some(format!("PSU {n}")),
+                ..one.clone()
+            });
+            let name = format!("PSU {n}");
+            d.interfaces.push(nexmap_model::Interface {
+                id: id.clone(),
+                name,
+                part_id: Some(id),
+                ..port.clone()
+            });
+        }
+        d.power_feed = Some(nexmap_model::PowerFeed::Both);
+    });
+    (document, server)
+}
+
+/// Draws the cord of a supply to the first free outlet of a source.
+fn draw(
+    document: &mut Document,
+    server: &Id,
+    psu: usize,
+    source: &str,
+) -> (nexmap_model::PortRef, nexmap_model::PortRef) {
+    let end =
+        |device: &Id, port: &Id| nexmap_model::PortRef { device_id: device.clone(), iface_id: port.clone() };
+    let used = nexmap_rack::cabling::used_ports(document);
+    let to = document.devices.iter().find(|d| d.name == source).unwrap();
+    let mut free =
+        to.interfaces.iter().filter(|p| nexmap_rack::power::is_outlet(to, p)).map(|p| end(&to.id, &p.id));
+    let (from, to) =
+        (end(server, &format!("psu{psu}").as_str().into()), free.find(|p| !used.contains(p)).unwrap());
+    connect(document, from.clone(), to.clone(), "#2563eb", Default::default()).unwrap();
+    (from, to)
+}
+
+/// As the app does it, with what goes with every edit.
+fn edit(document: &mut Document, change: impl FnOnce(&mut Document)) {
+    let before = document.clone();
+    change(document);
+    nexmap_rack::power::keep_feeds(&before, document);
+}
+
+/// The feeds of the supplies, and what the rack says when either fails.
+fn told(document: &Document, server: &Id) -> (String, [String; 2]) {
+    let all = analyse(document, Focus::default());
+    let power = &all.racks[0].power;
+    let device = document.devices.get(server.as_str()).unwrap();
+    let feed = |s: &nexmap_rack::parts::Supply| {
+        let cord = power.cord_in(server, &s.part.id).unwrap();
+        let mark = if cord.drawn {
+            ""
+        } else if cord.plug.is_some() {
+            "?"
+        } else {
+            "-"
+        };
+        format!("{}{mark}", power.feed_label(cord))
+    };
+    let feeds = supplies_of(device).iter().map(feed).collect::<Vec<_>>().join(" ");
+    (feeds, [0, 1].map(|f| power.fate(server, &all.failures[f]).unwrap().text))
+}
+
+/// With PSU 1 drawn to feed B, PSU 2 counted there as well: "all its cords are on feed B", while
+/// the cable tool offered it feed A.
+#[test]
+fn a_cord_that_is_not_drawn_is_planned_on_the_feed_the_others_do_not_use() {
+    let both = [("pdu-1u", Feed::A), ("pdu-1u", Feed::B)];
+    for (supplies, drawn, feeds) in [
+        (2, &[(1, "A")][..], "A B?"),
+        (2, &[(1, "B")], "B A?"),
+        (2, &[(2, "A")], "B? A"),
+        (2, &[(2, "B")], "A? B"),
+        (3, &[(1, "B")], "B A? B?"),
+        (3, &[(1, "B"), (3, "B")], "B A? B"),
+        (4, &[(1, "B"), (2, "B")], "B B A? A?"),
+        (4, &[(1, "A"), (2, "B")], "A B A? B?"),
+        (4, &[(3, "B")], "A? B? B A?"),
+        // What is drawn stands, also where it is no good.
+        (2, &[(1, "B"), (2, "B")], "B B"),
+    ] {
+        let (mut document, server) = half_cabled(&both, supplies);
+        let mut last = None;
+        for (psu, feed) in drawn {
+            last = Some(draw(&mut document, &server, *psu, &format!("pdu-1u {feed}")));
+        }
+        let what = format!("{supplies} supplies, {drawn:?}");
+        agree(&document, &what);
+        let (said, fates) = told(&document, &server);
+        assert_eq!(said, feeds, "{what}");
+        let lone = !feeds.contains('A');
+        assert_eq!(fates[1].contains("all its cords are on feed B"), lone, "{what}: {fates:?}");
+        assert!(fates[0].starts_with("stays up"), "{what}: {fates:?}");
+        let score = analyse(&document, Focus::default()).racks[0].health.score;
+        // Three can never be even.
+        assert!(supplies == 3 || (score == Some(100)) != lone, "{what}: {score:?}");
+        // Every one that is planned is offered, and taking the offers makes the plan true.
+        let (a, b) = last.unwrap();
+        let next = following(&document, &a, &b);
+        assert_eq!(next.len(), feeds.matches('?').count(), "{what}: {next:?}");
+        for (a, b) in next {
+            connect(&mut document, a, b, "#2563eb", Default::default()).unwrap();
+        }
+        assert_eq!(told(&document, &server).0, feeds.replace('?', ""), "{what}");
+    }
+}
+
+#[test]
+fn where_the_other_feed_has_no_outlet_a_cord_that_is_not_drawn_has_no_power() {
+    // No strip on the other feed.
+    let (mut document, server) = half_cabled(&[("pdu-1u", Feed::B)], 2);
+    let (a, b) = draw(&mut document, &server, 1, "pdu-1u B");
+    agree(&document, "no strip on A");
+    let (said, fates) = told(&document, &server);
+    assert_eq!((said.as_str(), fates[1].as_str()), ("B A-", "loses power: no PDU on feed A"));
+    assert_eq!(following(&document, &a, &b), []);
+    // A strip that is full.
+    let (mut document, server) = half_cabled(&[("pdu-1u", Feed::A), ("pdu-1u", Feed::B)], 2);
+    let strip = document.devices.iter().find(|d| d.name == "pdu-1u A").unwrap().id.clone();
+    document.devices.update(strip.as_str(), |d| {
+        let out: Vec<bool> = d.interfaces.iter().map(|p| nexmap_rack::power::is_outlet(d, p)).collect();
+        let mut out = out.into_iter();
+        d.interfaces.retain(|_| out.next() == Some(false));
+        d.interfaces.push(nexmap_model::Interface {
+            kind: Some("C13 outlet".into()),
+            ..nexmap_model::Interface::new("C13-1")
+        });
+    });
+    let mut other = document.devices.get(server.as_str()).unwrap().clone();
+    (other.id, other.name, other.ru) = ("other".into(), "Other".into(), Some(1));
+    document.devices.insert(other);
+    draw(&mut document, &"other".into(), 1, "pdu-1u A");
+    let (a, b) = draw(&mut document, &server, 1, "pdu-1u B");
+    agree(&document, "a full strip on A");
+    let (said, fates) = told(&document, &server);
+    assert_eq!((said.as_str(), fates[1].as_str()), ("B A-", "loses power: no free outlet on feed A"));
+    assert_eq!(following(&document, &a, &b), []);
+}
+
+#[test]
+fn half_a_pair_of_cords_goes_with_a_transfer_switch_and_a_ups_as_well() {
+    // In a transfer switch it is on both feeds, and the other one is in a strip.
+    let sources = [("pdu-1u", Feed::A), ("pdu-1u", Feed::B), ("transfer", Feed::A)];
+    for (psu, feeds) in [(1, "A and B B?"), (2, "A? A and B")] {
+        let (mut document, server) = half_cabled(&sources, 2);
+        let (a, b) = draw(&mut document, &server, psu, "transfer A");
+        agree(&document, "a transfer switch");
+        let (said, fates) = told(&document, &server);
+        assert_eq!(said, feeds);
+        assert!(fates.iter().all(|f| f.starts_with("stays up")), "{fates:?}");
+        assert_eq!(following(&document, &a, &b).len(), 1);
+    }
+    let (mut document, server) = half_cabled(&[("ups-1u", Feed::B), ("pdu-1u", Feed::A)], 2);
+    let (a, b) = draw(&mut document, &server, 1, "ups-1u B");
+    agree(&document, "a UPS and a strip");
+    assert_eq!(told(&document, &server).0, "B A?");
+    assert_eq!(following(&document, &a, &b).len(), 1);
+    let (mut document, server) = half_cabled(&[("ups-1u", Feed::A), ("ups-1u", Feed::B)], 2);
+    draw(&mut document, &server, 1, "ups-1u B");
+    agree(&document, "two UPS");
+    assert_eq!(told(&document, &server).0, "B A?");
+}
+
+/// A cord that is pulled stays on its feed in the count. That must not put it on one feed with the
+/// next one that is drawn.
+#[test]
+fn a_cord_drawn_anew_after_a_wrong_one_was_pulled_is_not_alone_on_its_feed() {
+    let (mut document, server) = half_cabled(&[("pdu-1u", Feed::A), ("pdu-1u", Feed::B)], 2);
+    let pull = |document: &mut Document| {
+        let id = document.rack_cables.ids().next().unwrap().clone();
+        edit(document, |d| drop(d.rack_cables.remove(id.as_str())));
+    };
+    edit(&mut document, |d| drop(draw(d, &server, 1, "pdu-1u B")));
+    pull(&mut document);
+    assert_eq!(told(&document, &server).0, "B? A?");
+    edit(&mut document, |d| drop(draw(d, &server, 2, "pdu-1u B")));
+    assert_eq!(told(&document, &server).0, "A? B");
+    agree(&document, "drawn anew");
+    // Both on one feed, and one of them pulled: that solves nothing, so it says so as before.
+    edit(&mut document, |d| drop(draw(d, &server, 1, "pdu-1u B")));
+    assert_eq!(told(&document, &server).0, "B B");
+    pull(&mut document);
+    let (said, fates) = told(&document, &server);
+    assert_eq!(said.replace('?', ""), "B B");
+    assert!(fates[1].contains("all its cords are on feed B"), "{fates:?}");
+}
+
 /// The second supply was offered the same strip, where both go dark together.
 #[test]
 fn the_next_cord_goes_on_the_other_feed() {
-    use nexmap_rack::cabling::following;
     for (name, text) in PROJECTS.into_iter().filter(|p| ["new1", "atsroom"].contains(&p.0)) {
         let document = nexmap_model::load(text.as_bytes()).unwrap().document;
         let mut asked = 0;

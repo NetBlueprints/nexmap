@@ -10,7 +10,9 @@ use nexmap_engine::{
     LengthUnit,
     fit::{self, Answer, Case, Connector, Misfit, cable::Family, connector, fits, fits_directly},
 };
-use nexmap_model::{Device, DeviceType, Document, Id, Interface, PartKind, Point, PortRef, Rack, RackCable};
+use nexmap_model::{
+    Device, DeviceType, Document, Id, Interface, PartKind, Point, PortRef, PowerFeed, Rack, RackCable,
+};
 
 use crate::{
     Fleet,
@@ -20,7 +22,7 @@ use crate::{
     layout::{CHANNEL_MM, Row, UNIT_MM},
     parts::supplies_of,
     placement::{Fixing, Slot},
-    power::{is_outlet, leads},
+    power::{is_battery, is_outlet, keep_feeds, leads, planned_feeds, share_feeds},
     solid::Seat,
     trace::Wiring,
 };
@@ -457,9 +459,9 @@ pub fn following(document: &Document, a: &PortRef, b: &PortRef) -> Vec<(PortRef,
     pairs.filter(|(a, b)| !used.contains(a) && !used.contains(b) && fits(a, b)).collect()
 }
 
-/// Where the other supplies of a unit go after the first one is in an outlet: by turns on the
-/// other feed and on this one, as two on one feed go dark together. Where the other feed has no
-/// outlet in this rack, nothing more is offered. `None` where this is no such cord.
+/// Where the other supplies of a unit go after one is in an outlet: each on the feed it is planned
+/// on, see [`planned_feeds`], as two on one feed go dark together. Where that has no outlet in
+/// this rack, nothing more is offered. `None` where this is no such cord.
 fn next_cords(document: &Document, supply: &PortRef, outlet: &PortRef) -> Option<Vec<(PortRef, PortRef)>> {
     let unit = document.devices.get(supply.device_id.as_str())?;
     let source = document.devices.get(outlet.device_id.as_str())?;
@@ -471,35 +473,64 @@ fn next_cords(document: &Document, supply: &PortRef, outlet: &PortRef) -> Option
     let supplies = supplies_of(unit);
     let inlets: Vec<&Interface> = supplies.iter().filter_map(|s| unit.ports_of(&s.part.id).next()).collect();
     let first = inlets.iter().position(|p| p.id == supply.iface_id)?;
-    let leads = leads(document);
+    // As it is once this cord is drawn.
+    let drawn;
+    let with = if document.rack_cables.iter().any(|c| c.a_end == *supply || c.b_end == *supply) {
+        document
+    } else {
+        let mut own = document.clone();
+        own.rack_cables.insert(RackCable::new(supply.clone(), outlet.clone(), DEFAULT_COLOUR));
+        keep_feeds(document, &mut own);
+        drawn = own;
+        &drawn
+    };
+    let leads = leads(with);
     let here = leads.feeds_on(&source.id);
-    if here == [true; 2] {
+    let feeds = if unit.power_feed == Some(PowerFeed::Both) {
+        planned_feeds(with.devices.get(unit.id.as_str())?, &leads)
+    } else if here == [true; 2] {
+        return None;
+    } else {
+        // It is set to one feed, and a second cord is best on the other all the same.
+        let on = if here == [false, true] { Feed::B } else { Feed::A };
+        let own = |i: usize| (i == first).then_some(on);
+        share_feeds(&(0..supplies.len()).map(own).collect::<Vec<_>>())
+    };
+    let gap = |s: &Device| s.ru.unwrap_or(1).abs_diff(unit.ru.unwrap_or(1));
+    let on_feed = |feed: Feed| {
+        let only = Feed::BOTH.map(|f| f == feed);
+        if here == only {
+            return vec![source];
+        }
+        let own = document.devices.iter().filter(|d| d.rack_id.is_some() && d.rack_id == unit.rack_id);
+        let mut out: Vec<&Device> = own
+            .filter(|d| d.id != unit.id && !is_transfer_switch(d) && (is_pdu(d) || is_battery(d)))
+            .filter(|d| leads.feeds_on(&d.id) == only)
+            .collect();
+        // A UPS is where a strip is plugged in, and comes after the strips.
+        out.sort_by_key(|d| (!is_pdu(d), gap(d)));
+        out
+    };
+    let sources = Feed::BOTH.map(on_feed);
+    // With no strip in the rack a transfer switch is all there is.
+    if here == [true; 2] && sources.iter().all(Vec::is_empty) {
         return None;
     }
-    let gap = |s: &Device| s.ru.unwrap_or(1).abs_diff(unit.ru.unwrap_or(1));
-    let mut others: Vec<&Device> = document
-        .devices
-        .iter()
-        .filter(|d| d.device_type == DeviceType::Ups && d.rack_id.is_some() && d.rack_id == unit.rack_id)
-        .filter(|d| d.id != unit.id && !is_transfer_switch(d))
-        .filter(|d| Feed::BOTH.iter().all(|f| leads.feeds_on(&d.id)[*f as usize] != here[*f as usize]))
-        .collect();
-    // A UPS is where a strip is plugged in, and comes after the strips.
-    others.sort_by_key(|d| (!is_pdu(d), gap(d)));
     let mut used = used_ports(document);
-    let mut take = |sources: &[&Device], inlet: &Interface| {
-        let found = sources.iter().find_map(|s| first_free(s, &used, Some(connector(unit, inlet))))?;
-        used.insert(found.clone());
-        Some(found)
-    };
+    used.insert(outlet.clone());
     let mut out = Vec::new();
-    for (turn, inlet) in inlets[first + 1..].iter().enumerate() {
+    // Those after it, and then those before.
+    for i in (first + 1..inlets.len()).chain(0..first) {
+        let inlet = inlets[i];
         let from = PortRef { device_id: unit.id.clone(), iface_id: inlet.id.clone() };
-        if document.rack_cables.iter().any(|c| c.a_end == from || c.b_end == from) {
+        if used.contains(&from) {
             continue;
         }
-        let on: &[&Device] = if turn % 2 == 0 { &others } else { &[source] };
-        let Some(to) = take(on, inlet) else { break };
+        let takes = Some(connector(unit, inlet));
+        let Some(to) = sources[feeds[i] as usize].iter().find_map(|s| first_free(s, &used, takes)) else {
+            break;
+        };
+        used.insert(to.clone());
         out.push((from, to));
     }
     Some(out)
