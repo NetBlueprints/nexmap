@@ -66,6 +66,7 @@ macro_rules! patterns {
 patterns! {
     HEADER = r"(?i)^(qty|quantity|item|description|part)\b.*\b(description|model|part|qty)\b";
     CELL = r"^(\d{1,4}) *(?:\t\s*(\S.*)|,\s*([A-Za-z].*))$";
+    ROW = r"^(\d{1,4}) *[,\t]\s*(.+)$";
     TIMES = r"(?i)^(?:qty[:\s]*)?(\d{1,4})\s*(?:x|×|pcs?\.?|units?|ea\.?)\s+(.+)$";
     QTY = r"(?i)^qty[:\s]*(\d{1,4})\s+(.+)$";
     DASH = r"^(\d{1,4})\s*[-:]\s+(.+)$";
@@ -73,6 +74,8 @@ patterns! {
     BARE = r"(?i)^(\d{1,3})\s+([a-z][a-z]*)(.*)$";
     COMMA_TAIL = r"(?i)^(.*[a-z].*?)\s*,\s*(\d{1,2})\s*$";
     TAIL = r"(?i)^(.+?)\s+(?:[x×]\s*(\d{1,4})|\((\d{1,4})\)|qty[:\s]*(\d{1,4}))\s*$";
+    BEFORE = r"^(?:\((\d{1,4})\)\s*|(?:qty[:\s]*)?(\d{1,4})(?:\s*(?:x|pcs?\.?|units?|ea\.?)\s+|\s*[-:]\s+|\s*,\s*|\s+))$";
+    AFTER = r"^(?:\s*,\s*(\d{1,4})|\s+(?:x\s*(\d{1,4})|\((\d{1,4})\)|qty[:\s]*(\d{1,4})))$";
     PORTS = r"(\d{1,3})\s*-?\s*(?:port|p\b)";
     HEIGHT = r"(?i)\b(\d{1,2})\s*r?u\b";
     AMPS = r"(?i)\b(\d{1,3}(?:\.\d)?)\s*a(?:mps?)?\b";
@@ -129,10 +132,41 @@ fn is_extra(text: &str) -> bool {
     !gear && LEADS.is_match(text)
 }
 
-/// Gear by the library's own words, however its times signs are typed. `text` is in lower case.
-fn by_label(text: &str) -> Option<&'static Gear> {
-    let plain = |label: &str| label.to_lowercase().replace('×', "x");
-    GEAR.iter().find(|g| plain(g.label) == plain(text))
+/// In small letters, and however its times signs are typed.
+fn plain(text: &str) -> String {
+    text.to_lowercase().replace('×', "x")
+}
+
+/// The library's own names, as they are compared.
+static NAMES: LazyLock<Vec<(String, &Gear)>> =
+    LazyLock::new(|| GEAR.iter().map(|g| (plain(g.label), g)).collect());
+
+/// Gear by the library's own name, and how many. A number that is part of a name, as in
+/// "Patch panel (48)", is never a quantity.
+fn by_name(line: &str) -> Option<(usize, &'static Gear)> {
+    let line = plain(line);
+    let number = |pattern: &Regex, text: &str| {
+        let found = pattern.captures(text)?;
+        found.iter().skip(1).flatten().next()?.as_str().parse().ok()
+    };
+    let alone = NAMES.iter().find(|(name, _)| line == *name).map(|(_, gear)| (1, *gear));
+    alone.or_else(|| {
+        NAMES.iter().find_map(|(name, gear)| {
+            let before = line.strip_suffix(name).and_then(|rest| number(&BEFORE, rest));
+            let quantity = before.or_else(|| number(&AFTER, line.strip_prefix(name)?));
+            Some((quantity?, *gear))
+        })
+    })
+}
+
+/// A quantity, gear by its own name, and more cells after it.
+fn by_cell(line: &str) -> Option<(usize, String, &'static Gear)> {
+    let cells = ROW.captures(line)?;
+    let rest = plain(&cells[2]);
+    let first = |name: &String| rest.strip_prefix(name).is_some_and(|more| more.starts_with([',', '\t']));
+    let (_, gear) = NAMES.iter().find(|(name, _)| first(name))?;
+    // A model in another cell says more than the name.
+    find_model(&cells[2]).is_none().then(|| (cells[1].parse().unwrap_or(1), cells[2].to_owned(), *gear))
 }
 
 /// The kind of gear a line describes. `text` is in lower case.
@@ -324,19 +358,22 @@ pub fn parse(text: &str) -> Result<Vec<Line>, ListError> {
 }
 
 fn read_line(number: usize, raw: &str) -> Line {
-    let (quantity, rest) = match CELL.captures(raw) {
-        Some(cells) => {
+    let named = by_name(raw).map(|(quantity, gear)| (quantity, gear.label.to_owned(), gear));
+    let named = named.or_else(|| by_cell(raw));
+    let own = named.as_ref().map(|(.., gear)| *gear);
+    let (quantity, rest) = match (named, CELL.captures(raw)) {
+        (Some((quantity, rest, _)), _) => (quantity, rest),
+        (None, Some(cells)) => {
             let rest = cells.get(2).or(cells.get(3)).map_or("", |m| m.as_str());
             (cells[1].parse().unwrap_or(1), rest.replace('\t', " "))
         }
-        None => {
+        (None, None) => {
             let (quantity, rest) = split_quantity(raw);
             (quantity, rest.to_owned())
         }
     };
     let rest = rest.trim();
     let lower = rest.to_lowercase();
-    let own = by_label(&lower);
     let extra = own.is_none() && is_extra(&lower);
     let model = if extra || own.is_some() { None } else { find_model(rest) };
     let found = match model {
@@ -643,14 +680,53 @@ mod tests {
         assert_eq!(one("PDU 2U").span, 6, "a rail strip keeps its own height");
     }
 
+    /// Many names end in a number, which is not how many there are.
     #[test]
-    fn the_words_of_the_library_name_its_own_gear() {
+    fn a_name_of_the_library_is_read_as_that_gear_and_any_quantity_beside_it() {
+        let forms = [
+            ("{}", 1),
+            ("- {}", 1),
+            ("2x {}", 2),
+            ("2 x {}", 2),
+            ("3 × {}", 3),
+            ("2 pcs {}", 2),
+            ("2 pc. {}", 2),
+            ("2 units {}", 2),
+            ("2 ea {}", 2),
+            ("(4) {}", 4),
+            ("(4){}", 4),
+            ("qty 2 {}", 2),
+            ("Qty: 2 x {}", 2),
+            ("2 - {}", 2),
+            ("2: {}", 2),
+            ("24 {}", 24),
+            ("2\t{}", 2),
+            ("2,{}", 2),
+            ("2, {}", 2),
+            ("2,{},spare", 2),
+            ("2\t{}\tspare", 2),
+            ("{}, 4", 4),
+            ("{}, 24", 24),
+            ("{} x2", 2),
+            ("{} x 2", 2),
+            ("{} × 2", 2),
+            ("{} (3)", 3),
+            ("{}  Qty: 2", 2),
+            ("{} qty 2", 2),
+        ];
         for gear in &GEAR {
-            for label in [gear.label.to_owned(), gear.label.replace('×', "x")] {
-                let line = one(&format!("2x {label}"));
-                assert_eq!((line.quantity, line.gear.map(|g| g.label)), (2, Some(gear.label)), "{label}");
+            let typed = gear.label.replace('×', "x");
+            for name in [gear.label, &typed, &gear.label.to_lowercase(), &gear.label.to_uppercase()] {
+                for (form, quantity) in forms {
+                    let text = form.replace("{}", name);
+                    let line = one(&text);
+                    let read = (line.quantity, line.gear.map(|g| g.key), line.span, line.label.as_str());
+                    assert_eq!(read, (quantity, Some(gear.key), gear.span, gear.label), "{text}");
+                }
             }
         }
+        let line = one("2,Firewall,Dell PowerEdge R750");
+        assert!(line.model.is_some(), "a model says more than the name of a kind");
     }
 
     #[test]

@@ -45,6 +45,13 @@ use crate::{
 
 /// Pointer travel, in pixels, before a press becomes a drag.
 const DRAG_THRESHOLD: f64 = 4.;
+/// The room that the words about a run take at the foot of the stage.
+const TRACE_ROOM: f32 = 96.;
+
+/// How near a view is, as the tools say it.
+fn percent(scale: f64) -> f64 {
+    (scale * 100.).round()
+}
 
 fn between(a: Point, b: Point) -> Rect {
     Rect { x: a.x.min(b.x), y: a.y.min(b.y), width: (a.x - b.x).abs(), height: (a.y - b.y).abs() }
@@ -785,6 +792,7 @@ impl RackDesigner {
         let mut look = self.look(cx);
         let (floor, work, faces, camera) =
             (self.floor.clone(), self.work.clone(), self.faces.clone(), self.camera.clone());
+        let said = percent(camera.borrow().view.scale);
         let cursor = match &self.gesture {
             Gesture::Pan { .. } => CursorStyle::ClosedHand,
             Gesture::Carry | Gesture::Rack { .. } | Gesture::Area { .. } => CursorStyle::ClosedHand,
@@ -872,6 +880,10 @@ impl RackDesigner {
                                 }
                                 None => target,
                             };
+                            // The tools say how near it is, and were made before this.
+                            if percent(camera.view.scale) != said {
+                                motion::once_more(window);
+                            }
                         }
                         let moving = look.sliding.moving || look.helping || look.traced < 1. || look.failure.is_some_and(|(_, t)| t < 1.);
                         if moving {
@@ -928,7 +940,20 @@ impl RackDesigner {
         let tools = self.render_tools(cx);
         let (small_button, wide_button) = if narrow { (schedules, None) } else { (None, schedules) };
         let scale = if self.space.on { self.room_scale() } else { self.camera.borrow().view.scale };
-        let zoom = (scale * 100.).round();
+        let zoom = percent(scale);
+        let corner = (stage - if narrow { 326. } else { 440. }).max(160.);
+        let (trace, aside) = (self.render_trace(cx), self.is_over_trace(corner));
+        let (below, above) = if aside { (None, trace) } else { (trace, None) };
+        let measure = |own: bool| {
+            let tall = self.corner_tall.clone();
+            // The words about the run stand below the rest, with a gap, and are taken off again.
+            let keep = move |at: Bounds<Pixels>, _: &mut Window, _: &mut App| {
+                let height = f32::from(at.size.height);
+                tall.set(if own { height } else { tall.get() - height - 8. });
+            };
+            canvas(keep, |_, (), _, _| ()).absolute().inset_0()
+        };
+        let below = below.map(|el| el.relative().child(measure(false)));
         div()
             .absolute()
             .inset_0()
@@ -959,6 +984,7 @@ impl RackDesigner {
                             )
                             .child(
                                 div()
+                                    .debug_selector(move || format!("rack-zoom-{zoom}"))
                                     .w(px(38.))
                                     .text_center()
                                     .font_family(MONO)
@@ -988,7 +1014,8 @@ impl RackDesigner {
                     .gap_2()
                     .children(self.render_hand(cx))
                     .children(self.render_failure(cx))
-                    .children(self.render_focus_bar(cx)),
+                    .children(self.render_focus_bar(cx))
+                    .children(above.map(|el| el.self_start().ml_3().max_w(px(corner)))),
             )
             .child(
                 div()
@@ -1000,10 +1027,11 @@ impl RackDesigner {
                     .items_start()
                     .gap_2()
                     // Clear of the tools at the other corner.
-                    .max_w(px((stage - if narrow { 326. } else { 440. }).max(160.)))
+                    .max_w(px(corner))
+                    .child(measure(true))
                     .children(self.render_legend(cx))
                     .children(self.render_kinds(cx))
-                    .children(self.render_trace(cx))
+                    .children(below)
                     .children(self.render_run(cx))
                     .when(quiet && !self.alone, |el| el.child(self.offer.clone()))
                     // Over a window it is shown beside that instead.
@@ -1221,6 +1249,15 @@ impl RackDesigner {
                         )
                 }))
         })
+    }
+
+    /// Whether the words about a run would come up under the pointer, or push the key under it.
+    fn is_over_trace(&self, wide: f32) -> bool {
+        let at = self.local(self.pointer);
+        let foot = f64::from(f32::from(self.camera.borrow().bounds.size.height));
+        self.on_stage(self.pointer)
+            && at.x < f64::from(wide + 24.)
+            && at.y > foot - f64::from(self.corner_tall.get() + TRACE_ROOM)
     }
 
     fn render_trace(&self, cx: &App) -> Option<Div> {

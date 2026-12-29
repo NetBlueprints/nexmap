@@ -125,6 +125,18 @@ pub fn front_to_back() -> Document {
     document
 }
 
+/// The pointer is where the words about the run would be, with the key open or without.
+fn trace_low(this: &mut RackDesigner, key: bool, cx: &mut Context<RackDesigner>) {
+    this.show_single(true, cx);
+    this.open_kinds(key, cx);
+    let cable = this.document().rack_cables.iter().find(|c| c.label.as_deref() == Some("P-009"));
+    if let Some(cable) = cable.map(|c| c.id.clone()) {
+        this.choose_cable(cable, cx);
+    }
+    let foot = this.camera.borrow().bounds.bottom_left();
+    this.pointer = foot + point(px(80.), px(if key { -180. } else { -60. }));
+}
+
 pub fn shots() -> Vec<Shot> {
     let mut shots = super::kind_shots::shots();
     let mut add = |name: &str, width: f32, height: f32, document: fn() -> Document, set: Set| {
@@ -188,6 +200,8 @@ pub fn shots() -> Vec<Shot> {
             this.choose_cable(cable, cx);
         }
     });
+    add("trace-low", 1440., 900., site, |this, _, cx| trace_low(this, false, cx));
+    add("trace-low-key", 1440., 900., site, |this, _, cx| trace_low(this, true, cx));
     add("power", 1440., 900., site, |this, _, cx| this.fail_feed(Some(Feed::A), cx));
     add("what-helps", 1440., 900., one_feed, |this, window, cx| {
         let session = this.session.clone();

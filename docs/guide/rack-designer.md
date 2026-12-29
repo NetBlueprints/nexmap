@@ -89,6 +89,8 @@ UPS 3000VA
 2 x PDU 32A 230V
 ```
 
+The names of the library count as they are: `Patch panel (48) x 2` is two panels with 48 ports each.
+
 NexMap shows what it understands before anything goes in. Heavy gear goes at the bottom and patching at the top. Lines it does not know are listed, not guessed at. It takes up to 100 of one item, and 2,000 lines.
 
 ## Move, copy and remove

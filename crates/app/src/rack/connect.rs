@@ -463,10 +463,14 @@ impl RackDesigner {
             .child(div().flex().gap_4().children(
                 [(0, "From"), (1, "To")].map(|(end, name)| self.port_list(dialog, end, name, tall, cx)),
             ))
-            .when(used > 0, |el| {
-                let words =
-                    if used == 1 { "1 port in use is".into() } else { format!("{used} ports in use are") };
-                el.child(div().text_xs().text_color(muted).child(format!("{words} left out.")))
+            .child({
+                // Always there, so that the window keeps its size once a port is in use.
+                let words = match used {
+                    0 => "No port is in use yet.".into(),
+                    1 => "1 port in use is left out.".into(),
+                    _ => format!("{used} ports in use are left out."),
+                };
+                div().text_xs().text_color(muted).child(words)
             })
             .child(
                 div()
