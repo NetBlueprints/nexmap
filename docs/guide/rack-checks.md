@@ -2,7 +2,7 @@
 
 NexMap gives each rack a score and suggests what to improve. It is all advice. Nothing stops you.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/racksuggest-dark.webp"><img src="images/racksuggest-light.webp" alt="The suggestions for a rack: its score of 62, the three parts it is made of, and a list of things worth fixing"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/racksuggest-dark.webp"><img src="images/racksuggest-light.webp" alt="The suggestions for a rack: its score of 63, the three parts it is made of, and a list of things worth fixing"></picture>
 
 ## The health score
 
@@ -18,7 +18,7 @@ Choose a rack and look at **Health**. It is a number from 0 to 100, made of thre
 
 Redundancy goes by the same test as [If a feed fails](rack-power.md#see-what-a-feed-failure-does). **No risks** means that nothing in the rack goes dark, whichever feed fails. Gear that has no power even now weighs more than anything a failure could do. A rack with some never counts as good. Gear for which you have not said a feed counts as being on feed A alone. Choose **A and B** if it has two cords. Panels, shelves and other gear without a cord do not count.
 
-A rack without a power strip has no score. It says **Not weighed yet: no power strip is in this rack**, whether you have not planned its power yet or took the last strip out. **Add PDU on feed A** among the suggestions puts one in.
+A rack without a power strip has no score, unless every cord in it is drawn to an outlet, such as those of a UPS. It says **Not weighed yet: no power strip is in this rack**, whether you have not planned its power yet or took the last strip out. **Add PDU on feed A** among the suggestions puts one in.
 
 Until you draw power cords, NexMap counts each as plugged into the nearest free outlet of its feed. Once you draw one, it goes where you drew it. When you pull it, it still counts on that feed, and the line under the parts says how many are not drawn. So a cord, an outlet or a strip taken away makes no rack look better. There is one exception: when what you take away was too much load for a strip, that risk is gone with it.
 
