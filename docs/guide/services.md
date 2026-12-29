@@ -93,6 +93,8 @@ At the top you can turn the plan. **By machine** has each machine as a frame wit
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/servicesbyneed-dark.webp"><img src="images/servicesbyneed-light.webp" alt="The same office by need: people, what they use, what that needs, where it runs, and power, in columns joined by lines"></picture>
 
+From afar the plan leaves out the small names. Rest the pointer on something and it says what it is and where it runs.
+
 **Find anything here** (<kbd>Ctrl</kbd>+<kbd>F</kbd>) looks through names, addresses and ports. **Show or hide the library** and **Show or hide the details** make room.
 
 ## The whole design as a sheet

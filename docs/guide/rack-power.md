@@ -23,7 +23,7 @@ Choose a device. Under **Power** in its details:
 | **Cord on A**, **Cord on B** | The strip and outlet each cord gets. NexMap chooses the free outlet nearest in height. |
 | **If feed A fails** | What happens to it then |
 
-With several devices chosen, you set their feeds together. Gear from the library comes with a usual power draw. Change it if you know better.
+With several devices chosen, you set their feeds together. Gear from the library comes with a usual power draw. Change it if you know better. Gear that does not say what it draws is not in the power of its rack. Under **Capacity**, the details of the rack say how many devices that are.
 
 You can also draw a cable from an outlet to a power inlet, such as a port you named `PSU-A`, to record it. The plugs have to [fit](rack-cabling.md#what-fits-what). Gear from the library has its [supplies](rack-ports.md#power-supplies) and their inlets on the back.
 

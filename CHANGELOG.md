@@ -32,6 +32,30 @@ Whatever NexMap says about your design is so.
 - **"Done" goes away when you undo it**, and names keep their capitals.
 - **A suggestion for several racks says how many they are**, so its number is not held against that of the rack beside
   it.
+- **The menu of the plan closes when a key does what stands in it.** After W, M, F2 or Delete it stayed open, even
+  over the question before deleting.
+- **The plan says names from afar.** Where the names are too small to draw, rest the pointer on something and it tells
+  you what it is.
+- **"lifelines" in the search finds the way there.** If that side is off, a line says where to turn it on.
+- **The card of a tour goes away when you leave for another designer**, and is there again when you come back.
+- **No key changes what is behind a window.** View keys such as Ctrl+Shift+R worked behind an open one.
+- **A preview of What helps most? ends when you change to the details.** Gear you dropped then did not turn the rack
+  to the rear.
+- **Names of zones, rings and rooms stay readable when you zoom out**, and are no longer cut or lost. Two power strips
+  on one side of a rack no longer print their names over each other.
+- **The Rules panel fits a narrow window.** Its right side was cut off.
+- **In Rooms, the names no longer cover the cupboard** when the cat or the cleaner is there.
+- **The hint at a rack or in the plan goes away when you scroll on.** The name of a room lies over its racks when you
+  are close, and no longer shows between them.
+- **The Flatpak names the folder a file was saved in**, where the system tells it. It showed a path nobody knows.
+- **A table says when a name is in your design already**, or stands in it twice, before you import it.
+- **"pi: server, rack 2 / U14" in a typed list is a server and its place.** It got the picture of a rack server.
+- **A rack says when some of its gear is not in its power**, because nothing says what that gear draws.
+- "Power over the cable" is no longer cut on the sheet.
+- On Linux, one line in the terminal says that there is no sound. It was eight for each sound.
+- **On Linux without working graphics, NexMap finds more ways to tell you**, and to bring you to the page that helps.
+- **The Windows installer says that your unsaved work is kept** before it closes NexMap, and the question before
+  uninstalling says that projects and settings stay.
 
 ## 0.7.1
 

@@ -82,7 +82,7 @@ flatpak install ./nexmap-0.7.1-linux-x86_64.flatpak
 flatpak run xyz.nexmap.NexMap
 ```
 
-The Flatpak is closed off more than the others. It has no network at all, so it cannot look for new versions: get them from the download page. It can see your Documents folder. Files elsewhere reach it only through the system's own file chooser. NexMap cannot see which folder that was, so it says **In the folder you chose** after an export.
+The Flatpak is closed off more than the others. It has no network at all, so it cannot look for new versions: get them from the download page. It can see your Documents folder. Files elsewhere reach it only through the system's own file chooser. After an export NexMap names the folder, if your system tells it which one that was. If not, it says **In the folder you chose**.
 
 ## Check the download
 
