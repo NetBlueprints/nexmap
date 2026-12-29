@@ -249,6 +249,14 @@ impl Index {
         let offered = Command::all().filter(|c| around.offers(c));
         let mut entries: Vec<Entry> =
             offered.map(|c| Entry::command(c, Group::Actions, around.lifelines)).collect();
+        // Whoever has a design open and types "lifelines" means that of the design.
+        let at =
+            |name| entries.iter().position(|e| matches!(e.choice, Choice::Command(c) if c.name() == name));
+        if let (Some(new), Some(way)) = (at("app::NewServices"), at("app::OpenServices"))
+            && new < way
+        {
+            entries[new..=way].rotate_right(1);
+        }
         if let Some(document) = &around.document {
             let joined = around.chosen_device().map(|d| format!("joined to {}", display_name(d)));
             // These are for the diagram, and a design that is only racks has none.
@@ -592,7 +600,10 @@ mod tests {
                     let goes = off.contains(&"app::OpenServices");
                     assert!(!goes || (has_lifelines && document.is_some()), "{what}: {word}");
                 }
-                assert!(named(true, "lifelines").contains(&"app::NewServices"), "{what}");
+                let all = named(true, "lifelines");
+                assert!(all.contains(&"app::NewServices"), "{what}");
+                let first = if document.is_some() { "app::OpenServices" } else { "app::NewServices" };
+                assert_eq!(all[0], first, "{what}");
                 // The way there is found by that name wherever there is one.
                 let goes = |lifelines| named(lifelines, "lifelines").contains(&"app::OpenServices");
                 assert_eq!(goes(true), document.is_some(), "{what}");
