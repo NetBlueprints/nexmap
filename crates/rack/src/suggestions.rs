@@ -574,14 +574,14 @@ fn power(list: &mut List, fleet: &Fleet, report: &RackReport) {
     // A rack with no strip drawn does not model its power that far.
     for feed in Feed::BOTH.into_iter().filter(|_| !power.strips.is_empty()) {
         let coverage = power.coverage(feed);
-        let cords = coverage.units.len();
+        let (cords, units) = (coverage.cords, coverage.units.len());
         let (key, title, detail, to_do) = if cords == 0 {
             continue;
         } else if coverage.strips == 0 {
-            let need = if cords == 1 { "needs" } else { "need" };
+            let need = if units == 1 { "needs" } else { "need" };
             let detail = format!(
                 "{name}: {} {need} a cord on feed {feed}, but none of its PDUs is on it.",
-                plural(cords, "unit")
+                plural(units, "unit")
             );
             (
                 "missing",
@@ -728,7 +728,7 @@ fn feeds(list: &mut List, fleet: &Fleet, reports: &[RackReport]) {
     let (mut single, mut few) = (Vec::new(), Vec::new());
     for (device, reason) in reports.iter().flat_map(|r| r.power.at_risk()) {
         match reason {
-            DarkReason::SingleCorded => single.push(device),
+            DarkReason::SingleCorded | DarkReason::OneFeed => single.push(device),
             DarkReason::TooFewSupplies => few.push(device),
             _ => {}
         }
@@ -1107,7 +1107,7 @@ fn in_focus(list: &mut List, fleet: &Fleet, reports: &[RackReport], focus: Focus
 
 #[cfg(test)]
 mod tests {
-    use nexmap_model::{Device, DeviceType::*, Rack, RackAccessory};
+    use nexmap_model::{Device, DevicePart, DeviceType::*, PartKind, Rack, RackAccessory};
 
     use super::*;
     use crate::{analysis::analyse, testing::*};
@@ -1197,6 +1197,30 @@ mod tests {
                 .iter()
                 .all(|s| !s.id.starts_with("pdu-"))
         );
+    }
+
+    /// Two servers with both supplies on a feed without a strip are two units, not four.
+    #[test]
+    fn units_are_counted_and_not_their_cords() {
+        let supply = |id: &str| DevicePart {
+            id: id.into(),
+            feed: Some(PowerFeed::B),
+            ..DevicePart::new(PartKind::Supply)
+        };
+        let twice = |id: &str, ru| Device {
+            parts: vec![supply(&format!("{id}1")), supply(&format!("{id}2"))],
+            ..server(id, ru, 0., PowerFeed::B)
+        };
+        let d = doc(vec![twice("s", 9), twice("t", 11), strip("pa", PowerFeed::A, 8, 24)]);
+        let missing = find(&d, "pdu-missing-r1-B").unwrap();
+        assert_eq!(missing.detail, "r1: 2 units need a cord on feed B, but none of its PDUs is on it.");
+        assert_eq!((missing.count, missing.objects.len()), (1, 2));
+        // Of outlets there have to be as many as cords.
+        let d = doc(vec![twice("s", 9), twice("t", 11), strip("pb", PowerFeed::B, 3, 24)]);
+        let short = find(&d, "pdu-outlets-r1-B").unwrap();
+        assert_eq!(short.detail, "r1: 4 cords on feed B and 3 outlets for them.");
+        assert_eq!(short.objects.len(), 2);
+        assert_eq!(find(&d, "single-corded").unwrap().title, "2 devices on one power feed");
     }
 
     #[test]

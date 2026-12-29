@@ -149,7 +149,7 @@ fn in_rack(sums: &Sums, at: usize, found: &mut Vec<Tried>) {
             continue;
         }
         let coverage = rack.power.coverage(feed);
-        if coverage.units.len() <= coverage.outlets && waits.is_empty() {
+        if coverage.cords <= coverage.outlets && waits.is_empty() {
             continue;
         }
         let strip = |devices: Vec<Id>| Change::Strip { rack: rack.rack.clone(), feed, devices };

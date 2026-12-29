@@ -315,8 +315,7 @@ fn without_power(sums: &Sums) -> Option<String> {
     let why = if full { format!(", because no outlet is left for {them}") } else { String::new() };
     // The suggestions in the racks offer a strip under the same condition.
     let offered = in_racks().any(|(power, id)| {
-        !power.strips.is_empty()
-            && waits(power, id).iter().any(|c| c.strips == 0 || c.units.len() > c.outlets)
+        !power.strips.is_empty() && waits(power, id).iter().any(|c| c.strips == 0 || c.cords > c.outlets)
     });
     let see = if offered { " See Suggestions in the racks." } else { "" };
     Some(format!("{who} {has} no power even now{why}.{see}"))

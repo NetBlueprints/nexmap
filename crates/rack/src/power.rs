@@ -465,8 +465,16 @@ impl RackPower {
     pub fn coverage(&self, feed: Feed) -> FeedCoverage {
         let strips = self.strips.iter().filter(|s| s.load.feed == feed);
         let (strips, outlets) = strips.fold((0, 0), |(n, o), s| (n + 1, o + s.outlets));
-        let units = self.cords.iter().filter(|c| c.feed == feed).map(|c| c.device.clone()).collect();
-        FeedCoverage { feed, strips, outlets, units }
+        let mut units: Vec<Id> = Vec::new();
+        let mut cords = 0;
+        for cord in self.cords.iter().filter(|c| c.feed == feed) {
+            cords += 1;
+            // The cords of a unit come one after the other.
+            if units.last() != Some(&cord.device) {
+                units.push(cord.device.clone());
+            }
+        }
+        FeedCoverage { feed, strips, outlets, cords, units }
     }
 
     /// What one unit does when `failure.failed` goes down. `None` for a unit with
@@ -524,9 +532,7 @@ impl RackPower {
         };
         fail(match reason {
             DarkReason::Unpowered => "no power even now: none of its cords reaches an outlet".into(),
-            DarkReason::SingleCorded if self.cords_of(device).count() > 1 => {
-                format!("loses power: all its cords are on feed {failed}")
-            }
+            DarkReason::OneFeed => format!("loses power: all its cords are on feed {failed}"),
             DarkReason::SingleCorded => format!("loses power: its only cord is on feed {failed}"),
             DarkReason::TooFewSupplies => {
                 let needed = self.needs.get(device).copied().unwrap_or(1);
@@ -551,7 +557,9 @@ pub struct FeedCoverage {
     pub feed: Feed,
     pub strips: usize,
     pub outlets: usize,
-    /// Units with a cord on this feed, one cord each.
+    /// Every cord on this feed, also where a unit has two of them there.
+    pub cords: usize,
+    /// Units with a cord on this feed.
     pub units: Vec<Id>,
 }
 
@@ -559,6 +567,8 @@ pub struct FeedCoverage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum DarkReason {
     SingleCorded,
+    /// It has several cords, and all of them are on the feed that fails.
+    OneFeed,
     /// Some of its supplies are left, and it needs more.
     TooFewSupplies,
     NoStrip,
@@ -640,7 +650,7 @@ impl FeedFailure {
             let reason = if cords().filter(|c| power.is_live(c)).count() < needed {
                 Some(DarkReason::Unpowered)
             } else if survivors().next().is_none() {
-                Some(DarkReason::SingleCorded)
+                Some(if cords().count() > 1 { DarkReason::OneFeed } else { DarkReason::SingleCorded })
             } else if live.clone().next().is_some() {
                 if ups_down {
                     Some(DarkReason::UpsOverload)
@@ -685,6 +695,7 @@ impl FeedFailure {
                 .iter()
                 .map(|(reason, n)| match reason {
                     DarkReason::SingleCorded => format!("{n} single-corded"),
+                    DarkReason::OneFeed => format!("{n} with all cords on feed {}", self.failed),
                     DarkReason::TooFewSupplies => format!("{n} left with too few supplies"),
                     DarkReason::NoStrip => format!("{n} no PDU on feed {}", self.failed.other()),
                     DarkReason::NoOutlet => format!("{n} no free outlet"),
@@ -939,8 +950,12 @@ mod tests {
     #[test]
     fn two_supplies_on_one_feed_are_no_help_when_it_fails() {
         let gear = [strip("pa", A), strip("pb", B), supplied("s", 6, 100., &[(A, 500.), (A, 500.)])];
-        assert_eq!(dark(&fails(&gear, Feed::A)), [("s", DarkReason::SingleCorded)]);
+        assert_eq!(dark(&fails(&gear, Feed::A)), [("s", DarkReason::OneFeed)]);
         assert_eq!(fate(&gear, "s", Feed::A).as_deref(), Some("loses power: all its cords are on feed A"));
+        assert_eq!(
+            fails(&gear, Feed::A).summary(),
+            "If feed A fails: 1 unit loses power (1 with all cords on feed A)"
+        );
         assert!(fails(&gear, Feed::B).dark.is_empty());
         let none = nexmap_model::Redundancy::None;
         let mut strict = supplied("s", 6, 100., &[(A, 500.), (B, 500.)]);

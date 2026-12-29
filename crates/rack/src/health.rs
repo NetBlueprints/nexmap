@@ -169,6 +169,8 @@ fn one_sided(gear: &[&Device]) -> f64 {
 fn redundancy(gear: &[&Device], power: &RackPower) -> (f64, String) {
     let mut reasons: BTreeMap<DarkReason, usize> = BTreeMap::new();
     for reason in power.at_risk().into_values() {
+        // One cord or two, it is on one feed all the same.
+        let reason = if reason == DarkReason::OneFeed { DarkReason::SingleCorded } else { reason };
         *reasons.entry(reason).or_default() += 1;
     }
     let dark: usize = reasons.values().sum();
@@ -207,7 +209,7 @@ fn redundancy(gear: &[&Device], power: &RackPower) -> (f64, String) {
             let who = plural(count, "device");
             let (has, needs) = if count == 1 { ("has", "needs") } else { ("have", "need") };
             match reason {
-                DarkReason::SingleCorded => format!("{who} on one power feed."),
+                DarkReason::SingleCorded | DarkReason::OneFeed => format!("{who} on one power feed."),
                 DarkReason::TooFewSupplies => format!("{who} {needs} more supplies than one feed leaves."),
                 DarkReason::NoStrip => format!("{who} {has} no PDU on the other feed."),
                 DarkReason::NoOutlet => format!("{who} {has} no free outlet on the other feed."),

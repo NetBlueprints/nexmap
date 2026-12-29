@@ -11,6 +11,8 @@ Whatever NexMap says about your design is so.
 - **A rack's score goes down when gear loses its power.** Gear without power now weighs more than anything a failure
   could do. Before, a rack with full strips could still score 95. Where much hangs on one feed, the score may change by
   a few points.
+- **Units are counted as units, and cords as cords.** Two servers with two cords each were "4 units" that need a cord. A
+  server with both its cords on one feed is no longer called single-corded.
 
 ## 0.7.1
 
