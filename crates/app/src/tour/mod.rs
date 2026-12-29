@@ -124,6 +124,11 @@ impl Step {
     pub fn is_of_lifelines(&self) -> bool {
         self.at.iter().any(|id| ["running-faces", "sheet-more"].contains(id))
     }
+
+    /// The designer it is about.
+    pub fn side(&self, tour: &Tour) -> Side {
+        if self.is_of_lifelines() { Side::Services } else { tour.side }
+    }
 }
 
 pub struct Tour {

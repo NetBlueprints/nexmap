@@ -85,9 +85,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> bool {
         let Stage::Design(design) = &self.stage else { return true };
-        let about_parts = card.read(cx).step().is_some_and(|step| step.in_parts);
+        // It is about one designer, and has nothing to say in another. It waits there.
+        let step = card.read(cx).step();
+        let elsewhere = step.is_some_and(|step| step.side(card.read(cx).tour()) != design.showing);
+        let about_parts = step.is_some_and(|step| step.in_parts);
         let covered = if facts.parts_open { !about_parts } else { self.is_covered() };
-        covered || hands_full(design, cx) || self.presentation().is_some() || self.is_busy(window, cx)
+        elsewhere
+            || covered
+            || hands_full(design, cx)
+            || self.presentation().is_some()
+            || self.is_busy(window, cx)
     }
 
     fn facts(&self, cx: &App) -> Facts {
