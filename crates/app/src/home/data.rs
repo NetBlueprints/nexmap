@@ -286,6 +286,8 @@ pub fn holds(project: &Project) -> String {
     let racks = count(counts.racks as usize, "rack");
     let devices = count(counts.devices as usize, "device");
     match (Kind::of(project), project.shape.map_or(0, |s| s.units)) {
+        // What goes in it may be in the work that is not saved.
+        (Some(Kind::Racks), 0) if counts.devices == 0 && project.has_draft => format!("{racks} saved"),
         (Some(Kind::Racks), 0) if counts.devices == 0 => format!("{racks}, empty"),
         (Some(Kind::Racks), 0) => format!("{racks}, {devices}"),
         (Some(Kind::Racks), units) => format!("{racks}, {} used", count(units as usize, "unit")),
@@ -698,7 +700,8 @@ mod tests {
         let racks = made(shape(false, true, 41), (30, 0, 3), Some(Side::Diagram));
         assert_eq!(seen(racks), (Some(Kind::Racks), "3 racks, 41 units used".into()));
         let one = made(shape(false, true, 0), (0, 0, 1), None);
-        assert_eq!(seen(one), (Some(Kind::Racks), "1 rack, empty".into()));
+        assert_eq!(seen(one.clone()), (Some(Kind::Racks), "1 rack, empty".into()));
+        assert_eq!(seen(Arc::new(Project { has_draft: true, ..(*one).clone() })).1, "1 rack saved");
         let runs = Shape { services: 9, ..shape(true, false, 0) };
         let runs = made(runs, (3, 0, 0), Some(Side::Services));
         assert_eq!(seen(runs), (Some(Kind::Services), "9 services, 3 devices".to_owned()));

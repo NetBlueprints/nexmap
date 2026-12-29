@@ -354,8 +354,15 @@ impl RackDesigner {
         if let Some(first) = devices.first() {
             self.reveal(first, cx);
             self.session.update(cx, |s, cx| s.select(devices.iter().cloned().collect(), false, cx));
-            // Stay on the list, so the next one is a press away.
-            self.tab = super::view::Tab::Checks;
+            // Stay on the list, so the next one is a press away. What is selected now is heard of
+            // later, and turns to the details.
+            let this = cx.entity();
+            cx.defer(move |cx| {
+                this.update(cx, |this, cx| {
+                    this.tab = super::view::Tab::Checks;
+                    cx.notify();
+                });
+            });
         } else if let Some(cable) = objects.iter().find(|c| self.document().rack_cables.contains(c.as_str()))
         {
             self.choose_cable(cable.clone(), cx);

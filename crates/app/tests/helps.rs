@@ -216,3 +216,24 @@ fn nothing_is_all_clear_while_gear_has_no_power(cx: &mut TestAppContext) {
     assert_eq!(words(cx), "All clear");
     assert!(!shown(cx, "next-power") && !shown(cx, "show-no-power"));
 }
+
+/// What a suggestion is about gets selected, and the list stays, so the next one is a press away.
+#[gpui_kit::test]
+fn the_suggestions_stay_while_they_show_what_they_are_about(cx: &mut TestAppContext) {
+    init(cx);
+    let session = cx.new(|_| Session::new(sample()));
+    let (view, cx) = cx.add_window_view({
+        let session = session.clone();
+        |window, cx| RackDesigner::new(session, window, cx)
+    });
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    settle(cx);
+    let gear: Vec<Id> = session.read_with(cx, |s, _| {
+        s.document().devices.iter().filter(|d| d.rack_id.is_some()).map(|d| d.id.clone()).take(2).collect()
+    });
+    assert!(!shown(cx, "rack-what-helps"));
+    view.update(cx, |racks, cx| racks.show_suggested(&gear, cx));
+    settle(cx);
+    assert!(shown(cx, "rack-what-helps"));
+    assert_eq!(session.read_with(cx, |s, _| s.selection().len()), 2);
+}

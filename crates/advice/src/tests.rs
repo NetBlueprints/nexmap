@@ -189,15 +189,17 @@ fn hold(document: &Document, what: &str) -> usize {
         let graph = nexmap_engine::graph::Graph::new(document);
         (0..document.devices.len()).map(|i| graph.edges(i).to_vec()).collect::<Vec<_>>()
     });
-    let clear = all.iter().zip(&costs).all(|(t, lost)| match t {
-        Trouble::Device(id) => {
-            lost.is_empty() || is_outside(&document.devices.get(id.as_str()).unwrap().device_type)
-        }
-        _ => lost.is_empty(),
-    }) && power.iter().all(|(dark, _)| dark.is_empty());
+    let none = without_power(document);
+    let clear = none.is_empty()
+        && all.iter().zip(&costs).all(|(t, lost)| match t {
+            Trouble::Device(id) => {
+                lost.is_empty() || is_outside(&document.devices.get(id.as_str()).unwrap().device_type)
+            }
+            _ => lost.is_empty(),
+        })
+        && power.iter().all(|(dark, _)| dark.is_empty());
     assert!(!clear || advice.lines.is_empty(), "{what}: nothing to say about a design without a fault");
     // Gear that has no power today is no worse off for some that can fail.
-    let none = without_power(document);
     for line in advice.lines.iter().chain(early.iter().flat_map(|a| &a.lines)) {
         let what = format!("{what}: {} {}", line.title, line.says);
         let mut after = document.clone();
