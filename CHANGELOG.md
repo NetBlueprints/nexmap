@@ -6,14 +6,20 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 Whatever NexMap says about your design is so.
 
+- **Racks tell the truth about power, so scores can change.** Gear without power now weighs more than anything a
+  failure could do. Before, a rack with full strips could still score 95. Taking a power
+  strip or a cord away no longer counts as an improvement. The score rises only where that solves something: an
+  overloaded strip is gone, or gear without an outlet gets the one that is free now.
+- **Paste a parts list** takes the quantities of rows from a spreadsheet, also when the item comes first: with a tab,
+  a semicolon, a colon or a comma between them, and with names in quotes.
+- **The cable tool draws power cords too.** Drag from a transfer switch or a strip to a server, or the other way. It
+  said "no free port".
+
 ### Power in the racks
 
-- **A rack's score goes down when gear loses its power.** Gear without power now weighs more than anything a failure
-  could do. Before, a rack with full strips could still score 95. Taking a power
-  strip or a cord away no longer counts as an improvement. The score rises only where that solves something: an
-  overloaded strip is gone, or gear without an outlet gets the one that is free now. Expect other numbers than in 0.7.1.
 - **A rack without a power strip has no score**, and says "Not weighed yet". It said "No risks" and 100. The test of a
-  feed and **What helps most?** say as well that nobody can know what goes on there until it has a strip.
+  feed and **What helps most?** say as well that nobody can know what goes on there until it has a
+  strip, also of gear with a single cord.
 - **A cord you pull is missed.** It stays on its feed in the count, and the rack says how many of its power cords are
   not drawn. Gear with both cords on one feed counts as that, whatever its setting says, and pulling a cord does not
   change the setting. Each power supply says whether its cord is drawn, or where it counts as plugged in. Where one feed
@@ -31,9 +37,10 @@ Whatever NexMap says about your design is so.
   it.
 - **The diagram says when gear in a rack has no power**, and shows you where. It said "All clear" and "Nothing needs
   attention" before.
-- **Rooms says when gear has no power yet**, instead of "Everything works".
+- **Rooms says when gear has no power yet**, and draws it as off. It said "Everything works".
 - **Pull one of two plugs in Rooms, and it says that there is a second power supply.** It said "Nothing has stopped
   yet." Click again for the second plug. After lightning, as many devices wake up as went dark.
+- **The lists of power cords say which are drawn and which are planned**, on the screen, in the PDF and in the file.
 - **The sheet says that a feed can fail without harm only where the racks say so too.**
 - **A rack says when some of its gear is not in its power**, because nothing says what that gear draws.
 
@@ -53,8 +60,6 @@ Whatever NexMap says about your design is so.
 
 ### Racks and cables
 
-- **The cable tool draws power cords too.** Drag from a transfer switch or a strip to a server, or the other way. It
-  said "no free port".
 - A cable that goes straight from one port to the other no longer says that it **runs through** a cable manager, and
   the manager does not count it. The same goes for one at the rear, where the manager is at the front.
 - The words at the top while you connect a cable or add gear no longer cover the ports behind them. They fade under the
@@ -68,9 +73,7 @@ Whatever NexMap says about your design is so.
 
 ### Lists and spreadsheets
 
-- **Paste a parts list** takes the quantities of rows from a spreadsheet, also when the item comes first: with a tab,
-  a semicolon, a colon or a comma between them, and with names in quotes.
-- With headings above the rows, their columns decide, in any order and with others between them. The headings are no
+- **In a parts list with headings above the rows**, their columns decide, in any order and with others between them. The headings are no
   longer listed as "Not recognised".
 - What it does not understand in a line now stands below it as "Not used", so no number is left out silently.
 - Cells copied in LibreOffice Calc can be pasted into every text field on Linux with X11. Before, nothing came. On the

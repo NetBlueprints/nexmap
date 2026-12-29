@@ -27,6 +27,19 @@ impl News {
         Self { version: version.into(), blocks: notes::read(text) }
     }
 
+    /// The few things that stand before the first heading, where a version has them, and how many
+    /// more there are. The rest is under all versions. Those that have none are shown whole.
+    pub fn in_short(&self) -> (Self, usize) {
+        let is_item = |block: &&Block| matches!(block, Block::Item(_));
+        let first = self.blocks.iter().position(|b| matches!(b, Block::Heading(_)));
+        let (top, rest) = self.blocks.split_at(first.unwrap_or(self.blocks.len()));
+        let more = rest.iter().filter(is_item).count();
+        if more == 0 || !top.iter().any(|b| is_item(&b)) {
+            return (self.clone(), 0);
+        }
+        (Self { version: self.version.clone(), blocks: top.to_vec() }, more)
+    }
+
     /// What it brings, and what it puts right.
     pub fn parts(&self) -> [Self; 2] {
         let mut parts = [Vec::new(), Vec::new()];
@@ -161,6 +174,27 @@ mod tests {
     use nexmap_update::Version;
 
     use super::{News, all_news, news_since};
+
+    #[test]
+    fn a_version_with_a_few_things_on_top_is_told_by_those() {
+        let news = News::read("1.0.0", "Hello.\n\n- A\n- B\n\n### Racks\n\n- C\n\n### Fixed\n\n- D\n");
+        let (short, more) = news.in_short();
+        assert_eq!((short.blocks.len(), more), (3, 2));
+        for whole in ["- A\n- B\n", "Hello.\n\n### Racks\n\n- C\n"] {
+            let news = News::read("1.0.0", whole);
+            assert_eq!((news.in_short().0.blocks.len(), news.in_short().1), (news.blocks.len(), 0));
+        }
+        // More than three would be a list again.
+        let newest = &all_news()[0];
+        let items = newest
+            .in_short()
+            .0
+            .blocks
+            .iter()
+            .filter(|b| matches!(b, nexmap_update::notes::Block::Item(_)))
+            .count();
+        assert!(newest.in_short().1 == 0 || items <= 3, "{}", newest.version);
+    }
 
     #[test]
     fn the_app_knows_its_own_news() {

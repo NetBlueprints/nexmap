@@ -425,6 +425,7 @@ fn the_sample_has_ports_that_do_not_go_together_and_several_kinds_of_cable() {
     assert!(std::ptr::eq(tour::for_version("0.5.1").unwrap(), &PORTS));
     assert_eq!(tour::for_version("0.7.0").unwrap().key, "news-0.7.0");
     assert_eq!(tour::for_version("0.7.1").unwrap().key, "news-0.7.0");
+    assert_eq!(tour::for_version("0.7.2").unwrap().key, "news-0.7.0");
 }
 
 #[gpui_kit::test]

@@ -32,6 +32,8 @@ pub struct WhatsNew {
     before: Option<SharedString>,
     /// What came, and what was put right, by version.
     parts: [Vec<News>; 2],
+    /// How many smaller things are left out here.
+    more: usize,
     at: usize,
     focus: FocusHandle,
     scroll: ScrollHandle,
@@ -52,8 +54,11 @@ impl WhatsNew {
         let updates = updates.read(cx);
         let news = news_since(updates.before(), updates.version());
         let mut parts = [Vec::new(), Vec::new()];
+        let mut more = 0;
         for version in &news {
-            for (all, part) in parts.iter_mut().zip(version.parts()) {
+            let (short, left) = version.in_short();
+            more += left;
+            for (all, part) in parts.iter_mut().zip(short.parts()) {
                 if !part.blocks.is_empty() {
                     all.push(part);
                 }
@@ -64,6 +69,7 @@ impl WhatsNew {
             before: updates.before().map(|v| v.to_string().into()),
             at: usize::from(parts[0].is_empty()),
             parts,
+            more,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
         }
@@ -156,6 +162,12 @@ impl Render for WhatsNew {
                 })
                 .child(draw_news(news, cx))
         }));
+        let more = match self.more {
+            0 => None,
+            1 => Some("One smaller thing is under All versions.".to_owned()),
+            n => Some(format!("{n} smaller things are under All versions.")),
+        };
+        let notes = notes.children(more.map(|more| div().text_sm().text_color(muted).child(more)));
         let body = div()
             .relative()
             .flex_1()
