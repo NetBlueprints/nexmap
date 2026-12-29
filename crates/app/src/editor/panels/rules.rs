@@ -416,13 +416,15 @@ impl Panel {
             div()
                 .flex()
                 .h_full()
-                .min_w(px(760.))
+                .min_w(px(560.))
                 .child(div().id("rule-list").flex_1().min_w_0().h_full().overflow_y_scroll().children(rows))
                 .child(
                     div()
                         .id("new-rule")
                         .flex_none()
-                        .w(px(310.))
+                        // In a narrow window it gives way with the rest, and is never cut off.
+                        .w(relative(0.44))
+                        .max_w(px(310.))
                         .h_full()
                         .overflow_y_scroll()
                         .flex()

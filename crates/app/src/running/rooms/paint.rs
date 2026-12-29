@@ -763,7 +763,10 @@ fn callouts(
         // From the top down, so that no two lines cross.
         side.sort_by(|a, b| a.1.1.total_cmp(&b.1.1));
         let row: f32 = 16. * larger;
-        let first = (top + foot) / 2. - (side.len().saturating_sub(1)) as f32 * row / 2.;
+        let tall = side.len().saturating_sub(1) as f32 * row;
+        // What stands in front of the shelf is in the next room as well, and not to be covered.
+        let first =
+            if aside { ((top + foot) / 2. - tall / 2.).min(foot - tall) } else { (top + foot - tall) / 2. };
         let mut x = if right { high + 40. } else { low - 40. };
         let letters = side.iter().map(|s| s.0.chars().count()).max().unwrap_or(0) as f32;
         let wide = letters * 6.2 * larger + 24.;

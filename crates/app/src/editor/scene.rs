@@ -532,13 +532,52 @@ impl Zone {
     /// from afar, when there is room for it. It is then over the zone, as inside there would
     /// only be room for it on top of the devices.
     pub fn name_area(&self, scale: f64) -> Option<Rect> {
+        self.name_at(scale).map(|(area, _)| area)
+    }
+
+    /// The same, with the name as it is written there. From afar a long one is cut to the width
+    /// of its zone.
+    pub fn name_at(&self, scale: f64) -> Option<(Rect, SharedString)> {
+        /// Fewer letters than this say nothing.
+        const FEWEST: usize = 5;
+        let letters = self.label.chars().count();
         if scale >= 0.3 {
-            return Some(self.label_area());
+            return Some((self.name_inside(letters as f64, scale), self.label.clone()));
         }
-        let wide = self.label.chars().count() as f64 * 6.;
-        let far = nexmap_plan::sites::is_site_zone(&self.id) && self.area.width * scale > wide + 12.;
-        let (width, height) = (wide / scale, 13. / scale);
-        far.then_some(Rect { x: self.area.x, y: self.area.y - height, width, height })
+        // Dozens of small zones would only be noise from far away, and sites are not.
+        if scale < 0.2 && !nexmap_plan::sites::is_site_zone(&self.id) {
+            return None;
+        }
+        // The gap to the next zone is some room as well.
+        let room = ((self.area.width * scale + 2.) / 6.) as usize;
+        let shown = match letters <= room {
+            true => self.label.clone(),
+            false if room > FEWEST => {
+                let start: String = self.label.chars().take(room - 1).collect();
+                format!("{}\u{2026}", start.trim_end()).into()
+            }
+            false => return None,
+        };
+        let (width, height) = (shown.chars().count() as f64 * 6. / scale, 13. / scale);
+        let x = if self.ellipse { self.area.center().x - width / 2. } else { self.area.x };
+        Some((Rect { x, y: self.area.y - height, width, height }, shown))
+    }
+
+    /// Where a name of this many letters is inside. It does not get smaller than can be read, so
+    /// in a ring it goes further down the smaller that is, or over it.
+    fn name_inside(&self, letters: f64, scale: f64) -> Rect {
+        let usual = self.label_area();
+        if !self.ellipse || self.corners[0].y != self.corners[1].y {
+            return usual;
+        }
+        let size = (11.5 * scale).clamp(9., 20.) / scale;
+        let (width, height) = (letters * size * 0.61, size * 1.3);
+        let (rx, ry) = (self.area.width / 2., self.area.height / 2.);
+        let x = self.area.center().x - width / 2.;
+        let half = (width / 2. + 4. / scale) / rx;
+        let down = (ry * (1. - (1. - half * half).max(0.).sqrt())).max(10.);
+        let y = if half < 1. && down + height < ry * 0.8 { down } else { -height - 2. / scale };
+        Rect { x, y: self.area.y + y, width, height }
     }
 }
 
@@ -942,6 +981,46 @@ mod tests {
             }
         }
         assert!(over < scene.zones.len() * 3, "some names are drawn from afar");
+    }
+
+    /// From afar a narrow site has as much of its name as there is room for, and the name in a
+    /// ring stays off its edge at every size.
+    #[test]
+    fn the_name_of_a_zone_is_neither_lost_nor_crossed_by_its_edge() {
+        let zone = |id: &str, label: &str, width: f64, height: f64, ellipse: bool| {
+            let area = Rect { x: 100., y: 100., width, height };
+            let (r, b) = (area.x + width, area.y + height);
+            let at = |x, y| Point { x, y };
+            Zone {
+                id: Id::from(id),
+                corners: [at(area.x, area.y), at(r, area.y), at(r, b), at(area.x, b)],
+                area,
+                ellipse,
+                label: label.to_owned().into(),
+                fill: None,
+                stroke: None,
+                flat: area,
+                z: (0., 0.),
+            }
+        };
+        let site = zone("site-zone:a", "Harbour branch", 300., 400., false);
+        let name = |scale| site.name_at(scale).map(|(_, name)| name.to_string());
+        assert_eq!(name(0.29).as_deref(), Some("Harbour branch"));
+        assert_eq!(name(0.23).as_deref(), Some("Harbour br\u{2026}"));
+        assert_eq!(name(0.1), None);
+        let plain = zone("b", "Servers", 300., 400., false);
+        assert!(plain.name_at(0.27).is_some() && plain.name_at(0.15).is_none());
+        for (width, height) in [(500., 400.), (200., 200.), (90., 60.), (900., 120.)] {
+            let ring = zone("c", "Around the tills", width, height, true);
+            for scale in [0.31, 0.33, 0.5, 1., 2.] {
+                let area = ring.name_area(scale).unwrap();
+                let c = ring.area.center();
+                let far =
+                    |x: f64, y: f64| ((x - c.x) / (width / 2.)).powi(2) + ((y - c.y) / (height / 2.)).powi(2);
+                let inside = [area.x, area.x + area.width].iter().all(|x| far(*x, area.y) < 1.);
+                assert!(inside || area.y + area.height <= ring.area.y, "{width} at {scale}: {area:?}");
+            }
+        }
     }
 
     #[test]

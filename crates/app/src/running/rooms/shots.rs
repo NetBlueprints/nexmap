@@ -97,6 +97,7 @@ pub fn shots() -> Vec<Shot> {
             near(v, "Power strip", 5.);
         }),
         ("home-small", home, (880., 600.), |v, cx| guest(v, cx, 8.)),
+        ("home-cat-laptop", home, (1280., 740.), |v, cx| guest(v, cx, 8.)),
         ("office", office, WIDE, |_, _| {}),
         ("office-pointed", office, WIDE, |v, _| v.point("Host 1")),
         ("office-cleaner", office, WIDE, |v, cx| guest(v, cx, 8.)),
