@@ -1030,7 +1030,8 @@ impl Rooms {
         let said = words(&net, &self.tale, clock);
         let calm = self.tale.mishap.is_none();
         let scale = settings::with(cx, |s| s.text.scale());
-        let short = f32::from(window.viewport_size().height) / scale < 780.;
+        // The pictures of the choices would leave no room for what would help.
+        let short = f32::from(window.viewport_size().height) / scale < 860.;
         // In the least of windows all of it scrolls together.
         let tiny = f32::from(window.viewport_size().height) / scale < 560.;
         let below = |cx: &mut Context<Self>| {
@@ -1174,6 +1175,7 @@ impl Rooms {
             .when(!tiny, |el| {
                 el.child(
                     div()
+                        .debug_selector(|| "rooms-life".into())
                         .flex_none()
                         .p_4()
                         .border_t_1()

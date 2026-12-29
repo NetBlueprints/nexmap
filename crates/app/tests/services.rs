@@ -574,6 +574,24 @@ fn the_rooms_show_the_same_design(cx: &mut TestAppContext) {
     assert!(cx.update(|_, cx| bench.shell.read(cx).running().unwrap().read(cx).rooms().is_none()));
 }
 
+/// On a small laptop too, what would help is seen without scrolling.
+#[gpui_kit::test]
+fn what_would_help_is_not_cut_off_beside_the_rooms(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::home());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    click(cx, "running-face-Rooms");
+    click(cx, "running-choice-0");
+    cx.executor().advance_clock(Duration::from_secs(20));
+    settle(cx);
+    for (width, height) in [(1440., 900.), (1280., 800.), (1280., 720.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        settle(cx);
+        let (offer, below) = (bounds(cx, "running-try").unwrap(), bounds(cx, "rooms-life").unwrap());
+        assert!(offer.bottom() <= below.top(), "{width} by {height}: {offer:?} under {below:?}");
+    }
+}
+
 #[gpui_kit::test]
 fn everything_is_there_for_the_keyboard(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, examples::home());
