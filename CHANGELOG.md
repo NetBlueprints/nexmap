@@ -21,6 +21,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   view. The camera keeps farther off there.
 - The words at the top while you connect a cable or add gear no longer cover the ports behind them. They fade under the
   pointer, and what is there can be taken.
+- After **Show everything** in 3D the zoom in the corner is right at once, and not only when the pointer moves.
+- In a narrow window, what is offered next after a cable no longer covers the cable tool.
 
 ## 0.7.1
 

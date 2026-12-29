@@ -220,6 +220,21 @@ fn a_run_goes_on_with_the_same_answer(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn what_a_run_offers_never_covers_the_tools(cx: &mut TestAppContext) {
+    let (_, view, cx) = open(design(), cx);
+    draw(&view, ("sw", 0), ("srv", 0), cx);
+    cx.simulate_keystrokes("enter");
+    for width in [1440., 1100., 1000., 900., 800., 700., 600.] {
+        cx.simulate_resize(size(px(width), px(700.)));
+        settle(cx);
+        let [run, tools, zoom, stage] = ["rack-run", "rack-tools", "rack-zoom", "rack-stage"]
+            .map(|name| cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} at {width}")));
+        assert!(!run.intersects(&tools) && !run.intersects(&zoom), "{width}: {run:?} {tools:?}");
+        assert!(run.left() >= stage.left() && run.right() <= stage.right(), "{width}: {run:?} {stage:?}");
+    }
+}
+
+#[gpui_kit::test]
 fn the_window_with_the_lists_asks_in_its_own_place(cx: &mut TestAppContext) {
     let (session, view, cx) = open(design(), cx);
     cx.simulate_keystrokes("p");

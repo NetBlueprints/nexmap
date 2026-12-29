@@ -9,6 +9,7 @@ use super::{
     super::{
         bits::segments,
         floor::Hit,
+        stage::percent,
         view::{Gesture, RackDesigner},
     },
     KEY_SLIDE, KEY_TILT, KEY_TURN, ShowIn3d, SlideDown, SlideLeft, SlideRight, SlideUp, TiltDown, TiltUp,
@@ -142,6 +143,7 @@ impl RackDesigner {
         let pace = eye.clone();
         let (panels, doors) = (self.space.panels, self.space.doors);
         let key = self.key_shows();
+        let (said, this) = (self.space.zoom_said.clone(), cx.entity().downgrade());
         let subject = self.subject().map(|mut b| {
             // The trays are part of the row while there is something in them.
             if look.only.is_none() && look.cables && room.has_trays() {
@@ -179,6 +181,13 @@ impl RackDesigner {
                 let moving = eye.moving(now) || animated;
                 if animated {
                     motion::go_on(window);
+                }
+                // Only here is it known where the camera is, so what is said of it follows.
+                if !moving && said.get() != percent(eye.scale()) {
+                    let this = this.clone();
+                    motion::next_frame(window, move |_, cx| {
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    });
                 }
                 let thrift = if moving { eye.thrift.max(1.) } else { 1. };
                 (floor, work, room, look, eye.now.frame(w, h), moving, thrift)

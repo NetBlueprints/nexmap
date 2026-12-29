@@ -235,6 +235,8 @@ pub struct RackDesigner {
     pub(super) camera: Rc<RefCell<Camera>>,
     /// How tall what stands in the lower left corner is, without the words about a run.
     pub(super) corner_tall: Rc<Cell<f32>>,
+    /// How wide the tools at the other corner are.
+    pub(super) tools_wide: Rc<Cell<f32>>,
     pub(super) faces: Rc<RefCell<Faces>>,
     pub(super) single: bool,
     /// The areas that are closed, and the empty ones made here.
@@ -409,6 +411,7 @@ impl RackDesigner {
             task_note: None,
             thinking: Task::ready(()),
             corner_tall: Default::default(),
+            tools_wide: Default::default(),
             camera: Rc::new(RefCell::new(Camera {
                 view: Viewport::default(),
                 bounds: Bounds::default(),

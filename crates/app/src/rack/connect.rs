@@ -230,6 +230,8 @@ impl RackDesigner {
         let left = run.next.len();
         Some(
             div()
+                .debug_selector(|| "rack-run".into())
+                .max_w_full()
                 .flex()
                 .items_center()
                 .gap_2()
