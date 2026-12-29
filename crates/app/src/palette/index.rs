@@ -113,8 +113,9 @@ impl Entry {
         Self { choice, group, icon, title, detail, status: None, hay, named }
     }
 
-    fn command(command: &'static Command, group: Group) -> Self {
-        Self::new(Choice::Command(command), group, command.icon, command.title, "", command.also)
+    fn command(command: &'static Command, group: Group, lifelines: bool) -> Self {
+        let also = command.words(lifelines);
+        Self::new(Choice::Command(command), group, command.icon, command.title, "", &also)
     }
 
     /// How well it answers, 0 best, or nothing when it does not.
@@ -188,8 +189,10 @@ pub struct Around {
     pub selection: HashSet<Id>,
     /// The side the design is about, while it has only that one.
     pub alone: Option<Side>,
-    /// Lifelines is off in the settings, and this design has nothing there.
-    pub without_lifelines: bool,
+    /// Lifelines is on in the settings. The palette asks for that itself.
+    pub lifelines: bool,
+    /// This design has something there, which can be gone to also while it is off.
+    pub has_lifelines: bool,
     pub current: Option<Id>,
 }
 
@@ -202,7 +205,8 @@ impl Around {
             document: None,
             selection: HashSet::new(),
             alone: None,
-            without_lifelines: false,
+            lifelines: true,
+            has_lifelines: false,
             current: None,
         }
     }
@@ -215,12 +219,12 @@ impl Around {
 
     fn offers(&self, command: &Command) -> bool {
         // What joins the two sides says nothing to a design that has one.
-        const LIFELINES: [&str; 2] = ["app::NewServices", "app::OpenServices"];
         const JOINING: [&str; 3] = ["app::AddRackGear", "rack::PatchFromDiagram", "rack::ShowCompare"];
         if self.alone.is_some() && JOINING.contains(&command.name()) {
             return false;
         }
-        if self.without_lifelines && LIFELINES.contains(&command.name()) {
+        let to_lifelines = command.name() == "app::OpenServices" && !self.has_lifelines;
+        if !self.lifelines && (command.begins_lifelines() || to_lifelines) {
             return false;
         }
         let here = command.scope == Scope::Everywhere || command.scope == self.scope;
@@ -242,8 +246,9 @@ pub struct Index {
 
 impl Index {
     pub fn new(around: Around) -> Self {
+        let offered = Command::all().filter(|c| around.offers(c));
         let mut entries: Vec<Entry> =
-            Command::all().filter(|c| around.offers(c)).map(|c| Entry::command(c, Group::Actions)).collect();
+            offered.map(|c| Entry::command(c, Group::Actions, around.lifelines)).collect();
         if let Some(document) = &around.document {
             let joined = around.chosen_device().map(|d| format!("joined to {}", display_name(d)));
             // These are for the diagram, and a design that is only racks has none.
@@ -343,7 +348,10 @@ impl Index {
         };
         let named = |names: &[&str], group: Group| -> Vec<Entry> {
             let found = names.iter().filter_map(|n| Command::named(n));
-            found.filter(|c| self.around.offers(c)).map(|c| Entry::command(c, group)).collect()
+            found
+                .filter(|c| self.around.offers(c))
+                .map(|c| Entry::command(c, group, self.around.lifelines))
+                .collect()
         };
         match self.around.scope {
             Scope::Home | Scope::Everywhere => {
@@ -542,6 +550,45 @@ mod tests {
             let found = titles(racks(), word);
             for title in ["New room", "All rooms", "Move to room"] {
                 assert!(found.contains(&title.to_owned()), "{word}: {title} is not among {found:?}");
+            }
+        }
+    }
+
+    /// Every command, wherever one may be, with what is there and what is chosen.
+    #[test]
+    fn with_lifelines_off_no_command_begins_something_of_it() {
+        const WORDS: [&str; 7] =
+            ["", "lifelines", "services", "docker", "virtual machines", "containers", "what runs"];
+        for (scope, has_lifelines) in Scope::ALL.into_iter().flat_map(|s| [(s, false), (s, true)]) {
+            for document in [None, office().document] {
+                let named = |lifelines: bool, text: &str| -> Vec<&'static str> {
+                    let around = Around {
+                        document: document.clone(),
+                        selection: document.iter().flat_map(|d| d.devices.ids().take(1).cloned()).collect(),
+                        lifelines,
+                        has_lifelines,
+                        ..Around::new(scope)
+                    };
+                    let index = Index::new(around);
+                    let entries = if text.is_empty() { index.entries } else { index.find(text).0 };
+                    let command = |e: &Entry| match e.choice {
+                        Choice::Command(c) => Some(c.name()),
+                        _ => None,
+                    };
+                    entries.iter().filter_map(command).collect()
+                };
+                let what = format!("{scope:?}, {has_lifelines}, {}", document.is_some());
+                for word in WORDS {
+                    let off = named(false, word);
+                    assert!(!off.contains(&"app::NewServices"), "{what}: {word}");
+                    let goes = off.contains(&"app::OpenServices");
+                    assert!(!goes || (has_lifelines && document.is_some()), "{what}: {word}");
+                }
+                assert!(named(true, "lifelines").contains(&"app::NewServices"), "{what}");
+                // Where there is nothing of it, nothing is found by its name either.
+                if !has_lifelines && scope != Scope::Plan {
+                    assert_eq!(named(false, "lifelines"), Vec::<&str>::new(), "{what}");
+                }
             }
         }
     }

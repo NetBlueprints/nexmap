@@ -245,7 +245,12 @@ impl Shell {
                     }
                     this.open_waiting(window, cx);
                 }
-                Ok(_) => {
+                Ok((stored, ..)) => {
+                    // The welcome may come again to somebody who has settings already. They
+                    // stand, and what it changes is added to them.
+                    if stored.0.is_some() {
+                        settings::adopt(&stored, cx);
+                    }
                     *this = Self { waiting: take(&mut this.waiting), ..Self::first_launch(window, cx) };
                     updates::opened(false, cx);
                 }

@@ -1026,7 +1026,7 @@ impl SettingsView {
     fn render_shortcuts(&self, words: &[String], cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
         for scope in Scope::ALL {
-            let found: Vec<_> = Command::all()
+            let found: Vec<_> = Command::offered(cx)
                 .filter(|c| c.scope == scope)
                 .filter(|c| {
                     let text = format!("{} {} {}", c.title, c.also, scope.label()).to_lowercase();
