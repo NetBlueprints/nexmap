@@ -474,8 +474,8 @@ impl RackDesigner {
                     .text_xs()
                     .text_color(muted)
                     .child(piece(first))
-                    .child(div().pl(px(18.)).child(words.split_once(", ").map_or(words, |(_, own)| own)))
-                    .child(div().ml_auto().pl_2().pr(px(28.)).font_family(MONO).child(count.to_string()))
+                    .child(div().pl(px(17.)).child(words.split_once(", ").map_or(words, |(_, own)| own)))
+                    .child(div().ml_auto().pl_2().pr(px(22.)).font_family(MONO).child(count.to_string()))
             });
             let parts: Vec<Div> = parts.collect();
             let whole = match all.first() {
