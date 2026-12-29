@@ -17,7 +17,7 @@ Nothing in the design changes. The bar says what the failure does, such as *8 de
 
 **Reach to** decides what counts as connected:
 
-- **Any exit** is any way out of the network. That is the internet if you drew it, or else a carrier's cloud, or else your routers and firewalls. If you drew none of these, what counts is staying joined to the larger part of the network.
+- **Any exit** is any way out of the network. That is the internet if you drew it, or else a carrier's cloud, or else your routers and firewalls. A load balancer counts only where there is none of those. If you drew none of all these, what counts is staying joined to the larger part of the network.
 - A device: whatever can still reach that one, such as a server.
 
 **Restore all** brings everything back.

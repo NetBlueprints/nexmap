@@ -242,7 +242,9 @@ pub fn losses(devices: &[&Device], mut edges: Vec<Vec<Edge>>, weights: &[usize])
 ///
 /// In a part that draws its way to the internet only that counts: a firewall behind a dead
 /// provider gets nobody out. Failing that it is a carrier's cloud, and failing that every
-/// device at the edge, such as a router or firewall. A part with none of these has no exit.
+/// device at the edge, such as a router or firewall. Only where there is none of these is it a
+/// load balancer, the way in to an application drawn on its own. Beside a firewall it stands in
+/// the middle, and leads nobody out. A part with none of all these has no exit.
 pub fn exits(devices: &[&Device], edges: &[Vec<Edge>]) -> Vec<usize> {
     use DeviceType::*;
     let kind = |i: usize| &devices[i].device_type;
@@ -269,13 +271,12 @@ pub fn exits(devices: &[&Device], edges: &[Vec<Edge>]) -> Vec<usize> {
                 | SdwanEdge
                 | CellularRouter
                 | Firewall
-                // The way in to an application drawn on its own.
-                | LoadBalancer
         )
     });
+    let balancers = of(&|i| *kind(i) == LoadBalancer);
     let mut settled = vec![false; devices.len()];
     let mut exits = Vec::new();
-    for found in [internet, clouds, edge] {
+    for found in [internet, clouds, edge, balancers] {
         let found: Vec<usize> = found.into_iter().filter(|&i| !settled[i]).collect();
         let mut stack = found.clone();
         exits.extend(found);

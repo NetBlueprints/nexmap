@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use nexmap_engine::{LengthUnit, health::is_outside};
+use nexmap_engine::{LengthUnit, health::is_outside, topology::display_name};
 use nexmap_model::*;
 use nexmap_plan::{
     blast::{StressTest, Target},
@@ -12,6 +12,7 @@ use nexmap_rack::{Focus, analyse, power::DarkReason, rooms};
 use nexmap_running::{examples, sizes};
 
 use super::*;
+use crate::sums::is_theirs;
 
 fn ask(document: &Document) -> Advice {
     look(document, Scope::Everything, &|| false, &mut |_| {}).unwrap()
@@ -132,6 +133,41 @@ fn lost(document: &Document, stress: &StressTest, trouble: &Trouble) -> HashSet<
     }
 }
 
+/// What is said of all the devices or links at once is what Health finds, and what it still
+/// finds is named.
+fn holds_what_is_said_without_a_line(document: &Document, advice: &Advice, what: &str) {
+    let said = advice.notes.join(" ");
+    let what = format!("{what}: {said}");
+    let health = nexmap_engine::analyze_health(document);
+    let links = || health.critical_links.iter().map(|id| document.links.get(id.as_str()).unwrap());
+    let name = |id: &Id| display_name(document.devices.get(id.as_str()).unwrap()).to_owned();
+    let named = || {
+        links().any(|l| {
+            let (a, b) = (name(&l.source_id), name(&l.target_id));
+            let between = |a: &str, b: &str| said.contains(&format!("between {a} and {b} has no backup"));
+            between(&a, &b) || between(&b, &a)
+        })
+    };
+    if said.contains("Whatever single device") {
+        assert!(advice.lines.is_empty() && health.single_points.is_empty(), "{what}");
+        let stress = StressTest::new(document);
+        for id in document.devices.ids() {
+            assert!(stress.fail([id], &Target::AnyExit).isolated.is_empty(), "{what} But {id:?}");
+        }
+        assert_eq!(said.contains("Whatever single device or link fails"), links().next().is_none(), "{what}");
+        assert_eq!(named(), links().next().is_some(), "{what}");
+    }
+    if said.contains("has no backup, though") {
+        assert!(named(), "{what}");
+    }
+    let kind = |id: &Id| document.devices.get(id.as_str()).unwrap().device_type.clone();
+    let ours = |l: &&Link| !is_theirs(&kind(&l.source_id)) || !is_theirs(&kind(&l.target_id));
+    if said.contains("there once, and a second provider") {
+        assert_eq!(named(), links().any(|l| ours(&l)), "{what}");
+    }
+    assert!(!said.contains("stay connected") || said.contains("Whatever single device"), "{what}");
+}
+
 /// Holds an answer against the tests of the app, one failure at a time. Returns how many lines
 /// it had.
 fn hold(document: &Document, what: &str) -> usize {
@@ -142,6 +178,7 @@ fn hold(document: &Document, what: &str) -> usize {
     assert_eq!(advice, ask(document), "{what}: the same answer twice");
     assert!(advice.lines.len() <= MOST);
     assert!(!advice.lines.is_empty() || !advice.notes.is_empty(), "{what}: never without a word");
+    holds_what_is_said_without_a_line(document, &advice, what);
     let weigh = |ids: &HashSet<Id>| -> usize {
         ids.iter().filter_map(|id| document.devices.get(id.as_str())).map(|d| weight(&d.device_type)).sum()
     };
@@ -340,6 +377,56 @@ fn what_is_promised_holds_in_every_ready_made_design() {
         }
     }
     assert!(lines > 20, "{lines}");
+}
+
+/// Each line done one after the other, until there is none, holds all the way.
+#[test]
+fn what_is_said_at_the_end_of_the_list_is_what_health_finds() {
+    let mut ends = Vec::new();
+    let both = rooms::ready().filter_map(|r| Some((r.key(), r.on_both_sides(LengthUnit::Metres)?)));
+    let drawn = TEMPLATES.iter().map(|t| (t.key, build(t.key).unwrap()));
+    for (key, mut document) in both.chain(drawn) {
+        for step in 0.. {
+            hold(&document, &format!("{key}, step {step}"));
+            let advice = ask(&document);
+            let Some(line) = advice.lines.first() else {
+                ends.push((key, advice.notes.join(" ")));
+                break;
+            };
+            assert!(step < 60, "{key} comes to an end");
+            line.change.apply(&mut document, LengthUnit::Metres);
+        }
+    }
+    let end = |key: &str| ends.iter().find(|(k, _)| *k == key).map(|(_, said)| said.as_str()).unwrap();
+    let sound =
+        "Nothing would make this safer. Whatever single device or link fails, the others keep their way out.";
+    assert_eq!(end("server-room"), sound);
+    assert_eq!(
+        end("site-shop"),
+        "Nothing more stands out. Whatever single device fails, the others keep their way out. The link between fw-01 and backup-line has no backup, though: if it fails, backup-line is cut off from the rest."
+    );
+}
+
+/// The router has one cable, to the firewall. It is a way out of its own, so losing the firewall
+/// does not cut it off by the count of single points, and it is still parted from the rest.
+#[test]
+fn a_link_without_a_backup_is_named_where_no_device_is_left() {
+    let ring = "SW-1>FW-1 SW-1>FW-2 SW-2>FW-1 SW-2>FW-2 SW-1>SW-2 S1>SW-1 S1>SW-2";
+    let mut document = design(
+        "router:R1 firewall:FW-1 firewall:FW-2 switch:SW-1 switch:SW-2 server:S1",
+        &format!("R1>FW-1 {ring}"),
+    );
+    let said = ask(&document);
+    assert!(said.lines.is_empty());
+    assert_eq!(
+        said.notes[0],
+        "Nothing more stands out. Whatever single device fails, the others keep their way out. The link between FW-1 and R1 has no backup, though: if it fails, R1 is cut off from the rest."
+    );
+    join(&mut document, "R1", "FW-2");
+    assert_eq!(
+        ask(&document).notes[0],
+        "Nothing would make this safer. Whatever single device or link fails, the others keep their way out."
+    );
 }
 
 #[test]
@@ -848,9 +935,16 @@ fn a_second_core_is_for_machines_without_a_free_port_too() {
     let room = rooms::ready().into_iter().find(|r| r.key() == "server-room").unwrap();
     let document = room.on_both_sides(LengthUnit::Metres).unwrap();
     let advice = ask(&document);
-    assert_eq!(titles(&advice), ["A second switch beside core-01"]);
+    assert_eq!(
+        titles(&advice),
+        [
+            "A second switch beside core-01",
+            "A second firewall beside fw-01",
+            "A second cable from core-01 to fw-01"
+        ]
+    );
     let line = &advice.lines[0];
-    assert_eq!(line.says, "Today 5 devices lose their way out if core-01 fails. With this, none does.");
+    assert_eq!(line.says, "Today 6 devices lose their way out if core-01 fails. With this, none does.");
     let note = line.note.as_deref().unwrap();
     assert!(
         note.ends_with(
@@ -861,7 +955,13 @@ fn a_second_core_is_for_machines_without_a_free_port_too() {
     // It is what Health does, and takes the weak point away.
     let mut after = document.clone();
     line.change.apply(&mut after, LengthUnit::Metres);
-    assert_eq!(nexmap_plan::resilience::single_points(&after), []);
+    let left: Vec<Id> =
+        nexmap_plan::resilience::single_points(&after).into_iter().map(|p| p.device).collect();
+    let left: Vec<&str> =
+        left.iter().map(|id| after.devices.get(id.as_str()).unwrap().name.as_str()).collect();
+    // The load balancer behind the firewall is no way out, so the firewall is left, and said.
+    assert_eq!(left, ["fw-01"]);
+    assert_eq!(titles(&ask(&after))[0], "A second firewall beside fw-01");
 }
 
 #[test]

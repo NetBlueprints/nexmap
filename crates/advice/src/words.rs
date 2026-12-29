@@ -1,9 +1,9 @@
 //! What is said about a change, and what is said when there is none. Every number comes from the
 //! tests of the app: see [`crate::sums::Sums::prove`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
-use nexmap_engine::topology::display_name;
+use nexmap_engine::{analyze_health, health::exits, topology::display_name};
 use nexmap_model::{Device, DeviceType, Id};
 use nexmap_plan::{
     blast::{StressTest, Target},
@@ -15,7 +15,7 @@ use crate::{
     Advice, Change, Cost, Line, Scope, Trouble,
     network::{SMALL, comes_in_pairs, is_home, is_locked, only_providers, takes_two, weak_points},
     power::says_its_supplies,
-    sums::{Out, Sums, is_theirs},
+    sums::{Out, Sums, is_theirs, weight},
 };
 
 /// "1 device", "3 devices".
@@ -312,16 +312,127 @@ fn nothing(sums: &Sums) -> String {
     }
     // Both the provider and its box, where each of them is there once.
     let theirs = only_providers(sums);
-    match theirs.as_slice() {
-        [] => {
-            "Nothing would make this safer. Whatever single device fails, the others stay connected.".into()
-        }
-        all => format!(
-            "Nothing single would make this safer. Only {} {} there once, and a second provider is a contract and nothing to draw.",
-            all.iter().map(|d| display_name(d)).collect::<Vec<_>>().join(" and "),
-            if all.len() == 1 { "is" } else { "are" }
-        ),
+    if !theirs.is_empty() {
+        let only = format!(
+            "Only {} {} there once, and a second provider is a contract and nothing to draw.",
+            theirs.iter().map(|d| display_name(d)).collect::<Vec<_>>().join(" and "),
+            if theirs.len() == 1 { "is" } else { "are" }
+        );
+        return match unbacked(sums, true) {
+            Some(left) => format!("Nothing more stands out. {only} {left}"),
+            None => format!("Nothing single would make this safer. {only}"),
+        };
     }
+    // Where no way out is drawn, a cloud can be what all of it goes through.
+    let most = sums.base.devices.iter().enumerate().rev().max_by_key(|(_, loss)| loss.weight);
+    if let Some((hub, loss)) = most.filter(|(_, loss)| loss.devices > 0) {
+        return format!(
+            "Nothing single would make this safer. {} still {} on {}.",
+            plural(loss.devices, "device"),
+            if loss.devices == 1 { "hangs" } else { "hang" },
+            display_name(sums.devices[hub])
+        );
+    }
+    // Health's own word for it: a router is a way out itself, so it is not lost with the
+    // firewall behind it, and only its link says that it is parted from the rest.
+    let keep = match sums.out {
+        Out::Nowhere => "the others stay connected",
+        _ => "the others keep their way out",
+    };
+    match unbacked(sums, false) {
+        Some(left) => format!("Nothing more stands out. Whatever single device fails, {keep}. {left}"),
+        None => format!("Nothing would make this safer. Whatever single device or link fails, {keep}."),
+    }
+}
+
+/// The links that Health counts as without a backup: the one that parts the most, by name, and
+/// how many more there are. `ours` leaves out those between a provider and its box.
+fn unbacked(sums: &Sums, ours: bool) -> Option<String> {
+    let critical: HashSet<Id> = analyze_health(sums.document).critical_links.into_iter().collect();
+    if critical.is_empty() {
+        return None;
+    }
+    let count = sums.devices.len();
+    let weights: Vec<usize> = sums.devices.iter().map(|d| weight(&d.device_type)).collect();
+    let mut leads = vec![false; count];
+    exits(&sums.devices, &sums.edges).into_iter().for_each(|i| leads[i] = true);
+
+    // Each part as a tree. A link without a backup is always in it, and parts what is beyond it.
+    let (mut order, mut up) = (Vec::with_capacity(count), vec![None; count]);
+    let mut root = vec![usize::MAX; count];
+    for start in 0..count {
+        if root[start] != usize::MAX {
+            continue;
+        }
+        root[start] = start;
+        let mut next = order.len();
+        order.push(start);
+        while let Some(&at) = order.get(next) {
+            next += 1;
+            for edge in &sums.edges[at] {
+                if root[edge.to] == usize::MAX {
+                    root[edge.to] = start;
+                    up[edge.to] = Some((at, edge.link));
+                    order.push(edge.to);
+                }
+            }
+        }
+    }
+    // What each device weighs with all that is beyond it, how many that are, and how many of
+    // them lead out.
+    let mut beyond: Vec<[usize; 3]> = (0..count).map(|i| [weights[i], 1, usize::from(leads[i])]).collect();
+    for &at in order.iter().rev() {
+        if let Some((to, _)) = up[at] {
+            let own = beyond[at];
+            beyond[to].iter_mut().zip(own).for_each(|(all, more)| *all += more);
+        }
+    }
+    let theirs = |i: usize| is_theirs(&sums.devices[i].device_type);
+    let mut found = Vec::new();
+    for far in 0..count {
+        let Some((near, link)) = up[far] else { continue };
+        if !critical.contains(&sums.links[link].id) || (ours && theirs(far) && theirs(near)) {
+            continue;
+        }
+        let own = beyond[far];
+        let all = beyond[root[far]];
+        let rest = [all[0] - own[0], all[1] - own[1], all[2] - own[2]];
+        // Cut off is the side without a way out, or else the smaller one.
+        let swap = match (own[2] > 0, rest[2] > 0) {
+            (true, false) => true,
+            (false, true) => false,
+            _ => (rest[1], rest[0]) < (own[1], own[0]),
+        };
+        let (cut, kept, lost) = if swap { (near, far, rest) } else { (far, near, own) };
+        found.push(((lost[0], lost[1], std::cmp::Reverse(link)), cut, kept));
+    }
+    let &(_, cut, kept) = found.iter().max_by_key(|(most, ..)| *most)?;
+    // Who that is: the one at the link first, then in the order of the document.
+    let mut off = vec![false; count];
+    let mut stack = vec![cut];
+    while let Some(at) = stack.pop() {
+        if !std::mem::replace(&mut off[at], true) {
+            stack.extend(
+                sums.edges[at].iter().map(|e| e.to).filter(|&to| !off[to] && (at, to) != (cut, kept)),
+            );
+        }
+    }
+    let name = |i: usize| display_name(sums.devices[i]);
+    let others = (0..count).filter(|&i| off[i] && i != cut);
+    let parted: Vec<&str> = std::iter::once(cut).chain(others).map(name).collect();
+    let mut says = format!(
+        "The link between {} and {} has no backup, though: if it fails, {} {} cut off from the rest.",
+        name(kept),
+        name(cut),
+        names(&parted),
+        if parted.len() == 1 { "is" } else { "are" }
+    );
+    match found.len() - 1 {
+        0 => {}
+        1 => says.push_str(" 1 other link has no backup either."),
+        n => says.push_str(&format!(" {n} other links have no backup either.")),
+    }
+    Some(says)
 }
 
 /// What still hangs on the device that most hangs on, and why no single change keeps it.
