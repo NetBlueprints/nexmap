@@ -335,7 +335,11 @@ impl<'a> Artist<'a> {
         self.fronts = self.covers.len();
         if scene.panels {
             self.covers.extend(
-                rack.sides.iter().filter(|c| !rack.is_open(Stuff::Panel, &c.area, &self.frame)).copied(),
+                // One that is see-through hides nothing.
+                rack.sides
+                    .iter()
+                    .filter(|c| rack.solidity(Stuff::Panel, &c.area, &self.frame) >= 1.)
+                    .copied(),
             );
         }
     }
@@ -668,13 +672,6 @@ impl<'a> Artist<'a> {
         let scale = self.frame.nearest_scale(&b.bounds);
         match b.stuff {
             Stuff::Panel if !self.scene.panels => return,
-            // What would fill the picture is left out.
-            Stuff::Panel | Stuff::Frame
-                if (scene.room.racks.get(rack))
-                    .is_some_and(|r| r.is_open(b.stuff, &b.bounds, &self.frame)) =>
-            {
-                return;
-            }
             Stuff::Door => {
                 if self.scene.doors {
                     self.hang();
@@ -692,6 +689,11 @@ impl<'a> Artist<'a> {
                 return;
             }
             _ => {}
+        }
+        // What would fill the picture is left out.
+        let solid = scene.room.racks.get(rack).map_or(1., |r| r.solidity(b.stuff, &b.bounds, &self.frame));
+        if solid <= 0. {
+            return;
         }
         let eye = self.frame.eye;
         let middle = self.scene.room.racks.get(rack).map_or(0., |r| r.own.middle().x);
@@ -723,14 +725,14 @@ impl<'a> Artist<'a> {
             };
             // Only what shows can cover a cable.
             self.hang();
-            self.shape(colour, &corners);
+            self.shape(colour.opacity(solid), &corners);
             if let Some(place) = seen.iter_mut().find(|s| s.is_none()) {
                 *place = Some(corners);
             }
         }
         if lines {
             for corners in seen.into_iter().flatten() {
-                self.outline(edge, &corners, 1.);
+                self.outline(edge.opacity(solid), &corners, 1.);
             }
         }
     }

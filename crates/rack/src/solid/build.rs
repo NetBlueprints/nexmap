@@ -10,7 +10,6 @@ use nexmap_model::{Device, Document, Id, PortRef, PostType, Rack, Rect};
 
 use super::{
     Box3, Frame, Order, Piece, Seat, Turn, V3,
-    camera::fills_until,
     route::{CABLE_ROOM, Cord, Line, Lines, TRAY_CROSSING, routes},
     v3,
 };
@@ -410,26 +409,32 @@ impl RackSolid {
         self.turn.map_or(*frame, |t| t.frame(frame))
     }
 
-    /// Whether a side panel or the roof is left out for an eye right before it that looks at it,
-    /// as it would fill the picture. The frame is the rack's [own](Self::frame).
-    pub fn is_open(&self, stuff: Stuff, part: &Box3, frame: &Frame) -> bool {
-        let eye = frame.eye;
-        let axis = match stuff {
-            Stuff::Panel => 0,
-            Stuff::Frame if part.max.y > self.own.max.y - 1. => 1,
-            _ => return false,
-        };
-        let above = part.middle().on(axis) > self.own.middle().on(axis);
-        let outside = if above { eye.on(axis) > part.max.on(axis) } else { eye.on(axis) < part.min.on(axis) };
-        // Past its edge there is more to see.
-        if !outside || frame.back.on(axis).abs() < 0.5 {
-            return false;
+    /// How solid a side panel or the frame is drawn, from 0 to 1. One that would fill the picture
+    /// with grey is left out, and it goes by what it takes of the picture: the same panel is in
+    /// the way from farther off when the camera looks at the other side of the rack. In between
+    /// it is see-through, so nothing jumps while the camera turns. One that is in the picture as
+    /// a whole hides nothing that a step aside would not show, so it stays. The frame is the
+    /// rack's [own](Self::frame).
+    pub fn solidity(&self, stuff: Stuff, part: &Box3, frame: &Frame) -> f32 {
+        const FADES: (f32, f32) = (0.34, 0.52);
+        const CUT_OFF: (f32, f32) = (0.88, 1.);
+        if !matches!(stuff, Stuff::Panel | Stuff::Frame) {
+            return 1.;
         }
-        let near = |axis: usize| eye.on(axis).clamp(part.min.on(axis), part.max.on(axis));
-        let off = (eye - v3(near(0), near(1), near(2))).length();
+        // Most are far too small, whichever way they are turned.
         let size = part.max - part.min;
-        let (wide, high) = if axis == 0 { (size.z, size.y) } else { (size.x, size.z) };
-        off < fills_until(wide, high, frame.aspect())
+        let largest = (size.x * size.y).max(size.y * size.z).max(size.z * size.x);
+        if 3. * largest * frame.nearest_scale(part).powi(2) < FADES.0 * frame.width * frame.height {
+            return 1.;
+        }
+        let (share, seen) = frame.share(part);
+        let along = |at: f32, (from, to): (f32, f32)| ((at - from) / (to - from)).clamp(0., 1.);
+        (1. - along(share, FADES)).max(along(seen, CUT_OFF))
+    }
+
+    /// Whether a part of the rack is so faint that the pointer goes through it.
+    pub fn is_open(&self, stuff: Stuff, part: &Box3, frame: &Frame) -> bool {
+        self.solidity(stuff, part, frame) < 0.5
     }
 }
 

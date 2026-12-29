@@ -20,13 +20,6 @@ const PLAIN_GAP: f32 = 1300.;
 /// uprights near enough parallel to read as a drawing.
 const LENS: f32 = 1.9;
 
-/// How far off a flat thing of this size no longer fills a picture so many times as wide as it
-/// is high. All of a small one may be in the picture before it does.
-pub(super) fn fills_until(wide: f32, high: f32, aspect: f32) -> f32 {
-    let wide = wide / aspect.max(0.1);
-    LENS * (wide.min(high) * 1.3).min(wide.max(high))
-}
-
 /// The places to look from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Outlook {
@@ -223,9 +216,34 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// How many times as wide as high the picture is.
-    pub fn aspect(&self) -> f32 {
-        self.width / self.height.max(1.)
+    /// How much of the picture a box takes, and how much of the box is in the picture, with
+    /// nothing before it.
+    pub fn share(&self, b: &Box3) -> (f32, f32) {
+        let (mut inside, mut whole) = (0., 0.);
+        let (mut a, mut c) = (Vec::with_capacity(9), Vec::with_capacity(9));
+        for axis in 0..3 {
+            let (low, high) = (b.min.on(axis), b.max.on(axis));
+            let at = match self.eye.on(axis) {
+                e if e > high => high,
+                e if e < low => low,
+                _ => continue,
+            };
+            let corners = side_of(b, axis, at).map(|p| self.look(p));
+            clip_near(&corners, &mut a);
+            a.iter_mut().for_each(|p| {
+                let (x, y) = self.place(*p);
+                *p = v3(x, y, 0.);
+            });
+            whole += area(&a);
+            for (axis, limit, below) in
+                [(0, 0., false), (0, self.width, true), (1, 0., false), (1, self.height, true)]
+            {
+                clip_at(&a, &mut c, axis, limit, below);
+                std::mem::swap(&mut a, &mut c);
+            }
+            inside += area(&a);
+        }
+        (inside / (self.width * self.height).max(1.), if whole > 0. { inside / whole } else { 1. })
     }
 
     /// A point as the camera has it: across, down, and away from the eye.
@@ -282,6 +300,35 @@ impl Frame {
             self.eye.z.clamp(b.min.z, b.max.z),
         );
         self.focal / (near - self.eye).length().max(NEAR)
+    }
+}
+
+/// The corners of one side of a box, in turn.
+fn side_of(b: &Box3, axis: usize, at: f32) -> [V3; 4] {
+    let (one, two) = ((axis + 1) % 3, (axis + 2) % 3);
+    [(b.min, b.min), (b.max, b.min), (b.max, b.max), (b.min, b.max)]
+        .map(|(p, q)| b.min.with(axis, at).with(one, p.on(one)).with(two, q.on(two)))
+}
+
+/// How large a flat shape in the picture is.
+fn area(points: &[V3]) -> f32 {
+    let next = points.iter().cycle().skip(1);
+    points.iter().zip(next).map(|(a, b)| a.x * b.y - b.x * a.y).sum::<f32>().abs() / 2.
+}
+
+/// Keeps the part of a flat shape on one side of an edge of the picture.
+fn clip_at(points: &[V3], out: &mut Vec<V3>, axis: usize, limit: f32, below: bool) {
+    out.clear();
+    let Some(mut from) = points.last().copied() else { return };
+    let inside = |p: V3| (p.on(axis) < limit) == below;
+    for &to in points {
+        if inside(from) != inside(to) {
+            out.push(from.lerp(to, (limit - from.on(axis)) / (to.on(axis) - from.on(axis))));
+        }
+        if inside(to) {
+            out.push(to);
+        }
+        from = to;
     }
 }
 

@@ -474,6 +474,155 @@ fn no_plain_metal_ever_fills_the_picture() {
     }
 }
 
+/// The same as a person gets there: from the fitted picture, in with the wheel at some place, and
+/// then all the way round. A panel on the left of what one zoomed in on goes as well as one on the
+/// right of it.
+#[test]
+fn no_panel_or_roof_takes_most_of_the_picture_while_the_camera_turns() {
+    let ready = |key| nexmap_rack::rooms::room(key).unwrap().document(LengthUnit::Feet);
+    for room in [ready("data-centre-row"), ready("office-wall"), hall()].map(|d| Room::new(&d, None)) {
+        let last = room.racks.len() - 1;
+        let sheets = sheets(&room);
+        let racks = std::collections::BTreeSet::from([0, last / 2, last]);
+        for (only, near) in racks.into_iter().flat_map(|i| [(None, i), (Some(i), i)]) {
+            // What a window of 1920 by 1080 and one of 1280 by 800 leave for the picture.
+            for size in [(1365., 910.), (725., 630.)] {
+                for (across, up) in [(0.5, 0.5), (0.05, 0.85), (0.95, 0.85), (0.05, 0.15), (0.95, 0.15)] {
+                    for factor in [1., 2.2, 3.5, 60.] {
+                        for i in 0..32 * 3 {
+                            let (yaw, pitch) = ((i / 3) as f32 * 0.2, [0., 0.3, 1.][i % 3]);
+                            let camera = zoomed(&room, only, near, size, (across, up), factor);
+                            let frame = turned(&room, only, camera, yaw, pitch).frame(size.0, size.1);
+                            for (rack, stuff, part) in &sheets {
+                                if only.is_some_and(|o| o != *rack) {
+                                    continue;
+                                }
+                                let own = room.racks[*rack].frame(&frame);
+                                let solid = room.racks[*rack].solidity(*stuff, part, &own);
+                                let far = own.nearest_scale(part) * (part.max - part.min).length();
+                                if solid < 0.45 || far.powi(2) < size.0 * size.1 * 0.8 {
+                                    continue;
+                                }
+                                // The side of a small cabinet, seen as a whole, is no wall before the eye.
+                                let whole = own.share(part).1 > 0.95;
+                                let share = solid * share_by_rays(&own, part);
+                                assert!(
+                                    share < if whole { 0.85 } else { 0.5 },
+                                    "{share} of the picture is {stuff:?} {part:?}, {only:?}, {factor}, {i}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The same tour in very small steps: a panel fades, and neither jumps nor flickers.
+#[test]
+fn panels_come_and_go_little_by_little() {
+    let document = nexmap_rack::rooms::room("data-centre-row").unwrap().document(LengthUnit::Feet);
+    let room = Room::new(&document, None);
+    let sheets: Vec<_> = sheets(&room).into_iter().filter(|s| s.0 == 0).collect();
+    let mut faded = 0;
+    for (size, across) in [((1365., 910.), 0.05), ((1365., 910.), 0.95), ((725., 630.), 0.3)] {
+        for factor in [2.2, 3.5] {
+            let camera = zoomed(&room, Some(0), 0, size, (across, 0.85), factor);
+            let solid = |i: i32| -> Vec<f32> {
+                let camera = turned(&room, Some(0), camera, i as f32 * 0.005, 0.2);
+                let own = room.racks[0].frame(&camera.frame(size.0, size.1));
+                sheets.iter().map(|(_, stuff, part)| room.racks[0].solidity(*stuff, part, &own)).collect()
+            };
+            let mut before = solid(0);
+            let mut turns = vec![0; before.len()];
+            let mut ways = vec![0f32; before.len()];
+            for i in 1..=1257 {
+                let now = solid(i);
+                for (n, (a, b)) in before.iter().zip(&now).enumerate() {
+                    let step = b - a;
+                    assert!(step.abs() < 0.15, "{step} at once, {:?}", sheets[n]);
+                    if step != 0. && step * ways[n] <= 0. {
+                        turns[n] += 1;
+                        ways[n] = step;
+                    }
+                }
+                before = now;
+            }
+            // Away and back once on a way round, or twice for a side that is seen from two corners.
+            assert!(turns.iter().all(|t| *t <= 6), "{turns:?}");
+            faded += turns.iter().filter(|t| **t > 0).count();
+        }
+    }
+    assert!(faded > 6, "{faded}");
+}
+
+/// Looking at a cabinet from the side with its panels on shows the panel, however small it is.
+#[test]
+fn a_panel_seen_as_a_whole_stays() {
+    for key in ["data-centre-row", "office-wall", "edge-site"] {
+        let room = Room::new(&nexmap_rack::rooms::room(key).unwrap().document(LengthUnit::Feet), None);
+        for (i, stuff, part) in sheets(&room) {
+            for outlook in [Outlook::Left, Outlook::Right, Outlook::Corner] {
+                let (yaw, pitch) = outlook.angles();
+                let camera = Camera { yaw, pitch, ..Camera::default() };
+                let frame =
+                    camera.fit(&room.racks[i].bounds, 725., 630., Default::default()).frame(725., 630.);
+                let solid = room.racks[i].solidity(stuff, &part, &room.racks[i].frame(&frame));
+                assert!(solid > 0.95, "{key} {outlook:?} {stuff:?}: {solid}");
+            }
+        }
+    }
+}
+
+/// The flat parts of the cabinets, with the rack each belongs to.
+fn sheets(room: &Room) -> Vec<(usize, Stuff, Box3)> {
+    let racks = room.racks.iter().enumerate();
+    let blocks = racks.flat_map(|(i, rack)| {
+        rack.order.all().into_iter().filter_map(move |thing| match thing {
+            Thing::Block(b) => Some((i, b.stuff, b.bounds)),
+            _ => None,
+        })
+    });
+    let large = |b: &Box3| (0..3).filter(|a| b.max.on(*a) - b.min.on(*a) > 100.).count() > 1;
+    blocks.filter(|(_, s, b)| matches!(s, Stuff::Panel | Stuff::Frame) && large(b)).collect()
+}
+
+/// The camera after the wheel took it nearer to a place on the front of a rack.
+fn zoomed(
+    room: &Room,
+    only: Option<usize>,
+    near: usize,
+    size: (f32, f32),
+    (across, up): (f32, f32),
+    factor: f32,
+) -> Camera {
+    let hull = only.map_or(room.bounds().unwrap(), |i| room.racks[i].bounds);
+    let mut camera = Camera::default().fit(&hull, size.0, size.1, Default::default());
+    let rack = room.racks[near].bounds;
+    let far = rack.max - rack.min;
+    let place = v3(rack.min.x + far.x * across, rack.min.y + far.y * up, rack.max.z);
+    camera.zoom(factor, camera.frame(size.0, size.1).project(place).unwrap(), size);
+    camera.keep_near(&hull);
+    camera
+}
+
+fn turned(room: &Room, only: Option<usize>, camera: Camera, yaw: f32, pitch: f32) -> Camera {
+    let mut camera = Camera { yaw, pitch, ..camera };
+    camera.keep_near(&only.map_or(room.bounds().unwrap(), |i| room.racks[i].bounds));
+    camera
+}
+
+/// How much of the picture a box takes, counted and not worked out.
+fn share_by_rays(frame: &Frame, part: &Box3) -> f32 {
+    let hits = (0..16 * 16).filter(|i| {
+        let place = |i: i32, size: f32| size * (i as f32 + 0.5) / 16.;
+        let along = frame.ray(place(i % 16, frame.width), place(i / 16, frame.height)).unit();
+        part.meets(frame.eye, along).is_some()
+    });
+    hits.count() as f32 / 256.
+}
+
 /// How much of the picture the one side of a cabinet or of gear takes that takes the most.
 fn plain_share(room: &Room, frame: &Frame, only: Option<usize>, panels: bool) -> f32 {
     let mut count = std::collections::HashMap::new();
