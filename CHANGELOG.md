@@ -31,6 +31,9 @@ What NexMap says about your design is now the same everywhere, and true.
 - **What hangs on a transfer switch counts on the strip that feeds it**, so an overloaded strip is seen.
 - **After the first power cord of a device, the next one is offered on the other feed**, and no longer in the same strip.
   If the rack has no outlet on the other feed, no second cord is offered.
+- **On gear set to A and B, a cord that is not drawn yet counts on the feed that the drawn ones do not use**, where the
+  cable tool offers it too. With only PSU 1 drawn, and that to feed B, the details said "all its cords are on feed B" and
+  the score fell. If the rack has no outlet on the other feed, the supply says so.
 - **A UPS with outlets is a source of power for its rack**, once you say which feed it carries. Small racks with a UPS and
   no strip, as in the "Home lab", now have a score. They said "no power strip is in this rack", while Lifelines had the
   same gear on the UPS.

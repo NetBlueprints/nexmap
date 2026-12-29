@@ -7,7 +7,7 @@ use nexmap_model::Device;
 use crate::{
     budget::RackBudget,
     gear::{Feed, carries_a_feed, figure, is_rack_ups, plural, positive},
-    power::{DarkReason, RackPower, StripLoad, percent},
+    power::{DarkReason, PowerCord, RackPower, StripLoad, percent},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -201,10 +201,13 @@ fn one_sided(gear: &[&Device], power: &RackPower) -> f64 {
     for device in gear {
         // On the feeds its cords are in, and not on those they were once meant for.
         // A cord without an outlet carries nothing, so its feed is as good as not there. What is dark
-        // altogether counts where it was meant to be, or it would be a relief.
+        // altogether counts where it was meant to be, as far as there is a strip for that, or it
+        // would be a relief.
         let live = power.cords_of(&device.id).any(|c| power.is_live(c));
+        let there = power.cords_of(&device.id).any(|c| power.has_strip(c.feed));
+        let counts = |c: &PowerCord| if live { power.is_live(c) } else { !there || power.has_strip(c.feed) };
         let cords = |feed| {
-            let own = power.cords_of(&device.id).filter(|c| c.feed == feed && (!live || power.is_live(c)));
+            let own = power.cords_of(&device.id).filter(|c| c.feed == feed && counts(c));
             own.count() as f64
         };
         let share = figure(device.watts) / (cords(Feed::A) + cords(Feed::B)).max(1.);

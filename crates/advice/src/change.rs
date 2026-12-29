@@ -17,7 +17,7 @@ use nexmap_rack::{
     cabling::{Plug, move_end, used_ports},
     gear::{feed_of_source, is_pdu, is_transfer_switch},
     parts::{set_feeds, supplies_of},
-    power::{is_outlet, leads},
+    power::{is_outlet, leads, planned_feeds},
     suggestions::add_strip,
 };
 
@@ -126,13 +126,14 @@ impl Change {
 /// is moved to a free outlet of the other feed, if it is one of those that go over.
 fn spread(document: &mut Document, id: &Id, unit: LengthUnit) {
     let Some(device) = document.devices.get(id.as_str()) else { return };
-    let supplies: Vec<(Id, Feed)> = supplies_of(device).iter().map(|s| (s.part.id.clone(), s.feed)).collect();
+    let recorded = leads(document);
+    let parts = supplies_of(device).into_iter().map(|s| s.part.id.clone());
+    let supplies: Vec<(Id, Feed)> = parts.zip(planned_feeds(device, &recorded)).collect();
     if supplies.is_empty() {
         document.devices.update(id.as_str(), |d| d.power_feed = Some(PowerFeed::Both));
         return;
     }
     // Where the cords go today: what is recorded counts before what is planned.
-    let recorded = leads(document);
     let on: Vec<(Feed, bool)> = supplies
         .iter()
         .map(|(part, feed)| {
