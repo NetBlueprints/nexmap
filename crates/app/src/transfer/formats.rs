@@ -675,7 +675,7 @@ impl Choices {
 }
 
 /// The rack part of a reach, as the engine wants it.
-fn racked(reach: &Reach) -> RackScope<'_> {
+pub(super) fn racked(reach: &Reach) -> RackScope<'_> {
     match reach {
         Reach::Rack(rack) => RackScope::Rack(rack.as_str()),
         Reach::Area(place) => RackScope::Area(place.as_ref().map(Id::as_str)),

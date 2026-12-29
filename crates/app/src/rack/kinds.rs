@@ -21,7 +21,7 @@ use nexmap_rack::{
     Feed,
     cable_look::{Plug, Stripe, form},
     faceplate::Material,
-    joining::{Colours, Mark},
+    joining::{Colours, Mark, colour_words},
     solid::{self, Seat, Skin},
 };
 
@@ -390,12 +390,13 @@ impl RackDesigner {
 
     /// The kinds that are in view, with how many cables each has.
     pub fn kinds_in_view(&self) -> Vec<(Family, usize)> {
-        self.count_kinds().into_iter().map(|(family, (count, _))| (family, count)).collect()
+        self.count_kinds().into_iter().map(|(family, of)| (family, of.iter().map(|o| o.1).sum())).collect()
     }
 
-    /// The same with the first cable of each, whose colour the key shows.
-    fn count_kinds(&self) -> BTreeMap<Family, (usize, Id)> {
-        let mut count = BTreeMap::new();
+    /// The same for each that has a colour of its own, such as the two kinds of glass, with the
+    /// first cable of it, whose colour the key shows.
+    fn count_kinds(&self) -> BTreeMap<Family, Vec<(&'static str, usize, Id)>> {
+        let mut count: BTreeMap<Family, Vec<(&'static str, usize, Id)>> = BTreeMap::new();
         let Some(work) = &self.work else { return count };
         let sees = |cable: &RackCable| {
             [&cable.a_end, &cable.b_end].into_iter().any(|end| {
@@ -407,8 +408,12 @@ impl RackDesigner {
         for path in work.paths.iter().filter(|p| self.space.on || p.sides.contains(&self.side)) {
             let Some(cable) = self.document().rack_cables.get(path.cable.as_str()) else { continue };
             if sees(cable) {
-                let family = work.marks.get(&path.cable).map_or(Family::Unknown, |m| m.family);
-                count.entry(family).or_insert_with(|| (0, cable.id.clone())).0 += 1;
+                let mark = work.marks.get(&path.cable).unwrap_or(&UNKNOWN);
+                let own = count.entry(mark.family).or_default();
+                match own.iter_mut().find(|o| o.0 == mark.colour) {
+                    Some(known) => known.1 += 1,
+                    None => own.push((mark.colour, 1, cable.id.clone())),
+                }
             }
         }
         count
@@ -446,18 +451,40 @@ impl RackDesigner {
                     this.open_kinds(false, cx);
                 }),
             ));
-        let rows = kinds.iter().map(|(&family, &(count, ref first))| {
+        let rows = kinds.iter().map(|(&family, all)| {
             let shown = self.kinds.of(family);
+            let count: usize = all.iter().map(|o| o.1).sum();
             let example =
                 Mark { family, colour: family.key(), feed: (family == Family::Power).then_some(Feed::A) };
-            let cable = self.document().rack_cables.get(first.as_str());
-            let colour = match cable {
-                Some(cable) => self.kinds.colour(cable, &self.mark(first), &c),
-                None => c.muted,
+            let piece = |first: &Id| {
+                let cable = self.document().rack_cables.get(first.as_str());
+                let colour = cable.map_or(c.muted, |cable| self.kinds.colour(cable, &self.mark(first), &c));
+                sample(example, colour, cx).into_any_element()
+            };
+            // Two kinds of glass have two colours, so each has a line of its own below.
+            let several = all.len() > 1;
+            let faded = |el: Div| match shown {
+                Shown::Full => el,
+                Shown::Faint => el.opacity(0.7),
+                Shown::Hidden => el.opacity(0.45),
+            };
+            let parts = all.iter().filter(|_| several).map(|(key, count, first)| {
+                let words = colour_words(key);
+                faded(div().flex().items_center().gap_2().px_1().border_1().border_color(transparent_black()))
+                    .text_xs()
+                    .text_color(muted)
+                    .child(piece(first))
+                    .child(div().pl(px(18.)).child(words.split_once(", ").map_or(words, |(_, own)| own)))
+                    .child(div().ml_auto().pl_2().pr(px(28.)).font_family(MONO).child(count.to_string()))
+            });
+            let parts: Vec<Div> = parts.collect();
+            let whole = match all.first() {
+                Some((.., first)) if !several => piece(first),
+                _ => div().w(px(44.)).flex_none().into_any_element(),
             };
             let eye = if shown == Shown::Hidden { Icon::Hide } else { Icon::Show };
             let next = shown.next();
-            div()
+            let line = div()
                 .flex()
                 .items_center()
                 .gap_1()
@@ -488,7 +515,7 @@ impl RackDesigner {
                         .when(shown != Shown::Full, |el| {
                             el.opacity(if shown == Shown::Faint { 0.7 } else { 0.45 })
                         })
-                        .child(sample(example, colour, cx))
+                        .child(whole)
                         .child(
                             div()
                                 .w(px(10.))
@@ -520,7 +547,8 @@ impl RackDesigner {
                             .accessibility_label(format!("{}: {}", family.label(), shown.words()))
                             .on_click(cx.listener(move |this, _, _, cx| this.show_kind(family, next, cx))),
                     ),
-                )
+                );
+            div().flex().flex_col().gap_1().child(line).children(parts)
         });
         let empty = kinds.is_empty().then(|| {
             div().text_xs().text_color(muted).child(format!(

@@ -2,12 +2,11 @@
 //! kinds apart, so that a print in black and white says the same as one in colour.
 
 use nexmap_art::Rgb;
-use nexmap_engine::fit::cable::Family;
 use nexmap_model::{Point, Rect};
 use nexmap_rack::{
     Feed,
     cable_look::{Plug, beside, form},
-    joining::Mark,
+    joining::{Mark, USUAL_COLOURS, colour_words},
     solid::{self, Seat, Skin},
 };
 
@@ -173,7 +172,7 @@ pub fn key(kinds: &[(Mark, Rgb)], crossed: bool, width: f64) -> (Vec<Item>, f64)
     let (mut x, mut y) = (head, 0.);
     let all = kinds.iter().map(Some).chain(crossed.then_some(None));
     for kind in all {
-        let name = kind.map_or(THROUGH, |(mark, _)| mark.family.label());
+        let name = kind.map_or(THROUGH, |(mark, _)| colour_words(mark.colour));
         let short = if kind.is_some() { 74. } else { 30. };
         let long = short + 8.4 * name.chars().count() as f64 + 22.;
         if x + long > width && x > head {
@@ -204,11 +203,10 @@ pub fn hue(own: &str, mark: &Mark, by_kind: Option<&nexmap_rack::joining::Colour
 pub fn kinds(drawn: impl IntoIterator<Item = (Mark, Rgb)>) -> Vec<(Mark, Rgb)> {
     let mut out: Vec<(Mark, Rgb)> = Vec::new();
     for (mark, hue) in drawn {
-        if out.iter().all(|(m, _)| m.family != mark.family) {
+        if out.iter().all(|(m, _)| m.colour != mark.colour) {
             out.push((mark, hue));
         }
     }
-    let place = |family| Family::ALL.iter().position(|f| *f == family);
-    out.sort_by_key(|(m, _)| place(m.family));
+    out.sort_by_key(|(m, _)| USUAL_COLOURS.iter().position(|(key, ..)| *key == m.colour));
     out
 }

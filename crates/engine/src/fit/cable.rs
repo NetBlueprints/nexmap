@@ -361,7 +361,12 @@ impl Facts {
         let gbps = gbps(a.0, a.1).zip(gbps(b.0, b.1)).map(|(a, b)| a.min(b));
         let module = |port: &Interface| Module::find(port.module.as_deref()?)?.reach_m(kind.as_ref()?);
         let modules_m = [module(a.1), module(b.1)].into_iter().flatten().reduce(f64::min);
-        Self { plugs: plugs(a, b), said: said.is_some(), kind, gbps, modules_m }
+        // Glass goes into the module in a cage, and not into the cage itself.
+        let caged = [a, b]
+            .iter()
+            .any(|end| matches!(connector(end.0, end.1), Connector::Cage(_) | Connector::WideCage(_)));
+        let plugs = plugs(a, b).filter(|_| !caged || Family::of(kind.as_ref()) != Family::Fibre);
+        Self { plugs, said: said.is_some(), kind, gbps, modules_m }
     }
 
     pub fn family(&self) -> Family {

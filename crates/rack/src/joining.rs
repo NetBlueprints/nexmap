@@ -63,6 +63,11 @@ pub const USUAL_COLOURS: [(&str, &str, &str); 14] = [
     ("unknown", "Not known", "#737373"),
 ];
 
+/// The words for what has a colour of the settings: "Copper", or "Fibre, OS2".
+pub fn colour_words(key: &str) -> &'static str {
+    USUAL_COLOURS.iter().find(|(known, ..)| *known == key).map_or("Not known", |(_, words, _)| words)
+}
+
 pub fn usual_colours() -> Colours {
     USUAL_COLOURS.iter().map(|(key, _, colour)| (*key, (*colour).to_owned())).collect()
 }

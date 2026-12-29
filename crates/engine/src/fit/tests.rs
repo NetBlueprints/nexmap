@@ -270,3 +270,18 @@ fn strange_names_are_no_trouble() {
         }
     }
 }
+
+/// Glass goes into a module, so a cage says nothing of its plug.
+#[test]
+fn a_fibre_has_no_plug_of_a_cage() {
+    let switch = Device::new(Switch, 0., 0., "l".into());
+    let panel = Device::new(PatchPanel, 0., 0., "l".into());
+    let (cage, glass, wide) = (port("1", "SFP+"), port("1", "LC"), port("2", "SC"));
+    let words = |a: &Interface, b: &Interface, on: &Device, kind: CableKind| {
+        cable::Facts::new((&switch, a), (on, b), Some(&kind), None).words()
+    };
+    assert_eq!(words(&cage, &glass, &panel, CableKind::Om4), "OM4 fibre");
+    assert_eq!(words(&cage, &cage, &switch, CableKind::Dac), "DAC, SFP+");
+    let panels = cable::Facts::new((&panel, &glass), (&panel, &wide), Some(&CableKind::Om4), None);
+    assert_eq!(panels.words(), "OM4 fibre, LC to SC");
+}

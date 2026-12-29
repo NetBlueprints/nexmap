@@ -12,6 +12,7 @@ use nexmap_export::{
     config::Syntax,
     labels::{self, Fields, SheetSize, Style},
     pages::Pages,
+    racks::leaves_out,
     sheet::Paper,
 };
 use nexmap_model::{LocationKind, look_like};
@@ -23,7 +24,7 @@ use super::{
     export::{ExportEvent, ExportWindow},
     formats::{
         Choices, ConfigRow, Cut, Drawn, Ground, Kind, LabelChoices, Picture, RackPicture, Reach,
-        SHEET_PAPERS, Sealed, StockPick, rack_only,
+        SHEET_PAPERS, Sealed, StockPick, rack_only, racked,
     },
 };
 use crate::ui::{Tone, eyebrow};
@@ -312,13 +313,15 @@ impl ExportWindow {
                     .into_any_element(),
                 );
             }
-            Kind::RackDrawing | Kind::InstallPacket | Kind::Cables | Kind::PowerCords | Kind::PartsList
+            Kind::RackDrawing if c.cables && leaves_out(&self.design, racked(&c.covers())) => {
+                let words = "Cables to other racks are not drawn. \
+                    Under each rack it says how many go where, and the cable list has them.";
+                out.push(quiet(words, cx).into_any_element());
+            }
+            Kind::InstallPacket | Kind::Cables | Kind::PowerCords | Kind::PartsList
                 if c.covers() != Reach::All =>
             {
-                let words = match c.kind {
-                    Kind::RackDrawing => "Cables to other racks are not drawn. The cable list has them.",
-                    _ => "Cables that leave it are included, with the far rack named.",
-                };
+                let words = "Cables that leave it are included, with the far rack named.";
                 out.push(quiet(words, cx).into_any_element());
             }
             _ => {}

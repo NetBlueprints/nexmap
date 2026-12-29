@@ -11,7 +11,7 @@ use nexmap_model::{Device, DeviceType, Document, Id};
 use regex::Regex;
 
 use crate::{
-    catalogue::{Gear, gear},
+    catalogue::{GEAR, Gear, gear},
     gear::{Feed, Names, Side, Width, has_word, home_layer, is_pdu, is_rack_ups, plural},
     models::{Model, find_model},
     placement::{Fixing, Slot, Space, next_strip_feed},
@@ -127,6 +127,12 @@ fn is_extra(text: &str) -> bool {
     }
     let gear = has_word(text, "panel") || has_word(text, "with") || MANAGER.is_match(text);
     !gear && LEADS.is_match(text)
+}
+
+/// Gear by the library's own words, however its times signs are typed. `text` is in lower case.
+fn by_label(text: &str) -> Option<&'static Gear> {
+    let plain = |label: &str| label.to_lowercase().replace('×', "x");
+    GEAR.iter().find(|g| plain(g.label) == plain(text))
 }
 
 /// The kind of gear a line describes. `text` is in lower case.
@@ -263,6 +269,7 @@ fn kind_of(text: &str) -> Option<&'static str> {
         let fast = word(&["10g", "25g", "40g", "100g", "10gb", "10gbe", "10gbit"]);
         return Some(match ports {
             _ if has(&["spine"]) => "sw-spine",
+            _ if word(&["leaf"]) => "sw-leaf",
             _ if has(&["core"]) || fast => "sw-core",
             Some(..=4) => "sw-4",
             Some(5..=8) => "sw-8",
@@ -329,12 +336,13 @@ fn read_line(number: usize, raw: &str) -> Line {
     };
     let rest = rest.trim();
     let lower = rest.to_lowercase();
-    let extra = is_extra(&lower);
-    let model = if extra { None } else { find_model(rest) };
+    let own = by_label(&lower);
+    let extra = own.is_none() && is_extra(&lower);
+    let model = if extra || own.is_some() { None } else { find_model(rest) };
     let found = match model {
         Some(model) => gear(model.gear),
         None if extra => None,
-        None => kind_of(&lower).and_then(gear),
+        None => own.or_else(|| kind_of(&lower).and_then(gear)),
     };
     let stand_in = |rail: bool| Device {
         name: rest.to_owned(),
@@ -601,6 +609,7 @@ mod tests {
             ("switch", "sw-24"),
             ("core switch 10G", "sw-core"),
             ("spine switch 32x100G", "sw-spine"),
+            ("leaf switch 25G", "sw-leaf"),
             ("24-port Cat6 patch panel", "patch-24"),
             ("48 port patch panel", "patch-48"),
             ("LC fiber patch panel", "fibre"),
@@ -632,6 +641,16 @@ mod tests {
         }
         assert_eq!(one("shelf 3U").span, 3);
         assert_eq!(one("PDU 2U").span, 6, "a rail strip keeps its own height");
+    }
+
+    #[test]
+    fn the_words_of_the_library_name_its_own_gear() {
+        for gear in &GEAR {
+            for label in [gear.label.to_owned(), gear.label.replace('×', "x")] {
+                let line = one(&format!("2x {label}"));
+                assert_eq!((line.quantity, line.gear.map(|g| g.label)), (2, Some(gear.label)), "{label}");
+            }
+        }
     }
 
     #[test]

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use nexmap_art::Rgb;
 use nexmap_engine::{LengthUnit, topology::display_name};
-use nexmap_model::{Block, CanvasObject, Device, Document, Id, ObjectContent, Point, Rack, Rect};
+use nexmap_model::{Block, CanvasObject, Device, Document, Id, ObjectContent, Point, PortRef, Rack, Rect};
 use nexmap_rack::{
     Fleet, Side, areas,
     budget::rack_budget,
@@ -86,6 +86,8 @@ const CUT_LIFT: f64 = 300.;
 /// Between one rack and the next.
 const APART: f64 = 90.;
 const PADDING: f64 = 48.;
+/// From the words in front of a line under a rack to the line.
+const FOOT_WORDS: f64 = 140.;
 /// Heavily patched racks have thousands of ports.
 const MOST_RACKS_IN_FULL: usize = 24;
 
@@ -176,8 +178,8 @@ impl Cables {
         Self { row, paths, marks: marks(fleet.document), by_kind: by_kind.cloned() }
     }
 
-    /// The cables that stay in a rack, as far as they are seen from one side. A run to another
-    /// rack is in the schedule instead: a line that leaves the picture helps nobody.
+    /// The cables that stay in a rack, as far as they are seen from one side. Of a run to
+    /// another rack only the plug is drawn: a line that leaves the picture helps nobody.
     fn on(&self, fleet: &Fleet, rack: &Rack, view: Side) -> Vec<Run> {
         let Some(home) = self.row.cabinets.iter().find(|c| c.rack == rack.id).map(|c| c.rect) else {
             return Vec::new();
@@ -201,6 +203,26 @@ impl Cables {
         self.paths.iter().filter_map(one).collect()
     }
 
+    /// The plugs of cables to other racks on one side of a rack: where each is, its socket,
+    /// what the cable is and its colour.
+    fn leaving(&self, fleet: &Fleet, rack: &Rack, view: Side) -> Vec<(Point, Seat, Mark, Rgb)> {
+        let Some(home) = self.row.cabinets.iter().find(|c| c.rack == rack.id).map(|c| c.rect) else {
+            return Vec::new();
+        };
+        let ends = |path: &CablePath| {
+            let known = fleet.document.rack_cables.get(path.cable.as_str());
+            let (cable, mark) = known.zip(self.marks.get(&path.cable).copied())?;
+            let hue = cables::hue(&cable.color, &mark, self.by_kind.as_ref());
+            let ends = [path.points.first(), path.points.last()].into_iter().zip(path.sides).zip(path.seats);
+            let ours = ends.filter_map(|((at, side), seat)| {
+                let at = at.filter(|p| side == view && home.contains(**p))?;
+                Some((Point { x: at.x - home.x, y: at.y - home.y }, seat, mark, hue))
+            });
+            Some(ours.collect::<Vec<_>>())
+        };
+        self.paths.iter().filter(|p| p.overhead).filter_map(ends).flatten().collect()
+    }
+
     fn lines(&self, fleet: &Fleet, rack: &Rack, view: Side) -> Vec<Item> {
         let runs = self.on(fleet, rack, view);
         let plugs = runs.iter().flat_map(|run| {
@@ -211,8 +233,44 @@ impl Cables {
             })
         });
         let lines = runs.iter().map(|run| cables::cable(&run.points, &run.mark, run.hue, run.ends));
-        plugs.chain(lines).flatten().collect()
+        let leaving = self.leaving(fleet, rack, view);
+        let away = leaving.iter().map(|(at, seat, mark, hue)| cables::seated(*at, seat, mark, *hue));
+        away.chain(plugs).chain(lines).flatten().collect()
     }
+}
+
+/// How many cables go from some racks to each other rack, which no drawing of racks has.
+fn to_others(fleet: &Fleet, racks: &[&Rack]) -> Vec<(String, usize)> {
+    let mut to: Vec<(String, usize)> = Vec::new();
+    let place = |end: &PortRef| {
+        let device = fleet.document.devices.get(end.device_id.as_str())?;
+        fleet.place_of(device.rack_id.as_ref()?.as_str())
+    };
+    for cable in fleet.document.rack_cables.iter() {
+        let (Some(a), Some(b)) = (place(&cable.a_end), place(&cable.b_end)) else { continue };
+        for (near, far) in [(a, b), (b, a)] {
+            let ours = fleet.racks().get(near).is_some_and(|r| racks.iter().any(|own| own.id == r.id));
+            let Some(rack) = fleet.racks().get(far).filter(|_| ours && near != far) else { continue };
+            let name = short(&rack.name, 40);
+            match to.iter_mut().find(|(known, _)| *known == name) {
+                Some(known) => known.1 += 1,
+                None => to.push((name, 1)),
+            }
+        }
+    }
+    to
+}
+
+/// Whether cables go from the racks of a drawing to other racks, so that it leaves them out.
+pub fn leaves_out(document: &Document, scope: Scope) -> bool {
+    let fleet = Fleet::new(document);
+    !to_others(&fleet, &scope.racks(&fleet)).is_empty()
+}
+
+/// "2 to A02 Servers, 1 to B01. They are in the cable list."
+fn others(to: &[(String, usize)]) -> String {
+    let some: Vec<String> = to.iter().map(|(rack, count)| format!("{count} to {rack}")).collect();
+    format!("{}. Not drawn, but in the cable list.", names::few(&some, 4))
 }
 
 /// One face of a cabinet: its frame, unit numbers, gear and cables.
@@ -746,14 +804,23 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions, frame:
                 format!("{} ({} {})", short(display_name(d), 40), slot.side, slot.channel())
             })
             .collect();
+        let mut feet: Vec<(&str, String)> = Vec::new();
         if options.names && !rails.is_empty() {
-            let y = floor + 26.;
-            items.push(Item::Text(Text::eyebrow(x + RULER, y, 12., "Side rails")));
-            let text = Text::new(x + RULER + 110., y, 14., rails.join(", ")).colour(BODY);
+            feet.push(("Side rails", rails.join(", ")));
+        }
+        // A page about a room says it in its own words.
+        let to = if options.cables && frame != Frame::Room { to_others(fleet, &[rack]) } else { Vec::new() };
+        if !to.is_empty() {
+            feet.push(("To other racks", others(&to)));
+        }
+        for (i, (word, text)) in feet.into_iter().enumerate() {
+            let y = floor + 26. + 22. * i as f64;
+            items.push(Item::Text(Text::eyebrow(x + RULER, y, 12., word)));
+            let text = Text::new(x + RULER + FOOT_WORDS, y, 14., text).colour(BODY);
             // Notes that hang below the rack keep to the right of this line.
             let wide = if *down > 0. { width } else { span - RULER };
-            items.push(Item::Text(text.fit(wide - 110.)));
-            foot = foot.max(34.);
+            items.push(Item::Text(text.fit(wide - FOOT_WORDS)));
+            foot = foot.max(34. + 22. * i as f64);
         }
         if let Some(frame) = frames.last_mut() {
             frame.2 = x + span;
@@ -804,7 +871,9 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions, frame:
     let seen = racks.iter().flat_map(|rack| faces.iter().flat_map(|side| cables.on(fleet, rack, *side)));
     let seen: Vec<Run> = seen.collect();
     let crossed = seen.iter().any(|run| run.ends.contains(&End::Through));
-    let kinds = cables::kinds(seen.iter().map(|run| (run.mark, run.hue)));
+    let away = racks.iter().flat_map(|rack| faces.iter().flat_map(|side| cables.leaving(fleet, rack, *side)));
+    let away = away.map(|(.., mark, hue)| (mark, hue));
+    let kinds = cables::kinds(seen.iter().map(|run| (run.mark, run.hue)).chain(away));
     let left = PADDING + if framed { 0. } else { RULER };
     let (key, high) = cables::key(&kinds, crossed, x - APART - left);
     if high > 0. {
@@ -1104,6 +1173,15 @@ fn area_pages(
     flow.space(6.);
     let plain = ElevationOptions { rear: false, names: false, ground: None, ..options.clone() };
     flow.drawing(draw_racks(fleet, racks, &plain, Frame::Room), page.body().height * 0.44);
+    if options.cables && !to_others(fleet, racks).is_empty() {
+        flow.paragraph(
+            "Cables from one rack to another are not drawn. The page of each rack counts them.",
+            9.,
+            Font::Sans,
+            MUTED,
+            0.,
+        );
+    }
     flow.space(4.);
     let rows: Vec<Vec<Cell>> = racks
         .iter()
@@ -1467,6 +1545,35 @@ mod tests {
         };
         // Two uplinks and no server cables in the first rack, the reverse in the second.
         assert_eq!((seen("ra"), seen("rb")), ([2, 0], [0, 2]));
+    }
+
+    /// A cable to another rack is not drawn, but its plug is, and it says where they go.
+    #[test]
+    fn a_rack_says_which_cables_leave_it() {
+        let d = office();
+        let fleet = Fleet::new(&d);
+        let cables = Cables::new(&fleet, None);
+        let plugs = |rack: &str| {
+            let rack = d.racks.get(rack).unwrap();
+            [Side::Front, Side::Rear]
+                .map(|side| cables.leaving(&fleet, rack, side).len())
+                .iter()
+                .sum::<usize>()
+        };
+        assert_eq!((plugs("ra"), plugs("rb")), (4, 4));
+        let said = "4 to CR1-B. Not drawn, but in the cable list.";
+        for scope in [Scope::Rack("ra"), Scope::All] {
+            assert!(leaves_out(&d, scope));
+            for names in [true, false] {
+                let options = ElevationOptions { names, ..ElevationOptions::default() };
+                assert!(words(&elevation(&d, scope, &options)).contains(&said), "{scope:?}");
+            }
+            let none = ElevationOptions { cables: false, ..ElevationOptions::default() };
+            assert!(!words(&elevation(&d, scope, &none)).contains(&said));
+        }
+        let mut alone = d.clone();
+        alone.devices.retain(|x| x.rack_id != Some("rb".into()));
+        assert!(!leaves_out(&alone, Scope::Rack("ra")) && !leaves_out(&alone, Scope::All));
     }
 
     /// Every plug is in its port, with the letter of its feed, and under every cable.

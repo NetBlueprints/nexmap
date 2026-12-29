@@ -367,10 +367,19 @@ impl RackDesigner {
         let searching = cx.spawn(async move |this, cx| {
             let found = search.await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(Dialog::Ports(dialog)) = &mut this.dialog {
-                    dialog.ends[end].found = Arc::new(found);
-                    cx.notify();
+                let Some(Dialog::Ports(dialog)) = &mut this.dialog else { return };
+                let all = dialog.all.clone();
+                let own = &mut dialog.ends[end];
+                // What the list no longer has is let go, or Connect would join what nobody sees.
+                let listed =
+                    |port: &PortRef| found.iter().any(|i| all.get(*i).is_some_and(|l| l.port == *port));
+                let gone = !all.is_empty() && own.chosen.as_ref().is_some_and(|port| !listed(port));
+                own.found = Arc::new(found);
+                if gone {
+                    own.chosen = None;
+                    this.search_ports(1 - end, cx);
                 }
+                cx.notify();
             });
         });
         if let Some(Dialog::Ports(dialog)) = &mut self.dialog {

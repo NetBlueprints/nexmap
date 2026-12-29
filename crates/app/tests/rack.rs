@@ -592,6 +592,11 @@ fn ports_are_joined_from_lists_with_labels_that_count_up(cx: &mut TestAppContext
     button(cx, "rack-ports-join");
     assert_eq!(cables(&session, cx)[2], (port("sw", 2), port("panel", 1)));
     session.read_with(cx, |s, _| assert_eq!(s.editor().undo_label(), Some("Connect ports")));
+    // So is the one after it, until a search that does not show it.
+    cx.simulate_input(" 09");
+    settle(cx);
+    button(cx, "rack-ports-join");
+    assert_eq!(cables(&session, cx).len(), 3);
     let _ = view;
 }
 
