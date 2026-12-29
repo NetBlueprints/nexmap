@@ -140,6 +140,13 @@ pub(crate) fn tell(sums: &Sums, line: &mut Line) {
         }
     }
     let (today, then) = match &line.trouble {
+        _ if !line.wakes.is_empty() => {
+            let who: Vec<&str> = line.wakes.iter().map(name).collect();
+            match who.len() {
+                1 => (format!("{} has no power", names(&who)), "it is on".to_owned()),
+                _ => (format!("{} have no power", names(&who)), "they are on".to_owned()),
+            }
+        }
         Trouble::Feed(feed) => feed_words(sums, line, *feed),
         trouble => cut_words(sums, line, trouble),
     };
@@ -234,7 +241,10 @@ fn feed_words(sums: &Sums, line: &Line, feed: Feed) -> (String, String) {
 
 /// The whole answer, with what is worth knowing beside the lines, or why there are none.
 pub(crate) fn advice(sums: &Sums, scope: Scope, lines: Vec<Line>) -> Advice {
-    let mut notes: Vec<String> = without_power(sums).into_iter().collect();
+    // What the lines are about needs no other word.
+    let told = |id: &Id| lines.iter().any(|line| line.wakes.contains(id));
+    let mut notes: Vec<String> =
+        without_power(sums).into_iter().filter(|_| !sums.unpowered.iter().all(told)).collect();
     if scope == Scope::Racks {
         power_notes(sums, lines.is_empty(), lines.is_empty(), &mut notes);
         return Advice { lines, notes };

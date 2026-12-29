@@ -13,6 +13,8 @@ Whatever NexMap says about your design is so.
   a few points.
 - **Units are counted as units, and cords as cords.** Two servers with two cords each were "4 units" that need a cord. A
   server with both its cords on one feed is no longer called single-corded.
+- **What helps most?** starts with the power strip for gear that has no power today. It only sent you to the
+  suggestions of the rack.
 - **At home nobody is offered a second router.** The panel beside the drawing had a button for it, while **What helps
   most?** said that it rarely pays.
 - **What helps most?** no longer offers a second switch that makes another failure worse, which could happen in a
@@ -20,7 +22,6 @@ Whatever NexMap says about your design is so.
 - **Weak points alike are in the order of their names**, and stay in it.
 - **Pull one of two plugs in Rooms, and it says that there is a second power supply.** It said "Nothing has stopped
   yet." After lightning, as many devices wake up as went dark.
-
 - **The diagram says when gear in a rack has no power**, and shows you where. It said "All clear" and "Nothing needs
   attention" before.
 - **Your projects say when nothing in them is saved yet**, instead of "Nothing drawn yet" and "0 devices" beside

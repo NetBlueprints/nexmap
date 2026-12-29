@@ -82,7 +82,7 @@ You have a little money, or one free afternoon. Which one thing would do the mos
 
 On the keyboard, <kbd>Up</kbd> and <kbd>Down</kbd> go from line to line, <kbd>Enter</kbd> adds the one that is chosen, and <kbd>Esc</kbd> closes the list.
 
-A line looks like this: *A second link from ACC-2 to CORE-2. Today ACC-2 and 3 others lose the internet if CORE-1 fails. With this, they keep it.* You can check it yourself: add it, choose **Test**, and fail CORE-1. NexMap has done just that, on a copy, before it says so. For gear in racks it does the same with [If a feed fails](rack-power.md#see-what-a-feed-failure-does).
+A line looks like this: *A second link from ACC-2 to CORE-2. Today ACC-2 and 3 others lose the internet if CORE-1 fails. With this, they keep it.* You can check it yourself: add it, choose **Test**, and fail CORE-1. NexMap has done just that, on a copy, before it says so. For gear in racks it does the same with [If a feed fails](rack-power.md#see-what-a-feed-failure-does). If gear in a rack has no power at all today, the power strip that turns it on comes first.
 
 Each line says what it takes:
 

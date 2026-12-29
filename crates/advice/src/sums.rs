@@ -335,6 +335,12 @@ impl<'a> Sums<'a> {
     /// still have no way out, because what it hangs on went dark. `None` when nothing is, or
     /// something goes dark or is lost that is not today.
     pub fn gain(&self, then: &[FeedLoss; 2]) -> Option<Gain> {
+        self.change(then).filter(|gain| gain.stays_on.1 > 0)
+    }
+
+    /// What changes with the feeds like this, also when it is nothing. `None` when something goes
+    /// dark or is lost that is not today.
+    pub fn change(&self, then: &[FeedLoss; 2]) -> Option<Gain> {
         if !self.feeds_hold(then) {
             return None;
         }
@@ -345,12 +351,11 @@ impl<'a> Sums<'a> {
             (worth, (self.weigh(on.clone()), on.count()))
         };
         let [a, b] = Feed::BOTH.map(of);
-        let gain = Gain {
+        Some(Gain {
             worth: a.0 + b.0,
             stays_on: (a.1.0 + b.1.0, a.1.1 + b.1.1),
             feed: if b > a { Feed::B } else { Feed::A },
-        };
-        (gain.stays_on.1 > 0).then_some(gain)
+        })
     }
 
     /// Whether nothing goes dark, and nothing is lost, that is not today when that feed fails.
@@ -394,10 +399,19 @@ impl<'a> Sums<'a> {
             return None;
         }
         let stress = StressTest::new(&document);
-        let feeds = match self.feeds.iter().all(|f| f.dark.is_empty()) {
+        let feeds = match self.feeds.iter().all(|f| f.dark.is_empty()) && tried.wakes.is_empty() {
             true => Default::default(),
             false => {
                 let racks = powered(&document);
+                // It has power, and also when the feed fails that the line is about.
+                let has = |r: &Powered, id: &Id| {
+                    r.power.cords_of(id).next().is_some()
+                        && !unpowered(&r.power).contains(id)
+                        && !matches!(&tried.trouble, Trouble::Feed(f) if r.dark[*f as usize].contains(id))
+                };
+                if !tried.wakes.iter().all(|id| racks.iter().any(|r| has(r, id))) {
+                    return None;
+                }
                 // Gear that lost its power altogether does not go dark any more, and is no better.
                 if racks.iter().any(|r| !unpowered(&r.power).is_subset(&self.unpowered)) {
                     return None;
@@ -425,7 +439,14 @@ impl<'a> Sums<'a> {
             _ => Vec::new(),
         };
         let is_power = matches!(tried.trouble, Trouble::Feed(_));
-        let helps = if is_power { !stays_on.is_empty() } else { after.len() < before.len() };
+        let wakes = !tried.wakes.is_empty();
+        let helps = if wakes {
+            true
+        } else if is_power {
+            !stays_on.is_empty()
+        } else {
+            after.len() < before.len()
+        };
         // Nobody buys a second device for the one server that would gain by it.
         let kept = before.len().saturating_sub(after.len());
         let least = if tried.small { 1 } else { LEAST_KEPT };
@@ -445,7 +466,10 @@ impl<'a> Sums<'a> {
             .document
             .devices
             .ids()
-            .filter(|id| before.contains(*id) && !after.contains(*id) || stays_on.contains(id))
+            .filter(|id| match wakes {
+                true => tried.wakes.contains(id),
+                false => before.contains(*id) && !after.contains(*id) || stays_on.contains(id),
+            })
             .filter(|id| tried.only.as_ref().is_none_or(|only| only.contains(*id)))
             .cloned()
             .collect();
@@ -462,6 +486,7 @@ impl<'a> Sums<'a> {
             trouble: tried.trouble.clone(),
             before: before.len(),
             after: count,
+            wakes: if wakes { saved.clone() } else { Vec::new() },
             still: stays_on.iter().filter(|id| after.contains(*id)).cloned().collect(),
             dark: stays_on,
             saved,
