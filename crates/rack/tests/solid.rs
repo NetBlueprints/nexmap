@@ -2,13 +2,16 @@
 
 #![allow(clippy::unwrap_used)]
 
+use std::collections::HashSet;
+
 use nexmap_engine::LengthUnit;
-use nexmap_model::{Bay, Document, Face as Facing, Id, Interface, Mount, PortRef, PostType, Rack};
+use nexmap_model::{Bay, Document, Face as Facing, Id, Interface, Mount, PortRef, PostType, Rack, RackCable};
 use nexmap_rack::{
-    Side,
-    cabling::connect,
-    catalogue::gear,
-    placement::{Fixing, Slot},
+    Fleet, Side,
+    cabling::{cable_paths, connect},
+    catalogue::{GEAR, gear},
+    layout::Row,
+    placement::{Fixing, Slot, place},
     solid::{Art, Box3, Camera, Hit, Outlook, Room, Stuff, Thing, V3, v3},
     templates::template,
 };
@@ -308,19 +311,79 @@ fn cables_that_go_the_same_way_lie_beside_each_other() {
     assert!(beside > 100 && inside == 0, "{inside} of {beside}");
 }
 
-/// Somebody who plugs in one more cable must find all the others where they were.
+/// Two racks and a bracket with whatever fits, and a list of cables of every kind for them.
+fn any_racks(dice: &mut Dice) -> (Document, Vec<RackCable>) {
+    use nexmap_model::CableKind::*;
+    let mut d = Document::new("Any");
+    for (i, (id, height)) in [("a", 20), ("b", 14), ("c", 4)].into_iter().enumerate() {
+        d.racks.insert(Rack { id: id.into(), order: Some(i as f64), ..Rack::new(id, height) });
+    }
+    d.racks.update("c", |r| r.post_type = Some(PostType::BracketUp));
+    let mut pick = |count: usize| (dice.between(0., count as f32) as usize).min(count - 1);
+    for i in 0..45 {
+        let key = match i {
+            0..12 => ["cable-mgr", "vcm", "pdu", "patch-24", "fibre", "sw-48"][pick(6)],
+            _ => GEAR[pick(GEAR.len())].key,
+        };
+        let layer = d.layers.at(0).unwrap().id.clone();
+        let mut device = gear(key).unwrap().device(format!("{i}"), layer);
+        device.id = format!("{i}").as_str().into();
+        for (n, port) in device.interfaces.iter_mut().enumerate() {
+            port.id = format!("{i}-{n}").as_str().into();
+        }
+        let (rack, tall) = [("a", 20), ("b", 14), ("a", 20), ("b", 14), ("c", 4)][pick(5)];
+        device.side = [None, None, Some(Facing::Rear)][pick(3)].clone();
+        let slot = Slot { ru: 1 + pick(tall) as i32, ..Slot::of(&device) };
+        d.devices.insert(device);
+        place(&mut d, &format!("{i}"), rack, &slot).ok();
+    }
+    let homes = d.devices.iter().filter(|x| x.rack_id.is_some());
+    let mut ports: Vec<PortRef> = homes
+        .flat_map(|x| {
+            x.interfaces.iter().map(|p| PortRef { device_id: x.id.clone(), iface_id: p.id.clone() })
+        })
+        .collect();
+    let mut cables = Vec::new();
+    while cables.len() < 45 && ports.len() > 1 {
+        let (a, b) = (ports.swap_remove(pick(ports.len())), ports.swap_remove(pick(ports.len())));
+        let kinds = [Cat6, Os2, Om4, Dac, Aoc, Breakout, Stacking, Power, Console, Coax, Usb, Phone];
+        let kind = Some(kinds[pick(kinds.len())].clone());
+        let id = format!("cable-{}", cables.len()).as_str().into();
+        cables.push(RackCable { id, kind, ..RackCable::new(a, b, "#2563eb") });
+    }
+    (d, cables)
+}
+
+/// Somebody who plugs in one more cable must find all the others where they were, whatever
+/// they are and whichever came first. So must somebody who opens the design again.
 #[test]
 fn a_new_cable_moves_no_other() {
-    let mut document = hall();
-    let before = Room::new(&document, None);
-    connect(&mut document, port("a-sw", 20), port("a-panel", 20), "#2563eb", LengthUnit::Feet).unwrap();
-    connect(&mut document, port("a-sw", 21), port("c-sw", 20), "#2563eb", LengthUnit::Feet).unwrap();
-    let after = Room::new(&document, None);
-    assert_eq!(after.cords.len(), before.cords.len() + 2);
-    for cord in &before.cords {
-        let same = after.cords.iter().find(|c| c.id == cord.id).unwrap();
-        assert_eq!(same.points, cord.points);
+    let mut dice = Dice(5);
+    let mut seen = HashSet::new();
+    for round in 0..12 {
+        let (mut document, cables) = any_racks(&mut dice);
+        let mut before: Vec<(Id, Vec<V3>)> = Vec::new();
+        let mut flat = Vec::new();
+        for cable in cables {
+            let id = cable.id.clone();
+            document.rack_cables.insert(cable);
+            let room = Room::new(&document, None);
+            let now: Vec<_> = room.cords.iter().map(|c| (c.id.clone(), c.points.clone())).collect();
+            for (old, new) in before.iter().zip(&now) {
+                assert!(old == new, "In room {round}, {id} moves {}", old.0);
+            }
+            let fleet = Fleet::new(&document);
+            let paths = cable_paths(&fleet, &Row::new(&fleet));
+            assert!(paths.starts_with(&flat), "In row {round}, {id} moves another");
+            assert!(now.len() >= before.len() && now.len() == paths.len());
+            seen.extend(room.cords.iter().map(|c| c.family));
+            (before, flat) = (now, paths);
+        }
+        let again = nexmap_model::load(nexmap_model::to_json(&document).unwrap().as_bytes()).unwrap();
+        let again = Room::new(&again.document, None);
+        assert!(again.cords.iter().map(|c| (&c.id, &c.points)).eq(before.iter().map(|(id, p)| (id, p))));
     }
+    assert!(seen.len() > 8, "{seen:?}");
 }
 
 #[test]

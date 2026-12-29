@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use nexmap_engine::fit::cable::Family;
-use nexmap_model::{Id, PortRef, RackCable};
+use nexmap_model::{Id, PortRef};
 
 use super::{
     Box3, Piece, Plug, PortPlace, RackSolid, V3,
@@ -80,7 +80,10 @@ pub struct Cord {
     pub colour: String,
     pub family: Family,
     pub points: Vec<V3>,
+    pub radius: f32,
     pub length: f32,
+    /// The plugs at its ends.
+    pub plugs: [Line; 2],
 }
 
 impl Line {
@@ -344,22 +347,17 @@ pub(super) fn routes(
         Some(End { place, unit, exits, manager: manager.map(|m| &m.id), rings, channel })
     };
 
-    let mut cables: Vec<(usize, &RackCable, [End; 2], Family, f32)> = Vec::new();
-    for (index, cable) in fleet.document.rack_cables.iter().enumerate() {
+    // They lie down in the order they were added, the thick ones no sooner than the others. So
+    // a new cable finds a place beside those that are there, and they stay where they are.
+    let mut beds: HashMap<usize, Beds> = HashMap::new();
+    let mut out = Vec::new();
+    for cable in fleet.document.rack_cables.iter() {
         let (Some(a), Some(b)) = (end(&cable.a_end), end(&cable.b_end)) else { continue };
         let family = facts(fleet.document, cable).map_or(Family::Unknown, |f| f.family());
         // As thick as its kind is, and no thicker than what it goes into.
         let narrow = [&a, &b].map(|e| e.place.seat.width.min(e.place.seat.height));
         let radius =
             (CABLE_MM * form(family).width.min(THICKEST) as f32).min(narrow[0].min(narrow[1]) * 0.46);
-        cables.push((index, cable, [a, b], family, radius));
-    }
-    // The thick ones lie down first, and of each kind the oldest. So a new cable finds a place
-    // beside the others, and they stay where they are.
-    cables.sort_by(|a, b| b.4.total_cmp(&a.4));
-    let mut beds: HashMap<usize, Beds> = HashMap::new();
-    let mut out = Vec::with_capacity(cables.len());
-    for (index, cable, [a, b], family, radius) in cables {
         let on_rail = |e: &End| e.unit.slot.fixing == Fixing::Rail;
         let near_left =
             |e: &End| racks.get(e.place.rack).is_none_or(|r| e.place.at.x < (r.own.min.x + r.own.max.x) / 2.);
@@ -591,7 +589,7 @@ pub(super) fn routes(
         }
         let (points, ways) = rounded(&points, [plugs[0].long + STRAIGHT, plugs[1].long + STRAIGHT]);
         let length = points.windows(2).map(|p| (p[1] - p[0]).length()).sum();
-        let cord = 0;
+        let cord = out.len() as u32;
         let long = |p: &&[V3]| (p[1] - p[0]).length();
         let main = points.windows(2).max_by(|a, b| long(a).total_cmp(&long(b)));
         let main = main.map(|p| (p[0], (p[1] - p[0]).unit())).unwrap_or_default();
@@ -617,16 +615,12 @@ pub(super) fn routes(
             lead: [None; 2],
         });
         let line = Line { cord, points: open, ways, radius, plug: None, from: first, lead: [None; 2], main };
-        let lines: Vec<Line> = std::iter::once(line).chain(ends).collect();
-        let whole = Cord { id: cable.id.clone(), colour: cable.color.clone(), family, points, length };
-        out.push((index, whole, lines));
+        let (id, colour) = (cable.id.clone(), cable.color.clone());
+        let whole = Cord { id, colour, family, points, radius, length, plugs: ends.clone() };
+        let lines = std::iter::once(line).chain(ends).collect();
+        out.push((whole, lines));
     }
-    // Back in the order of the design.
-    out.sort_by_key(|(index, ..)| *index);
-    for (cord, (.., lines)) in (0u32..).zip(&mut out) {
-        lines.iter_mut().for_each(|line| line.cord = cord);
-    }
-    out.into_iter().map(|(_, cord, lines)| (cord, lines)).collect()
+    out
 }
 
 /// Takes so much off the start of a cable, which is straight for longer than that.

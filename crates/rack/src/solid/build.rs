@@ -450,6 +450,8 @@ pub enum Hit {
 pub struct FaceShot {
     pub far: f32,
     pub hit: Hit,
+    /// How far away the first solid thing is. The empty space of a rack is none.
+    pub wall: f32,
 }
 
 /// The room of one area: its floor, with a wall behind the racks.
@@ -1013,10 +1015,11 @@ impl Room {
         panels: bool,
     ) -> Option<FaceShot> {
         let mut best: Option<FaceShot> = None;
+        let mut wall = f32::INFINITY;
         for (index, rack) in self.racks.iter().enumerate().filter(|(i, _)| shows(*i)) {
             let Some(enters) = rack.bounds.meets(eye, along) else { continue };
             let (eye, along) = rack.sight(eye, along);
-            if best.as_ref().is_some_and(|b| b.far < enters) {
+            if wall < enters {
                 continue;
             }
             let mut found: Option<FaceShot> = None;
@@ -1026,16 +1029,17 @@ impl Room {
                     continue;
                 }
                 if let Some(hit) = self.hit(index, thing, eye, eye + along * far, panels) {
-                    found = Some(FaceShot { far, hit });
+                    found = Some(FaceShot { far, hit, wall: far });
+                    wall = wall.min(far);
                 }
             }
             // The empty space of a rack is still that rack.
-            let found = found.unwrap_or(FaceShot { far: enters, hit: Hit::Rack(index) });
+            let found = found.unwrap_or(FaceShot { far: enters, hit: Hit::Rack(index), wall });
             if best.as_ref().is_none_or(|b| found.far < b.far) {
                 best = Some(found);
             }
         }
-        best
+        best.map(|b| FaceShot { wall, ..b })
     }
 
     fn hit(&self, rack: usize, thing: &Thing, eye: V3, at: V3, panels: bool) -> Option<Hit> {
