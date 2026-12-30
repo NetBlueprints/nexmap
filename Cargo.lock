@@ -4942,6 +4942,7 @@ version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "dunce",
+ "flate2",
  "futures",
  "gpui-kit",
  "gpui_renderer_wgpu",

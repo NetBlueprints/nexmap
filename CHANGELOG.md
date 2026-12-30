@@ -40,6 +40,13 @@ Where everything stands: your floor plans, with your devices and racks on them.
   port, as the cable is drawn in 3D, plus slack, so the length of a new cable can differ from that of one like it that you
   drew before. Lengths that a design has already stay as they are, those that were estimated too: empty the ones you want
   estimated anew. Moving an end estimates it again, unless you typed the length.
+- **What you switch off in the export window is not in the file.** An interactive page without **Addresses** still told them
+  when you clicked a device, as the guide said and the window did not. Now none is in the file. Without **Names and
+  labels** no name is in it either: not in the details, the title, the key to the colours, the search or the suggested
+  file name. If you want a clean picture that tells names to whoever clicks, switch **Names when clicked** on. The same
+  goes for pictures, PDFs and rack drawings. If you export only a part, links and rules no longer name things outside it.
+  In the documentation and the handoff package the switches are about the drawings, as their lists are what they are
+  for, and the window says so. If you sent somebody an interactive page without addresses before, they are in that file.
 - **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
   cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
   before, and lists the notes that it leaves out.

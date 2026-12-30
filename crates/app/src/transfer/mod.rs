@@ -15,6 +15,8 @@ mod round_trip;
 pub(crate) mod save;
 #[cfg(feature = "frames")]
 mod shots;
+#[cfg(test)]
+mod truth;
 mod view;
 
 #[cfg(test)]

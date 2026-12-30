@@ -17,8 +17,11 @@ use nexmap_export::{
     sheet::Paper,
 };
 use nexmap_ground::plans;
-use nexmap_model::{Id, LocationKind, look_like};
-use nexmap_plan::{colour::ColourBy, sites::Level};
+use nexmap_model::{Document, Id, LocationKind, ObjectContent, look_like};
+use nexmap_plan::{
+    colour::ColourBy,
+    sites::{Level, is_site_zone},
+};
 use nexmap_running::plan::Arranged;
 
 use super::{
@@ -28,6 +31,7 @@ use super::{
         Choices, ConfigRow, Cut, Drawn, Ground, Kind, LabelChoices, Picture, RackPicture, Reach,
         SHEET_PAPERS, Sealed, StockPick, rack_only, racked,
     },
+    save::count,
 };
 use crate::ui::{Tone, eyebrow};
 
@@ -41,6 +45,26 @@ type Printed = (&'static str, &'static str, fn(&mut Fields) -> &mut bool);
 fn rack_named(name: &SharedString) -> SharedString {
     let says_so = name.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("rack"));
     if says_so { name.clone() } else { format!("Rack {name}").into() }
+}
+
+/// How many texts and pictures somebody put on the diagram. Zones that tidying drew say a place, which
+/// goes with the names.
+fn on_drawing(design: &Document) -> (usize, usize) {
+    let own = design.objects.iter().filter(|o| o.is_on_diagram() && !is_site_zone(&o.id));
+    own.fold((0, 0), |(texts, pictures), o| match &o.content {
+        ObjectContent::Text { role: None, .. } => (texts + 1, pictures),
+        ObjectContent::Shape { label: Some(label), .. } if !label.trim().is_empty() => (texts + 1, pictures),
+        ObjectContent::Image { .. } => (texts, pictures + 1),
+        _ => (texts, pictures),
+    })
+}
+
+/// How many notes somebody wrote beside racks. A title block and a legend are ours.
+fn rack_texts(design: &Document) -> usize {
+    let own = |o: &&nexmap_model::CanvasObject| {
+        matches!(&o.content, ObjectContent::Text { role: None, rack_scope: Some(_), .. })
+    };
+    design.objects.iter().filter(own).count()
 }
 
 impl ExportWindow {
@@ -213,6 +237,9 @@ impl ExportWindow {
         if drawn {
             self.diagram_options(&mut out, cx);
             out.extend(self.rack_gear(cx));
+            if self.has_lists() {
+                out.push(quiet(self.lists_have_all(), cx).into_any_element());
+            }
         }
         if kind == Kind::Plan {
             self.plan_options(&mut out, cx);
@@ -260,6 +287,14 @@ impl ExportWindow {
                         Self::pick(cx, |c, v| c.cables = v),
                     ))
                     .child(toggle("rack-names", "Names", c.names, cx, Self::pick(cx, |c, v| c.names = v)))
+                    .when(!c.names, |el| {
+                        let words = match rack_texts(&self.design) {
+                            0 => return el,
+                            1 => "1 note beside a rack stays.".to_owned(),
+                            n => format!("{n} notes beside the racks stay."),
+                        };
+                        el.child(quiet(words, cx))
+                    })
                     .into_any_element(),
             );
         }
@@ -431,7 +466,8 @@ impl ExportWindow {
     fn rack_gear(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let count = rack_only(&self.design).count();
         (count > 0).then(|| {
-            let name = format!("Rack-only gear ({count})");
+            let on = if self.has_lists() { " on the drawing" } else { "" };
+            let name = format!("Rack-only gear{on} ({count})");
             let choose = Self::pick(cx, |c, v| c.rack_gear = v);
             toggle("rack-gear", name, self.choices.rack_gear, cx, choose).into_any_element()
         })
@@ -492,31 +528,93 @@ impl ExportWindow {
                 .gap_1p5()
                 .child(eyebrow("Show", cx))
                 .child(toggle("names", "Names and labels", c.labels, cx, Self::pick(cx, |c, v| c.labels = v)))
+                .children(self.click_option(cx))
+                .when(!c.labels, |el| el.children(self.written_stays().map(|words| quiet(words, cx))))
                 .children(self.address_option(cx))
                 .child(toggle("risks", "Weak points", c.risks, cx, Self::pick(cx, |c, v| c.risks = v)))
                 .into_any_element(),
         );
     }
 
-    /// The switch for addresses, where a device has one. What was chosen is remembered.
-    fn address_option(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        const NAME: &str = "Addresses";
-        let has = |d: &nexmap_model::Device| {
-            !d.is_parked() && d.management_ip.as_ref().is_some_and(|ip| !ip.trim().is_empty())
-        };
-        if !self.design.devices.iter().any(has) {
+    /// Whether these switches are about the drawing alone, as lists beside it have everything.
+    fn has_lists(&self) -> bool {
+        matches!(self.choices.kind, Kind::Documentation | Kind::Package)
+    }
+
+    /// Says so, below the switches.
+    fn lists_have_all(&self) -> &'static str {
+        match self.choices.kind {
+            Kind::Package => {
+                "These are about the drawings. The lists and the project file have names, addresses and all gear either way."
+            }
+            _ => "These are about the drawing. The lists have names, addresses and all gear either way.",
+        }
+    }
+
+    /// For a clean picture that still says what is what to whoever clicks.
+    fn click_option(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.choices.kind != Kind::Viewer || self.choices.labels {
             return None;
         }
-        if !self.choices.labels {
+        let on = self.choices.names_on_click;
+        let choose = Self::pick(cx, |c, v| c.names_on_click = v);
+        let choose = move |on, window: &mut Window, cx: &mut App| {
+            super::addresses::keep_names_on_click(on, cx);
+            choose(on, window, cx);
+        };
+        let words = match on {
+            true => "The file holds the names: in the title, the details, the sheet and the search.",
+            false => "No name is in the file. A click says \u{201c}Switch 3\u{201d}.",
+        };
+        let switch = toggle("names-on-click", "Names when clicked", on, cx, choose);
+        Some(div().flex().flex_col().gap_1p5().child(switch).child(quiet(words, cx)).into_any_element())
+    }
+
+    /// What somebody wrote or put on the drawing stays without names, so that is said.
+    fn written_stays(&self) -> Option<String> {
+        let (texts, pictures) = on_drawing(&self.design);
+        let one = texts + pictures == 1;
+        let texts = (texts > 0).then(|| count(texts, "text", "texts"));
+        let pictures = (pictures > 0).then(|| count(pictures, "picture", "pictures"));
+        let all = [texts, pictures].into_iter().flatten().collect::<Vec<_>>();
+        (!all.is_empty())
+            .then(|| format!("{} on the drawing {}.", all.join(" and "), if one { "stays" } else { "stay" }))
+    }
+
+    /// The switch for addresses, where a device has one. What was chosen is remembered.
+    fn address_option(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let filled = |text: &Option<String>| text.as_ref().is_some_and(|t| !t.trim().is_empty());
+        let page = self.choices.kind == Kind::Viewer;
+        let has = |d: &nexmap_model::Device| {
+            !d.is_parked() && filled(&d.management_ip) || page && d.interfaces.iter().any(|p| filled(&p.ip))
+        };
+        let inside = page
+            && (!self.design.subnets.is_empty() || self.design.services.iter().any(|s| filled(&s.address)));
+        if !inside && !self.design.devices.iter().any(has) {
+            return None;
+        }
+        let name = if self.has_lists() { "Addresses on the drawing" } else { "Addresses" };
+        if !self.choices.labels && !page {
             // They stand under the names, so without those there is no place for them.
-            return Some(resting("addresses", NAME, cx).into_any_element());
+            return Some(resting("addresses", name, cx).into_any_element());
         }
         let choose = Self::pick(cx, |c, v| c.addresses = v);
         let choose = move |on, window: &mut Window, cx: &mut App| {
             super::addresses::keep(on, cx);
             choose(on, window, cx);
         };
-        Some(toggle("addresses", NAME, self.choices.addresses, cx, choose).into_any_element())
+        let on = self.choices.addresses;
+        let switch = toggle("addresses", name, on, cx, choose);
+        if !page {
+            return Some(switch.into_any_element());
+        }
+        let words = match on {
+            true => "They are in the details and the search too.",
+            false => {
+                "No address is in the file, not in the details or in texts either. One in an unusual spelling or in a picture stays, and so does a name such as nas.example."
+            }
+        };
+        Some(div().flex().flex_col().gap_1p5().child(switch).child(quiet(words, cx)).into_any_element())
     }
 
     fn plan_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {

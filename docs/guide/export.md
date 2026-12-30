@@ -11,6 +11,8 @@ Take a design with you as a picture, document, list, or whole package. On a Mac,
 
 **Include** cuts it down to what you had selected, or to one rack. Nothing is exported anywhere but to the file you choose.
 
+What a switch leaves out is [not in the file](what-a-file-holds.md) either.
+
 ## Picture
 
 ### Diagram
@@ -32,9 +34,11 @@ Hidden layers are left out. A picture is at most 16,384 pixels on a side. If you
 
 #### Addresses on a drawing
 
-**Addresses** is there for everything that draws the diagram: pictures, PDF, blueprint, the interactive page, the documentation and the handoff package. The first time it is as [the screen](settings.md) is. After that NexMap remembers what you chose, on this computer. It is off while **Names and labels** is, and not offered if no device has an address.
+**Addresses** is there for everything that draws the diagram: pictures, PDF, blueprint, the interactive page, the documentation and the handoff package. The first time it is as [the screen](settings.md) is. After that NexMap remembers what you chose, on this computer. In a drawing it goes with **Names and labels**, and it is not offered if no device has an address.
 
-It is about the drawing only. An interactive page tells a device's address when you click it, and the documentation, the lists and the project file have the addresses too. For someone who must not see them, use a [safe copy](passwords.md#save-a-safe-copy).
+Switched off, no address is in the file. In an interactive page an address within a name or a text becomes "[address]".
+
+The documentation and the handoff package are made of lists, which have the addresses either way, and so has the project file. There the switch is called **Addresses on the drawing**.
 
 ### Rack drawing
 
@@ -99,7 +103,7 @@ The preview shows each page. Turn them with the arrows below it, or with <kbd>Le
 
 Names in Latin and Cyrillic letters are text in the file, so they can be searched and copied. Greek, Arabic, Hebrew, Chinese, Japanese, Korean and other scripts are drawn as shapes, and so are names with emoji in them. They look right, but most readers cannot find or copy them. That goes for every PDF that NexMap makes.
 
-If the diagram has gear that belongs only in a rack, **Rack-only gear** says whether it is drawn. It is, unless you turn that off here. Hiding it in the drawing makes no difference to a file.
+If the diagram has gear that belongs only in a rack, **Rack-only gear** says whether it is drawn. It is, unless you turn that off here, and then it is not in the file. The lists of the documentation and the handoff package have it either way. Hiding it in the drawing makes no difference to a file.
 
 #### A page for each site
 
@@ -109,15 +113,15 @@ A blue number beside a device marks links that lead to another page. The list on
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/pages-dark.webp"><img src="images/pages-light.webp" alt="The export window with the page of one site: its drawing, blue numbers beside devices, and the text that names print at 6 points"></picture>
 
-If your design has [rules](rules.md), they follow with whether each is met, broken, or matches no device.
+If your design has [rules](rules.md), they follow with whether each is met, broken, or matches no device. If you export only a part, the rules about other things are left out, and NexMap says how many.
 
 ### Interactive page
 
-One web page that anyone can open, pan, zoom and search, without NexMap and without a connection. Click a device to see its address, model and links. Serial numbers, notes and prices are not in it, and neither is what to do [if something goes wrong](sheet.md#if-something-goes-wrong): the page is made to be passed around, and telephone numbers are not.
+One web page that anyone can open, pan, zoom and search, without NexMap and without a connection. Click a device to see its address, model and links. Switch **Addresses** off, and no address is in the file. Switch **Names and labels** off, and a click says "Switch 3". For a clean picture that still tells names to whoever clicks, switch **Names when clicked** on. Then the file holds them. Serial numbers, notes and prices are not in it, and neither is what to do [if something goes wrong](sheet.md#if-something-goes-wrong): the page is made to be passed around, and telephone numbers are not.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/phone-dark.webp"><img src="images/phone-light.webp" alt="The page on a phone, three times: the top of the sheet, a search that finds a service and the machine it runs on, and a list where ten services are struck through because the file server is off"></picture>
 
-The page also has the [sheet](sheet.md) in one column, and shows it first on a phone. Find a name, an address or a port at the top. Tap anything, and then **What stops without it?** to see on the same page what goes with it, and in which order to bring it back. It all works without a connection. Print it from the browser and you get what you see, in colour and without the buttons: the drawing on one page, or the sheet in three columns. Without **Names and labels**, or if you export only a part, the sheet is left out.
+The page also has the [sheet](sheet.md) in one column, and shows it first on a phone. Find a name, an address or a port at the top. Tap anything, and then **What stops without it?** to see on the same page what goes with it, and in which order to bring it back. It all works without a connection. Print it from the browser and you get what you see, in colour and without the buttons: the drawing on one page, or the sheet in three columns. Without any names, or if you export only a part, the sheet is left out.
 
 ### Documentation
 

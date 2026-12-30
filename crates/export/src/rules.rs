@@ -1,10 +1,17 @@
 //! The declared rules as a report, checked once so that every format agrees.
-//! Always about the whole design: a rule says nothing about a part of it.
+//! Always checked against the whole design, also for a drawing of a part of it.
 
-use nexmap_engine::rules::{self, BuiltIn, Offender};
-use nexmap_model::Document;
+use nexmap_engine::{
+    rules::{self, BuiltIn, Offender},
+    topology::{expects_logical_links, is_parked},
+};
+use nexmap_model::{Document, Id};
 
-use crate::names;
+use crate::{
+    bare::without_addresses,
+    diagram::{DiagramOptions, Scope},
+    names,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -89,6 +96,44 @@ pub fn report(document: &Document) -> Vec<Entry> {
         }
     }));
     out
+}
+
+/// The rules that a drawing tells of. Of a part of a design only those about that part, as any other
+/// says something of what is not included.
+pub fn told(document: &Document, options: &DiagramOptions) -> Vec<Entry> {
+    let mut out = report(document);
+    if let Scope::Only(ids) = &options.scope {
+        let network = |d: &&nexmap_model::Device| !is_parked(d) && expects_logical_links(d);
+        let all = document.devices.iter().filter(network).all(|d| ids.contains(&d.id));
+        // As they are in the report: ours first, then the author's.
+        let ours = out.len() - document.custom_rules.len();
+        let own = |rule| rules::subjects(document, rule);
+        let is_in = |all: Vec<Id>| !all.is_empty() && all.iter().all(|id| ids.contains(id));
+        let mut keep: Vec<bool> = vec![all; ours];
+        keep.extend(document.custom_rules.iter().map(|rule| is_in(own(rule))));
+        let mut keep = keep.into_iter();
+        out.retain(|_| keep.next().unwrap_or_default());
+    }
+    if !options.addresses {
+        for entry in &mut out {
+            let texts = entry.offenders.iter_mut().flat_map(|o| [&mut o.name, &mut o.reason]);
+            for text in texts.chain([&mut entry.label, &mut entry.detail]) {
+                *text = without_addresses(text).into_owned();
+            }
+        }
+    }
+    out
+}
+
+/// Says which rules of the design a drawing does not tell of, when `told` of them are.
+pub(crate) fn left_out(document: &Document, told: usize, names: bool) -> Option<String> {
+    let left = (document.invariants.len() + document.custom_rules.len()).saturating_sub(told);
+    let rules = names::plural_as(left, "rule", "rules");
+    let are = if left == 1 { "is" } else { "are" };
+    (left > 0).then(|| match names {
+        true => format!("{rules} about other things {are} left out."),
+        false => format!("{rules} {are} left out, as rules name things."),
+    })
 }
 
 /// "3 of 5 rules met", or "3 of 5 rules met, 1 with nothing to check"

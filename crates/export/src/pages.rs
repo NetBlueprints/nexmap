@@ -4,10 +4,14 @@
 use std::collections::{HashMap, HashSet};
 
 use nexmap_model::{Device, Document, Id, ObjectContent, Point, Rect};
-use nexmap_plan::sites::{self, Level, NO_PLACE, Split};
+use nexmap_plan::{
+    nameless::letters,
+    sites::{self, Level, NO_PLACE, Split},
+};
 
 use crate::{
     Export,
+    bare::Taken,
     colour::{BODY, MUTED, SPARK, WHITE},
     diagram::{self, DiagramOptions, NAME_SIZE, Scope},
     draw::{Affine, Drawing, Item, Paint, Text},
@@ -58,11 +62,6 @@ struct Sheet {
     /// "B2": column, then row.
     name: String,
     area: Rect,
-}
-
-fn letters(i: usize) -> String {
-    let own = char::from(b'A' + (i % 26) as u8);
-    if i < 26 { own.to_string() } else { format!("{}{own}", letters(i / 26 - 1)) }
 }
 
 /// Cuts a drawing into page-sized sheets, without those that hold no device.
@@ -496,13 +495,12 @@ fn site_map(
 }
 
 /// Lists the declared rules, each with what breaks it.
-fn rules_pages(document: &Document, page: Page, head: &Head) -> Vec<Drawing> {
-    let report = rules::report(document);
+fn rules_pages(report: &[rules::Entry], page: Page, head: &Head) -> Vec<Drawing> {
     if report.is_empty() {
         return Vec::new();
     }
     let mut flow = Flow::new(page, "Declared rules", head);
-    let verdict = format!("{}, checked against the whole design.", rules::verdict(&report));
+    let verdict = format!("{}, checked against the whole design.", rules::verdict(report));
     flow.paragraph(&verdict, 9.5, Font::Sans, MUTED, 0.);
     flow.space(8.);
     let rows: Vec<Vec<sheet::Cell>> = report
@@ -577,11 +575,12 @@ fn as_viewed(document: &Document) -> Document {
     document
 }
 
-pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOptions) -> Built {
-    let by_view = print.pages == Pages::Views && !document.views.is_empty();
-    let shown = by_view.then(|| as_viewed(document));
-    let document = shown.as_ref().unwrap_or(document);
-    let whole = diagram::scene(document, options);
+pub(crate) fn build(design: &Document, options: &DiagramOptions, print: &PdfOptions) -> Built {
+    let by_view = print.pages == Pages::Views && !design.views.is_empty();
+    let shown = by_view.then(|| as_viewed(design));
+    let taken = Taken::new(shown.as_ref().unwrap_or(design), options);
+    let (document, options) = (taken.document.as_ref(), taken.options.as_ref());
+    let whole = taken.scene();
     let mut notes = whole.notes;
     let head = Head::of(document);
     let body = print.page.body();
@@ -671,7 +670,7 @@ pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOp
                 .map(|area| {
                     parts.next();
                     let part = DiagramOptions { scope: Scope::Only(area.ids.clone()), ..options.clone() };
-                    let scene = diagram::scene(document, &part);
+                    let scene = diagram::scene(document, &part, &taken.found);
                     let view = crop(scene.drawing.view);
                     let size = |rows: usize| {
                         let list = if rows > 0 { ROW * (rows as f64 + 1.5) } else { 0. };
@@ -808,7 +807,9 @@ pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOp
         }
     }
     notes.extend(small_print(&infos));
-    let rules = rules_pages(document, print.page, &head);
+    let told = rules::told(document, options);
+    notes.extend(rules::left_out(design, told.len(), options.labels));
+    let rules = rules_pages(&told, print.page, &head);
     infos.extend(rules.iter().map(|_| info("Declared rules", None)));
     pages.extend(rules);
     // A drawing with the page to itself carries no number.
@@ -867,10 +868,11 @@ pub fn pdf(document: &Document, options: &DiagramOptions, print: &PdfOptions) ->
     halves.next();
     let Built { pages, notes, .. } = build(document, options, print);
     halves.next();
+    let title = if options.labels { &document.project.name } else { "Network diagram" };
     Export {
-        file_name: names::file_name(&document.project.name, "pdf"),
+        file_name: names::file_name(if options.labels { &document.project.name } else { "Diagram" }, "pdf"),
         media_type: "application/pdf",
-        bytes: pdf::write(&pages, &pdf::Meta { title: &document.project.name, true_size: false }),
+        bytes: pdf::write(&pages, &pdf::Meta { title, true_size: false }),
         notes,
     }
 }
@@ -999,7 +1001,9 @@ mod tests {
     #[test]
     fn a_page_for_each_site_has_every_device_once_and_says_where_links_go_on() {
         let d = ten_sites();
-        let whole = diagram::scene(&d, &DiagramOptions::default());
+        let options = DiagramOptions::default();
+        let taken = Taken::new(&d, &options);
+        let whole = taken.scene();
         let devices: Vec<&Device> =
             whole.spots.iter().filter_map(|(id, _)| d.devices.get(id.as_str())).collect();
         let split = sites::split(&d, Level::Site);

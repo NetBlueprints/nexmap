@@ -178,7 +178,7 @@ struct Made {
 }
 
 /// The design without the address of anything. Names in the network stay, as they are names.
-fn unaddressed(document: &Document) -> Document {
+pub(crate) fn unaddressed(document: &Document) -> Document {
     let mut out = document.clone();
     let devices: Vec<Id> = out.devices.ids().cloned().collect();
     for id in devices {

@@ -228,15 +228,25 @@ impl Names {
 /// New ids for old ones. Asking for one that was never given out finds nothing, so
 /// a reference to something that is gone is dropped.
 #[derive(Default)]
-struct Ids(HashMap<Id, Id>);
+pub(crate) struct Ids {
+    new: HashMap<Id, Id>,
+    /// Numbers instead of ids that nobody can guess, so that the same design makes the same file.
+    numbered: bool,
+}
 
 impl Ids {
-    fn add(&mut self, id: &Id) -> Id {
-        self.0.entry(id.clone()).or_default().clone()
+    pub fn numbered() -> Self {
+        Self { numbered: true, ..Self::default() }
     }
 
-    fn get(&self, id: &Id) -> Option<Id> {
-        self.0.get(id).cloned()
+    pub fn add(&mut self, id: &Id) -> Id {
+        let next = self.new.len() + 1;
+        let new = || if self.numbered { format!("n{next}").into() } else { Id::new() };
+        self.new.entry(id.clone()).or_insert_with(new).clone()
+    }
+
+    pub fn get(&self, id: &Id) -> Option<Id> {
+        self.new.get(id).cloned()
     }
 
     fn opt(&self, id: &Option<Id>) -> Option<Id> {
@@ -247,8 +257,16 @@ impl Ids {
 /// Makes the safe copy.
 pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
     let mut addresses = AddressMapper::of(doc);
-    let mut address = |text: &Option<String>| addresses.map(text.as_deref()?);
-    let mut ids = Ids::default();
+    copy(doc, options, &mut Ids::default(), |text| addresses.map(text.as_deref()?))
+}
+
+/// The copy itself, with what becomes of an address.
+pub(crate) fn copy(
+    doc: &Document,
+    options: RedactOptions,
+    ids: &mut Ids,
+    mut address: impl FnMut(&Option<String>) -> Option<String>,
+) -> Redacted {
     let mut groups = Ids::default();
     let mut names = Names::default();
     let mut out = Document::new("Network design");
@@ -407,7 +425,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
             redundancy: d.redundancy.as_ref().and_then(|v| known(v, Redundancy::ALL)),
             hardware: inside.collect(),
             interfaces,
-            ..Device::new(device_type, d.x, d.y, layer(&ids, &d.layer_id))
+            ..Device::new(device_type, d.x, d.y, layer(ids, &d.layer_id))
         });
     }
 
@@ -418,6 +436,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
             Some(port_name(label).unwrap_or_else(|| "port".into()))
         };
         out.links.insert(Link {
+            id: ids.add(&l.id),
             source_iface_id: ids.opt(&l.source_iface_id),
             target_iface_id: ids.opt(&l.target_iface_id),
             source_interface: port(&l.source_interface),
@@ -441,7 +460,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
             speed_down: keep(&l.speed_down, is_speed),
             speed_up: keep(&l.speed_up, is_speed),
             as_is: l.as_is,
-            ..Link::new(source, target, layer(&ids, &l.layer_id))
+            ..Link::new(source, target, layer(ids, &l.layer_id))
         });
     }
 
@@ -487,7 +506,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
         ..Dropped::default()
     };
     if options.keep_floor_plans {
-        dropped.floor_pictures = floor_plans(doc, &mut out, &mut ids, options.keep_floor_pictures);
+        dropped.floor_pictures = floor_plans(doc, &mut out, ids, options.keep_floor_pictures);
     } else {
         dropped.floor_plans = doc.floor_plans.len();
     }
@@ -498,7 +517,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
             ObjectContent::Unknown { .. } => dropped.unknown += 1,
             ObjectContent::Shape { shape, label, fill, stroke } => {
                 let shape = known(shape, ShapeKind::ALL).unwrap_or(ShapeKind::Rect);
-                let mut zone = CanvasObject::shape(o.bounds(), shape.clone(), layer(&ids, &o.layer_id));
+                let mut zone = CanvasObject::shape(o.bounds(), shape.clone(), layer(ids, &o.layer_id));
                 zone.z = o.z;
                 zone.group_id = o.group_id.as_ref().map(|g| groups.add(g));
                 let named = label.as_deref().is_some_and(|l| !l.trim().is_empty());

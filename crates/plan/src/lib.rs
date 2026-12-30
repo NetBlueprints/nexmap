@@ -16,6 +16,7 @@ pub mod colour;
 pub mod detour;
 pub mod diff;
 pub mod layout;
+pub mod nameless;
 pub mod naming;
 pub mod nextext;
 pub mod places;

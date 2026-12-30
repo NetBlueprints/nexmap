@@ -374,6 +374,20 @@ impl Drawing {
         self.items.push(Item::Text(text));
     }
 
+    /// Changes every text. Symbols have none.
+    pub(crate) fn change_texts(&mut self, change: &mut dyn FnMut(&mut Text)) {
+        fn walk(items: &mut [Item], change: &mut dyn FnMut(&mut Text)) {
+            for item in items {
+                match item {
+                    Item::Text(text) => change(text),
+                    Item::Group(group) => walk(&mut group.items, change),
+                    _ => {}
+                }
+            }
+        }
+        walk(&mut self.items, change);
+    }
+
     /// Calls `visit` with every text, those in groups and symbols included.
     pub(crate) fn each_text<'a>(&'a self, visit: &mut dyn FnMut(&'a Text)) {
         fn walk<'a>(items: &'a [Item], visit: &mut dyn FnMut(&'a Text)) {

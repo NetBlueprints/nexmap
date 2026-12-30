@@ -49,7 +49,7 @@ const HEAD: f64 = 20.;
 const PART: f64 = 64.;
 /// Parts of a site wrap past this width.
 const WIDE: f64 = 1500.;
-const OUR_ZONE: &str = "site-zone:";
+pub(crate) const OUR_ZONE: &str = "site-zone:";
 
 /// Where the devices of one group go.
 struct Stand {
