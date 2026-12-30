@@ -3,7 +3,7 @@
 use nexmap_model::{DeviceType, Id};
 
 use crate::cut::Ways;
-use crate::net::{Kind, Net, Node, State, Upset};
+use crate::net::{Kind, Net, Node, State, Upset, card_terminal};
 
 /// Seconds between two steps of something going out, and between two things of one step.
 const STEP: f32 = 0.55;
@@ -469,6 +469,7 @@ fn offline_words(net: &Net, tale: &Tale) -> Option<String> {
     // What stands at a counter is missed first.
     let rank = |k: &DeviceType| match k {
         PointOfSale => 0,
+        k if *k == card_terminal() => 0,
         EndUser => 1,
         Laptop => 2,
         Mobile => 3,
@@ -481,6 +482,7 @@ fn offline_words(net: &Net, tale: &Tale) -> Option<String> {
     kinds.sort_by_key(|k| rank(&k.0));
     let word = |kind: &DeviceType| match kind {
         PointOfSale => ("till", "tills"),
+        k if *k == card_terminal() => ("card terminal", "card terminals"),
         EndUser => ("computer", "computers"),
         Laptop => ("laptop", "laptops"),
         Mobile => ("phone", "phones"),

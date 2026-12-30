@@ -12,6 +12,7 @@ use super::{
     marks::{Mark, Part, Shape, Tone},
     read::Facts,
     stops::{State, Stops},
+    words,
 };
 use crate::{
     colour::{self, WHITE, mix, parse, seen},
@@ -159,7 +160,7 @@ pub(crate) fn drawing(
                 if struck {
                     // Only plain names are, which begin where they are.
                     let y = at.y - size * 0.32;
-                    let to = nexmap_model::Point { x: at.x + line.width(), y };
+                    let to = nexmap_model::Point { x: at.x + words::width(*font, text, *size), y };
                     items.push(Item::line(&[nexmap_model::Point { x: at.x, y }, to], Paint::line(ink, 1.1)));
                 }
                 items.push(Item::Text(line));
@@ -205,13 +206,18 @@ fn banner(f: &Facts, sheet: &Sheet, page: &PageOf, colours: &Colours, stops: &St
     let (first, rest) = stops.words(f);
     let width = sheet.size.0 / page.scale - 2. * super::lay::MARGIN;
     let room = width * 0.62;
-    let head = Text::new(0., 0., 11.5, first).font(Font::SansSemi).colour(colours.bad).fit(room * 0.4);
-    let body = Text::new(0., 0., 11.5, rest).colour(colours.ink).fit(room - head.width() - 34.);
-    let wide = head.width() + body.width() + 34.;
+    let line = |font: Font, text: &str, room: f64| {
+        let text = words::in_order(words::fit(font, text, 11.5, room));
+        (words::width(font, &text, 11.5), Text::new(0., 0., 11.5, text).font(font))
+    };
+    let (own, head) = line(Font::SansSemi, &first, room * 0.4);
+    let (other, body) = line(Font::Sans, &rest, room - own - 34.);
+    let (head, body) = (head.colour(colours.bad), body.colour(colours.ink));
+    let wide = own + other + 34.;
     let x = super::lay::MARGIN + width - wide;
     let y = super::lay::MARGIN - 8.;
     out.push(Item::rect(x, y, wide, 28., 5., Paint::fill(colours.page).edge(colours.bad, 1.)));
-    let step = head.width() + 10.;
+    let step = own + 10.;
     let put = |t: Text, x: f64| Item::Text(Text { at: nexmap_model::Point { x, y: y + 18. }, ..t });
     out.push(put(head, x + 12.));
     out.push(put(body, x + 12. + step));

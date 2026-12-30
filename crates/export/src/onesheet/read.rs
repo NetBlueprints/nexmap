@@ -280,7 +280,7 @@ fn kind_of(device: &Device) -> DeviceType {
     match device {
         d if is_transfer_switch(d) => DeviceType::Other(SWITCH.into()),
         d if is_pdu(d) => DeviceType::Other(STRIP.into()),
-        d => d.device_type.clone(),
+        d => nexmap_running::net::sort_of(d),
     }
 }
 
@@ -311,6 +311,7 @@ pub fn many(kind: &DeviceType, count: usize) -> String {
         Vm => ("virtual machine", "virtual machines"),
         PointOfSale => ("till", "tills"),
         VideoRecorder => ("recorder", "recorders"),
+        kind if *kind == nexmap_running::net::card_terminal() => ("card terminal", "card terminals"),
         Other(own) if own.as_ref() == STRIP => (STRIP, "power strips"),
         Other(own) if own.as_ref() == SWITCH => (SWITCH, "transfer switches"),
         Generic | Other(_) => ("device", "devices"),

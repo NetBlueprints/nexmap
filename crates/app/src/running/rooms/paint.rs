@@ -394,6 +394,7 @@ pub fn paint(view: &View, kept: &mut Kept, bounds: Bounds<Pixels>, window: &mut 
     let larger = crate::settings::with(cx, |s| s.text.scale());
     // Columns of names there are already, so that no two lie on each other.
     let mut columns: Vec<[f32; 4]> = Vec::new();
+    let mut things: Option<Things> = None;
     let crowded = scene.shelves.iter().map(|s| s.stacks.len()).sum::<usize>() > 24;
     for (i, item) in scene.items.iter().enumerate() {
         let mut out = Vec::new();
@@ -567,11 +568,13 @@ pub fn paint(view: &View, kept: &mut Kept, bounds: Bounds<Pixels>, window: &mut 
                     let right = own.mid[0] > scene.setting.house[0] * 0.5;
                     // Whoever has come to the strip is what one looks at then.
                     let aside = matches!(mishap, Some(Mishap::Cat(_) | Mishap::Cleaner(_)));
+                    let things = things.get_or_insert_with(|| in_the_way(scene, eye, aside));
                     layers.push(Rc::new(callouts(
                         &brush,
                         named,
-                        (right, aside),
+                        right,
                         larger,
+                        things,
                         &mut columns,
                         &mut tags,
                     )));
@@ -733,13 +736,101 @@ fn flow(way: &nexmap_running::scene::Way, from: usize, to: usize, t: f32) -> Vec
     out
 }
 
+/// What names had better not cover: each thing with its box in the window and how much it
+/// matters, and the box of the whole drawing.
+struct Things {
+    boxes: Vec<([f32; 4], f32)>,
+    page: [f32; 4],
+}
+
+fn in_the_way(scene: &Scene, eye: Eye, guest: bool) -> Things {
+    let placed = |[a, b, c, d]: [f32; 4]| {
+        let ((x, y), (right, foot)) = (eye.place([a, b]), eye.place([c, d]));
+        [x, y, right, foot]
+    };
+    let boxes = scene.items.iter().filter_map(|item| {
+        let matters = match &item.what {
+            What::Still(solid) if solid.shapes.iter().any(|s| s.owner != NOBODY) => 1.,
+            What::Still(_) => 0.5,
+            What::Person(_) | What::Shelf(_) => 1.,
+            What::Guest if guest => 1.,
+            _ => return None,
+        };
+        Some((placed(nexmap_running::scene::hull(item.lo, item.hi)), matters))
+    });
+    Things { boxes: boxes.collect(), page: placed(scene.bounds) }
+}
+
+/// How much two boxes have in common.
+fn common(a: [f32; 4], b: [f32; 4]) -> f32 {
+    (a[2].min(b[2]) - a[0].max(b[0])).max(0.) * (a[3].min(b[3]) - a[1].max(b[1])).max(0.)
+}
+
+impl Things {
+    /// How far a column of names moves from where it would stand, so that it covers little and
+    /// is still near what it names. The same for the same drawing, wherever that is moved to.
+    fn aside(
+        &self,
+        column: [f32; 4],
+        outward: f32,
+        row: f32,
+        taken: &[[f32; 4]],
+        ends: &[(f32, f32)],
+    ) -> (f32, f32) {
+        // What a line crosses is only a little in the way, but there are many lines.
+        let crossed = |from: (f32, f32), to: (f32, f32)| -> f32 {
+            const STEPS: usize = 8;
+            let long = (to.0 - from.0).hypot(to.1 - from.1);
+            let on = |i: usize| {
+                let t = (i as f32 + 0.5) / STEPS as f32;
+                (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t)
+            };
+            let hit = |p: (f32, f32)| {
+                let over = |b: &[f32; 4]| p.0 > b[0] && p.0 < b[2] && p.1 > b[1] && p.1 < b[3];
+                self.boxes.iter().filter(|(b, _)| over(b)).map(|b| b.1).fold(0., f32::max)
+            };
+            (0..STEPS).map(|i| hit(on(i))).sum::<f32>() * long / STEPS as f32
+        };
+        let mut best = (f32::MAX, (0., 0.));
+        for i in 0..14 {
+            for k in -12_i16..=12 {
+                let by = (outward * i as f32 * 24., f32::from(k) * row);
+                let own = [column[0] + by.0, column[1] + by.1, column[2] + by.0, column[3] + by.1];
+                let area = (own[2] - own[0]) * (own[3] - own[1]);
+                let covered: f32 = self.boxes.iter().map(|(b, matters)| common(own, *b) * matters).sum();
+                let names: f32 = taken.iter().map(|b| common(own, *b)).sum();
+                let outside = area - common(own, self.page);
+                let far = by.0.hypot(by.1) * (own[3] - own[1]).max(60.) * 0.12;
+                let cost = covered + names * 20. + outside * 3. + far;
+                if cost >= best.0 {
+                    continue;
+                }
+                let near = if outward > 0. { own[0] } else { own[2] };
+                let lines: f32 = [0, ends.len() / 2, ends.len().saturating_sub(1)]
+                    .iter()
+                    .filter_map(|n| Some((*n, *ends.get(*n)?)))
+                    .map(|(n, end)| crossed(end, (near, own[1] + (n as f32 + 0.5) * row)))
+                    .sum::<f32>()
+                    / 3.
+                    * ends.len() as f32;
+                let cost = cost + lines * 6.;
+                if cost < best.0 {
+                    best = (cost, by);
+                }
+            }
+        }
+        best.1
+    }
+}
+
 /// Names in a column beside a shelf, as on a drawing of parts: each with a line to its thing.
 /// More than ten go on both sides.
 fn callouts(
     brush: &Brush,
     mut named: Vec<(String, (f32, f32), f32)>,
-    (right, aside): (bool, bool),
+    right: bool,
     larger: f32,
+    things: &Things,
     columns: &mut Vec<[f32; 4]>,
     tags: &mut Vec<Text>,
 ) -> Drawn {
@@ -751,9 +842,7 @@ fn callouts(
     let top = named.iter().fold(f32::MAX, |e, n| e.min(n.1.1));
     let foot = named.iter().fold(f32::MIN, |e, n| e.max(n.1.1));
     named.sort_by(|a, b| a.1.0.total_cmp(&b.1.0));
-    let split = if aside {
-        0
-    } else if named.len() > 10 {
+    let split = if named.len() > 10 {
         named.len() / 2
     } else if right {
         0
@@ -767,23 +856,19 @@ fn callouts(
         side.sort_by(|a, b| a.1.1.total_cmp(&b.1.1));
         let row: f32 = 16. * larger;
         let tall = side.len().saturating_sub(1) as f32 * row;
-        // What stands in front of the shelf is in the next room as well, and not to be covered.
-        let first =
-            if aside { ((top + foot) / 2. - tall / 2.).min(foot - tall) } else { (top + foot - tall) / 2. };
-        let mut x = if right { high + 40. } else { low - 40. };
+        if side.is_empty() {
+            continue;
+        }
+        let first = (top + foot - tall) / 2.;
+        let x = if right { high + 40. } else { low - 40. };
         let letters = side.iter().map(|s| s.0.chars().count()).max().unwrap_or(0) as f32;
         let wide = letters * 6.2 * larger + 24.;
-        let (up, down) = (first - row / 2., first + (side.len() as f32 - 0.5) * row);
-        for _ in 0..6 {
-            let (a, b) = if right { (x, x + wide) } else { (x - wide, x) };
-            let hit = columns.iter().find(|c| a < c[2] && b > c[0] && up < c[3] && down > c[1]);
-            let Some(hit) = hit else { break };
-            x = if right { hit[2] + 12. } else { hit[0] - 12. };
-        }
-        if !side.is_empty() {
-            let (a, b) = if right { (x, x + wide) } else { (x - wide, x) };
-            columns.push([a, up, b, down]);
-        }
+        let (a, b) = if right { (x, x + wide) } else { (x - wide, x) };
+        let column = [a, first - row / 2., b, first + tall + row / 2.];
+        let ends: Vec<(f32, f32)> = side.iter().map(|s| s.1).collect();
+        let by = things.aside(column, if right { 1. } else { -1. }, row, columns, &ends);
+        let (x, first) = (x + by.0, first + by.1);
+        columns.push([column[0] + by.0, column[1] + by.1, column[2] + by.0, column[3] + by.1]);
         for (i, (name, at, on)) in side.into_iter().enumerate() {
             let y = first + i as f32 * row;
             let knee = if right { x - 9. } else { x + 9. };
@@ -961,6 +1046,24 @@ mod tests {
     use gpui_kit::{Hsla, TestAppContext, component::ThemeMode, rgb};
     use nexmap_rack::faceplate::Material;
     use nexmap_running::page::plate;
+
+    /// Names are to help with what is there, and not to hide it.
+    #[test]
+    fn names_go_where_they_cover_least() {
+        let page = [0., 0., 1000., 800.];
+        let own = [440., 300., 520., 500.];
+        let clear = super::Things { boxes: vec![([100., 100., 200., 200.], 1.)], page };
+        assert_eq!(clear.aside(own, 1., 16., &[], &[(400., 400.)]), (0., 0.), "nothing is in the way");
+        let cupboard = [430., 250., 560., 520.];
+        let full = super::Things { boxes: vec![(cupboard, 1.)], page };
+        let moved = |taken: &[[f32; 4]]| {
+            let by = full.aside(own, 1., 16., taken, &[(400., 400.)]);
+            [own[0] + by.0, own[1] + by.1, own[2] + by.0, own[3] + by.1]
+        };
+        let first = moved(&[]);
+        assert!(super::common(first, cupboard) < 1. && super::common(first, page) > 15_900., "{first:?}");
+        assert!(super::common(moved(&[first]), first) < 1., "nor on names that are there already");
+    }
 
     /// The racks here and in the rack designer are the same racks.
     #[gpui_kit::test]

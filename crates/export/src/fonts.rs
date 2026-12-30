@@ -111,12 +111,17 @@ pub fn fit(font: Font, text: &str, size: f64, room: f64) -> String {
 /// Breaks text into lines no wider than `room`. A word that is wider than a line
 /// is broken where it must be.
 pub(crate) fn wrap(font: Font, text: &str, size: f64, room: f64) -> Vec<String> {
+    wrap_by(text, room, |part| width(font, part, size))
+}
+
+/// The same with another way to measure.
+pub(crate) fn wrap_by(text: &str, room: f64, width: impl Fn(&str) -> f64) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
     let mut used = 0.;
-    let space = advance(font, ' ') * size;
+    let space = width(" ");
     for word in text.split_whitespace() {
-        let wide = width(font, word, size);
+        let wide = width(word);
         if !line.is_empty() && used + space + wide > room {
             lines.push(std::mem::take(&mut line));
             used = 0.;
@@ -131,7 +136,7 @@ pub(crate) fn wrap(font: Font, text: &str, size: f64, room: f64) -> Vec<String> 
             continue;
         }
         for c in word.chars() {
-            let own = advance(font, c) * size;
+            let own = width(c.encode_utf8(&mut [0; 4]));
             if !line.is_empty() && used + own > room {
                 lines.push(std::mem::take(&mut line));
                 used = 0.;

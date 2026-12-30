@@ -132,6 +132,11 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - The buttons of the first start can be read on a computer that is set to light. **Skip** was black on black there.
 - After a click on the tab of a rack or a room, Ctrl+V and all other keys work at once. Before, one had to click the
   drawing first.
+- **Lifelines: names in Arabic and Hebrew stand right on the Sheet.** Lines with several names, or with some in English, were
+  jumbled, and names were cut though there was room.
+- **Rooms: the names of services cover less.** On a small screen, twelve of them could lie over the furniture and the UPS. They
+  now go where there is room.
+- A card terminal is called one in Lifelines, and is no longer counted among the tills.
 
 ## 0.7.3
 

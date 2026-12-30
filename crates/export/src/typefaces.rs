@@ -222,7 +222,9 @@ fn pieces(text: &str, stretch: Range<usize>, font: Font) -> Vec<Piece> {
 /// The text of a piece, as it is to be set. Read from the right, brackets and the like that
 /// stand alone would come out as if they were read from the left.
 fn set(text: &str, from_right: bool) -> String {
-    let shown: String = text.chars().filter(|c| !matches!(u32::from(*c), 0xfe00..=0xfe0f)).collect();
+    // What says how a line is read has done its work by now, and is nothing to be seen.
+    let told = |c: &char| matches!(u32::from(*c), 0xfe00..=0xfe0f | 0x200e | 0x200f | 0x2066..=0x2069);
+    let shown: String = text.chars().filter(|c| !told(c)).collect();
     if !from_right || text.chars().any(char::is_alphanumeric) {
         return shown;
     }
@@ -323,6 +325,7 @@ pub(crate) fn split(text: &Text) -> Vec<Text> {
             }));
         }
     }
+    parts.retain(|part| !part.text.is_empty());
     let wide: Vec<f64> = parts.iter().map(width).collect();
     let mut x = match text.anchor {
         Anchor::Start => text.at.x,

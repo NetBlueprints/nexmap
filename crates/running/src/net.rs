@@ -65,6 +65,17 @@ pub enum Kind {
     Person(usize),
 }
 
+/// What a card terminal is counted as. Files keep it as a till, which it stands beside.
+pub fn card_terminal() -> DeviceType {
+    DeviceType::Other("card terminal".into())
+}
+
+/// What a device is, as somebody says it who counts what there is.
+pub fn sort_of(device: &nexmap_model::Device) -> DeviceType {
+    let is_card = device.device_type == DeviceType::PointOfSale && device.look.as_deref() == Some("card");
+    if is_card { card_terminal() } else { device.device_type.clone() }
+}
+
 #[derive(Clone, Debug)]
 pub struct Node {
     pub name: String,
@@ -300,7 +311,7 @@ impl Net {
                 name: device.name.clone(),
                 kind,
                 device: Some(device.id.clone()),
-                sort: Some(device.device_type.clone()),
+                sort: Some(sort_of(device)),
             });
         }
         let running = nexmap_model::Running::new(document);
@@ -434,7 +445,7 @@ impl Net {
                         | VideoRecorder
                         | Server
                         | Nas
-                )
+                ) || *k == card_terminal()
             })
         };
         let lost = |i: &usize| {

@@ -324,3 +324,17 @@ fn the_things_say_who_would_notice_when_nobody_is_written_down() {
     let rooms: Vec<String> = blocks.iter().flat_map(|b| b.rooms()).map(str::to_owned).collect();
     assert!(rooms.contains(&"Shop".to_owned()) && !rooms.iter().any(|r| r.contains("Living")), "{rooms:?}");
 }
+
+#[test]
+fn a_card_terminal_is_no_till() {
+    let mut document = home();
+    let id = document.devices.iter().find(|d| d.name == "Study PC").unwrap().id.clone();
+    let sort = |document: &Document| {
+        let net = net(document);
+        net.nodes[net.named("Study PC").unwrap()].sort.clone().unwrap()
+    };
+    document.devices.update(id.as_str(), |d| d.device_type = nexmap_model::DeviceType::PointOfSale);
+    assert_eq!(sort(&document), nexmap_model::DeviceType::PointOfSale);
+    document.devices.update(id.as_str(), |d| d.look = Some("card".into()));
+    assert_eq!(sort(&document), nexmap_running::net::card_terminal());
+}
