@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use nexmap_art::Rgb;
 use nexmap_engine::{LengthUnit, topology::display_name};
 use nexmap_model::{Block, CanvasObject, Device, Document, Id, ObjectContent, Point, PortRef, Rack, Rect};
+use nexmap_plan::nameless::Nameless;
 use nexmap_rack::{
     Fleet, Side, areas,
     budget::rack_budget,
@@ -698,9 +699,47 @@ fn runs_from(document: &Document, place: Option<&Id>) -> Vec<String> {
 /// Draws one rack or all of them, front and rear. A unit of the drawing is a
 /// millimetre of the rack. The project's logo is under them.
 pub fn elevation(document: &Document, scope: Scope, options: &ElevationOptions) -> Drawing {
-    let mut drawing = plain_elevation(document, scope, options);
-    logo::sign(&mut drawing, document);
-    drawing
+    taken(document, scope, options, |document, scope, options| {
+        let mut drawing = plain_elevation(document, scope, options);
+        logo::sign(&mut drawing, document);
+        drawing
+    })
+}
+
+/// Makes something from the design, or without names from a copy that has none.
+fn taken<T>(
+    document: &Document,
+    scope: Scope,
+    options: &ElevationOptions,
+    make: impl FnOnce(&Document, Scope, &ElevationOptions) -> T,
+) -> T {
+    if options.names {
+        return make(document, scope, options);
+    }
+    let bare = Nameless::of(document);
+    let new = |id: &str| bare.id(&Id::from(id)).unwrap_or_default();
+    let mut own = bare.document.clone();
+    // What a front looks like goes by its make, or by its name where nothing else says what it
+    // is. Neither is written.
+    own.port_layouts = document.port_layouts.clone();
+    for d in document.devices.iter() {
+        own.devices.update(new(d.id.as_str()).as_str(), |x| {
+            (x.name, x.vendor, x.model) = (d.name.clone(), d.vendor.clone(), d.model.clone());
+            for (port, was) in x.interfaces.iter_mut().zip(&d.interfaces) {
+                port.name.clone_from(&was.name);
+            }
+        });
+    }
+    let id = match scope {
+        Scope::Rack(id) | Scope::Area(Some(id)) => new(id),
+        _ => Id::default(),
+    };
+    let scope = match scope {
+        Scope::Rack(_) => Scope::Rack(id.as_str()),
+        Scope::Area(Some(_)) => Scope::Area(Some(id.as_str())),
+        other => other,
+    };
+    make(&own, scope, &ElevationOptions { author: String::new(), ..options.clone() })
 }
 
 /// The same for a page that has the logo already.
@@ -889,7 +928,10 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions, frame:
         items = vec![Item::Text(text)];
     }
     Drawing {
-        title: format!("{} racks", document_name(fleet.document)),
+        title: match document_name(fleet.document) {
+            name if name.is_empty() => "Racks".into(),
+            name => format!("{name} racks"),
+        },
         view,
         ground: options.ground,
         items,
@@ -899,6 +941,12 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions, frame:
 
 fn document_name(document: &Document) -> String {
     line(&document.project.name, 200)
+}
+
+/// What a rack drawing is called. Without names it does not say whose it is.
+fn called(document: &Document, scope: Scope, options: &ElevationOptions, ext: &str) -> String {
+    let own = if options.names { stem(document, scope, "elevation") } else { "Rack drawing".into() };
+    names::file_name(&own, ext)
 }
 
 /// "Harbour Street CR1-A elevation"
@@ -913,7 +961,7 @@ fn stem(document: &Document, scope: Scope, what: &str) -> String {
 
 pub fn elevation_svg(document: &Document, scope: Scope, options: &ElevationOptions) -> Export {
     Export {
-        file_name: names::file_name(&stem(document, scope, "elevation"), "svg"),
+        file_name: called(document, scope, options, "svg"),
         media_type: "image/svg+xml",
         bytes: svg::write(&elevation(document, scope, options), Fonts::Embedded).into_bytes(),
         notes: Vec::new(),
@@ -929,7 +977,7 @@ pub fn elevation_png(
 ) -> Result<Export, ExportError> {
     let (bytes, plan) = raster::png(&elevation(document, scope, options), scale)?;
     Ok(Export {
-        file_name: names::file_name(&stem(document, scope, "elevation"), "png"),
+        file_name: called(document, scope, options, "png"),
         media_type: "image/png",
         bytes,
         notes: plan.note(scale).into_iter().collect(),
@@ -939,6 +987,23 @@ pub fn elevation_png(
 /// A page for each rack, turned whichever way shows it larger. Racks in areas come area by
 /// area, each after a page about it, and a list of contents when there are several.
 pub fn elevation_pdf(document: &Document, scope: Scope, options: &ElevationOptions, paper: Paper) -> Export {
+    let pages =
+        taken(document, scope, options, |d, scope, options| elevation_pages(d, scope, options, paper));
+    let title = if options.names { &document.project.name } else { "Racks" };
+    Export {
+        file_name: called(document, scope, options, "pdf"),
+        media_type: "application/pdf",
+        bytes: pdf::write(&pages, &pdf::Meta { title, true_size: false }),
+        notes: Vec::new(),
+    }
+}
+
+fn elevation_pages(
+    document: &Document,
+    scope: Scope,
+    options: &ElevationOptions,
+    paper: Paper,
+) -> Vec<Drawing> {
     let fleet = Fleet::new(document);
     let head = Head::of(document);
     let one = |rack: &Rack| vec![elevation_page(&fleet, rack, options, paper, &head)];
@@ -948,12 +1013,7 @@ pub fn elevation_pdf(document: &Document, scope: Scope, options: &ElevationOptio
     }
     let stamp = Stamp { date: names::today(), author: options.author.clone() };
     sheet::number(&mut pages, &stamp, &head, 0);
-    Export {
-        file_name: names::file_name(&stem(document, scope, "elevation"), "pdf"),
-        media_type: "application/pdf",
-        bytes: pdf::write(&pages, &pdf::Meta { title: &document.project.name, true_size: false }),
-        notes: Vec::new(),
-    }
+    pages
 }
 
 /// The page that [`elevation_pdf`] has for the first rack, as a picture of `pixels` along its
@@ -965,10 +1025,12 @@ pub fn elevation_preview(
     paper: Paper,
     pixels: f64,
 ) -> Result<Option<(Vec<u8>, bool)>, ExportError> {
-    let fleet = Fleet::new(document);
-    let racks = scope.racks(&fleet);
-    let Some(rack) = racks.first() else { return Ok(None) };
-    let page = elevation_page(&fleet, rack, options, paper, &Head::of(document));
+    let page = taken(document, scope, options, |document, scope, options| {
+        let fleet = Fleet::new(document);
+        let rack = scope.racks(&fleet).first().copied()?;
+        Some(elevation_page(&fleet, rack, options, paper, &Head::of(document)))
+    });
+    let Some(page) = page else { return Ok(None) };
     let (width, height) = (page.view.width, page.view.height);
     let (picture, _) = raster::png(&page, pixels / width.max(height).max(1.))?;
     Ok(Some((picture, width > height)))
@@ -1562,15 +1624,19 @@ mod tests {
                 .sum::<usize>()
         };
         assert_eq!((plugs("ra"), plugs("rb")), (4, 4));
-        let said = "4 to CR1-B. Not drawn, but in the cable list.";
+        // Without names the other rack is the second.
+        let said = |names| match names {
+            true => "4 to CR1-B. Not drawn, but in the cable list.",
+            false => "4 to Rack 2. Not drawn, but in the cable list.",
+        };
         for scope in [Scope::Rack("ra"), Scope::All] {
             assert!(leaves_out(&d, scope));
             for names in [true, false] {
                 let options = ElevationOptions { names, ..ElevationOptions::default() };
-                assert!(words(&elevation(&d, scope, &options)).contains(&said), "{scope:?}");
+                assert!(words(&elevation(&d, scope, &options)).contains(&said(names)), "{scope:?}");
             }
             let none = ElevationOptions { cables: false, ..ElevationOptions::default() };
-            assert!(!words(&elevation(&d, scope, &none)).contains(&said));
+            assert!(!words(&elevation(&d, scope, &none)).contains(&said(true)));
         }
         let mut alone = d.clone();
         alone.devices.retain(|x| x.rack_id != Some("rb".into()));

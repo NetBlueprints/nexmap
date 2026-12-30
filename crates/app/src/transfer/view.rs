@@ -778,7 +778,9 @@ impl ExportWindow {
             "Serial numbers, asset tags and owners".to_owned(),
             "Circuit IDs, VLAN names and descriptions".to_owned(),
         ]);
+        let chosen = nexmap_rack::kinds::of(&self.design, &self.choices.leave_out).len();
         for (n, one, many) in [
+            (chosen, "device of a kind you chose", "devices of the kinds you chose"),
             (dropped.notes, "note", "notes"),
             (dropped.pictures, "picture", "pictures"),
             (dropped.rules, "rule", "rules"),
@@ -799,7 +801,7 @@ impl ExportWindow {
         let replaced = vec![
             "The project's name".to_owned(),
             "Names of devices, racks, places and zones".to_owned(),
-            "Every address. What shared a subnet still does".to_owned(),
+            "Every address, its last number too. What shared a subnet still does".to_owned(),
         ];
         let mut stays =
             vec!["The layout and the cabling".to_owned(), "Port names, VLAN numbers and speeds".to_owned()];

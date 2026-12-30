@@ -29,6 +29,8 @@ Where everything stands: your floor plans, with your devices and racks on them.
   evenly, turn them, take them off the plan, or change their status, room or owner together.
 - **Take a floor with you as a PDF, PNG or SVG**, with a scale bar, the day and a legend that counts what is there. A PDF
   has a page for each floor, and so has the handoff package. **Present** shows the floors too.
+- **A floor for the electrician**: choose **Only access points and cameras**, or any other kinds, and the file, its legend
+  and its counts have only those. Racks have a switch of their own.
 - **A safe copy leaves floor plans out** unless you want them in it, and their pictures unless you want those too. Then
   only the part that a floor shows goes along, cut out and not just hidden. **Throw the rest away** does the same in
   your own project.
@@ -52,6 +54,16 @@ Where everything stands: your floor plans, with your devices and racks on them.
   port, as the cable is drawn in 3D, plus slack, so the length of a new cable can differ from that of one like it that you
   drew before. Lengths that a design has already stay as they are, those that were estimated too: empty the ones you want
   estimated anew. Moving an end estimates it again, unless you typed the length.
+- **What you switch off in the export window is not in the file.** An interactive page without **Addresses** still told them
+  when you clicked a device, as the guide said and the window did not. Now none is in the file. Without **Names and
+  labels** no name is in it either: not in the details, the title, the key to the colours, the search or the suggested
+  file name. If you want a clean picture that tells names to whoever clicks, switch **Names when clicked** on. The same
+  goes for pictures, PDFs and rack drawings. If you export only a part, links and rules no longer name things outside it.
+  In the documentation and the handoff package the switches are about the drawings, as their lists are what they are
+  for, and the window says so. If you sent somebody an interactive page without addresses before, they are in that file.
+- **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
+  cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
+  before, and lists the notes that it leaves out.
 - The next power cord goes to the nearest free outlet that fits, for the second input of a transfer switch too, and it is
   the one that the plan and the lists name. The list of power cords names it as well, as "not plugged in".
 - **Import a spreadsheet** knows the words that **Paste a parts list** knows, such as "Core switch".

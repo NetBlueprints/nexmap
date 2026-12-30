@@ -9,14 +9,14 @@
 //! match and duplicates are still duplicates, so the copy checks like the original.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     hash::{BuildHasher, RandomState},
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
 };
 
 use nexmap_engine::{
     fit::{CONNECTORS, Module},
-    ip::{Cidr, parse_ip, parse_ip_with_prefix},
+    ip::{Cidr, CidrIndex, parse_ip, parse_ip_with_prefix},
 };
 use nexmap_model::*;
 
@@ -70,21 +70,40 @@ pub struct AddressMapper {
     /// Public first octets given out so far, and those still free, shuffled.
     octets: HashMap<u8, u8>,
     free: Vec<u8>,
-}
-
-impl Default for AddressMapper {
-    fn default() -> Self {
-        Self::new()
-    }
+    /// The ranges that begin within a last octet, by the three before it: where in them they begin, and
+    /// how many addresses they have. An address stays in the smallest range that it is in.
+    small: HashMap<u32, Vec<(u32, u32)>>,
+    small_v6: CidrIndex<()>,
 }
 
 impl AddressMapper {
-    pub fn new() -> Self {
+    pub fn new(ranges: impl IntoIterator<Item = Cidr>) -> Self {
         let secret = RandomState::new();
         // Never an octet with a private or special range in it.
         let mut free: Vec<u8> = (1..224).filter(|o| !matches!(o, 10 | 100 | 127 | 169 | 172 | 192)).collect();
         free.sort_by_cached_key(|o| secret.hash_one(("octet", o)));
-        Self { secret, octets: HashMap::new(), free }
+        let (mut small, mut small_v6) = (HashMap::<u32, Vec<_>>::new(), CidrIndex::default());
+        let mut known = HashSet::new();
+        for range in ranges.into_iter().filter(|r| known.insert((r.network(), r.prefix()))) {
+            match (range.network(), range.prefix()) {
+                (IpAddr::V4(net), prefix @ 25..32) => {
+                    let net = u32::from(net);
+                    small.entry(net >> 8).or_default().push((net & 0xff, 1 << (32 - prefix)));
+                }
+                (IpAddr::V6(_), 113..128) => small_v6.insert(range, ()),
+                _ => {}
+            }
+        }
+        Self { secret, octets: HashMap::new(), free, small, small_v6 }
+    }
+
+    /// For the addresses of a design: its subnets, and what its ports say of theirs.
+    fn of(doc: &Document) -> Self {
+        let ports = doc.devices.iter().flat_map(|d| d.interfaces.iter().filter_map(|p| p.ip.as_deref()));
+        let own = doc.devices.iter().filter_map(|d| d.management_ip.as_deref());
+        let subnets = doc.subnets.iter().map(|s| s.cidr.as_str());
+        let range = |text: &str| parse_ip_with_prefix(text).and_then(|(ip, prefix)| Cidr::new(ip, prefix));
+        Self::new(subnets.chain(ports).chain(own).filter(|t| t.contains('/')).filter_map(range))
     }
 
     /// Maps an address, address with prefix, or range. `None` when it is not one.
@@ -132,17 +151,47 @@ impl AddressMapper {
             (0 | 127 | 224.., _) => return ip,
             _ => 0,
         };
-        // The last octet stays: ".1" is worth reading, and says nothing on its own.
         let mapped = self.flip(u32::from(ip).into(), 32, kept.max(8), 24) as u32;
         let mut octets = Ipv4Addr::from(mapped).octets();
+        octets[3] = self.last_octet(ip);
         if kept == 0 {
             octets[0] = self.public_octet(a);
         }
         octets.into()
     }
 
+    /// Another number in the same range. The first and the last of a range mean the range itself,
+    /// so they stay, and nothing else becomes one.
+    fn last_octet(&self, ip: Ipv4Addr) -> u8 {
+        let (block, own) = (u32::from(ip) >> 8, u32::from(ip) & 0xff);
+        let small = self.small.get(&block).map_or(&[][..], Vec::as_slice);
+        let inmost = |n: u32| {
+            let around = small.iter().filter(|(from, size)| (*from..from + size).contains(&n));
+            around.min_by_key(|(_, size)| *size).copied().unwrap_or((0, 256))
+        };
+        let (from, size) = inmost(own);
+        // Two at the ends of one line are all the range there is.
+        let means_it = |n: u32| size > 2 && (n == from || n == from + size - 1);
+        let hosts: Vec<u32> =
+            (from..from + size).filter(|n| inmost(*n) == (from, size) && !means_it(*n)).collect();
+        let Some(at) = hosts.iter().position(|n| *n == own) else { return own as u8 };
+        let mut others = hosts;
+        others.sort_by_cached_key(|n| self.secret.hash_one(("host", block, n)));
+        others[at] as u8
+    }
+
     fn public_octet(&mut self, octet: u8) -> u8 {
         *self.octets.entry(octet).or_insert_with(|| self.free.pop().unwrap_or(octet))
+    }
+
+    /// What to turn over in the last number of an address that was set by hand. It is never 0, which
+    /// means the range itself, and nothing in a very small range is touched.
+    fn short_end(&self, ip: Ipv6Addr) -> u128 {
+        let end = u128::from(ip) & 0xffff;
+        let small = self.small_v6.matches(ip.into()).next().is_some();
+        let turn = u128::from(self.secret.hash_one(("end", u128::from(ip) >> 16)) & 0xffff).max(1);
+        // The one that would become 0 stays.
+        if end == 0 || end == turn || small { 0 } else { turn }
     }
 
     fn map_v6(&self, ip: Ipv6Addr) -> Ipv6Addr {
@@ -152,6 +201,7 @@ impl AddressMapper {
         if short && (link_local || ip.is_loopback() || ip.is_unspecified()) {
             return ip;
         }
+        let bits = if short { bits ^ self.short_end(ip) } else { bits };
         let local = link_local || ip.is_unique_local();
         // A hardware address can hide in the lower half. A short one was set by hand.
         let mapped = self.flip(bits, 128, if local { 16 } else { 0 }, if short { 64 } else { 128 });
@@ -178,15 +228,25 @@ impl Names {
 /// New ids for old ones. Asking for one that was never given out finds nothing, so
 /// a reference to something that is gone is dropped.
 #[derive(Default)]
-struct Ids(HashMap<Id, Id>);
+pub(crate) struct Ids {
+    new: HashMap<Id, Id>,
+    /// Numbers instead of ids that nobody can guess, so that the same design makes the same file.
+    numbered: bool,
+}
 
 impl Ids {
-    fn add(&mut self, id: &Id) -> Id {
-        self.0.entry(id.clone()).or_default().clone()
+    pub fn numbered() -> Self {
+        Self { numbered: true, ..Self::default() }
     }
 
-    fn get(&self, id: &Id) -> Option<Id> {
-        self.0.get(id).cloned()
+    pub fn add(&mut self, id: &Id) -> Id {
+        let next = self.new.len() + 1;
+        let new = || if self.numbered { format!("n{next}").into() } else { Id::new() };
+        self.new.entry(id.clone()).or_insert_with(new).clone()
+    }
+
+    pub fn get(&self, id: &Id) -> Option<Id> {
+        self.new.get(id).cloned()
     }
 
     fn opt(&self, id: &Option<Id>) -> Option<Id> {
@@ -196,9 +256,17 @@ impl Ids {
 
 /// Makes the safe copy.
 pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
-    let mut addresses = AddressMapper::new();
-    let mut address = |text: &Option<String>| addresses.map(text.as_deref()?);
-    let mut ids = Ids::default();
+    let mut addresses = AddressMapper::of(doc);
+    copy(doc, options, &mut Ids::default(), |text| addresses.map(text.as_deref()?))
+}
+
+/// The copy itself, with what becomes of an address.
+pub(crate) fn copy(
+    doc: &Document,
+    options: RedactOptions,
+    ids: &mut Ids,
+    mut address: impl FnMut(&Option<String>) -> Option<String>,
+) -> Redacted {
     let mut groups = Ids::default();
     let mut names = Names::default();
     let mut out = Document::new("Network design");
@@ -357,7 +425,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
             redundancy: d.redundancy.as_ref().and_then(|v| known(v, Redundancy::ALL)),
             hardware: inside.collect(),
             interfaces,
-            ..Device::new(device_type, d.x, d.y, layer(&ids, &d.layer_id))
+            ..Device::new(device_type, d.x, d.y, layer(ids, &d.layer_id))
         });
     }
 
@@ -368,6 +436,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
             Some(port_name(label).unwrap_or_else(|| "port".into()))
         };
         out.links.insert(Link {
+            id: ids.add(&l.id),
             source_iface_id: ids.opt(&l.source_iface_id),
             target_iface_id: ids.opt(&l.target_iface_id),
             source_interface: port(&l.source_interface),
@@ -391,7 +460,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
             speed_down: keep(&l.speed_down, is_speed),
             speed_up: keep(&l.speed_up, is_speed),
             as_is: l.as_is,
-            ..Link::new(source, target, layer(&ids, &l.layer_id))
+            ..Link::new(source, target, layer(ids, &l.layer_id))
         });
     }
 
@@ -429,6 +498,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
 
     let runs = doc.tally();
     let mut dropped = Dropped {
+        notes: written_notes(doc),
         rules: doc.invariants.len() + doc.custom_rules.len(),
         services: runs.services,
         hosts: runs.hosts,
@@ -436,7 +506,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
         ..Dropped::default()
     };
     if options.keep_floor_plans {
-        dropped.floor_pictures = floor_plans(doc, &mut out, &mut ids, options.keep_floor_pictures);
+        dropped.floor_pictures = floor_plans(doc, &mut out, ids, options.keep_floor_pictures);
     } else {
         dropped.floor_plans = doc.floor_plans.len();
     }
@@ -447,7 +517,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
             ObjectContent::Unknown { .. } => dropped.unknown += 1,
             ObjectContent::Shape { shape, label, fill, stroke } => {
                 let shape = known(shape, ShapeKind::ALL).unwrap_or(ShapeKind::Rect);
-                let mut zone = CanvasObject::shape(o.bounds(), shape.clone(), layer(&ids, &o.layer_id));
+                let mut zone = CanvasObject::shape(o.bounds(), shape.clone(), layer(ids, &o.layer_id));
                 zone.z = o.z;
                 zone.group_id = o.group_id.as_ref().map(|g| groups.add(g));
                 let named = label.as_deref().is_some_and(|l| !l.trim().is_empty());
@@ -462,6 +532,17 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
         }
     }
     Redacted { document: out, names: new_names, dropped }
+}
+
+/// How many things have notes in their details. What runs here is counted as a whole.
+fn written_notes(doc: &Document) -> usize {
+    let devices = doc.devices.iter().flat_map(|d| {
+        d.interfaces.iter().map(|p| &p.notes).chain(d.hardware.iter().map(|h| &h.notes)).chain([&d.notes])
+    });
+    let rest = doc.vlans.iter().map(|v| &v.notes).chain(doc.subnets.iter().map(|s| &s.notes));
+    let places = doc.racks.iter().map(|r| &r.notes).chain(doc.locations.iter().map(|l| &l.notes));
+    let written = |text: &&Option<String>| text.as_deref().is_some_and(|t| !t.trim().is_empty());
+    devices.chain(rest).chain(places).filter(written).count()
 }
 
 /// Copies the plans of floors: only what is measured, and what stands on them. Returns how many
@@ -615,8 +696,6 @@ fn port_name(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use nexmap_engine::ip::parse_host;
     use serde_json::{Value, json};
 
@@ -764,7 +843,7 @@ mod tests {
         assert_eq!(fw.rack_id.as_ref(), Some(&doc.racks.at(0).unwrap().id));
         assert_eq!(fw.group_id, doc.objects.at(0).unwrap().group_id);
         assert_eq!((doc.rack_cables.len(), doc.objects.len(), doc.subnets.len()), (1, 1, 1));
-        assert_eq!(r.dropped, Dropped { notes: 1, pictures: 1, unknown: 1, rules: 2, ..Dropped::default() });
+        assert_eq!(r.dropped, Dropped { notes: 8, pictures: 1, unknown: 1, rules: 2, ..Dropped::default() });
 
         let subnet = doc.subnets.at(0).unwrap();
         assert_eq!(subnet.gateway, fw.management_ip, "the gateway is still the firewall");
@@ -864,7 +943,8 @@ mod tests {
             "fd00:1:2:3::/64",
         ];
         for seed in 0..40 {
-            let (mut map, mut r) = (AddressMapper::new(), Random(seed));
+            let ranges = nets.iter().filter_map(|n| Cidr::parse(n));
+            let (mut map, mut r) = (AddressMapper::new(ranges), Random(seed));
             let mut hosts: HashSet<String> = HashSet::new();
             for _ in 0..12 {
                 let [a, b, c] = [0; 3].map(|_| r.below(256));
@@ -888,21 +968,47 @@ mod tests {
         }
     }
 
+    /// Whatever was the network, its last address or a host of a range is that in the copy as well.
+    #[test]
+    fn a_host_stays_one_in_the_smallest_range_it_is_in() {
+        let ranges =
+            ["192.168.7.0/24", "192.168.7.64/26", "192.168.7.96/30", "192.168.7.200/31", "192.168.7.9/32"];
+        let ranges = ranges.map(|r| Cidr::parse(r).unwrap());
+        for _ in 0..40 {
+            let mut map = AddressMapper::new(ranges);
+            let mut seen = HashSet::new();
+            for host in 0..=255 {
+                let new = map.map(&format!("192.168.7.{host}")).unwrap();
+                let last: u8 = new.rsplit('.').next().unwrap().parse().unwrap();
+                assert!(seen.insert(last));
+                let of = |n: u8| -> Vec<(bool, bool)> {
+                    let ip = IpAddr::from([192, 168, 7, n]);
+                    let in_it =
+                        |r: &Cidr| (r.contains(ip), r.prefix() < 31 && (r.network() == ip || r.last() == ip));
+                    ranges[..4].iter().map(in_it).collect()
+                };
+                assert_eq!(of(host), of(last), "{host} {last}");
+            }
+        }
+    }
+
     #[test]
     fn private_stays_private_and_public_never_becomes_special() {
-        let mut changed = 0;
+        let (mut changed, mut number) = (0, 0);
         for _ in 0..200 {
-            let mut map = AddressMapper::new();
+            let mut map = AddressMapper::new([]);
             let inside = map.map("10.20.30.1").unwrap();
-            assert!(inside.starts_with("10.") && inside.ends_with(".1"));
+            assert!(inside.starts_with("10."));
             changed += usize::from(inside != "10.20.30.1");
+            number += usize::from(!inside.ends_with(".1"));
+            assert!(![0, 255].contains(&inside.rsplit('.').next().unwrap().parse::<u8>().unwrap()));
             assert!(map.map("192.168.7.1/24").unwrap().starts_with("192.168."));
             let public = map.map("198.51.100.8").unwrap();
             let first: u8 = public.split('.').next().unwrap().parse().unwrap();
             assert!((1..224).contains(&first) && ![10, 100, 127, 169, 172, 192].contains(&first), "{public}");
         }
-        assert!(changed > 190, "{changed}");
-        let mut map = AddressMapper::new();
+        assert!(changed > 190 && number > 190, "{changed} {number}");
+        let mut map = AddressMapper::new([]);
         for same in ["0.0.0.0/0", "127.0.0.1", "fe80::1", "::1", "224.0.0.5"] {
             assert_eq!(map.map(same).as_deref(), Some(same));
         }
@@ -913,12 +1019,13 @@ mod tests {
 
     #[test]
     fn hardware_addresses_inside_ipv6_are_replaced() {
-        let mut map = AddressMapper::new();
+        let mut map = AddressMapper::new([]);
         let net = map.map("2a02:1234:5678:9abc::/64").unwrap();
         let host = map.map("2a02:1234:5678:9abc:021a:2bff:fe3c:4d5e").unwrap();
         assert!(net.starts_with("2001:db8:") && !host.contains("2bff:fe3c"));
         assert!(Cidr::parse(&net).unwrap().contains(parse_ip(&host).unwrap()));
-        assert!(map.map("2a02:1234:5678:9abc::1/64").unwrap().ends_with(":1/64"));
+        let short = map.map("2a02:1234:5678:9abc::25/64").unwrap();
+        assert!(!short.ends_with(":25/64") && !short.ends_with("::/64"), "{short}");
     }
 
     #[test]

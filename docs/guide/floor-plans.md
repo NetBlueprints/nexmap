@@ -45,3 +45,25 @@ Choose **Replace** and the new file. The rooms, devices and racks stay where the
 If another floor shows the same file, as two parts of one page do, NexMap says so, and **Replace it there too** gives it the new one as well.
 
 If the picture is missing or cannot be read, the floor goes on without it, with all that is on it.
+
+## Give a floor to somebody
+
+Choose **Export** on a floor. The kind [Floor plan](export.md#floor-plan) is chosen already, and the file has the name of the floor, the day, a scale bar and a legend.
+
+| Choice | Values |
+| --- | --- |
+| **File type** | PDF, PNG or SVG. A PDF has a page for each floor, turned whichever way makes it larger. A picture has one floor. |
+| **Floor** | All of them, or one. It begins with the one that is open. NexMap says which floors are not in the file, and **Take all floors** changes that. |
+| **What is on it** | Everything, only access points and cameras, only one kind, or only racks |
+| **Leave out** | Any kinds of things, cameras with one click and the rest under **More kinds** |
+| **Racks** | Whether the racks are on it |
+| **Names** | Off, each thing says only what kind it is, and rooms and floors have no names |
+| **The plan under it** | The page or drawing under the floor. Only the part that the floor shows is in the file. What is written there can be read, also without **Names**. |
+| **Paper** | A4, A3 or Letter, for a PDF |
+| **Size** | 1 to 4 times, for a PNG |
+
+What you leave out is not in the file, and the legend counts only what is there. Your project keeps everything. A camera that is drawn in the plan itself stays, unless you leave out **The plan under it**.
+
+Where things stand so close together that their names have no room, NexMap says how many. A larger paper has room for more. A floor without a scale says **Not to scale**.
+
+> Measure with the scale bar. Many plans name a scale such as 1:50, and that holds for the paper they were drawn for. In the exported file the plan has another size, so the bar is what counts, and the file says so under it.

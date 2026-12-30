@@ -127,7 +127,7 @@ fn an_address_stands_under_the_name_and_nothing_runs_through_it() {
     d.devices.update("b", |b| (b.x, b.y, b.label_height) = (0., 320., None));
     for projection in [Projection::Flat, Projection::Iso, Projection::Blueprint] {
         let options = DiagramOptions { addresses: true, projection: projection.clone(), ..plain() };
-        let scene = compose(&d, &options, false);
+        let scene = compose(&d, &options, &Found::default(), false);
         let floor = if projection == Projection::Iso { Floor::Iso } else { Floor::Flat };
         let own = Placed::new(d.devices.get("a").unwrap(), floor, &options, 3.);
         let (bare, words) = {
@@ -247,7 +247,8 @@ fn a_blueprint_is_on_its_paper_with_a_title_block() {
     }
     // The block stands below everything else.
     let block = drawing.view.y + drawing.view.height - 14. - 82.;
-    let lowest = scene(&d, &options).spots.iter().map(|s| s.1.y + s.1.height).fold(0., f64::max);
+    let lowest =
+        scene(&d, &options, &Found::default()).spots.iter().map(|s| s.1.y + s.1.height).fold(0., f64::max);
     assert!(lowest < block);
 }
 

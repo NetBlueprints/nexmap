@@ -1,0 +1,872 @@
+//! What is switched off in the export window is not in the file, in no form: not as data, as a
+//! title, as the text beside a picture or in what the search goes through.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Read as _,
+};
+
+use base64::Engine as _;
+use nexmap_engine::rules::make_rule;
+use nexmap_export::{labels, pages::Pages};
+use nexmap_images::Source;
+use nexmap_model::{to_json, *};
+use nexmap_plan::{colour::ColourBy, sites::Level};
+use nexmap_rack::templates::template;
+use serde_json::Value;
+
+use super::formats::{Choices, Drawn, Kind, Picture, RackPicture, Reach, make, rack_only};
+
+/// A design with all there is, each text in it one that nothing else says, and what each is.
+struct Full {
+    design: Document,
+    /// Every text by what it is of, such as `devices.serial`.
+    said: BTreeMap<String, String>,
+}
+
+/// What a person can write beside what the samples have.
+const MORE: [(&str, &[&str]); 9] = [
+    (
+        "devices",
+        &[
+            "hostname", "owner", "serial", "assetTag", "role", "location", "vendor", "model", "system",
+            "notes",
+        ],
+    ),
+    ("links", &["name", "circuitId"]),
+    ("rackCables", &["label"]),
+    ("racks", &["site", "notes"]),
+    ("vlans", &["notes", "zone"]),
+    ("subnets", &["name", "notes", "zone"]),
+    ("locations", &["notes", "code"]),
+    ("services", &["notes", "publicName", "data", "backup", "group"]),
+    ("people", &["notes", "contact", "role"]),
+];
+
+/// Texts that are looked up somewhere, so another would make no sense.
+const KEPT: [&str; 6] = ["linkType", "bandwidth", "ground", "createdAt", "updatedAt", "units"];
+
+fn full() -> Full {
+    let mut office = nexmap_plan::templates::build("redundant-office").unwrap();
+    for key in ["office-server-room-24u", "office-idf-12u"] {
+        template(key).unwrap().add_to(&mut office).unwrap();
+    }
+    let mut all: Value = Value::Null;
+    let mut said = BTreeMap::new();
+    for sample in [office, nexmap_running::sizes::lab(), nexmap_ground::samples::to_try()] {
+        let mut one: Value = serde_json::from_str(&to_json(&sample).unwrap()).unwrap();
+        for (many, fields) in MORE {
+            for thing in one.get_mut(many).and_then(Value::as_array_mut).into_iter().flatten() {
+                for field in fields {
+                    thing[field] = "x".into();
+                }
+            }
+        }
+        // The same thing has the same new id wherever it is spoken of.
+        let mut ids = BTreeMap::new();
+        name_ids(&one, &mut ids, said.len());
+        mark(&mut one, "", "", &ids, &mut said);
+        if all.is_null() {
+            all = one;
+            continue;
+        }
+        for (key, own) in one.as_object_mut().unwrap() {
+            match (all.get_mut(key), own) {
+                (Some(Value::Array(all)), Value::Array(own)) => all.append(own),
+                (None, own) => all[key] = own.take(),
+                _ => {}
+            }
+        }
+    }
+    all["project"]["description"] = "qdescription0x".into();
+    for cable in all["rackCables"].as_array_mut().unwrap() {
+        cable["color"] = CABLE.into();
+    }
+    let mut design: Document = serde_json::from_value(all).unwrap();
+    let logo = include_bytes!("../../../images/tests/pictures/kestrel-light.svg").to_vec();
+    let light = Some(crate::pictures::take(Source::Bytes(logo), &Default::default()).unwrap().0);
+    design.set_logos(&Logos { light, dark: None, organisation: "qorganisation0x".into() });
+    more(&mut design);
+    let own = ["description", "organisation", "view", "floor", "block", "pattern", "zone", "author"];
+    said.extend(own.map(|w| (format!("q{w}0x"), w.to_owned())));
+    said.insert("qwritten0x".into(), "objects".into());
+    Full { design, said }
+}
+
+/// The colour of every cable, which nothing else has.
+const CABLE: &str = "#12ab34";
+/// An address in a text on the drawing.
+const WRITTEN: &str = "10.88.0.1";
+
+/// What the samples have none of.
+fn more(d: &mut Document) {
+    let layer = d.layers.at(0).unwrap().id.clone();
+    let text = |words: &str, as_role: Option<&str>| {
+        let mut note = CanvasObject::text(0., -200., words, layer.clone());
+        if let ObjectContent::Text { role, .. } = &mut note.content {
+            *role = as_role.map(Into::into);
+        }
+        note
+    };
+    d.objects.insert(text(&format!("qwritten0x {WRITTEN}"), None));
+    d.objects.insert(text("password: hunter2hunter", None));
+    d.objects.insert(text("qblock0x", Some("title-block")));
+    d.views.insert(View::new("qview0x"));
+    let floor = Location::new("qfloor0x", LocationKind::Floor);
+    let second = d.racks.at(1).unwrap().id.clone();
+    d.racks.update(second.as_str(), |r| {
+        r.location_id = Some(floor.id.clone());
+        r.notes = Some("password: hunter2hunter".into());
+    });
+    // A sheet shows the first line of these.
+    let services: Vec<Id> = d.services.ids().cloned().collect();
+    for id in &services {
+        d.services.update(id.as_str(), |s| {
+            s.notes = Some(format!("password: hunter2hunter\n{}", s.notes.take().unwrap_or_default()));
+        });
+    }
+    d.floor_plans.insert(FloorPlan::new(Some(floor.id.clone()), 1000., 800.));
+    d.locations.insert(floor);
+
+    let ids: Vec<Id> = d.devices.ids().cloned().collect();
+    for (i, id) in ids.iter().enumerate() {
+        d.devices.update(id.as_str(), |x| {
+            let role = x.role.take().unwrap_or_default();
+            x.role = Some(format!("{role} 10.98.{}.{}", i / 250, i % 250 + 1));
+            if i % 5 == 0 {
+                x.notes = Some(format!("password: hunter2hunter\n{}", x.notes.take().unwrap_or_default()));
+            }
+        });
+        let role = d.devices.get(id.as_str()).unwrap().role.clone().unwrap();
+        d.custom_rules.insert(make_rule(RuleKind::Naming, &role, "qpattern0x-#", 0));
+    }
+    let of = |x: &str| d.devices.get(x).unwrap().role.clone().unwrap();
+    let across = make_rule(RuleKind::Isolation, &of(ids[0].as_str()), &of(ids[3].as_str()), 0);
+    d.custom_rules.insert(across);
+    d.invariants.extend(["no-single-point-of-failure", "every-device-addressed"].map(String::from));
+    let subnet = d.subnets.at(0).unwrap().id.clone();
+    d.subnets.update(subnet.as_str(), |s| s.name = Some("Guests 10.97.0.0/24".into()));
+    let port = d.devices.iter().find(|x| !x.interfaces.is_empty()).unwrap().id.clone();
+    d.devices.update(port.as_str(), |x| x.interfaces[0].ip = Some("2001:db8:99::7/64".into()));
+}
+
+fn name_ids(value: &Value, ids: &mut BTreeMap<String, String>, from: usize) {
+    match value {
+        Value::Array(all) => all.iter().for_each(|v| name_ids(v, ids, from)),
+        Value::Object(map) => {
+            // That of a picture is made from what is in it.
+            let own = map.get("id").and_then(Value::as_str).filter(|_| !map.contains_key("href"));
+            if let Some(id) = own {
+                let next = from + ids.len();
+                ids.entry(id.to_owned()).or_insert(format!("qid{next}x"));
+            }
+            map.values().for_each(|v| name_ids(v, ids, from));
+        }
+        _ => {}
+    }
+}
+
+fn mark(
+    value: &mut Value,
+    list: &str,
+    key: &str,
+    ids: &BTreeMap<String, String>,
+    said: &mut BTreeMap<String, String>,
+) {
+    match value {
+        Value::Array(all) => all.iter_mut().for_each(|v| mark(v, list, key, ids, said)),
+        Value::Object(map) => {
+            for (key, v) in map.iter_mut() {
+                let nested = (v.is_array() || v.is_object()) && list != "objects";
+                let inner = if nested { key } else { list };
+                mark(v, inner, key, ids, said);
+            }
+        }
+        Value::String(text) => {
+            // A look can be the same word as an id.
+            if let Some(id) = ids.get(text.as_str()).filter(|_| !["look", "type", "kind"].contains(&key)) {
+                *text = id.clone();
+                said.insert(id.clone(), "id".into());
+                return;
+            }
+            // What a strip gives out is told from what goes in by its name.
+            let outlet = list == "interfaces" && text.starts_with('C');
+            let kind = match key {
+                "name" | "label" | "hostname" | "owner" | "serial" | "assetTag" | "role" | "location"
+                | "vendor" | "model" | "system" | "notes" | "circuitId" | "site" | "zone" | "code"
+                | "publicName" | "data" | "backup" | "group" | "contact" | "sourceInterface"
+                | "targetInterface" | "text" | "title" => key.to_lowercase(),
+                _ => return,
+            };
+            if outlet || ["hardware", "parts", "layers", "invariants"].contains(&list) || KEPT.contains(&key)
+            {
+                return;
+            }
+            let n = said.len();
+            let word = format!("q{kind}{n}x");
+            *text = word.clone();
+            if key == "notes" {
+                text.push_str(&format!(" is at 10.99.{}.{}", n / 250, n % 250 + 1));
+            }
+            said.insert(word, format!("{list}.{key}"));
+        }
+        _ => {}
+    }
+}
+
+/// All text in a file: packed files and streams are unpacked, and the letters of a PDF read.
+fn words(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    if bytes.starts_with(b"PK") {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        for i in 0..zip.len() {
+            let mut file = zip.by_index(i).unwrap();
+            let mut own = Vec::new();
+            file.read_to_end(&mut own).unwrap();
+            out += &format!("\n=== {}\n{}", file.name().unwrap().into_owned(), words(&own));
+        }
+        return out;
+    }
+    if bytes.starts_with(b"%PDF") {
+        return pdf_words(bytes);
+    }
+    out += &String::from_utf8_lossy(bytes);
+    // Pictures inside, which may be drawings with words.
+    for part in out.clone().split("base64,").skip(1) {
+        let end =
+            part.find(|c: char| !(c.is_ascii_alphanumeric() || "+/=".contains(c))).unwrap_or(part.len());
+        let inner = base64::engine::general_purpose::STANDARD.decode(&part[..end]).unwrap_or_default();
+        out += &String::from_utf8_lossy(&inner);
+    }
+    out
+}
+
+fn find(bytes: &[u8], what: &[u8], from: usize) -> Option<usize> {
+    bytes.get(from..)?.windows(what.len()).position(|w| w == what).map(|i| i + from)
+}
+
+/// Reads only what our own writer writes: a font says which letter each of its numbers is.
+fn pdf_words(bytes: &[u8]) -> String {
+    let mut objects: BTreeMap<usize, (String, Vec<u8>)> = BTreeMap::new();
+    let mut at = 0;
+    while let Some(begin) = find(bytes, b" 0 obj", at) {
+        let head = bytes[..begin].iter().rposition(|b| !b.is_ascii_digit()).map_or(0, |i| i + 1);
+        let id = std::str::from_utf8(&bytes[head..begin]).unwrap().parse().unwrap_or(0);
+        let end = find(bytes, b"endobj", begin).unwrap();
+        let (dict, stream) = match find(bytes, b"stream\n", begin).filter(|s| *s < end) {
+            Some(s) => {
+                let dict = String::from_utf8_lossy(&bytes[begin..s]).into_owned();
+                let long = dict.split("/Length ").nth(1).unwrap();
+                let long: usize = long.split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap();
+                let raw = &bytes[s + 7..s + 7 + long];
+                let mut own = Vec::new();
+                if dict.contains("/FlateDecode") {
+                    flate2::read::ZlibDecoder::new(raw).read_to_end(&mut own).unwrap();
+                } else {
+                    own = raw.to_vec();
+                }
+                at = s + 7 + long;
+                (dict, own)
+            }
+            None => {
+                at = end;
+                (String::from_utf8_lossy(&bytes[begin..end]).into_owned(), Vec::new())
+            }
+        };
+        objects.insert(id, (dict, stream));
+    }
+    let number = |text: &str| -> usize {
+        text.trim_start().split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap_or(0)
+    };
+    let mut fonts: BTreeMap<char, BTreeMap<u16, String>> = BTreeMap::new();
+    let mut out = String::new();
+    for (dict, _) in objects.values() {
+        out += dict;
+        for font in dict.split("/F").skip(1).filter(|f| f.as_bytes().get(1) == Some(&b' ')) {
+            let own = &objects.get(&number(&font[1..])).map_or("", |o| o.0.as_str());
+            let Some(map) = own.split("/ToUnicode ").nth(1) else { continue };
+            let map = String::from_utf8_lossy(&objects[&number(map)].1).into_owned();
+            let mut letters = BTreeMap::new();
+            for line in map.lines().filter(|l| l.starts_with('<')) {
+                let all: Vec<&str> = line.split(['<', '>']).filter(|t| !t.trim().is_empty()).collect();
+                if let [from, to] = all[..] {
+                    let units: Vec<u16> = (0..to.len() / 4)
+                        .map(|i| u16::from_str_radix(&to[i * 4..i * 4 + 4], 16).unwrap())
+                        .collect();
+                    letters.insert(u16::from_str_radix(from, 16).unwrap(), String::from_utf16_lossy(&units));
+                }
+            }
+            fonts.insert(font.chars().next().unwrap(), letters);
+        }
+    }
+    for (_, stream) in objects.values() {
+        let mut font = None;
+        let mut i = 0;
+        while i < stream.len() {
+            match stream[i] {
+                b'/' if stream.get(i + 1) == Some(&b'F') => font = fonts.get(&char::from(stream[i + 2])),
+                b'(' | b'<' if font.is_some() => {
+                    let (own, next) = string(stream, i);
+                    let codes = own.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c));
+                    out +=
+                        &codes.filter_map(|c| font.unwrap().get(&c)).map(String::as_str).collect::<String>();
+                    out.push('\n');
+                    i = next;
+                    continue;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
+/// A string of a PDF that begins here, and where it ends.
+fn string(bytes: &[u8], from: usize) -> (Vec<u8>, usize) {
+    let mut out = Vec::new();
+    let mut i = from + 1;
+    if bytes[from] == b'<' {
+        let end = find(bytes, b">", i).unwrap_or(bytes.len());
+        let digits = &bytes[i..end];
+        let digit = |b: u8| char::from(b).to_digit(16).unwrap_or(0) as u8;
+        return (digits.as_chunks::<2>().0.iter().map(|p| digit(p[0]) * 16 + digit(p[1])).collect(), end + 1);
+    }
+    let mut deep = 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += 1;
+                match bytes[i] {
+                    b'n' => out.push(b'\n'),
+                    b'r' => out.push(b'\r'),
+                    b't' => out.push(b'\t'),
+                    b'b' => out.push(8),
+                    b'f' => out.push(12),
+                    b @ b'0'..=b'7' if bytes[i + 1..i + 3].iter().all(|b| (b'0'..=b'7').contains(b)) => {
+                        out.push((b - b'0') * 64 + (bytes[i + 1] - b'0') * 8 + bytes[i + 2] - b'0');
+                        i += 2;
+                    }
+                    b => out.push(b),
+                }
+            }
+            b'(' => (deep, _) = (deep + 1, out.push(b'(')),
+            b')' if deep == 1 => return (out, i + 1),
+            b')' => (deep, _) = (deep - 1, out.push(b')')),
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    (out, i)
+}
+
+/// The words of a text that are marked.
+fn marks(text: &str) -> BTreeSet<String> {
+    let words = text.split(|c: char| !c.is_ascii_alphanumeric()).map(str::to_ascii_lowercase);
+    words.filter(|w| w.starts_with('q') && w.ends_with('x') && w.len() > 3).collect()
+}
+
+/// The addresses in it, written in the usual way.
+fn addresses(text: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for word in text.split(|c: char| !(c.is_ascii_digit() || c == '.')) {
+        let word = word.trim_matches('.');
+        let parts: Vec<&str> = word.split('.').collect();
+        if parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.parse::<u8>().is_ok()) {
+            out.insert(word.to_owned());
+        }
+    }
+    for word in text.split(|c: char| !(c.is_ascii_hexdigit() || c == ':')) {
+        if word.len() > 6 && word.parse::<std::net::Ipv6Addr>().is_ok() {
+            out.insert(word.to_owned());
+        }
+    }
+    out
+}
+
+/// The switches of the export window that leave something out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Switch {
+    Names,
+    Addresses,
+    Risks,
+    RackGear,
+    Selection,
+    OneRack,
+    OneArea,
+    Cables,
+    Logo,
+    FloorPicture,
+    OneFloor,
+    LeaveKinds,
+    FloorRacks,
+    Hardware,
+    Floors,
+    FloorPictures,
+    Configs,
+    Secrets,
+}
+
+/// Lists are what these are for, and the window says that the switch is about the drawing.
+const LISTS: &str = "its lists have everything, and the window says so";
+/// What a list is of is chosen by picking the list.
+const NO_SWITCH: &str = "has no such switch";
+
+/// Every export by every switch: what the test looks at, and why it does not look at the rest. One
+/// that is neither fails, so that somebody has to decide about it.
+fn decided(kind: Kind, switch: Switch) -> Result<(), &'static str> {
+    use Kind::*;
+    let checked: &[Kind] = match switch {
+        Switch::Names => &[Diagram, Pdf, Viewer, RackDrawing, Plan, Floor],
+        Switch::Addresses | Switch::Risks | Switch::RackGear => &[Diagram, Pdf, Viewer],
+        Switch::Selection => &[Diagram, Pdf, Viewer, Inventory, Links, Ports],
+        Switch::OneRack | Switch::OneArea => &[
+            Diagram,
+            Pdf,
+            Viewer,
+            Inventory,
+            Links,
+            Ports,
+            RackDrawing,
+            InstallPacket,
+            Cables,
+            PowerCords,
+            PowerStrips,
+            PartsList,
+            Labels,
+        ],
+        Switch::Cables => &[RackDrawing],
+        Switch::Logo => {
+            &[Diagram, RackDrawing, Pdf, Viewer, Documentation, InstallPacket, Plan, Floor, Sheet, Labels]
+        }
+        Switch::FloorPicture | Switch::OneFloor | Switch::FloorRacks => &[Floor],
+        Switch::LeaveKinds => &[SafeCopy, Floor],
+        Switch::Hardware | Switch::Floors | Switch::FloorPictures => &[SafeCopy],
+        Switch::Configs => &[Package],
+        Switch::Secrets => &[
+            Diagram,
+            Pdf,
+            Viewer,
+            Documentation,
+            InstallPacket,
+            Sheet,
+            Inventory,
+            Services,
+            TypedList,
+            Package,
+        ],
+    };
+    if checked.contains(&kind) {
+        return Ok(());
+    }
+    Err(match (switch, kind) {
+        (Switch::Names | Switch::Addresses | Switch::RackGear, Documentation | Package) => LISTS,
+        (Switch::Risks, Documentation | Package) => "findings are one of its lists",
+        (Switch::Logo, Package) => "the project file keeps it, and the window says so",
+        (Switch::Secrets, SafeCopy) => "it has no notes at all",
+        (Switch::Secrets, Configs) => "it has the names of things only, and says what is to be filled in",
+        (Switch::Secrets, _) => "it has no notes",
+        (Switch::Selection, Labels) => "a cable is labelled with both of its ends",
+        _ => NO_SWITCH,
+    })
+}
+
+const SWITCHES: [Switch; 18] = [
+    Switch::Names,
+    Switch::Addresses,
+    Switch::Risks,
+    Switch::RackGear,
+    Switch::Selection,
+    Switch::OneRack,
+    Switch::OneArea,
+    Switch::Cables,
+    Switch::Logo,
+    Switch::FloorPicture,
+    Switch::OneFloor,
+    Switch::LeaveKinds,
+    Switch::FloorRacks,
+    Switch::Hardware,
+    Switch::Floors,
+    Switch::FloorPictures,
+    Switch::Configs,
+    Switch::Secrets,
+];
+
+/// Fails to compile when there is a new choice, so that it gets a switch above or a reason here.
+fn nothing_new(choices: Choices) {
+    let Choices {
+        labels: _,
+        addresses: _,
+        risks: _,
+        rack_gear: _,
+        reach: _,
+        selection: _,
+        cables: _,
+        names: _,
+        logo: _,
+        floor: _,
+        floor_picture: _,
+        leave_out: _,
+        floor_leave_out: _,
+        floor_racks: _,
+        keep_hardware: _,
+        keep_floors: _,
+        keep_floor_pictures: _,
+        configs: _,
+        leave_secrets: _,
+        // Tested by itself below, as each kind of label has its own.
+        label: _,
+        // Puts names back that the drawing does not have. The window says so.
+        names_on_click: _,
+        // The same rack from another side. The list beside it says what is mounted at the back.
+        rear: _,
+        // These choose how it looks, and not what is in it.
+        kind: _,
+        picture: _,
+        rack_picture: _,
+        packet_png: _,
+        markdown: _,
+        scale: _,
+        ground: _,
+        projection: _,
+        colour_by: _,
+        paper: _,
+        landscape: _,
+        pages: _,
+        page: _,
+        syntaxes: _,
+        unit: _,
+        by_kind: _,
+        arranged: _,
+        sheet_paper: _,
+        // The day, and who made it: the person says so in the settings.
+        date: _,
+        author: _,
+        // A project with a password goes along as it was saved, and the window says so.
+        sealed: _,
+    } = choices;
+}
+
+impl Full {
+    /// The texts and ids that are in this, whatever it is.
+    fn of(&self, thing: &impl std::fmt::Debug) -> BTreeSet<String> {
+        marks(&format!("{thing:?}"))
+    }
+
+    /// Everything but what somebody wrote on the drawing itself, which stays, and the window says
+    /// that it does.
+    fn words(&self) -> BTreeSet<String> {
+        let all = self.said.keys().filter(|w| self.said[*w] != "objects");
+        all.cloned().collect()
+    }
+
+    /// What is said only of these devices and of what is joined to them.
+    fn devices(&self, are: impl Fn(&Device) -> bool) -> BTreeSet<String> {
+        let d = &self.design;
+        let own: Vec<&Device> = d.devices.iter().filter(|x| are(x)).collect();
+        let mut out: BTreeSet<String> = own.iter().flat_map(|x| self.of(*x)).collect();
+        for l in d.links.iter().filter(|l| own.iter().any(|x| l.touches(&x.id))) {
+            out.extend(self.of(l));
+        }
+        // Where they stand and what is on them is said of others too.
+        let others = d.devices.iter().filter(|x| !are(x)).flat_map(|x| self.of(x));
+        let shared: BTreeSet<String> = others.collect();
+        out.into_iter().filter(|w| !shared.contains(w)).collect()
+    }
+}
+
+/// Turns the switch, and says what must not be in the file then.
+fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
+    let d = &full.design;
+    let rack = d.racks.at(0).unwrap().id.clone();
+    let words = |all: &[&str]| all.iter().map(|w| (*w).to_owned()).collect::<BTreeSet<String>>();
+    let outside = |inside: &dyn Fn(&Device) -> bool| {
+        let mut out = full.devices(|x| !inside(x));
+        out.extend(d.services.iter().flat_map(|x| full.of(x)));
+        out.extend(d.people.iter().flat_map(|x| full.of(x)));
+        out
+    };
+    match switch {
+        Switch::Names => {
+            (c.labels, c.names) = (false, false);
+            full.words()
+        }
+        Switch::Addresses => {
+            c.addresses = false;
+            // The one that is written on the drawing itself stays in a picture of it.
+            let written = if c.kind == Kind::Viewer { "" } else { WRITTEN };
+            addresses(&to_json(d).unwrap()).into_iter().filter(|a| a != written).collect()
+        }
+        Switch::Risks => {
+            c.risks = false;
+            words(&["link with no backup", "links that disagree"])
+        }
+        Switch::RackGear => {
+            c.rack_gear = false;
+            let gone: BTreeSet<Id> = rack_only(d).cloned().collect();
+            assert!(!gone.is_empty());
+            full.devices(|x| gone.contains(&x.id))
+        }
+        Switch::Selection => {
+            let own: std::collections::HashSet<Id> =
+                d.links.iter().take(2).flat_map(|l| [l.source_id.clone(), l.target_id.clone()]).collect();
+            (c.reach, c.selection) = (Reach::Selection, own.clone());
+            outside(&|x| own.contains(&x.id))
+        }
+        Switch::OneRack | Switch::OneArea => {
+            let place = d.racks.at(0).unwrap().location_id.clone();
+            let area = switch == Switch::OneArea;
+            let inside = |r: &Rack| if area { r.location_id == place } else { r.id == rack };
+            let mut gone = outside(&|x| {
+                x.rack_id.as_ref().is_some_and(|id| d.racks.get(id.as_str()).is_some_and(inside))
+            });
+            gone.extend(d.racks.iter().filter(|r| !inside(r)).flat_map(|r| full.of(r)));
+            // Where the racks inside are is said of others that stand there.
+            for own in d.racks.iter().filter(|r| inside(r)).map(|r| full.of(r)) {
+                gone.retain(|w| !own.contains(w));
+            }
+            c.reach = if area { Reach::Area(place) } else { Reach::Rack(rack) };
+            gone
+        }
+        Switch::Cables => {
+            c.cables = false;
+            d.rack_cables.iter().flat_map(|x| x.label.clone()).chain([CABLE.to_owned()]).collect()
+        }
+        Switch::Logo => {
+            (c.logo, c.label.logo) = (false, false);
+            let picture: &[&str] = match c.kind {
+                Kind::Viewer => &["data:image/png"],
+                Kind::Sheet | Kind::Labels => &["data:image/png", "/subtype /image"],
+                _ => &[],
+            };
+            words(&[&["qorganisation0x"], picture].concat())
+        }
+        Switch::FloorPicture => {
+            c.floor_picture = false;
+            words(&["scale 1:50"])
+        }
+        Switch::OneFloor => {
+            c.floor = Some(d.floor_plans.at(0).unwrap().id.clone());
+            let other = d.floor_plans.at(1).unwrap();
+            other
+                .location_id
+                .iter()
+                .flat_map(|l| full.of(&d.locations.get(l.as_str()).unwrap().name))
+                .collect()
+        }
+        Switch::LeaveKinds => {
+            c.left_out_mut().insert(nexmap_rack::kinds::cameras().to_owned());
+            let is = |x: &Device| nexmap_rack::kinds::kind_of(x) == nexmap_rack::kinds::cameras();
+            let own: Vec<&Device> = d.devices.iter().filter(|x| is(x)).collect();
+            assert!(!own.is_empty());
+            let mut gone = full.devices(is);
+            gone.extend(own.iter().flat_map(|x| addresses(&format!("{x:?}"))));
+            gone.extend(words(&["\"camera\""]));
+            gone
+        }
+        Switch::FloorRacks => {
+            c.floor_racks = false;
+            d.racks.iter().flat_map(|r| full.of(&r.name)).chain(words(&["rack"])).collect()
+        }
+        Switch::Hardware => {
+            c.keep_hardware = false;
+            full.words()
+        }
+        Switch::Floors => words(&["\"floorplans\":[{", "\"spots\":[{"]),
+        Switch::FloorPictures => {
+            c.keep_floors = true;
+            words(&["scale 1:50"])
+        }
+        Switch::Configs => {
+            c.configs = false;
+            words(&["=== configs/"])
+        }
+        Switch::Secrets => {
+            c.leave_secrets = Some(true);
+            words(&["hunter2hunter"])
+        }
+    }
+}
+
+/// The same with everything in it that the switch is about.
+fn before(switch: Switch, on: &Choices) -> Choices {
+    let mut c = on.clone();
+    match switch {
+        Switch::Secrets => c.leave_secrets = Some(false),
+        Switch::Floors => c.keep_floors = true,
+        Switch::FloorPictures => (c.keep_floors, c.keep_floor_pictures) = (true, true),
+        _ => {}
+    }
+    c
+}
+
+/// The files that a kind is saved as, but for pictures: those are made from the same drawing.
+fn files(kind: Kind) -> Vec<Choices> {
+    let base = Choices {
+        kind,
+        picture: Picture::Svg,
+        rack_picture: RackPicture::Svg,
+        addresses: true,
+        risks: true,
+        scale: 1,
+        author: "qauthor0x".into(),
+        ..Choices::default()
+    };
+    let with = |change: &dyn Fn(&mut Choices)| {
+        let mut c = base.clone();
+        change(&mut c);
+        c
+    };
+    match kind {
+        Kind::Diagram | Kind::Viewer => vec![
+            base.clone(),
+            with(&|c| (c.projection, c.colour_by) = (Drawn::Iso, Some(ColourBy::Subnet))),
+            with(&|c| (c.projection, c.colour_by) = (Drawn::Blueprint, Some(ColourBy::Vlan))),
+            with(&|c| c.colour_by = Some(ColourBy::Location)),
+            with(&|c| c.colour_by = Some(ColourBy::Vendor)),
+        ],
+        Kind::Pdf => {
+            let site = Pages::Sites(Level::Site);
+            let all = [Pages::One, Pages::Sheets, Pages::Areas, site, Pages::Views];
+            all.into_iter().map(|pages| with(&|c| c.pages = pages)).collect()
+        }
+        Kind::RackDrawing | Kind::Plan | Kind::Floor | Kind::Sheet => {
+            vec![base.clone(), with(&|c| c.rack_picture = RackPicture::Pdf)]
+        }
+        Kind::Documentation => vec![base.clone(), with(&|c| c.markdown = true)],
+        Kind::Labels => {
+            let all = [labels::Kind::Cables, labels::Kind::Devices, labels::Kind::Ports];
+            all.into_iter().map(|k| with(&|c| (c.label.kind, c.label.logo) = (k, true))).collect()
+        }
+        _ => vec![base],
+    }
+}
+
+/// Which of these are in a text, whatever the size of their letters.
+fn still_in<'a>(text: &str, gone: &'a BTreeSet<String>) -> Vec<&'a String> {
+    let marked = marks(text);
+    let numbers = addresses(text);
+    let small = text.to_lowercase();
+    let tight: String = small.split_whitespace().collect();
+    let is_in = |w: &String| match w.as_bytes() {
+        [b'q', .., b'x'] => marked.contains(w),
+        [b'0'..=b'9', ..] => numbers.contains(w),
+        [b'"', ..] => tight.contains(w),
+        _ => small.contains(&w.to_lowercase()),
+    };
+    gone.iter().filter(|w| is_in(w)).collect()
+}
+
+#[test]
+fn what_is_switched_off_is_not_in_the_file() {
+    nothing_new(Choices::default());
+    let full = &full();
+    let wrong: Vec<String> = std::thread::scope(|all| {
+        let each: Vec<_> = Kind::all().map(|kind| all.spawn(move || wrong_in(full, kind))).collect();
+        each.into_iter().flat_map(|one| one.join().unwrap()).collect()
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What is in the files of a kind with the switch that should leave it out turned off.
+fn wrong_in(full: &Full, kind: Kind) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let made =
+        |c: &Choices| make(&full.design, c).map(|made| format!("{}\n{}", words(&made.bytes), made.file_name));
+    // What a switch leaves out has to be in some file of the kind while it is on, or this would
+    // prove nothing.
+    let mut seen: Vec<Switch> = Vec::new();
+    for on in files(kind) {
+        for switch in SWITCHES.into_iter().filter(|s| decided(kind, *s).is_ok()) {
+            let mut off = on.clone();
+            let gone = turn(full, switch, &mut off);
+            assert!(!gone.is_empty(), "{kind:?} {switch:?}");
+            // Labels of one kind may have nothing to say of a part.
+            let Ok(text) = made(&off) else { continue };
+            if !seen.contains(&switch) && !still_in(&made(&before(switch, &on)).unwrap(), &gone).is_empty() {
+                seen.push(switch);
+            }
+            let left = still_in(&text, &gone);
+            if !left.is_empty() {
+                let what = |w: &&String| full.said.get(*w).map_or(w.as_str(), String::as_str).to_owned();
+                let kinds: BTreeSet<String> = left.iter().map(what).collect();
+                wrong.push(format!(
+                    "{kind:?} {:?} {:?} {:?} without {switch:?}: {} such as {} of {kinds:?}",
+                    on.projection,
+                    on.colour_by,
+                    on.pages,
+                    left.len(),
+                    left[0]
+                ));
+            }
+        }
+    }
+    let blind = SWITCHES.into_iter().filter(|s| decided(kind, *s).is_ok() && !seen.contains(s));
+    wrong.extend(blind.map(|switch| format!("{kind:?} never had what {switch:?} leaves out")));
+    wrong
+}
+
+/// Each thing that a label can say, left off.
+#[test]
+fn a_label_does_not_say_what_is_left_off_it() {
+    // Fails to compile when there is a new one, so that it gets a line below or a reason here.
+    let labels::Fields {
+        cable_label: _,
+        near: _,
+        far: _,
+        colour: _,
+        length: _,
+        kind: _,
+        model: _,
+        asset_tag: _,
+        goes_to: _,
+        rack_unit: _,
+        // Which of the same labels are printed, or what their lengths are in.
+        unused: _,
+        unit: _,
+        panel: _,
+        // Has the whole path of the thing, whatever else is off. The window says so.
+        qr: _,
+    } = labels::Fields::default();
+    let mut full = full();
+    let cables: Vec<Id> = full.design.rack_cables.ids().cloned().collect();
+    for id in &cables {
+        full.design.rack_cables.update(id.as_str(), |c| {
+            c.length_ft = Some(nexmap_engine::LengthUnit::Metres.to_feet(77.7));
+            c.kind = Some(CableKind::Cat6a);
+        });
+    }
+    let of = |field: &str| -> BTreeSet<String> {
+        full.said.iter().filter(|(_, f)| f.as_str() == field).map(|(w, _)| w.clone()).collect()
+    };
+    let one = |word: &str| BTreeSet::from([word.to_owned()]);
+    let panel = |d: &&Device| d.device_type == DeviceType::PatchPanel;
+    let ends = full.design.devices.iter().filter(|d| !panel(d)).flat_map(|d| marks(&d.name)).collect();
+    type Off = fn(&mut labels::Fields);
+    let each: [(labels::Kind, Off, BTreeSet<String>); 9] = [
+        (labels::Kind::Cables, |f| f.cable_label = false, of("rackCables.label")),
+        (labels::Kind::Cables, |f| (f.near, f.far) = (false, false), of("devices.name")),
+        (labels::Kind::Cables, |f| f.colour = false, one("green")),
+        (labels::Kind::Cables, |f| f.length = false, one(" 77.7 m")),
+        (labels::Kind::Cables, |f| f.kind = false, one("cat 6a")),
+        (labels::Kind::Cables, |f| f.rack_unit = false, of("racks.name")),
+        (labels::Kind::Devices, |f| f.model = false, of("devices.model")),
+        (labels::Kind::Devices, |f| f.asset_tag = false, of("devices.assetTag")),
+        (labels::Kind::Ports, |f| f.goes_to = false, ends),
+    ];
+    for (i, (kind, turn, gone)) in each.into_iter().enumerate() {
+        let mut fields = labels::Fields { unit: nexmap_engine::LengthUnit::Metres, ..Default::default() };
+        let text = |fields| {
+            let all = labels::labels(&full.design, kind, &labels::LabelScope::All, fields, false);
+            let tape = labels::Stock::Tape(labels::tapes()[labels::tapes().len() - 1]);
+            words(
+                &labels::pdf(&full.design, &labels::Job::new(&all, labels::JobOptions::new(tape)))
+                    .unwrap()
+                    .bytes,
+            )
+        };
+        assert!(!still_in(&text(fields), &gone).is_empty(), "{i} never had it: {gone:?}");
+        turn(&mut fields);
+        assert_eq!(still_in(&text(fields), &gone), Vec::<&String>::new(), "{i}");
+    }
+}

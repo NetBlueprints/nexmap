@@ -1,6 +1,6 @@
 //! The choices each kind of export has.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::{
     component::{ActiveTheme as _, Disableable as _, Sizable as _, button::Button, input::Input},
@@ -17,8 +17,14 @@ use nexmap_export::{
     sheet::Paper,
 };
 use nexmap_ground::plans;
-use nexmap_model::{Id, LocationKind, look_like};
-use nexmap_plan::{colour::ColourBy, sites::Level};
+use nexmap_model::{
+    DeviceType, Document, Id, LocationKind, ObjectContent, Spot, SpotKind, SpotThing, look_like,
+};
+use nexmap_plan::{
+    colour::ColourBy,
+    sites::{Level, is_site_zone},
+};
+use nexmap_rack::kinds::{self, Kinds};
 use nexmap_running::plan::Arranged;
 
 use super::{
@@ -28,6 +34,7 @@ use super::{
         Choices, ConfigRow, Cut, Drawn, Ground, Kind, LabelChoices, Picture, RackPicture, Reach,
         SHEET_PAPERS, Sealed, StockPick, rack_only, racked,
     },
+    save::count,
 };
 use crate::ui::{Tone, eyebrow};
 
@@ -41,6 +48,26 @@ type Printed = (&'static str, &'static str, fn(&mut Fields) -> &mut bool);
 fn rack_named(name: &SharedString) -> SharedString {
     let says_so = name.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("rack"));
     if says_so { name.clone() } else { format!("Rack {name}").into() }
+}
+
+/// How many texts and pictures somebody put on the diagram. Zones that tidying drew say a place, which
+/// goes with the names.
+fn on_drawing(design: &Document) -> (usize, usize) {
+    let own = design.objects.iter().filter(|o| o.is_on_diagram() && !is_site_zone(&o.id));
+    own.fold((0, 0), |(texts, pictures), o| match &o.content {
+        ObjectContent::Text { role: None, .. } => (texts + 1, pictures),
+        ObjectContent::Shape { label: Some(label), .. } if !label.trim().is_empty() => (texts + 1, pictures),
+        ObjectContent::Image { .. } => (texts, pictures + 1),
+        _ => (texts, pictures),
+    })
+}
+
+/// How many notes somebody wrote beside racks. A title block and a legend are ours.
+fn rack_texts(design: &Document) -> usize {
+    let own = |o: &&nexmap_model::CanvasObject| {
+        matches!(&o.content, ObjectContent::Text { role: None, rack_scope: Some(_), .. })
+    };
+    design.objects.iter().filter(own).count()
 }
 
 impl ExportWindow {
@@ -213,6 +240,9 @@ impl ExportWindow {
         if drawn {
             self.diagram_options(&mut out, cx);
             out.extend(self.rack_gear(cx));
+            if self.has_lists() {
+                out.push(quiet(self.lists_have_all(), cx).into_any_element());
+            }
         }
         if kind == Kind::Plan {
             self.plan_options(&mut out, cx);
@@ -260,6 +290,14 @@ impl ExportWindow {
                         Self::pick(cx, |c, v| c.cables = v),
                     ))
                     .child(toggle("rack-names", "Names", c.names, cx, Self::pick(cx, |c, v| c.names = v)))
+                    .when(!c.names, |el| {
+                        let words = match rack_texts(&self.design) {
+                            0 => return el,
+                            1 => "1 note beside a rack stays.".to_owned(),
+                            n => format!("{n} notes beside the racks stay."),
+                        };
+                        el.child(quiet(words, cx))
+                    })
                     .into_any_element(),
             );
         }
@@ -314,6 +352,7 @@ impl ExportWindow {
             Kind::Labels => self.label_options(&mut out, cx),
             Kind::Configs => self.config_options(&mut out, cx),
             Kind::SafeCopy => {
+                out.extend(self.kinds_option(|_| true, cx));
                 out.push(
                     toggle(
                         "keep-hardware",
@@ -430,7 +469,8 @@ impl ExportWindow {
     fn rack_gear(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let count = rack_only(&self.design).count();
         (count > 0).then(|| {
-            let name = format!("Rack-only gear ({count})");
+            let on = if self.has_lists() { " on the drawing" } else { "" };
+            let name = format!("Rack-only gear{on} ({count})");
             let choose = Self::pick(cx, |c, v| c.rack_gear = v);
             toggle("rack-gear", name, self.choices.rack_gear, cx, choose).into_any_element()
         })
@@ -491,31 +531,93 @@ impl ExportWindow {
                 .gap_1p5()
                 .child(eyebrow("Show", cx))
                 .child(toggle("names", "Names and labels", c.labels, cx, Self::pick(cx, |c, v| c.labels = v)))
+                .children(self.click_option(cx))
+                .when(!c.labels, |el| el.children(self.written_stays().map(|words| quiet(words, cx))))
                 .children(self.address_option(cx))
                 .child(toggle("risks", "Weak points", c.risks, cx, Self::pick(cx, |c, v| c.risks = v)))
                 .into_any_element(),
         );
     }
 
-    /// The switch for addresses, where a device has one. What was chosen is remembered.
-    fn address_option(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        const NAME: &str = "Addresses";
-        let has = |d: &nexmap_model::Device| {
-            !d.is_parked() && d.management_ip.as_ref().is_some_and(|ip| !ip.trim().is_empty())
-        };
-        if !self.design.devices.iter().any(has) {
+    /// Whether these switches are about the drawing alone, as lists beside it have everything.
+    fn has_lists(&self) -> bool {
+        matches!(self.choices.kind, Kind::Documentation | Kind::Package)
+    }
+
+    /// Says so, below the switches.
+    fn lists_have_all(&self) -> &'static str {
+        match self.choices.kind {
+            Kind::Package => {
+                "These are about the drawings. The lists and the project file have names, addresses and all gear either way."
+            }
+            _ => "These are about the drawing. The lists have names, addresses and all gear either way.",
+        }
+    }
+
+    /// For a clean picture that still says what is what to whoever clicks.
+    fn click_option(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.choices.kind != Kind::Viewer || self.choices.labels {
             return None;
         }
-        if !self.choices.labels {
+        let on = self.choices.names_on_click;
+        let choose = Self::pick(cx, |c, v| c.names_on_click = v);
+        let choose = move |on, window: &mut Window, cx: &mut App| {
+            super::addresses::keep_names_on_click(on, cx);
+            choose(on, window, cx);
+        };
+        let words = match on {
+            true => "The file holds the names: in the title, the details, the sheet and the search.",
+            false => "No name is in the file. A click says \u{201c}Switch 3\u{201d}.",
+        };
+        let switch = toggle("names-on-click", "Names when clicked", on, cx, choose);
+        Some(div().flex().flex_col().gap_1p5().child(switch).child(quiet(words, cx)).into_any_element())
+    }
+
+    /// What somebody wrote or put on the drawing stays without names, so that is said.
+    fn written_stays(&self) -> Option<String> {
+        let (texts, pictures) = on_drawing(&self.design);
+        let one = texts + pictures == 1;
+        let texts = (texts > 0).then(|| count(texts, "text", "texts"));
+        let pictures = (pictures > 0).then(|| count(pictures, "picture", "pictures"));
+        let all = [texts, pictures].into_iter().flatten().collect::<Vec<_>>();
+        (!all.is_empty())
+            .then(|| format!("{} on the drawing {}.", all.join(" and "), if one { "stays" } else { "stay" }))
+    }
+
+    /// The switch for addresses, where a device has one. What was chosen is remembered.
+    fn address_option(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let filled = |text: &Option<String>| text.as_ref().is_some_and(|t| !t.trim().is_empty());
+        let page = self.choices.kind == Kind::Viewer;
+        let has = |d: &nexmap_model::Device| {
+            !d.is_parked() && filled(&d.management_ip) || page && d.interfaces.iter().any(|p| filled(&p.ip))
+        };
+        let inside = page
+            && (!self.design.subnets.is_empty() || self.design.services.iter().any(|s| filled(&s.address)));
+        if !inside && !self.design.devices.iter().any(has) {
+            return None;
+        }
+        let name = if self.has_lists() { "Addresses on the drawing" } else { "Addresses" };
+        if !self.choices.labels && !page {
             // They stand under the names, so without those there is no place for them.
-            return Some(resting("addresses", NAME, cx).into_any_element());
+            return Some(resting("addresses", name, cx).into_any_element());
         }
         let choose = Self::pick(cx, |c, v| c.addresses = v);
         let choose = move |on, window: &mut Window, cx: &mut App| {
             super::addresses::keep(on, cx);
             choose(on, window, cx);
         };
-        Some(toggle("addresses", NAME, self.choices.addresses, cx, choose).into_any_element())
+        let on = self.choices.addresses;
+        let switch = toggle("addresses", name, on, cx, choose);
+        if !page {
+            return Some(switch.into_any_element());
+        }
+        let words = match on {
+            true => "They are in the details and the search too.",
+            false => {
+                "No address is in the file, not in the details or in texts either. One in an unusual spelling or in a picture stays, and so does a name such as nas.example."
+            }
+        };
+        Some(div().flex().flex_col().gap_1p5().child(switch).child(quiet(words, cx)).into_any_element())
     }
 
     fn plan_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
@@ -552,7 +654,7 @@ impl ExportWindow {
     }
 
     /// Which floor, and what is on it.
-    fn one_floor_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
+    fn one_floor_options(&self, out: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
         let c = &self.choices;
         let paper = c.rack_picture == RackPicture::Pdf;
         let floors = plans::in_order(&self.design);
@@ -589,7 +691,7 @@ impl ExportWindow {
             out.push(field("Floor", own, cx).into_any_element());
         }
         let waiting = nexmap_ground::placing::not_placed(&self.design, None, None);
-        let waiting = waiting.iter().filter(|w| !w.nowhere).count();
+        let waiting = waiting.iter().filter(|w| !w.nowhere && self.is_wanted(&w.what)).count();
         if waiting > 0 {
             let words = match waiting {
                 1 => "One thing has no place on a floor yet, so it is not in it.".to_owned(),
@@ -597,12 +699,24 @@ impl ExportWindow {
             };
             out.push(quiet(words, cx).into_any_element());
         }
+        let on = floors::inside(&self.design, &c.floors(), paper);
+        let here: Vec<&Spot> = self.design.spots.iter().filter(|s| on.contains(&s.floor_plan_id)).collect();
+        let racks = here.iter().filter(|s| s.what.kind == SpotKind::Rack).count();
+        let stands: HashSet<&Id> =
+            here.iter().filter(|s| s.what.kind == SpotKind::Device).map(|s| &s.what.id).collect();
+        out.extend(self.only_option(&stands, racks, cx));
+        out.extend(self.kinds_option(|d| stands.contains(&d.id), cx));
+        let fewer = here.iter().any(|s| !self.is_wanted(&s.what));
         let pictures = self.design.floor_plans.iter().any(|p| p.picture.is_some());
         let shown = div()
             .flex()
             .flex_col()
             .gap_1p5()
             .child(eyebrow("Show", cx))
+            .when(racks > 0, |el| {
+                let choose = Self::pick(cx, |c, v| c.floor_racks = v);
+                el.child(toggle("floor-racks", format!("Racks ({racks})"), c.floor_racks, cx, choose))
+            })
             .child(toggle("names", "Names", c.labels, cx, Self::pick(cx, |c, v| c.labels = v)))
             .when(!c.labels, |el| {
                 el.child(quiet(
@@ -622,12 +736,81 @@ impl ExportWindow {
                         "What is written on the plan can still be read, such as a name or an address.";
                     el.child(remark(Tone::Warning, words, cx))
                 }
+            })
+            .when(pictures && c.floor_picture && fewer, |el| {
+                let words = quiet("What is drawn in the plan itself stays.", cx);
+                el.child(div().debug_selector(|| "drawn-stays".into()).child(words))
             });
         out.push(shown.into_any_element());
         if self.unscaled(paper) {
             let words = "A floor without a scale says \u{201c}Not to scale\u{201d} where the others have a scale bar.";
             out.push(quiet(words, cx).into_any_element());
         }
+    }
+
+    /// Whether a floor shows this thing, as far as its kind goes.
+    fn is_wanted(&self, what: &SpotThing) -> bool {
+        match what.kind {
+            SpotKind::Rack => self.choices.floor_racks,
+            _ => self
+                .design
+                .devices
+                .get(what.id.as_str())
+                .is_none_or(|d| !self.choices.floor_leave_out.contains(kinds::kind_of(d))),
+        }
+    }
+
+    /// One click for a floor with only some of its things, such as the cameras for an electrician.
+    fn only_option(&self, stands: &HashSet<&Id>, racks: usize, cx: &Context<Self>) -> Option<AnyElement> {
+        let c = &self.choices;
+        let has_racks = racks > 0;
+        let here = kinds::among(self.design.devices.iter().filter(|d| stands.contains(&d.id)));
+        if here.len() + usize::from(has_racks) < 2 {
+            return None;
+        }
+        // What is kept: kinds of devices, and whether racks are.
+        type Kept = (Kinds, bool);
+        let all: Kept = (here.iter().map(|(kind, _)| kind.clone()).collect(), has_racks);
+        let mut picks: Vec<(Kept, SharedString)> = vec![(all.clone(), "Everything".into())];
+        let point = DeviceType::AccessPoint.label();
+        let both: Kinds = [point, kinds::cameras()].map(String::from).into();
+        if both.is_subset(&all.0) {
+            picks.push(((both, false), "Only access points and cameras".into()));
+        }
+        let one = |(kind, n): &(String, usize)| {
+            ((Kinds::from([kind.clone()]), false), SharedString::from(format!("Only {kind} ({n})")))
+        };
+        picks.extend(here.iter().map(one));
+        if has_racks {
+            picks.push(((Kinds::new(), true), format!("Only racks ({racks})").into()));
+        }
+        // The first of two that come to the same.
+        let mut seen: Vec<Kept> = Vec::new();
+        picks.retain(|(kept, _)| {
+            let new = !seen.contains(kept);
+            seen.push(kept.clone());
+            new
+        });
+        let now: Kept = (all.0.difference(&c.floor_leave_out).cloned().collect(), has_racks && c.floor_racks);
+        if !seen.contains(&now) {
+            picks.push((now.clone(), "Your own choice".into()));
+        }
+        // Another floor may have kinds that this one has not, and they are left out as well.
+        let known = kinds::among(self.design.devices.iter());
+        let choose = Self::pick(cx, move |c, (kept, racks): Kept| {
+            let everything = kept == all.0 && racks == has_racks;
+            for (kind, _) in &known {
+                if everything || kept.contains(kind) {
+                    c.floor_leave_out.remove(kind);
+                } else {
+                    c.floor_leave_out.insert(kind.clone());
+                }
+            }
+            c.floor_racks = racks || everything;
+        });
+        let own = menu("floor-only", "What is on it", &now, picks, choose);
+        let own = div().debug_selector(|| "floor-only".into()).child(own);
+        Some(field("What is on it", own, cx).into_any_element())
     }
 
     /// Whether one of the floors that are taken has no scale.
@@ -665,6 +848,9 @@ impl ExportWindow {
                         "What is written on a plan can be read, such as a name or an address. Only the part that a floor shows goes along.",
                         cx,
                     ))))
+                    .when(c.keep_floor_pictures && !c.leave_out.is_empty(), |el| {
+                        el.child(quiet("What is drawn on a plan itself stays, also a camera.", cx))
+                    })
             });
         out.push(own.into_any_element());
     }
@@ -872,7 +1058,7 @@ impl ExportWindow {
                 .children(fields.iter().chain([&qr]).map(|(id, name, of)| {
                     let of = *of;
                     let change = Self::pick(cx, move |c: &mut Choices, v| *of(&mut c.label.fields) = v);
-                    toggle(id, *name, *of(&mut now), cx, change)
+                    toggle(*id, *name, *of(&mut now), cx, change)
                 }))
                 .when(self.design.logos().has_picture(), |el| {
                     let change = Self::pick(cx, |c, v| c.label.logo = v);

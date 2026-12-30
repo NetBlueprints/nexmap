@@ -276,6 +276,11 @@
           "summary": "Every kind of file NexMap makes, with its choices."
         },
         {
+          "file": "what-a-file-holds.md",
+          "title": "What a file holds",
+          "summary": "What is not in a file once you switch it off, and what stays."
+        },
+        {
           "file": "logo.md",
           "title": "Put your logo on a project",
           "summary": "Give a project a logo, for light and for dark, on all you print and send."

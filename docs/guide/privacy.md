@@ -56,7 +56,7 @@ To delete one project for good, move it to the trash and empty that.
 An exported file goes where you put it, and says what it says. Before you send one:
 
 - An [interactive page](export.md#interactive-page) leaves out serial numbers, notes and prices. A [list of devices](export.md#lists-for-a-spreadsheet) does not.
-- A drawing shows the address of each device unless you switch **Addresses** off. The interactive page, the documentation, the lists and the package have them [beside the drawing as well](export.md#addresses-on-a-drawing).
+- A drawing or an interactive page has the address of each device unless you switch **Addresses** off. The documentation, the lists and the package have them [either way](export.md#addresses-on-a-drawing). See [what a file holds](what-a-file-holds.md).
 - Your name stands on some exports: see [Your name on it](export.md#your-name-on-it).
 - For someone who may not know whose network it is, use a [safe copy](passwords.md#save-a-safe-copy). Its addresses are others.
 - A [logo](logo.md) and the name of the organisation say whose design it is. Switch **Logo** off, or use a safe copy.

@@ -6,8 +6,9 @@ use nexmap_model::Document;
 
 use super::{Outline, Section, Table};
 use crate::{
+    bare::Taken,
     colour::WHITE,
-    diagram::{self, DiagramOptions},
+    diagram::DiagramOptions,
     fonts::{Font, Used},
     names::line,
     onesheet::{self, SheetOptions},
@@ -171,7 +172,10 @@ pub(super) fn write(outline: &Outline, document: &Document, options: &DiagramOpt
         )
     } else {
         let ground = options.ground.or(Some(WHITE));
-        (diagram::scene(document, &DiagramOptions { ground, ..options.clone() }).drawing, "Network diagram")
+        (
+            Taken::new(document, &DiagramOptions { ground, ..options.clone() }).scene().drawing,
+            "Network diagram",
+        )
     };
     // All of it on one page comes first, for whoever has never seen the design.
     if !only_racks && options.labels && !document.devices.is_empty() {

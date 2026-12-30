@@ -208,15 +208,16 @@ pub fn segments<T: Copy + PartialEq + 'static>(
 
 /// Something on or off, its name on the left.
 pub fn toggle(
-    id: &'static str,
+    id: impl Into<SharedString>,
     name: impl Into<SharedString>,
     on: bool,
     cx: &App,
     change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let name = name.into();
+    let (id, name) = (id.into(), name.into());
+    let selector = id.to_string();
     div()
-        .debug_selector(|| id.into())
+        .debug_selector(move || selector)
         .flex()
         .items_center()
         .justify_between()

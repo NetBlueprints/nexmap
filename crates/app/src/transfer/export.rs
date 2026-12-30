@@ -121,6 +121,8 @@ pub struct ExportWindow {
     pub(super) help_secret: bool,
     /// All of them are shown, and not only the first.
     pub(super) all_secrets: bool,
+    /// Every kind of thing is offered to be left out, and not only cameras.
+    pub(super) all_kinds: bool,
     /// How many pages the Sheet has on each paper, as far as it is known.
     pub(super) sheet_pages: Vec<usize>,
     /// The last picture that was decoded, shown until the next one is.
@@ -194,6 +196,7 @@ impl ExportWindow {
             by_kind: settings::with(cx, |s| s.cables_by_kind.then(|| s.cable_colours())),
             logo: logo::on_exports(cx),
             addresses: addresses::shown(cx),
+            names_on_click: addresses::names_on_click(cx),
             ..Choices::default()
         };
         choices.sheet_paper = nexmap_export::onesheet::best_paper(&design);
@@ -220,6 +223,7 @@ impl ExportWindow {
             held: false,
             help_secret: false,
             all_secrets: false,
+            all_kinds: false,
             sheet_pages: Vec::new(),
             drawn: None,
             decoded: Vec::new(),

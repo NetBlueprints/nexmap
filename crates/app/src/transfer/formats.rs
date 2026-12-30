@@ -31,12 +31,17 @@ use nexmap_export::{
     sheet::{Page, Paper},
     viewer,
 };
-use nexmap_model::{Care, Document, Id, Logos, Projection, to_json};
+use nexmap_model::{Care, Document, Id, Logos, Projection, Spot, SpotKind, to_json};
 use nexmap_plan::{
     colour::ColourBy,
     redact::{Dropped, RedactOptions, Redacted, redact},
 };
-use nexmap_rack::{Fleet, joining::Colours, schedules::Scope as RackScope};
+use nexmap_rack::{
+    Fleet,
+    joining::Colours,
+    kinds::{self, Kinds},
+    schedules::Scope as RackScope,
+};
 use nexmap_running::plan::Arranged;
 
 use super::save::count;
@@ -352,6 +357,8 @@ pub struct Choices {
     pub projection: Drawn,
     pub colour_by: Option<ColourBy>,
     pub labels: bool,
+    /// Without names on the drawing, the interactive page still says them when something is clicked.
+    pub names_on_click: bool,
     /// The address of each device under its name. Off while names are.
     pub addresses: bool,
     pub risks: bool,
@@ -370,6 +377,12 @@ pub struct Choices {
     pub syntaxes: HashMap<Id, Syntax>,
     pub label: LabelChoices,
     pub keep_hardware: bool,
+    /// Kinds of things that are left out, for the exports that ask.
+    pub leave_out: Kinds,
+    /// The same for a floor. Few things on that is no reason for as few in a safe copy.
+    pub floor_leave_out: Kinds,
+    /// The racks on a floor, which are no kind of device.
+    pub floor_racks: bool,
     /// Floor plans in a safe copy, and the pictures under them. Neither unless it is asked for.
     pub keep_floors: bool,
     pub keep_floor_pictures: bool,
@@ -410,6 +423,7 @@ impl Default for Choices {
             projection: Drawn::Flat,
             colour_by: None,
             labels: true,
+            names_on_click: false,
             addresses: false,
             risks: false,
             paper: Paper::A4,
@@ -436,6 +450,9 @@ impl Default for Choices {
                 page: 0,
             },
             keep_hardware: true,
+            leave_out: Kinds::new(),
+            floor_leave_out: Kinds::new(),
+            floor_racks: true,
             keep_floors: false,
             keep_floor_pictures: false,
             sealed: Sealed::Plain,
@@ -518,6 +535,7 @@ impl Choices {
         DiagramOptions {
             scope: self.drawn_scope(design),
             labels: self.labels,
+            names_on_click: self.kind == Kind::Viewer && self.names_on_click,
             addresses: self.addresses,
             colour_by: self.colour_by,
             risks: self.risks,
@@ -636,6 +654,7 @@ impl Choices {
     pub fn hides_names(&self) -> bool {
         match self.kind {
             Kind::Diagram | Kind::Pdf | Kind::Plan | Kind::Floor => !self.labels,
+            Kind::Viewer => !self.labels && !self.names_on_click,
             Kind::RackDrawing => !self.names,
             _ => false,
         }
@@ -646,6 +665,30 @@ impl Choices {
         let labels = self.kind == Kind::Labels;
         let out = design.has_logo() && !labels && (!self.logo || self.hides_names());
         out.then(|| design.without_logo())
+    }
+
+    /// The kinds that are left out of what is exported now.
+    pub fn left_out(&self) -> &Kinds {
+        if self.kind == Kind::Floor { &self.floor_leave_out } else { &self.leave_out }
+    }
+
+    pub(super) fn left_out_mut(&mut self) -> &mut Kinds {
+        if self.kind == Kind::Floor { &mut self.floor_leave_out } else { &mut self.leave_out }
+    }
+
+    /// The design without the kinds of things that are to be left out, where there are some.
+    fn without_kinds(&self, design: &Document) -> Option<Document> {
+        let fewer = self.kind.leaves_kinds().then(|| kinds::without(design, self.left_out())).flatten();
+        let is_rack = |spot: &Spot| spot.what.kind == SpotKind::Rack;
+        if self.kind != Kind::Floor || self.floor_racks || !design.spots.iter().any(is_rack) {
+            return fewer;
+        }
+        let mut out = fewer.unwrap_or_else(|| design.clone());
+        let racks: Vec<Id> = out.spots.iter().filter(|s| is_rack(s)).map(|s| s.id.clone()).collect();
+        for id in &racks {
+            out.spots.remove(id.as_str());
+        }
+        Some(out)
     }
 
     /// Whether it takes long enough that it should wait to be asked for.
@@ -761,6 +804,8 @@ fn floors_cut(design: &Document, choices: &Choices, floors: &[Id]) -> (Document,
 
 /// Makes the finished file.
 pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
+    let fewer = choices.without_kinds(whole);
+    let whole = fewer.as_ref().unwrap_or(whole);
     let clean = choices.leaves_secrets().then(|| whole.without_secrets(Care::Strict));
     let whole = clean.as_ref().unwrap_or(whole);
     let bare = choices.bare(whole);
@@ -918,7 +963,7 @@ pub enum View {
         shown: Shown,
         /// Drawn on a page of paper, with this share of width to height.
         paper: Option<f32>,
-        caption: Option<&'static str>,
+        caption: Option<SharedString>,
         /// How many pages there are on each of [`SHEET_PAPERS`], for the Sheet.
         papers: Vec<usize>,
     },
@@ -1014,6 +1059,8 @@ fn rack_page(design: &Document, choices: &Choices) -> Result<(Shown, Option<f32>
 
 /// Makes what is shown before the file is saved.
 pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
+    let fewer = choices.without_kinds(whole);
+    let whole = fewer.as_ref().unwrap_or(whole);
     let clean = choices.leaves_secrets().then(|| whole.without_secrets(Care::Strict));
     let whole = clean.as_ref().unwrap_or(whole);
     let bare = choices.bare(whole);
@@ -1029,17 +1076,20 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
         Kind::Diagram => {
             View::Picture { shown: sketch(design, choices)?, paper: None, caption: None, papers: Vec::new() }
         }
-        Kind::Viewer => View::Picture {
+        Kind::Viewer => {
+            let made = viewer::preview(design, &choices.diagram(design), PREVIEW);
+            let (png, notes) = made.map_err(|e| e.to_string())?;
+            let words = "In the page, the drawing pans and zooms, and a click on a device shows its details.";
             // The page has the logo over the drawing, beside the name.
-            shown: sketch(&design.without_logo(), choices)?,
-            paper: None,
-            papers: Vec::new(),
-            caption: Some(if design.has_logo() {
-                "In the page, the drawing pans and zooms, and a click on a device shows its details. The logo is at the top."
-            } else {
-                "In the page, the drawing pans and zooms, and a click on a device shows its details."
-            }),
-        },
+            let logo = design.has_logo().then(|| "The logo is at the top.".to_owned());
+            let said: Vec<String> = [words.to_owned()].into_iter().chain(logo).chain(notes).collect();
+            View::Picture {
+                shown: Shown::png(png).ok_or("The preview could not be drawn.")?,
+                paper: None,
+                papers: Vec::new(),
+                caption: Some(said.join(" ").into()),
+            }
+        }
         Kind::Pdf => {
             let page = Page { paper: choices.paper, landscape: choices.landscape };
             let print = PdfOptions { page, pages: choices.pages };
@@ -1065,7 +1115,7 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
                 papers: Vec::new(),
                 shown,
                 paper,
-                caption: (paged && more).then_some("The first rack. Each has a page of its own."),
+                caption: (paged && more).then(|| "The first rack. Each has a page of its own.".into()),
             }
         }
         Kind::Plan if choices.rack_picture == RackPicture::Pdf => {
@@ -1075,10 +1125,13 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
                 papers: Vec::new(),
                 shown: Shown::png(png).ok_or("The preview could not be drawn.")?,
                 paper: Some(ratio as f32),
-                caption: (pages > 1).then_some(if choices.labels {
-                    "The first page. What is too small to read here has pages of its own, then a list."
-                } else {
-                    "The first page. What is too small to read here has pages of its own."
+                caption: (pages > 1).then(|| {
+                    if choices.labels {
+                        "The first page. What is too small to read here has pages of its own, then a list."
+                    } else {
+                        "The first page. What is too small to read here has pages of its own."
+                    }
+                    .into()
                 }),
             }
         }
@@ -1120,7 +1173,7 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
                 shown: Shown::png(made.png).ok_or("The preview could not be drawn.")?,
                 paper: paged.then_some(made.ratio as f32),
                 papers: made.pages,
-                caption: (pages > 1).then_some(match (paged, made.is_only_help) {
+                caption: (pages > 1).then(|| SharedString::from(match (paged, made.is_only_help) {
                     (true, false) => "The first page: the whole of it. The parts have pages of their own.",
                     (false, false) => "The first page: the whole of it. A PDF has the others too.",
                     (true, true) => {
@@ -1129,7 +1182,7 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
                     (false, true) => {
                         "The first page: what to do if something goes wrong. The drawing is not on it. A PDF has all pages."
                     }
-                }),
+                })),
             }
         }
         Kind::Plan => View::Picture {
@@ -1140,7 +1193,7 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
         },
         Kind::InstallPacket => {
             let (shown, paper) = rack_page(design, choices)?;
-            let caption = Some("The first rack. Cables, power cords and outlets follow as tables.");
+            let caption = Some("The first rack. Cables, power cords and outlets follow as tables.".into());
             View::Picture { shown, paper, caption, papers: Vec::new() }
         }
         Kind::Documentation if choices.markdown => {

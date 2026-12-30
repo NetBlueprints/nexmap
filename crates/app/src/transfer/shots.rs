@@ -182,6 +182,19 @@ pub fn shots() -> Vec<Shot> {
         choose(t, cx, |c| c.pages = Pages::One);
     });
     add("documentation", WIDE, harbour, Plain, |t, w, cx| open(Kind::Documentation, t, w, cx));
+    add("page", WIDE, sites_tidy, Plain, |t, w, cx| open(Kind::Viewer, t, w, cx));
+    add("page-bare", WIDE, sites_tidy, Plain, |t, w, cx| {
+        open(Kind::Viewer, t, w, cx);
+        choose(t, cx, |c| (c.labels, c.addresses) = (false, false));
+    });
+    add("page-bare-small", SMALL, sites_tidy, Plain, |t, w, cx| {
+        open(Kind::Viewer, t, w, cx);
+        choose(t, cx, |c| (c.labels, c.names_on_click) = (false, true));
+    });
+    add("racks-bare", WIDE, harbour, Plain, |t, w, cx| {
+        t.export(from_racks(None, None), w, cx);
+        choose(t, cx, |c| c.names = false);
+    });
     add("logo-picture", WIDE, harbour_logo, Plain, |t, w, cx| open(Kind::Diagram, t, w, cx));
     add("logo-dark", WIDE, harbour_logo, Plain, |t, w, cx| {
         open(Kind::Diagram, t, w, cx);
@@ -240,8 +253,19 @@ pub fn shots() -> Vec<Shot> {
         }
     });
     add("safe-copy", WIDE, harbour, Plain, |t, w, cx| open(Kind::SafeCopy, t, w, cx));
+    add("safe-copy-kinds", WIDE, nexmap_ground::samples::drawn, Plain, |t, w, cx| {
+        open(Kind::SafeCopy, t, w, cx);
+        choose(t, cx, |c| c.leave_out = ["Camera".to_owned(), "Printer".to_owned()].into());
+    });
     let floors = nexmap_ground::samples::drawn as fn() -> Document;
     add("floor", WIDE, floors, Plain, |t, w, cx| open(Kind::Floor, t, w, cx));
+    add("floor-only", WIDE, floors, Plain, |t, w, cx| {
+        open(Kind::Floor, t, w, cx);
+        choose(t, cx, |c| {
+            let all = ["PC", "Printer", "Door controller", "Sensor", "IP Phone"];
+            (c.floor_leave_out, c.floor_racks) = (all.map(String::from).into(), false);
+        });
+    });
     add("floor-small", SMALL, two_floors, Plain, |t, w, cx| {
         open(Kind::Floor, t, w, cx);
         choose(t, cx, |c| c.rack_picture = super::formats::RackPicture::Png);

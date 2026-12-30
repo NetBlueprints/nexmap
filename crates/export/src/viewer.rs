@@ -4,7 +4,11 @@
 //! alone, by its hash. Everything from the design is written as escaped text, never
 //! into the script, so nothing in a design can run.
 
-use std::{collections::HashMap, fmt::Write};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    fmt::Write,
+};
 
 use base64::Engine as _;
 use nexmap_engine::topology::display_name;
@@ -12,12 +16,14 @@ use nexmap_model::{Device, Document, Id};
 use sha2::{Digest as _, Sha256};
 
 use crate::{
-    Export,
+    Export, ExportError,
+    bare::{Taken, without_addresses},
     colour::WHITE,
-    diagram::Scope,
-    diagram::{self, DiagramOptions},
+    diagram::{self, DiagramOptions, Scope},
     fonts::{Font, Used},
     names::{self, filled, line, plural},
+    onesheet::unaddressed,
+    raster,
     rules::{self, Status},
     svg::{self, Fonts, escape},
 };
@@ -29,9 +35,23 @@ fn e(text: &str) -> String {
     escape(&line(text, 2000))
 }
 
+/// What the page tells of a device.
+struct Tells<'a> {
+    names: bool,
+    addresses: bool,
+    /// What is in the file, where that is not everything.
+    only: Option<HashSet<&'a Id>>,
+}
+
 /// What a click on a device shows. Serial numbers, notes and prices stay out: the
 /// page is made to be passed around.
-fn details(document: &Document, device: &Device, links: &[&nexmap_model::Link], out: &mut String) {
+fn details(
+    document: &Document,
+    device: &Device,
+    links: &[&nexmap_model::Link],
+    tells: &Tells,
+    out: &mut String,
+) {
     let id = &device.id;
     let _ = write!(
         out,
@@ -43,10 +63,10 @@ fn details(document: &Document, device: &Device, links: &[&nexmap_model::Link], 
     let make = [&device.vendor, &device.model].map(|t| t.as_deref().unwrap_or_default()).join(" ");
     let status = device.status.as_ref().map_or("active", |s| s.as_str());
     for (name, value, mono) in [
-        ("Address", device.management_ip.as_deref(), true),
+        ("Address", device.management_ip.as_deref().filter(|_| tells.addresses), true),
         ("Model", Some(make.as_str()), false),
         ("Role", device.role.as_deref(), false),
-        ("Location", device.location.as_deref(), false),
+        ("Location", device.location.as_deref().filter(|_| tells.names), false),
         ("Status", Some(status), false),
     ] {
         if let Some(value) = filled(value) {
@@ -55,8 +75,14 @@ fn details(document: &Document, device: &Device, links: &[&nexmap_model::Link], 
         }
     }
     let _ = write!(out, "</dl></div><ul><li class=\"eyebrow\">{}</li>", plural(links.len(), "link"));
+    let mut away = 0;
     for l in links {
         let near_first = l.source_id == *id;
+        let far = if near_first { &l.target_id } else { &l.source_id };
+        if tells.only.as_ref().is_some_and(|only| !only.contains(far)) {
+            away += 1;
+            continue;
+        }
         let end = |first: bool| {
             let (id, iface, typed) = if first == near_first {
                 (&l.source_id, &l.source_iface_id, &l.source_interface)
@@ -65,7 +91,8 @@ fn details(document: &Document, device: &Device, links: &[&nexmap_model::Link], 
             };
             let device = document.devices.get(id.as_str());
             let named = iface.as_ref().and_then(|i| device?.interface(i.as_str())).map(|i| i.name.as_str());
-            (id, device, filled(named).or(filled(typed.as_deref())).unwrap_or_default())
+            let port = filled(named).or(filled(typed.as_deref())).filter(|_| tells.names);
+            (id, device, port.unwrap_or_default())
         };
         let ((_, _, port), (far, device, far_port)) = (end(true), end(false));
         let _ = write!(
@@ -78,17 +105,19 @@ fn details(document: &Document, device: &Device, links: &[&nexmap_model::Link], 
             e(far_port),
         );
     }
+    if away > 0 {
+        let things = if away == 1 { "something that is" } else { "things that are" };
+        let _ = write!(out, "<li class=\"why\">{} to {things} not in this file</li>", plural(away, "link"));
+    }
     out.push_str("</ul></article>");
 }
 
-fn rules_panel(document: &Document, out: &mut String) {
-    let report = rules::report(document);
+fn rules_panel(report: &[rules::Entry], out: &mut String) {
     if report.is_empty() {
         return;
     }
-    let _ =
-        write!(out, "<section><p class=\"eyebrow\">Rules</p><h2>{}</h2><ul>", e(&rules::verdict(&report)));
-    for entry in &report {
+    let _ = write!(out, "<section><p class=\"eyebrow\">Rules</p><h2>{}</h2><ul>", e(&rules::verdict(report)));
+    for entry in report {
         let class = match entry.status {
             Status::Met => "met",
             Status::Broken => "broken",
@@ -119,11 +148,56 @@ fn rules_panel(document: &Document, out: &mut String) {
     out.push_str("</ul></section>");
 }
 
+/// The options of a page, and whether anything in it says names.
+fn of_page(options: &DiagramOptions) -> (DiagramOptions, bool) {
+    let ground = options.ground.or(Some(WHITE));
+    (DiagramOptions { ground, ..options.clone() }, options.labels || options.names_on_click)
+}
+
+/// The drawing in the page. Without addresses it has none in a note or a name either, as they
+/// would be found by the search.
+fn drawn<'a>(taken: &'a Taken) -> diagram::Scene<'a> {
+    let mut scene = taken.scene();
+    if !taken.options.addresses {
+        scene.drawing.change_texts(&mut |t| {
+            if let Cow::Owned(text) = without_addresses(&t.text) {
+                t.text = text;
+            }
+        });
+    }
+    scene
+}
+
+/// The drawing as it is in the page, as a PNG at most `longest` pixels wide or high, and what to
+/// say about the page.
+pub fn preview(
+    document: &Document,
+    options: &DiagramOptions,
+    longest: f64,
+) -> Result<(Vec<u8>, Vec<String>), ExportError> {
+    let (options, names) = of_page(options);
+    let taken = Taken::for_page(document, &options, names);
+    let diagram::Scene { drawing, mut notes, .. } = drawn(&taken);
+    let told = rules::told(&taken.document, &taken.options).len();
+    notes.extend(rules::left_out(document, told, names));
+    let scale = (longest / drawing.view.width.max(drawing.view.height).max(1.)).clamp(0.01, 2.);
+    Ok((raster::png(&drawing, scale)?.0, notes))
+}
+
 /// The diagram as a page that opens in any browser and needs nothing else.
 pub fn html(document: &Document, options: &DiagramOptions) -> Export {
-    let options = DiagramOptions { ground: options.ground.or(Some(WHITE)), ..options.clone() };
-    let scene = diagram::scene(document, &options);
+    let (options, names) = of_page(options);
+    let taken = Taken::for_page(document, &options, names);
+    let design = document;
+    let (document, options) = (taken.document.as_ref(), taken.options.as_ref());
+    let scene = drawn(&taken);
     let drawing = &scene.drawing;
+    let part = options.scope != Scope::Whole;
+    let tells = Tells {
+        names,
+        addresses: options.addresses,
+        only: part.then(|| scene.spots.iter().map(|(id, _)| *id).collect()),
+    };
     let mut links: HashMap<&Id, Vec<&nexmap_model::Link>> = HashMap::new();
     for l in document.links.iter() {
         links.entry(&l.source_id).or_default().push(l);
@@ -135,18 +209,23 @@ pub fn html(document: &Document, options: &DiagramOptions) -> Export {
     let mut shown = 0;
     for device in scene.spots.iter().filter_map(|(id, _)| document.devices.get(id.as_str())) {
         shown += 1;
-        details(document, device, links.get(&device.id).map_or(&[], Vec::as_slice), &mut side);
+        details(document, device, links.get(&device.id).map_or(&[], Vec::as_slice), &tells, &mut side);
     }
     side.push_str("<p id=\"hint\" class=\"hint\">Click a device to see its details and links.</p>");
-    rules_panel(document, &mut side);
+    let told = rules::told(document, options);
+    rules_panel(&told, &mut side);
 
     // The same in one column, for a phone and for whoever wants to read rather than look.
-    let whole = options.labels && options.scope == Scope::Whole && !crate::onesheet::is_empty(document);
-    let sheet = whole.then(|| crate::onesheet::column(document));
-    let title = line(&document.project.name, 200);
-    let title = if title.is_empty() { "Network diagram".to_owned() } else { title };
+    let whole = names && !part && !crate::onesheet::is_empty(document);
+    let bare = (whole && !options.addresses).then(|| unaddressed(document));
+    let sheet = whole.then(|| crate::onesheet::column(bare.as_ref().unwrap_or(document)));
+    let title = diagram::title(document);
     let (logo, logo_style) = crate::logo::page(document, 26);
-    let find = if sheet.is_some() { "Find a name, address or port" } else { "Find a device" };
+    let find = match (&sheet, options.addresses) {
+        (Some(_), true) => "Find a name, address or port",
+        (Some(_), false) => "Find a name or port",
+        (None, _) => "Find a device",
+    };
     let views = if sheet.is_some() {
         "<nav aria-label=\"View\"><button id=\"to-sheet\" type=\"button\" aria-pressed=\"false\">Sheet</button>\
          <button id=\"to-drawing\" type=\"button\" aria-pressed=\"true\">Drawing</button></nav>"
@@ -172,6 +251,12 @@ pub fn html(document: &Document, options: &DiagramOptions) -> Export {
         plural(shown, "device"),
         svg::write(drawing, Fonts::Named),
     );
+    // Whatever else says one, such as a role, a service or a name in the sheet.
+    let (page, title) = if options.addresses {
+        (page, title)
+    } else {
+        (without_addresses(&page).into_owned(), without_addresses(&title).into_owned())
+    };
     let mut used = Used::default();
     drawing.each_text(&mut |t| used.add(t.font, &t.text));
     let words = format!("{title}{side}{page}0123456789−+Fit→·");
@@ -193,10 +278,13 @@ pub fn html(document: &Document, options: &DiagramOptions) -> Export {
         used.css(),
     );
     Export {
-        file_name: names::file_name(&format!("{} viewer", document.project.name), "html"),
+        file_name: names::file_name(
+            &if names { format!("{} viewer", document.project.name) } else { "Interactive page".into() },
+            "html",
+        ),
         media_type: "text/html",
         bytes: html.into_bytes(),
-        notes: scene.notes,
+        notes: scene.notes.into_iter().chain(rules::left_out(design, told.len(), names)).collect(),
     }
 }
 

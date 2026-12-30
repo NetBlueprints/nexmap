@@ -198,6 +198,26 @@ pub fn evaluate_rule(document: &Document, rule: &CustomRule) -> Option<Violation
     Facts::new(document).check(rule)
 }
 
+/// The devices that a rule speaks of, so that a part of a design can be told with the rules
+/// about that part alone. One against reaching something speaks of all that lies between.
+pub fn subjects(document: &Document, rule: &CustomRule) -> Vec<Id> {
+    let facts = Facts::new(document);
+    let (from, to) = (Term::new(&rule.from_role), Term::new(&rule.to_role));
+    let mut own: Vec<usize> = facts.players(&from);
+    match rule.kind {
+        RuleKind::Count | RuleKind::Naming => own.extend(facts.counted(&from)),
+        RuleKind::Connectivity => own.extend(facts.players(&to)),
+        RuleKind::Isolation => {
+            let components = facts.components();
+            let near: HashSet<usize> = own.iter().map(|&i| components[i]).collect();
+            own.extend((0..components.len()).filter(|&i| near.contains(&components[i])));
+            own.extend(facts.players(&to));
+        }
+        _ => {}
+    }
+    own.into_iter().map(|i| facts.device(i).id.clone()).collect()
+}
+
 /// False for a half-written rule and for a kind from a newer version. Show those
 /// as not checked rather than as kept.
 pub fn is_checkable(rule: &CustomRule) -> bool {

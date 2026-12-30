@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use nexmap_engine::topology::is_parked;
 use nexmap_model::{Device, DeviceType, Document, Id, Location, LocationKind, ObjectContent, Point, Rect};
 
+pub(crate) use arrange::OUR_ZONE;
 pub use arrange::{Arranged, Plan, arrange, is_site_zone};
 
 use crate::{
