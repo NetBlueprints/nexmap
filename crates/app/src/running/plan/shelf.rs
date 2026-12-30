@@ -325,12 +325,12 @@ impl Plan {
                         .tooltip(crate::home::pieces::tip(kind.what))
                         .child(symbol(kind.slug, kind.group.slug(), 26., cx))
                         .child(Self::name_under(short(kind.name), cx))
-                        .on_drag(Carried(What::Service(kind)), |carried, _, _, cx| {
+                        .on_drag(Carried(What::Service(kind)), |carried, grabbed, _, cx| {
                             let name = match &carried.0 {
                                 What::Service(kind) => kind.name.into(),
                                 What::Machine(.., name) => name.clone(),
                             };
-                            cx.new(|_| Ghost(name))
+                            cx.new(|_| Ghost(name, grabbed))
                         })
                         .on_click(cx.listener(move |this, _, _, cx| this.put(Ok(kind), None, cx)))
                 })
@@ -350,13 +350,16 @@ impl Plan {
                 self.tile(format!("machine-{i}").into(), name, cx)
                     .child(div().size(px(34.)).children(image.map(|i| img(i).size_full())))
                     .child(Self::name_under(name, cx))
-                    .on_drag(Carried(What::Machine(carried, look, (*name).into())), |carried, _, _, cx| {
-                        let name = match &carried.0 {
-                            What::Service(kind) => kind.name.into(),
-                            What::Machine(.., name) => name.clone(),
-                        };
-                        cx.new(|_| Ghost(name))
-                    })
+                    .on_drag(
+                        Carried(What::Machine(carried, look, (*name).into())),
+                        |carried, grabbed, _, cx| {
+                            let name = match &carried.0 {
+                                What::Service(kind) => kind.name.into(),
+                                What::Machine(.., name) => name.clone(),
+                            };
+                            cx.new(|_| Ghost(name, grabbed))
+                        },
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| this.add_machine(added.clone(), look, cx)))
             })
             .collect();

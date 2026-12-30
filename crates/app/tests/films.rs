@@ -120,6 +120,7 @@ fn scripts_are_read_and_mistakes_are_named() {
     );
     for (wrong, why) in [
         ("jump", "line 3: there is no step called jump"),
+        ("drop plan.svg", "line 3: drop it on what?"),
         ("look all of it", "line 3: it is not a number"),
         ("drag a", "line 3: drag it to what?"),
         ("click thing:x", "line 3: nothing is pointed at by thing"),

@@ -3,7 +3,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{component::*, prelude::FluentBuilder as _, *};
+use gpui_kit::{
+    component::{button::ButtonVariants as _, *},
+    prelude::FluentBuilder as _,
+    *,
+};
 
 use super::{
     paint::{Frame, paint},
@@ -135,7 +139,7 @@ fn making_words(making: Making) -> (&'static str, &'static str) {
         Making::Racks => ("A rack design", "Gear in racks, with power and cables"),
         Making::Both => ("Both together", "One project, seen from two sides"),
         Making::Services => (crate::running::name(), "What runs where, and what stops without it"),
-        Making::Floors => (crate::ground::name(), "Where everything stands in the building"),
+        Making::Floors => ("A floor plan", "Where everything stands in your building"),
     }
 }
 
@@ -324,23 +328,45 @@ impl Intro {
         true
     }
 
-    fn questions(&self) -> usize {
-        if self.asks_motion { 3 } else { 2 }
+    /// The questions there are, in their order. A floor begins with a plan of one's own, so there
+    /// is no example to choose for it.
+    fn questions(&self) -> Vec<usize> {
+        let asked = |question: &usize| match question {
+            1 => self.choices.making != Making::Floors,
+            2 => self.asks_motion,
+            _ => true,
+        };
+        (0..3).filter(asked).collect()
+    }
+
+    /// The question after this one, if there is one, or the one before it.
+    fn beside(&self, after: bool) -> Option<usize> {
+        let all = self.questions();
+        let at = all.iter().position(|q| *q == self.question)?;
+        all.get(if after { at + 1 } else { at.checked_sub(1)? }).copied()
     }
 
     fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.hurry(window, cx) {
-        } else if self.question + 1 < self.questions() {
-            self.ask(self.question + 1, window, cx);
+        } else if let Some(next) = self.beside(true) {
+            self.ask(next, window, cx);
         } else {
             self.finish(cx);
         }
     }
 
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.asked.is_some() && self.question > 0 {
-            self.ask(self.question - 1, window, cx);
+        if let Some(before) = self.beside(false).filter(|_| self.asked.is_some()) {
+            self.ask(before, window, cx);
         }
+    }
+
+    /// Ends it without an answer. Whoever does not want to be asked is not asked for a file.
+    fn skip(&mut self, cx: &mut Context<Self>) {
+        if self.choices.making == Making::Floors {
+            self.choices.making = Making::default();
+        }
+        self.finish(cx);
     }
 
     fn finish(&mut self, cx: &mut Context<Self>) {
@@ -360,7 +386,7 @@ impl Intro {
             at.unwrap_or(0).saturating_add_signed(by).min(count.saturating_sub(1))
         };
         if self.question == 0 {
-            let all = Making::offered_first(cx);
+            let all = Making::offered(cx);
             let at = all.iter().position(|m| *m == self.choices.making);
             self.choices.making = all[beside(at, all.len())];
         } else if self.question == 2 {
@@ -418,9 +444,8 @@ impl Intro {
                 match self.choices.making {
                     Making::Network => "What will you map first?",
                     Making::Racks => "Where will the racks stand?",
-                    Making::Both => "What is it for?",
+                    Making::Both | Making::Floors => "What is it for?",
                     Making::Services => "Where are the machines?",
-                    Making::Floors => "What is it for?",
                 },
                 "We will set up a first design to match. You can change everything.",
             ),
@@ -429,12 +454,10 @@ impl Intro {
             0 => self
                 .options(
                     title,
-                    Making::offered_first(cx)
-                        .into_iter()
-                        .map(|m| (making_words(m), self.choices.making == m)),
+                    Making::offered(cx).into_iter().map(|m| (making_words(m), self.choices.making == m)),
                     low,
                     cx,
-                    |this, i, cx| this.choices.making = Making::offered_first(cx)[i],
+                    |this, i, cx| this.choices.making = Making::offered(cx)[i],
                 )
                 .into_any_element(),
             2 => self
@@ -456,7 +479,15 @@ impl Intro {
                 )
                 .into_any_element(),
         };
-        let (count, last) = (self.questions(), self.question + 1 == self.questions());
+        let (all, last) = (self.questions(), self.beside(true).is_none());
+        let at = all.iter().position(|q| *q == self.question).unwrap_or(0) + 1;
+        let count =
+            if all.len() > 1 { format!("Welcome · {at} of {}", all.len()) } else { "Welcome".into() };
+        let onward = match self.choices.making {
+            _ if !last => "Continue",
+            Making::Floors => "Choose a floor plan",
+            _ => "Open my design",
+        };
 
         div()
             .id("intro-question")
@@ -486,7 +517,7 @@ impl Intro {
                             .flex()
                             .flex_col()
                             .gap_1p5()
-                            .child(eyebrow(format!("Welcome · {} of {count}", self.question + 1)))
+                            .child(eyebrow(count))
                             .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(title))
                             .child(div().text_sm().text_color(rgb(0xa1a1a1)).child(hint)),
                     )
@@ -498,18 +529,24 @@ impl Intro {
                             .items_center()
                             .child(if self.question > 0 {
                                 button::Button::new("intro-back")
+                                    .custom(wearing(0xf4f4f4, 0x6a6a6a, 0x2a2a2a, cx))
                                     .label("Back")
                                     .on_click(cx.listener(|this, _, window, cx| this.back(window, cx)))
                                     .into_any_element()
                             } else {
                                 div().into_any_element()
                             })
+                            // A colour of one's own is only a tint of the button, so white is under it.
                             .child(
-                                button::Button::new("intro-next")
-                                    .map(button::ButtonVariants::primary)
-                                    .debug_selector(|| "intro-next".into())
-                                    .label(if last { "Open my design" } else { "Continue" })
-                                    .on_click(cx.listener(|this, _, window, cx| this.advance(window, cx))),
+                                div().rounded(cx.theme().radius).bg(rgb(0xfafafa)).child(
+                                    button::Button::new("intro-next")
+                                        .custom(wearing(0x0a0a0a, 0xfafafa, 0xe0e0e0, cx))
+                                        .debug_selector(|| "intro-next".into())
+                                        .label(onward)
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| this.advance(window, cx)),
+                                        ),
+                                ),
                             ),
                     ),
             )
@@ -558,6 +595,16 @@ impl Intro {
                 }))
         }))
     }
+}
+
+/// How a button looks here. The opening is dark whatever the system wants, and the usual buttons
+/// would be black on black where that is light.
+fn wearing(words: u32, ground: u32, under_the_mouse: u32, cx: &App) -> button::ButtonCustomVariant {
+    button::ButtonCustomVariant::new(cx)
+        .foreground(rgb(words).into())
+        .color(rgb(ground).into())
+        .hover(rgb(under_the_mouse).into())
+        .active(rgb(under_the_mouse).into())
 }
 
 fn eyebrow(text: impl Into<SharedString>) -> impl IntoElement {
@@ -614,7 +661,7 @@ impl Render for Intro {
             .on_action(cx.listener(|this, _: &Back, window, cx| this.back(window, cx)))
             .on_action(cx.listener(|this, _: &Skip, window, cx| {
                 if !this.hurry(window, cx) {
-                    this.finish(cx);
+                    this.skip(cx);
                 }
             }))
             .on_mouse_down(
@@ -654,11 +701,11 @@ impl Render for Intro {
                 el.child(self.render_question(f32::from(window.viewport_size().height), cx)).child(
                     div().absolute().bottom_6().right_6().opacity(self.question_arrival()).child(
                         button::Button::new("intro-skip")
-                            .map(button::ButtonVariants::ghost)
+                            .custom(wearing(0xf4f4f4, 0x050505, 0x1c1c1c, cx))
                             .small()
                             .label("Skip")
                             .tooltip("Start with a small home network")
-                            .on_click(cx.listener(|this, _, _, cx| this.finish(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.skip(cx))),
                     ),
                 )
             })
@@ -731,6 +778,26 @@ mod tests {
         assert_eq!(intro.read_with(cx, |i, _| (i.question(), i.finished)), (Some(2), false));
         cx.simulate_keystrokes("down enter");
         assert!(intro.read_with(cx, |i, _| i.finished && i.choices().motion == Wish::Off));
+    }
+
+    /// Nothing is made ready for a floor, so nothing is asked about it.
+    #[gpui_kit::test]
+    fn a_floor_plan_needs_one_answer_and_no_file_comes_of_skipping(cx: &mut TestAppContext) {
+        let (intro, cx) = open(cx, true);
+        intro.update(cx, |i, _| i.asks_motion = false);
+        let floors = |i: &Intro| (i.finished, i.choices().making == Making::Floors);
+        cx.simulate_keystrokes("down down down down");
+        assert_eq!(intro.read_with(cx, |i, _| floors(i)), (false, true), "it is the last");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(intro.read_with(cx, |i, _| floors(i)), (true, true));
+
+        let (intro, cx) = open(cx, true);
+        cx.simulate_keystrokes("down down down down enter");
+        assert_eq!(intro.read_with(cx, |i, _| i.question()), Some(2), "how much may move");
+        cx.simulate_keystrokes("alt-left");
+        assert_eq!(intro.read_with(cx, |i, _| i.question()), Some(0));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(intro.read_with(cx, |i, _| floors(i)), (true, false));
     }
 
     #[gpui_kit::test]

@@ -334,7 +334,9 @@ impl Shell {
             }
             this.ready = true;
             start::remember(choices.making, cx);
-            if this.waiting.is_empty() {
+            if this.waiting.is_empty() && choices.making == Making::Floors {
+                this.begin_floors(window, cx);
+            } else if this.waiting.is_empty() {
                 let unit = settings::length_unit(cx);
                 let (first, _) = start::first(choices.making, choices.place, unit);
                 this.create_as(first, Some(choices.making), window, cx);
@@ -2968,6 +2970,7 @@ impl Shell {
                         .focus_visible(|el| el.border_color(theme.ring))
                         .relative()
                         .when(side == Side::Services, |el| el.child(crate::tour::mark("to-lifelines")))
+                        .when(side == Side::Floors, |el| el.child(crate::tour::mark("to-floors")))
                         .child(icon(glyph(side)).size(px(13.)))
                         .map(|el| {
                             if on || !tight {

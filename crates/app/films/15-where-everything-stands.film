@@ -1,0 +1,70 @@
+title Where everything stands
+about A floor plan gets its size, its devices and its rack, and each of them leads to the others.
+after 14-a-whole-network-on-one-page
+
+# Back to the office with the rack. Somebody has written down which port the desk is on.
+off
+key ctrl-shift-h
+wait 2
+key ctrl-k
+wait 0.5
+type Harbour Street
+wait 2
+key enter
+wait 3
+click rack-offer-hide
+click link:PC/SW-1
+click source-port
+wait 0.3
+key down
+key down
+key down
+key down
+key down
+key enter
+key escape
+click part:0.62,0.4
+key ctrl-s
+wait 5
+on
+wait 0.4
+say Whereabouts shows where everything stands in the building.
+look part:0.5,0.4 1.25
+click to-floors
+wait 0.6
+say Drop the plan of a floor on it: a PDF, a picture or a photo.
+drop ground floor.svg on floor-plan + 120,-20
+wait 1
+say Click both ends of a wall, and type how long it is.
+look part:0.48,0.5 1.4
+click place:113,143
+click place:1474,143
+type 18 m
+key enter
+wait 0.8
+say What is not placed yet waits at the left. Drag it to where it is.
+look part:0.42,0.5 1.2
+drag rack:Rack 1 to place:812,786
+drag device:PC to place:253,289
+drag device:PC 2 to place:480,289
+drag device:AP to place:544,423
+drag device:Printer to place:930,529
+check placed 5
+say Click a device, and see what it is joined to.
+look part:0.62,0.5 1.2
+click device:PC
+wait 1
+poster
+wait 0.8
+say A click there goes to the other end. It is in this rack.
+click joined-0
+wait 1.2
+say From here you get to the rack itself.
+click spot-show
+wait 1.6
+say And back to the floor, to where you were.
+key ctrl-shift-b
+wait 0.8
+look all
+click floor-fit
+wait 1.6

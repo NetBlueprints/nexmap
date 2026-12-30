@@ -303,7 +303,9 @@ impl Floors {
             ))),
             _ => None,
         };
-        let keys = window.last_input_was_keyboard().then(|| {
+        // Whoever types a length has set both points.
+        let pointing = self.tool != Tool::Scale || points < 2;
+        let keys = (pointing && window.last_input_was_keyboard()).then(|| {
             quiet(
                 "The arrow keys move a cross, with Shift further. Enter sets a point, and + comes closer.",
                 cx,
@@ -355,7 +357,8 @@ impl Floors {
             )
             .children(body)
             .children(keys)
-            // The drawing keeps clear of it, however much it says.
+            // The drawing keeps clear of it, however much it says. It stays there when the card says
+            // less, or the other end of a wall would go off as somebody aims at it.
             .child(
                 canvas(
                     {
@@ -364,7 +367,7 @@ impl Floors {
                             let again = this.clone();
                             let _ = this.update(cx, |this, cx| {
                                 let ends = f32::from(bounds.bottom() - this.origin.y);
-                                if (ends - this.card_ends).abs() > 0.5 {
+                                if ends - this.card_ends > 0.5 {
                                     this.card_ends = ends;
                                     cx.defer(move |cx| {
                                         let _ = again.update(cx, |_, cx| cx.notify());

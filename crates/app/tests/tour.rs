@@ -602,3 +602,25 @@ fn the_first_questions_fit_a_small_screen(cx: &mut TestAppContext) {
         press(cx, "enter");
     }
 }
+
+/// Somebody who has the floors off is not taken to them, and is told how they come back.
+#[gpui_kit::test]
+fn what_is_new_shows_no_floors_to_whoever_has_them_off(cx: &mut TestAppContext) {
+    let (bench, cx) = open_as(cx, false, |l| {
+        l.set_setting("settings", &json!({ "floors": false })).unwrap();
+    });
+    cx.update(|window, cx| window.dispatch_action(Box::new(nexmap_app::keys::TourNews), cx));
+    settle(cx);
+    assert!(bench.card(cx).is_none() && shown(cx, "floors-on"));
+    assert!(!cx.update(|_, cx| settings::get(cx).floors), "nothing is switched on unasked");
+    // The other tours are as they were.
+    bench.take(&RACKS, cx);
+    assert!(shown(cx, "tour-card"));
+    press(cx, "escape");
+
+    click(cx, "floors-on");
+    assert!(cx.update(|_, cx| settings::get(cx).floors));
+    assert_eq!(bench.card(cx).unwrap().read_with(cx, |c, _| c.tour().key), tour::NEWS.key);
+    wait(cx, 1_000);
+    assert!(!shown(cx, "floors-on"));
+}

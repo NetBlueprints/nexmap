@@ -18,11 +18,20 @@ pub fn shots() -> Vec<Shot> {
         ("intro-9-motion", Moment::Question(2), full),
         ("intro-10-place-small", Moment::Question(1), (880., 600.)),
     ];
+    // It is dark whatever the look of the system is. Its buttons have to be as well.
+    let others = [
+        ("intro-8-making-1280-dark", ThemeMode::Dark, (1280., 800.)),
+        ("intro-8-making-1280-light", ThemeMode::Light, (1280., 800.)),
+        ("intro-8-making-small", ThemeMode::Dark, (880., 600.)),
+    ]
+    .map(|(name, mode, size)| (name, mode, Moment::Question(0), size));
     moments
         .into_iter()
-        .map(|(name, moment, (width, height))| Shot {
+        .map(|(name, moment, size)| (name, ThemeMode::Dark, moment, size))
+        .chain(others)
+        .map(|(name, mode, moment, (width, height))| Shot {
             name: name.into(),
-            mode: ThemeMode::Dark,
+            mode,
             width,
             height,
             build: Box::new(move |window: &mut Window, cx: &mut App| -> AnyView {

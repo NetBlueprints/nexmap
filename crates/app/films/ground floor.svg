@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420mm" height="280mm" viewBox="0 0 2100 1400">
+<!-- An invented floor for the films. Drawn for NexMap, and of no real building. -->
+<rect width="2100" height="1400" fill="#fff"/>
+<g font-family="sans-serif" fill="none" stroke="#111" stroke-width="2">
+<path d="M150 190h1800v1050h-1800z" stroke-width="18" stroke-linejoin="miter"/>
+<path d="M150 810h420M670 810h280M1050 810h480M1630 810h320" stroke-width="14" stroke-linejoin="miter"/>
+<path d="M1300 190v620" stroke-width="12" stroke-linejoin="miter"/>
+<path d="M850 810v430M1300 810v430" stroke-width="12" stroke-linejoin="miter"/>
+<path d="M570 810v100a100 100 0 0 0 100 -100" stroke="#555"/>
+<path d="M950 810v100a100 100 0 0 0 100 -100" stroke="#555"/>
+<path d="M1530 810v100a100 100 0 0 0 100 -100" stroke="#555"/>
+<path d="M400 1240h110" stroke="#fff" stroke-width="22"/><path d="M400 1240v-110a110 110 0 0 1 110 110" stroke="#555"/>
+<path d="M240 190h160" stroke="#fff" stroke-width="12"/><path d="M240 185h160M240 195h160" stroke="#555"/>
+<path d="M490 190h160" stroke="#fff" stroke-width="12"/><path d="M490 185h160M490 195h160" stroke="#555"/>
+<path d="M740 190h160" stroke="#fff" stroke-width="12"/><path d="M740 185h160M740 195h160" stroke="#555"/>
+<path d="M990 190h160" stroke="#fff" stroke-width="12"/><path d="M990 185h160M990 195h160" stroke="#555"/>
+<path d="M1390 190h160" stroke="#fff" stroke-width="12"/><path d="M1390 185h160M1390 195h160" stroke="#555"/>
+<path d="M1650 190h160" stroke="#fff" stroke-width="12"/><path d="M1650 185h160M1650 195h160" stroke="#555"/>
+<g stroke="#8a8a8a">
+<rect x="250" y="340" width="170" height="85"/><circle cx="335" cy="455" r="22"/>
+<rect x="550" y="340" width="170" height="85"/><circle cx="635" cy="455" r="22"/>
+<rect x="850" y="340" width="170" height="85"/><circle cx="935" cy="455" r="22"/>
+<rect x="1420" y="420" width="400" height="160" rx="24"/>
+<circle cx="1490" cy="385" r="20"/><circle cx="1490" cy="615" r="20"/>
+<circle cx="1620" cy="385" r="20"/><circle cx="1620" cy="615" r="20"/>
+<circle cx="1750" cy="385" r="20"/><circle cx="1750" cy="615" r="20"/>
+<path d="M260 990h300v70h-300z"/><circle cx="410" cy="960" r="22"/>
+<path d="M1380 1230v-75h560M1540 1230v-75M1700 1230v-75"/>
+</g>
+<g fill="#222" stroke="none" font-size="30" text-anchor="middle">
+<text x="725" y="720">Office</text>
+<text x="1620" y="730">Meeting room</text>
+<text x="710" y="1190">Reception</text>
+<text x="1075" y="1190">Store</text>
+<text x="1690" y="1050">Kitchen</text>
+</g>
+<g stroke="#a33"><path d="M150 100h1800M150 80v40M1950 80v40"/></g><text x="1050" y="86" font-size="34" text-anchor="middle" fill="#a33" stroke="none">18 m</text>
+<path d="M1560 1300h390v70h-390z"/><text x="1755" y="1346" font-size="28" text-anchor="middle" fill="#222" stroke="none">Harbour Street, ground floor</text>
+</g></svg>

@@ -726,7 +726,7 @@ impl Shell {
 
     /// Makes a project that begins with the plan of a floor, and asks for that. Without one it can
     /// still begin with an empty floor.
-    fn begin_floors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn begin_floors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut document = nexmap_model::Document::new("Untitled");
         logo::give(&mut document, cx);
         let before = self.floors();

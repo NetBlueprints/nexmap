@@ -12,7 +12,10 @@
 //!
 //! `crates/app/films/README.md` explains every step.
 
-use std::{fmt, path::Path};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+};
 
 /// The whole film.
 pub const SIZE: (usize, usize) = (1920, 1080);
@@ -45,13 +48,15 @@ pub enum Target {
     Label(String),
     /// A device by its name, on whichever side is showing.
     Device(String),
+    /// A rack by its name, on a floor or waiting for a place on one.
+    Rack(String),
     /// A port by the name of its device and its own, in the racks or in the window with parts.
     Port(String, String),
     /// The middle of the link between two devices.
     Link(String, String),
     /// A unit of the rack at hand.
     Unit(i32),
-    /// A place on the flat drawing, in its own units.
+    /// A place on the drawing or on the floor, in its own units.
     Place(f64, f64),
     /// So far across and down the window, from 0 to 1.
     Part(f32, f32),
@@ -74,6 +79,8 @@ pub enum Count {
     Failed,
     /// Tasks that are not done.
     Tasks,
+    /// What stands on a floor.
+    Placed,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,6 +95,8 @@ pub enum Step {
     Click(Target, usize, bool),
     /// From the first, by way of the others, to the last.
     Drag(Vec<Target>),
+    /// A file that lies beside the script comes in from outside the window, and is let go there.
+    Drop(PathBuf, Target),
     Scroll(Target, f32, f32),
     /// Ctrl and the wheel, over something: so many pixels up, or down with a minus.
     Zoom(Target, f32),
@@ -146,7 +155,13 @@ pub fn all(folder: &Path) -> Result<Vec<Film>, Box<dyn std::error::Error>> {
         if path.extension().is_some_and(|e| e == "film") {
             let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let text = std::fs::read_to_string(&path)?;
-            films.push(read(&name, &text).map_err(|wrong| format!("{name}.film, {wrong}"))?);
+            let mut film = read(&name, &text).map_err(|wrong| format!("{name}.film, {wrong}"))?;
+            for (_, step) in &mut film.steps {
+                if let Step::Drop(file, _) = step {
+                    *file = folder.join(&*file);
+                }
+            }
+            films.push(film);
         }
     }
     let place = |f: &Film| f.name.split('-').next().and_then(|n| n.parse::<u32>().ok());
@@ -221,6 +236,10 @@ fn step(word: &str, rest: &str) -> Result<Step, String> {
             }
             Step::Drag(stops)
         }
+        "drop" => {
+            let (file, target) = rest.split_once(" on ").ok_or("drop it on what?")?;
+            Step::Drop(file.into(), target.parse()?)
+        }
         "scroll" => {
             let (target, by) = rest.rsplit_once(" by ").ok_or("scroll by how much?")?;
             let (x, y) = pair(by)?;
@@ -244,6 +263,7 @@ fn step(word: &str, rest: &str) -> Result<Step, String> {
                 "parts" => Count::Parts,
                 "failed" => Count::Failed,
                 "tasks" => Count::Tasks,
+                "placed" => Count::Placed,
                 other => return Err(format!("nothing is known about {other}")),
             };
             Step::Check(what, count.parse().map_err(|_| format!("{count} is not a number"))?)
@@ -281,6 +301,7 @@ impl std::str::FromStr for Target {
         };
         Ok(match text.split_once(':') {
             Some(("device", name)) => Self::Device(name.to_owned()),
+            Some(("rack", name)) => Self::Rack(name.to_owned()),
             Some(("port", rest)) => {
                 let (device, port) = two(rest)?;
                 Self::Port(device, port)
