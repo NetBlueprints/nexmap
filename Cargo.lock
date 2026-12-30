@@ -4825,6 +4825,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexmap-ground"
+version = "0.7.2"
+dependencies = [
+ "base64 0.22.1",
+ "nexmap-art",
+ "nexmap-engine",
+ "nexmap-import",
+ "nexmap-model",
+ "nexmap-picture",
+ "nexmap-plan",
+ "nexmap-rack",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "nexmap-images"
 version = "0.7.2"
 dependencies = [

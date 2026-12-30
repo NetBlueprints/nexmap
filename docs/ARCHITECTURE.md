@@ -14,6 +14,7 @@ person has agreed.
 | `nexmap-plan` | Changes and what-ifs: path check, stress test, layout, addressing, NexText, templates, compare, redact | model, engine |
 | `nexmap-rack` | Rack placement, power, cabling, gear catalogue, rack drawings | model, engine |
 | `nexmap-advice` | What helps most: the few single changes that keep most going when something fails | model, engine, plan, rack |
+| `nexmap-ground` | Floor plans: their scale, the outlines of rooms, where devices and racks stand, and finding them | model, engine, plan, rack |
 | `nexmap-services` | The kinds of service that homes and offices run: names, ports and needs, and finding them. See [SERVICES.md](SERVICES.md) | model |
 | `nexmap-images` | The pipeline for pictures that people bring: taken in, drawn anew, read back | picture |
 | `nexmap-picture` | Floor plans and other pictures on the canvas, made safe to keep and to draw | nothing of ours |

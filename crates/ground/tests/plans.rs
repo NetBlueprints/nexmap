@@ -1,0 +1,474 @@
+//! Scale, pictures, drawing rooms, placing and finding, on a made-up office.
+
+#![allow(clippy::unwrap_used)]
+
+use nexmap_engine::LengthUnit;
+use nexmap_ground::{
+    Refusal, find, outlines, picture,
+    placing::{self, Offer},
+    plans::{self, Lies, Start},
+    samples::office,
+    shape::Fault,
+    sheet::{Aim, Hit, Sheet, Sizes, To},
+    units,
+};
+use nexmap_model::*;
+
+fn at(x: f64, y: f64) -> Point {
+    Point { x, y }
+}
+
+fn dev(id: &str) -> SpotThing {
+    SpotThing::device(id.into())
+}
+
+fn made(word: &str, width: f64, height: f64) -> Picture {
+    let word = ["QUFB", "QUFC", "QUFD"][word.len() % 3];
+    picture::keep(&format!("data:image/png;base64,{word}"), width, height).unwrap()
+}
+
+fn near(a: Point, b: Point) -> bool {
+    (a.x - b.x).hypot(a.y - b.y) < 1e-6
+}
+
+#[test]
+fn a_length_between_two_points_gives_the_scale_and_moves_nothing() {
+    let mut doc = office();
+    let plan = Id::from("plan");
+    plans::clear_scale(&mut doc, &plan).unwrap();
+    assert_eq!(plans::metres(doc.floor_plans.get("plan").unwrap(), at(0., 0.), at(500., 0.)), None);
+    let before = (doc.spots.clone(), doc.room_outlines.clone());
+    let metres = units::read("32 ft 9.7 in", LengthUnit::Metres).unwrap();
+    let sized = plans::set_scale(&mut doc, &plan, at(100., 100.), at(1100., 100.), metres).unwrap();
+    assert_eq!(units::show(sized.width, LengthUnit::Metres), "20 m");
+    let long = plans::metres(doc.floor_plans.get("plan").unwrap(), at(0., 0.), at(300., 400.)).unwrap();
+    assert_eq!(units::show(long, LengthUnit::Metres), "5 m");
+    assert_eq!((doc.spots.clone(), doc.room_outlines.clone()), before);
+
+    // A slip of the unit is noticed, and changes nothing.
+    let slip = plans::set_scale(&mut doc, &plan, at(0., 0.), at(1000., 0.), 0.01);
+    assert_eq!(
+        slip.unwrap_err().to_string(),
+        "The whole floor would be 0.02 m by 0.01 m then, which cannot be right. Check the length and its unit."
+    );
+    let close = plans::set_scale(&mut doc, &plan, at(5., 5.), at(5.5, 5.), 1.);
+    assert_eq!(close, Err(Refusal::TooClose));
+    assert!(plans::set_scale(&mut doc, &plan, at(0., 0.), at(f64::NAN, 5.), 1.).is_err());
+    assert!(plans::set_scale(&mut doc, &plan, at(0., 0.), at(900., 5.), f64::NAN).is_err());
+    assert_eq!(doc.floor_plans.get("plan").unwrap().metres_per_unit, Some(sized.metres_per_unit));
+}
+
+#[test]
+fn north_is_kept_in_one_turn() {
+    let mut doc = office();
+    for (said, kept) in
+        [(Some(-90.), Some(270.)), (Some(-1e-20), Some(0.)), (Some(f64::NAN), None), (None, None)]
+    {
+        plans::set_north(&mut doc, &"plan".into(), said).unwrap();
+        assert_eq!(doc.floor_plans.get("plan").unwrap().north, kept);
+    }
+}
+
+#[test]
+fn a_new_plan_is_as_large_as_its_picture_or_as_said() {
+    let mut doc = office();
+    let one = made("a", 1600., 900.);
+    let id = plans::add(&mut doc, Some(&"upper".into()), Start::Picture(&one)).unwrap();
+    let plan = doc.floor_plans.get(id.as_str()).unwrap();
+    assert_eq!((plan.width, plan.height, plan.metres_per_unit), (1600., 900., None));
+    assert_eq!(plans::title(&doc, plan), "Harbour/North wing/First floor");
+    assert_eq!(plans::building(&doc, plan).unwrap().name, "North wing");
+    let small = plans::add(&mut doc, None, Start::Sized { width: 12., height: 8.5 }).unwrap();
+    let plan = doc.floor_plans.get(small.as_str()).unwrap();
+    assert_eq!((plan.width, plan.height, plan.metres_per_unit), (1200., 850., Some(0.01)));
+    assert_eq!(plans::title(&doc, plan), "Floor without a name");
+    let order = |doc: &Document| plans::in_order(doc).iter().map(|p| p.id.to_string()).collect::<Vec<_>>();
+    assert_eq!(order(&doc), ["plan", id.as_str(), small.as_str()]);
+    plans::move_before(&mut doc, &small, Some(&"plan".into())).unwrap();
+    assert_eq!(order(&doc), [small.as_str(), "plan", id.as_str()]);
+    plans::move_before(&mut doc, &small, None).unwrap();
+    assert_eq!(order(&doc), ["plan", id.as_str(), small.as_str()]);
+    let floors: Vec<String> = plans::floors_to_choose(&doc).into_iter().map(|c| c.reason).collect();
+    assert_eq!(floors, ["Has a plan already"; 2]);
+
+    for (width, height) in [(0., 5.), (-3., 5.), (f64::NAN, 5.), (1e9, 5.), (0.01, 0.01)] {
+        assert!(plans::add(&mut doc, None, Start::Sized { width, height }).is_err(), "{width} by {height}");
+    }
+    assert_eq!(plans::add(&mut doc, Some(&"gone".into()), Start::Empty), Err(Refusal::NoPlace));
+    let heavy = Picture { id: "other".into(), href: "A".repeat(MOST_PICTURES / 3 * 4 + 9).into(), ..one };
+    let refused = plans::add(&mut doc, None, Start::Picture(&heavy)).unwrap_err();
+    assert!(refused.to_string().contains("20 MB"), "{refused}");
+    assert_eq!(doc.floor_plans.len(), 3);
+}
+
+#[test]
+fn another_picture_takes_the_place_of_the_first_and_everything_stays() {
+    let mut doc = office();
+    let plan = Id::from("plan");
+    let kept = |doc: &Document| {
+        let p = doc.floor_plans.get("plan").unwrap();
+        (doc.spots.clone(), doc.room_outlines.clone(), p.metres_per_unit, p.width, p.height)
+    };
+    let before = kept(&doc);
+    // The first one, on a plan that has rooms already, fits onto the sheet.
+    assert_eq!(plans::set_picture(&mut doc, &plan, &made("a", 1000., 1000.)), Ok(Lies::Check));
+    let corners = |doc: &Document| plans::picture_corners(doc, doc.floor_plans.get("plan").unwrap()).unwrap();
+    assert_eq!((corners(&doc)[0], corners(&doc)[2]), (at(350., 0.), at(1650., 1300.)));
+    // One twice as sharp, of the same proportions, lies exactly there.
+    let old = corners(&doc);
+    assert_eq!(plans::set_picture(&mut doc, &plan, &made("bb", 2000., 2000.)), Ok(Lies::Same));
+    assert!(corners(&doc).iter().zip(old).all(|(a, b)| near(*a, b)));
+    assert_eq!(plans::set_picture(&mut doc, &plan, &made("ccc", 2000., 3000.)), Ok(Lies::Check));
+    assert_eq!(kept(&doc), before);
+    // What was under it before goes with the file. The design stays small.
+    let saved = load(to_json(&doc).unwrap().as_bytes()).unwrap().document;
+    assert_eq!(saved.assets.len(), 1);
+    plans::remove_picture(&mut doc, &plan).unwrap();
+    assert_eq!(kept(&doc), before);
+}
+
+#[test]
+fn a_picture_is_lined_up_by_two_points() {
+    let mut doc = office();
+    let plan = Id::from("plan");
+    plans::set_picture(&mut doc, &plan, &made("a", 1000., 650.)).unwrap();
+    let lies = |doc: &Document| doc.floor_plans.get("plan").unwrap().picture.clone().unwrap();
+    // Two marks of the picture, and where they should be.
+    let marks = [at(100., 100.), at(700., 400.)];
+    let from = marks.map(|m| lies(&doc).onto_plan(m));
+    let to = [at(300., 250.), at(500., 1400.)];
+    plans::line_up(&mut doc, &plan, from, to).unwrap();
+    let now = lies(&doc);
+    assert!(marks.iter().zip(to).all(|(m, t)| near(now.onto_plan(*m), t)), "{now:?}");
+    assert!(now.turn.is_some());
+    // Back again, it is as it was.
+    plans::line_up(&mut doc, &plan, to, from).unwrap();
+    assert!(near(lies(&doc).onto_plan(marks[1]), from[1]) && lies(&doc).turn.is_none());
+    assert_eq!(plans::line_up(&mut doc, &plan, [to[0]; 2], from), Err(Refusal::TooClose));
+}
+
+#[test]
+fn a_room_is_drawn_by_clicking_and_is_square() {
+    let doc = office();
+    let sheet = Sheet::new(&doc, &"plan".into()).unwrap();
+    let mut draft = outlines::Draft::default();
+    let mut click = |x: f64, y: f64| {
+        let corners = draft.corners().to_vec();
+        let last = corners.last().copied();
+        let aim = Aim {
+            at: at(x, y),
+            reach: 12.,
+            from: last.as_slice(),
+            before: (corners.len() > 1).then(|| (corners[corners.len() - 2], corners[corners.len() - 1])),
+            first: corners.first().copied().filter(|_| corners.len() > 2),
+            leave_out: None,
+        };
+        let snapped = sheet.snap(&aim);
+        (draft.go(snapped.at, 12.), snapped)
+    };
+    // The free space between the reception and the kitchen, clicked by a hand that shakes.
+    let (_, first) = click(644., 767.);
+    assert_eq!((first.at, first.to.as_slice()), (at(640., 760.), &[To::Corner][..]));
+    let (_, second) = click(1412., 768.);
+    assert_eq!(second.at, at(1420., 760.), "the corner of the open office and the kitchen");
+    let (_, third) = click(1416., 1100.);
+    assert_eq!(third.at.x, 1420., "along the wall of the kitchen");
+    let (_, fourth) = click(645., 1106.);
+    assert_eq!(fourth.at, at(640., 1100.), "square both ways");
+    let (done, last) = click(646., 764.);
+    assert_eq!((done, last.to.as_slice()), (Ok(outlines::Drawn::Closed), &[To::First][..]));
+    assert_eq!(draft.corners(), [at(640., 760.), at(1420., 760.), at(1420., 1100.), at(640., 1100.)]);
+
+    let mut doc = doc.clone();
+    let room = outlines::new_room(&mut doc, &"plan".into(), " Hall ").unwrap();
+    assert_eq!(plans::title(&doc, doc.floor_plans.get("plan").unwrap()), "Harbour/North wing/Ground floor");
+    let outline = outlines::draw(&mut doc, &"plan".into(), draft.corners(), Some(&room)).unwrap();
+    assert_eq!(doc.outline_at(&"plan".into(), at(900., 900.)).unwrap().id, outline);
+    assert_eq!(doc.locations.get(room.as_str()).unwrap().parent_id, Some("ground".into()));
+}
+
+#[test]
+fn a_wall_may_be_square_to_a_wall_that_is_askew() {
+    let doc = office();
+    let sheet = Sheet::new(&doc, &"plan".into()).unwrap();
+    let (a, b) = (at(1000., 800.), at(1080., 840.));
+    let aim = Aim {
+        at: at(1061., 881.),
+        reach: 8.,
+        from: &[b],
+        before: Some((a, b)),
+        first: None,
+        leave_out: None,
+    };
+    let found = sheet.snap(&aim);
+    let dot = (found.at.x - b.x) * (b.x - a.x) + (found.at.y - b.y) * (b.y - a.y);
+    assert!(dot.abs() < 1e-6 && found.to == [To::Square(b)], "{found:?}");
+    // A little further away nothing pulls.
+    let free = sheet.snap(&Aim { at: at(1030., 895.), ..aim });
+    assert_eq!((free.at, free.to.len()), (at(1030., 895.), 0));
+    // Points in one place, and points that are none, are no reason to stop.
+    let odd = Aim {
+        at: at(f64::NAN, 1.),
+        reach: 8.,
+        from: &[b, b],
+        before: Some((b, b)),
+        first: Some(b),
+        leave_out: None,
+    };
+    sheet.snap(&odd);
+}
+
+#[test]
+fn walls_that_cross_are_refused_and_nothing_changes() {
+    let mut draft = outlines::Draft::default();
+    for (x, y) in [(0., 0.), (90., 0.), (90., 90.)] {
+        assert_eq!(draft.go(at(x, y), 5.), Ok(outlines::Drawn::Corner));
+    }
+    assert_eq!(draft.go(at(90., 90.), 5.), Ok(outlines::Drawn::Nothing));
+    assert_eq!(draft.go(at(40., -20.), 5.), Err(Fault::Crosses));
+    assert_eq!(draft.corners().len(), 3);
+    assert!(draft.back() && draft.corners().len() == 2);
+
+    let mut doc = office();
+    let own = Id::from("outline-meeting");
+    let before = doc.clone();
+    let wrong = outlines::move_corner(&mut doc, &own, 0, at(950., 600.)).unwrap_err();
+    assert_eq!(wrong.to_string(), "This wall would cross or touch another wall of the same room.");
+    assert_eq!(doc, before);
+    assert_eq!(outlines::add_corner(&mut doc, &own, 0, at(480., 380.)), Ok(1));
+    assert_eq!(doc.room_outlines.get("outline-meeting").unwrap().corners[1], at(480., 380.));
+    outlines::remove_corner(&mut doc, &own, 1).unwrap();
+    assert_eq!(doc, before);
+    outlines::move_wall(&mut doc, &own, 3, at(-20., 0.)).unwrap();
+    let corners = &doc.room_outlines.get("outline-meeting").unwrap().corners;
+    assert_eq!((corners[0].x, corners[3].x, corners[1].x), (40., 40., 900.));
+    outlines::remove_corner(&mut doc, &own, 1).unwrap();
+    let few = outlines::remove_corner(&mut doc, &own, 1);
+    assert_eq!(few, Err(Refusal::Outline(Fault::TooFew)));
+    for corner in [7, usize::MAX - 1] {
+        outlines::move_corner(&mut doc, &own, corner, at(0., 0.)).unwrap();
+        outlines::move_wall(&mut doc, &own, corner, at(9., 9.)).unwrap();
+        outlines::remove_corner(&mut doc, &own, corner).unwrap();
+    }
+}
+
+#[test]
+fn an_outline_that_a_damaged_file_left_crossed_can_be_mended() {
+    let mut doc = office();
+    let bow = [at(0., 0.), at(90., 90.), at(90., 0.), at(0., 90.), at(-40., 45.)];
+    let id = doc.room_outlines.at(0).unwrap().id.clone();
+    doc.room_outlines.update(id.as_str(), |o| o.corners = bow.into());
+    outlines::move_corner(&mut doc, &id, 4, at(-30., 45.)).unwrap();
+    outlines::move_corner(&mut doc, &id, 1, at(90., -10.)).unwrap();
+    outlines::move_corner(&mut doc, &id, 2, at(90., 80.)).unwrap();
+    assert!(outlines::move_corner(&mut doc, &id, 2, at(20., -50.)).is_err(), "sound now, and stays so");
+}
+
+#[test]
+fn rooms_to_choose_begin_with_those_that_wait_to_be_drawn() {
+    let mut doc = office();
+    outlines::remove(&mut doc, &"outline-kitchen".into());
+    let list = outlines::rooms_to_choose(&doc, &"plan".into());
+    let short: Vec<(&str, &str)> =
+        list.iter().map(|c| (c.name.rsplit('/').next().unwrap(), c.reason.as_str())).collect();
+    assert_eq!(short.len(), 6, "all of them");
+    assert_eq!(short[0], ("Kitchen", "On this floor, not drawn yet"));
+    assert_eq!(short[5], ("Archive", "On another floor"));
+    assert!(doc.locations.contains("kitchen"), "the room outlives its outline");
+}
+
+#[test]
+fn placing_offers_the_room_and_never_sets_it() {
+    let mut doc = office();
+    let plan = Id::from("plan");
+    let kitchen = at(1700., 900.);
+    let put = placing::put(&mut doc, &plan, &dev("spare"), kitchen).unwrap();
+    assert_eq!(put.offer, Offer::Set("kitchen".into()));
+    assert_eq!(doc.devices.get("spare").unwrap().location_id, None);
+    placing::accept(&mut doc, &dev("spare"), &"kitchen".into()).unwrap();
+    assert_eq!(placing::offer(&doc, &dev("spare"), &plan, kitchen), Offer::Nothing);
+    // It goes to another room, and stays one thing with one spot.
+    let again = placing::put(&mut doc, &plan, &dev("spare"), at(300., 1000.)).unwrap();
+    assert_eq!(again.spot, put.spot);
+    assert_eq!(again.offer, Offer::Change { from: "kitchen".into(), to: "reception".into() });
+    assert_eq!(doc.devices.get("spare").unwrap().location_id, Some("kitchen".into()));
+    doc.devices.update("spare", |d| d.location_id = Some("ground".into()));
+    let more = placing::offer(&doc, &dev("spare"), &plan, at(300., 1000.));
+    assert_eq!(more, Offer::Narrow { from: "ground".into(), to: "reception".into() });
+    // In no room, or in one without a name, there is nothing to say.
+    assert_eq!(placing::offer(&doc, &dev("spare"), &plan, at(1000., 1000.)), Offer::Nothing);
+    outlines::set_room(&mut doc, &"outline-reception".into(), None).unwrap();
+    assert_eq!(placing::offer(&doc, &dev("spare"), &plan, at(300., 1000.)), Offer::Nothing);
+}
+
+#[test]
+fn a_rack_goes_to_a_room_as_in_the_rack_designer_and_takes_its_gear_along() {
+    let mut doc = office();
+    let plan = Id::from("plan");
+    let rack = SpotThing::rack("rack-2".into());
+    let put = placing::put(&mut doc, &plan, &rack, at(1700., 900.)).unwrap();
+    assert_eq!(put.offer, Offer::Change { from: "server".into(), to: "kitchen".into() });
+    placing::accept(&mut doc, &rack, &"kitchen".into()).unwrap();
+    assert_eq!(doc.racks.get("rack-2").unwrap().location_id, Some("kitchen".into()));
+
+    let there = placing::whereabouts(&doc, &dev("switch")).unwrap();
+    assert_eq!((there.at, there.rack), (at(1540., 260.), Some("rack-1".into())));
+    let refused = placing::put(&mut doc, &plan, &dev("switch"), at(9., 9.)).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "Switch 1 is in Rack 1. Place the rack, and all that is in it goes along."
+    );
+    // A device that is put into a rack waits there, and is back at its spot when it is out.
+    doc.devices.update("printer", |d| d.rack_id = Some("rack-1".into()));
+    assert_eq!(placing::whereabouts(&doc, &dev("printer")).unwrap().at, at(1540., 260.));
+    let shown = |doc: &Document| Sheet::new(doc, &"plan".into()).unwrap().spots.len();
+    let count = shown(&doc);
+    doc.devices.update("printer", |d| d.rack_id = None);
+    assert_eq!(
+        (placing::whereabouts(&doc, &dev("printer")).unwrap().at, shown(&doc)),
+        (at(1260., 180.), count + 1)
+    );
+}
+
+#[test]
+fn what_is_not_placed_begins_with_what_belongs_here() {
+    let doc = office();
+    let list = placing::not_placed(&doc, Some(&"plan".into()), None);
+    let short: Vec<(&str, &str)> = list.iter().map(|w| (w.name.as_str(), w.reason.as_str())).collect();
+    let here = "In Harbour/North wing/Ground floor/Meeting room";
+    assert_eq!(
+        short,
+        [
+            ("Camera 2", here),
+            ("Conference phone", here),
+            ("Room tablet", here),
+            ("Wall screen", here),
+            ("Camera 3", "No place yet"),
+            ("Internet", "Usually stands nowhere"),
+        ]
+    );
+    // Without a plan everything is there too, and so it is in a design without plans.
+    assert_eq!(placing::not_placed(&doc, None, None).len(), 6);
+    let mut bare = doc.clone();
+    bare.remove_floor_plan(&"plan".into());
+    assert_eq!(placing::not_placed(&bare, None, None).len(), 17);
+}
+
+/// No two of the squares lie on each other.
+fn are_apart(all: &[(Point, f64)]) -> bool {
+    all.iter().enumerate().all(|(i, (a, s))| {
+        all[..i].iter().all(|(b, t)| {
+            (a.x - b.x).abs() >= (s + t) / 2. * 0.98 || (a.y - b.y).abs() >= (s + t) / 2. * 0.98
+        })
+    })
+}
+
+#[test]
+fn all_of_a_room_is_put_in_it_in_rows_and_on_top_of_nothing() {
+    let mut doc = office();
+    let (plan, room) = (Id::from("plan"), Id::from("office"));
+    for n in 0..60 {
+        let device = Device::new(DeviceType::EndUser, 0., 0., doc.layers.at(0).unwrap().id.clone());
+        let id = Id::from(format!("new-{n}"));
+        doc.devices.insert(Device { id, name: format!("PC {n}"), location_id: Some(room.clone()), ..device });
+    }
+    doc.racks.insert(Rack { id: "new".into(), location_id: Some(room.clone()), ..Rack::new("Rack 9", 12) });
+    let size = |what: &SpotThing| if what.kind == SpotKind::Rack { 100. } else { 70. };
+    let filled = placing::put_all(&mut doc, &plan, &room, &size).unwrap();
+    assert_eq!((filled.spots.len(), filled.left), (61, 0));
+    let outline = doc.room_outlines.get("outline-office").unwrap();
+    let all: Vec<(Point, f64)> = doc.spots.iter().map(|s| (s.at(), size(&s.what))).collect();
+    assert!(are_apart(&all));
+    for id in &filled.spots {
+        let spot = doc.spots.get(id.as_str()).unwrap();
+        let side = size(&spot.what) * 0.98;
+        let own = Rect { x: spot.x - side / 2., y: spot.y - side / 2., width: side, height: side };
+        assert!(nexmap_ground::shape::holds(outline, own), "{own:?}");
+        assert_eq!(placing::offer(&doc, &spot.what, &plan, spot.at()), Offer::Nothing);
+    }
+    // Once more there is nothing left to do.
+    assert_eq!(placing::put_all(&mut doc, &plan, &room, &size).unwrap(), Default::default());
+
+    // What does not fit is said, and stays in the list.
+    let mut doc = office();
+    let filled = placing::put_all(&mut doc, &plan, &"meeting".into(), &|_| 220.).unwrap();
+    assert_eq!((filled.spots.len(), filled.left), (3, 1));
+    let missing = placing::put_all(&mut doc, &plan, &"archive".into(), &size);
+    assert_eq!(missing, Err(Refusal::NoOutline));
+    // Sizes that make no sense do not stop it.
+    for size in [0., f64::NAN, 1e-9, -4., f64::INFINITY] {
+        placing::put_all(&mut doc.clone(), &plan, &"meeting".into(), &|_| size).unwrap();
+    }
+}
+
+#[test]
+fn things_move_together_and_stop_at_the_edge() {
+    let mut doc = office();
+    let two = ["spot-desk-1".into(), "spot-desk-2".into()].into();
+    let apart =
+        |doc: &Document| doc.spots.get("spot-desk-2").unwrap().x - doc.spots.get("spot-desk-1").unwrap().x;
+    placing::move_by(&mut doc, &two, at(-5000., 10.));
+    assert_eq!((doc.spots.get("spot-desk-1").unwrap().at(), apart(&doc)), (at(0., 150.), 180.));
+    placing::move_by(&mut doc, &two, at(f64::NAN, f64::INFINITY));
+    assert_eq!(doc.spots.get("spot-desk-1").unwrap().at(), at(0., 150.));
+    placing::turn(&mut doc, &two, -90.);
+    assert_eq!(doc.spots.get("spot-desk-1").unwrap().turn, Some(270.));
+    placing::turn(&mut doc, &two, 720.);
+    assert_eq!(doc.spots.get("spot-desk-1").unwrap().turn, None);
+    placing::take_away(&mut doc, &two);
+    assert!(doc.devices.contains("desk-1") && doc.spot_of(&dev("desk-1")).is_none());
+}
+
+#[test]
+fn the_pointer_finds_what_is_on_top() {
+    let mut doc = office();
+    placing::put(&mut doc, &"plan".into(), &dev("spare"), at(230., 140.)).unwrap();
+    let sheet = Sheet::new(&doc, &"plan".into()).unwrap();
+    let size = |s: &Spot| if s.what.kind == SpotKind::Rack { (60., 100.) } else { (70., 30.) };
+    let sizes = Sizes { reach: 8., spot: &size };
+    let name = |x, y, changing: Option<&Id>| match sheet.hit(at(x, y), &sizes, changing) {
+        Some(Hit::Spot(s)) => s.what.id.to_string(),
+        Some(Hit::Room(o)) => o.id.to_string(),
+        Some(Hit::Corner(_, n)) => format!("corner {n}"),
+        Some(Hit::Wall(_, n, p)) => format!("wall {n} at {}, {}", p.x, p.y),
+        None => String::new(),
+    };
+    // Two that overlap: the nearer one.
+    assert_eq!((name(205., 140., None), name(226., 140., None)), ("desk-1".into(), "spare".into()));
+    // A quarter turn makes it high instead of wide.
+    assert_eq!(
+        (name(1080., 590., None), name(1110., 560., None)),
+        ("desk-3".into(), "outline-office".into())
+    );
+    assert_eq!((name(1540., 305., None), name(1000., 1000., None)), ("rack-1".into(), String::new()));
+    let own = Some(Id::from("outline-meeting"));
+    assert_eq!(name(63., 423., own.as_ref()), "corner 0");
+    assert_eq!(name(500., 416., own.as_ref()), "wall 0 at 500, 420");
+    assert_eq!(name(500., 416., None), "outline-office");
+    let chosen = sheet.within(Rect { x: 100., y: 100., width: 300., height: 100. });
+    assert_eq!(chosen.len(), 3);
+}
+
+#[test]
+fn everything_is_found_and_the_name_counts_most() {
+    let doc = office();
+    let plan = Id::from("plan");
+    let found = |typed: &str| find::find(&doc, typed, Some(&plan));
+    let names = |typed: &str| found(typed).into_iter().map(|f| f.name).collect::<Vec<_>>();
+    assert_eq!(names("camera"), ["Camera 1", "Camera 2", "Camera 3"]);
+    assert_eq!(found("camera 3")[0].about, "Not placed yet");
+    assert_eq!(found("camera 3")[0].at, None);
+    let switch = &found("192.0.2.2")[0];
+    assert_eq!(switch.about, "Address 192.0.2.2, In Rack 1, Harbour/North wing/Ground floor");
+    assert_eq!(switch.at, Some((plan.clone(), at(1540., 260.))));
+    assert_eq!(names("phone"), ["Front desk phone", "Conference phone"], "the one on this plan");
+    let kitchen = &found("KITCH")[0];
+    assert_eq!(
+        (kitchen.name.as_str(), kitchen.at.clone()),
+        ("Kitchen", Some((plan.clone(), at(1680., 1000.))))
+    );
+    assert_eq!(found("archive")[0].about, "Room, not drawn yet");
+    assert_eq!(found("ground")[0].target, find::Target::Floor(plan.clone()));
+    assert!(found("  ").is_empty() && found("no such thing").is_empty() && found("İ\u{0}").is_empty());
+    assert_eq!(names("switch 1"), ["Switch 1"]);
+}
