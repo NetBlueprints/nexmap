@@ -1285,3 +1285,30 @@ fn a_label_does_not_say_what_is_left_off_it() {
         assert_eq!(still_in(&text(fields), &gone), Vec::<&String>::new(), "{i}");
     }
 }
+
+/// From somebody's table to the printed page, with every question still open.
+#[test]
+fn a_messy_table_is_on_the_printed_page() {
+    let machines = include_str!("../../../import/tests/fixtures/services_machines.txt");
+    for (vms, table) in [
+        ("", include_str!("../../../import/tests/fixtures/services_school.txt")),
+        ("", include_str!("../../../import/tests/fixtures/services_wiki.txt")),
+        (machines, include_str!("../../../import/tests/fixtures/services_company.txt")),
+    ] {
+        let mut design = Document::new("From a table");
+        for text in [vms, table].iter().filter(|t| !t.is_empty()) {
+            let preview = nexmap_import::read_text(text, &design).unwrap();
+            preview.apply(&mut design);
+        }
+        let flat = |t: &str| t.split_whitespace().collect::<String>().to_lowercase();
+        let page =
+            flat(&words(&make(&design, &Choices { kind: Kind::Sheet, ..Default::default() }).unwrap().bytes));
+        let gone: Vec<&str> =
+            design.services.iter().map(|s| s.name.as_str()).filter(|n| !page.contains(&flat(n))).collect();
+        assert!(design.services.len() >= 40 && gone.is_empty(), "{gone:?}");
+        let open = design.open_names();
+        assert!(!open.is_empty(), "the test asks for nothing");
+        let first = flat(&open[0].name);
+        assert!(page.contains(&first), "{first} is not on the page");
+    }
+}
