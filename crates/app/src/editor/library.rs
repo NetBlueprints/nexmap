@@ -159,7 +159,7 @@ fn also(kind: &DeviceType) -> &'static str {
         AccessControl => "nac 802.1x posture security",
         WebFirewall => "waf application security",
         Proxy => "forward reverse gateway",
-        PointOfSale => "pos till cash register shop",
+        PointOfSale => "pos till cash register shop card reader payment",
         DigitalSign => "signage display screen",
         Tv => "television screen",
         ConferenceUnit => "video meeting room",
@@ -236,13 +236,20 @@ fn titled(kind: &str, look: &nexmap_model::Look) -> String {
 pub(super) fn fit(name: &str, also: &str, typed: &str) -> u8 {
     let name = name.to_lowercase();
     let last = name.rsplit([' ', ',']).next().unwrap_or_default();
+    let known = also.split(' ').any(|word| word == typed);
     match typed {
+        // Nothing typed yet, so all are as good.
+        "" => 0,
         _ if name == typed => 0,
         _ if last == typed => 1,
-        _ if name.starts_with(typed) => 2,
-        _ if name.contains(typed) => 3,
-        _ if also.split(' ').any(|word| word == typed) => 4,
-        _ => 5,
+        _ if name.strip_prefix(typed).is_some_and(|rest| rest.starts_with([' ', ','])) => 2,
+        // A short name such as AP comes before an API gateway. "Desk" is a desktop first, and
+        // not one look of a phone.
+        _ if known && !name.contains(',') => 3,
+        _ if name.starts_with(typed) => 4,
+        _ if name.contains(typed) => 5,
+        _ if known => 6,
+        _ => 7,
     }
 }
 
@@ -1035,6 +1042,8 @@ mod tests {
             let rank = |k: &DeviceType| fit(art(k).label(), also(k), typed);
             GROUPS.iter().flat_map(|(_, kinds)| kinds.iter()).min_by_key(|k| rank(k)).cloned()
         };
+        assert_eq!(best("ap"), Some(DeviceType::AccessPoint));
+        assert_eq!(best("api"), Some(DeviceType::ApiGateway));
         assert_eq!(best("phone"), Some(DeviceType::IpPhone));
         assert_eq!(best("switch"), Some(DeviceType::Switch));
         assert_eq!(best("ntp"), Some(DeviceType::TimeServer));

@@ -145,8 +145,13 @@ impl Floors {
                 || self.doc.people.iter().any(|p| p.devices.contains(&device.id))
         });
         let joined = device.map(|device| self.joined_to(&device, cx));
+        let back = self.led.as_ref().filter(|led| led.to == spot.id).map(|led| {
+            button("floor-led-back", Icon::ArrowLeft, format!("Back to {}", led.name))
+                .on_click(cx.listener(|this, _, _, cx| this.go_back(cx)))
+        });
         section()
             .gap_2()
+            .children(back)
             .child(div().flex().items_center().gap_1().child(eyebrow("On the plan", cx)))
             .child(fact("Stands in", room.unwrap_or_else(|| "No drawn room".into()), cx))
             .child(self.turning(spot, cx))

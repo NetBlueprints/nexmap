@@ -99,6 +99,9 @@ impl Floors {
         let words = match (self.waiting.len(), lines) {
             (_, 0) if finding => Some("Nothing is called that, on any floor or in the list."),
             (_, 1..) if finding => None,
+            (0, _) if self.doc.spots.is_empty() && !has_floor => Some(
+                "There are no devices or racks in this project yet. Once there is a floor, you can add them right on it.",
+            ),
             (0, _) if self.doc.spots.is_empty() => Some(
                 "There are no devices or racks in this project yet. Add the first one here, or double-click on the plan where it stands.",
             ),

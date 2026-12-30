@@ -111,6 +111,7 @@ impl Floors {
             return;
         };
         self.leave_tools(cx);
+        self.fits = true;
         audio::play(Sound::Place, cx);
         let slant = match self.is_photo() {
             true => " If other walls still lean, the photo was taken at a slant, and lengths can be off.",

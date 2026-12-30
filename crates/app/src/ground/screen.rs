@@ -24,7 +24,10 @@ use super::{
 };
 use crate::{
     assets::icon,
-    editor::fields::{Pick, chooser},
+    editor::{
+        fields::{Field, Pick, chooser},
+        spots::Spot,
+    },
     home::pieces::{dot, icon_button, quiet, tip},
     keys, overlay,
     running::plan::afloat,
@@ -178,6 +181,20 @@ impl Floors {
         cx.notify();
     }
 
+    /// Puts the keyboard in the name of the chosen device, among its details.
+    fn rename_picked(&mut self, cx: &mut Context<Self>) {
+        let one = if let [one] = self.picked.as_slice() { self.spot(one) } else { None };
+        match one.map(|s| &s.what.kind) {
+            Some(SpotKind::Device) => {
+                self.panel_open = Some(true);
+                self.inspector.update(cx, |i, cx| i.point_out(Spot::Field(Field::Name), cx));
+                cx.notify();
+            }
+            Some(_) => self.refuse("A rack is renamed on the side of the racks.", cx),
+            None => self.refuse("Choose one device to give it another name.", cx),
+        }
+    }
+
     fn toggle_panel(&mut self, window: &Window, cx: &mut Context<Self>) {
         let width = f32::from(window.viewport_size().width);
         let (_, panel) = self.sides(width);
@@ -302,7 +319,7 @@ impl Floors {
                 .children(said.then.clone().filter(|_| undo).map(|then| {
                     let words = match then {
                         Then::Another(_) => "Another",
-                        Then::PutAll => "Put them there",
+                        Then::PutAll => "Put into it",
                         Then::ReplaceToo(..) => "Replace it there too",
                     };
                     Button::new("floor-said-then")
@@ -729,10 +746,10 @@ impl Floors {
             PutAllHere => |this, window, cx| this.put_all(cx);
             SayRoom => |this, window, cx| {
                 // With nothing chosen it is about the floor, as the details are.
-                if this.room.is_none() && this.picked.is_empty() {
-                    this.rename_floor(None, window, cx);
-                } else {
-                    this.rename_room(window, cx);
+                match (&this.room, this.picked.is_empty()) {
+                    (None, true) => this.rename_floor(None, window, cx),
+                    (None, false) => this.rename_picked(cx),
+                    _ => this.rename_room(window, cx),
                 }
             };
             TurnRight => |this, window, cx| this.turn_picked(45., cx);

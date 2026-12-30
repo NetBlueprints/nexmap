@@ -685,25 +685,32 @@ impl Shell {
         }
         design.told_where = Told::Yes;
         let path = project.read(cx).path();
-        let words = format!("Saved as {}", transfer::save::whole_place_of(&path));
-        let inside = move |_: &mut App| {
-            let path = path.clone();
-            div()
-                .debug_selector(|| "saved-where".into())
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(div().flex_1().min_w_0().child(words.clone()))
-                .child(
-                    Button::new("saved-show")
-                        .outline()
-                        .small()
-                        .label("Show it")
-                        .on_click(move |_, _, cx| cx.reveal_path(&path)),
-                )
-                .into_any_element()
-        };
-        notes::tell_more(Notification::success("").id::<SavedWhere>(), inside, window, cx);
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let folder = transfer::save::place_of(&path);
+        let inside =
+            move |cx: &mut App| {
+                let path = path.clone();
+                div()
+                    .debug_selector(|| "saved-where".into())
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div().flex_1().min_w_0().text_sm().child(format!("Saved {name}")).child(
+                            div().text_xs().text_color(cx.theme().muted_foreground).child(folder.clone()),
+                        ),
+                    )
+                    .child(
+                        Button::new("saved-show")
+                            .outline()
+                            .small()
+                            .label("Show in folder")
+                            .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                    )
+                    .into_any_element()
+            };
+        let note = Notification::new().with_type(NotificationType::Success).id::<SavedWhere>();
+        notes::tell_more(note, inside, window, cx);
     }
 
     /// Joins a file to the design on screen, and follows how saving it goes.

@@ -33,7 +33,7 @@ mod session;
 #[cfg(feature = "frames")]
 mod shots;
 mod sites;
-mod spots;
+pub(crate) mod spots;
 pub(crate) mod sprites;
 mod stress;
 mod touring;

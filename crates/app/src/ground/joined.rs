@@ -4,11 +4,8 @@ use std::rc::Rc;
 
 use gpui_kit::{component::ActiveTheme as _, prelude::FluentBuilder as _, *};
 use nexmap_art::Icon;
-use nexmap_ground::{
-    find::Target,
-    joined::{How, Joined, joined},
-};
-use nexmap_model::{Device, DeviceType, Id, SpotThing};
+use nexmap_ground::joined::{How, Joined, joined};
+use nexmap_model::{Device, DeviceType, Id};
 
 use super::view::Floors;
 use crate::{
@@ -164,7 +161,7 @@ impl Floors {
             )
             .child(div().flex_none().text_xs().text_color(muted).child(word))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.reveal(&Target::Thing(SpotThing::device(far.clone())), window, cx);
+                this.follow_joint(far.clone(), window, cx);
             }))
             .into_any_element()
     }

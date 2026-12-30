@@ -17,7 +17,7 @@ use gpui_kit::{
 use nexmap_engine::LengthUnit;
 use nexmap_ground::{
     Refusal,
-    find::Found,
+    find::{Found, Target},
     lay::{self, Crowd},
     order::{self, Edge, Way},
     outlines::{self, Draft},
@@ -142,6 +142,13 @@ pub(crate) struct Stand {
     fits: bool,
 }
 
+/// From one thing to what it is joined to, and the way back.
+pub(super) struct Led {
+    pub(super) to: Id,
+    pub(super) name: String,
+    from: Stand,
+}
+
 pub struct Floors {
     pub(super) session: Entity<Session>,
     pub(super) inspector: Entity<Inspector>,
@@ -163,6 +170,8 @@ pub struct Floors {
     /// What was typed last, and the floor that was open then.
     pub(super) asked: Option<(String, Option<Id>)>,
     pub(super) joined: Option<super::joined::Known>,
+    /// The place that a line under "Joined to" led to, and where that was from.
+    pub(super) led: Option<Led>,
     pub(super) eye: Eye,
     pub(super) flight: Option<Flight>,
     /// A part to be shown once it is known how much of it fits.
@@ -339,6 +348,7 @@ impl Floors {
             found_at: 0,
             asked: None,
             joined: None,
+            led: None,
             eye: Eye::default(),
             flight: None,
             seek: None,
@@ -1204,6 +1214,7 @@ impl Floors {
         if matches!(tool, Tool::LineUp | Tool::Straighten | Tool::Crop) && plan.picture.is_none() {
             return self.refuse("There is no picture under this floor. Lay one under it first.", cx);
         }
+        let much = self.tool.says_much();
         self.tool = tool;
         (self.draft, self.snapped, self.naming, self.hand) = (Draft::default(), None, None, None);
         self.cross = None;
@@ -1216,7 +1227,7 @@ impl Floors {
             // One finds the two ends where one looks now, so nothing moves for that. Of a page
             // one has to see all to say which part it is.
             self.card_ends = if tool == Tool::Scale { SCALE_CARD } else { 0. };
-            self.fits |= tool == Tool::Crop;
+            self.fits = tool == Tool::Crop || self.fits && (!much || tool.says_much());
             self.said = None;
         }
         if tool != Tool::Select {
@@ -1339,6 +1350,28 @@ impl Floors {
         self.settle(cx);
         self.chosen_anew(cx);
         self.follow = true;
+    }
+
+    /// Goes to what the chosen thing is joined to, and remembers from where.
+    pub(super) fn follow_joint(&mut self, far: Id, window: &mut Window, cx: &mut Context<Self>) {
+        let from = self.stand();
+        let name = match self.picked.as_slice() {
+            [one] => self.spot(one).map(|s| placing::name(&self.doc, &s.what)),
+            _ => None,
+        };
+        self.reveal(&Target::Thing(SpotThing::device(far)), window, cx);
+        if let (Some(name), [to]) = (name, self.picked.as_slice())
+            && from.picked != self.picked
+        {
+            self.led = Some(Led { to: to.clone(), name, from });
+        }
+    }
+
+    pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(led) = self.led.take() {
+            self.stand_again(led.from, cx);
+            cx.notify();
+        }
     }
 
     /// Somebody has come here by themselves. What is chosen on the floor is what the details are

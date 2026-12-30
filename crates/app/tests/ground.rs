@@ -368,6 +368,20 @@ fn floors_are_gone_through_and_put_in_order(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_chosen_device_is_renamed_with_the_same_key(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, samples::office());
+    let start = bench.document(cx);
+    let at = start.spot_of(&device("printer")).map(|s| (s.x, s.y)).unwrap();
+    bench.click_at(cx, at.0, at.1);
+    press(cx, "f2");
+    settle(cx);
+    press(cx, "secondary-a");
+    type_in(cx, "Copier");
+    press(cx, "enter");
+    assert_eq!(bench.document(cx).devices.get("printer").unwrap().name, "Copier");
+}
+
+#[gpui_kit::test]
 fn a_floor_is_renamed_and_moved_where_its_name_is(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, samples::large());
     let order = |doc: &Document| plans::in_order(doc).iter().map(|p| p.id.clone()).collect::<Vec<Id>>();
@@ -1000,6 +1014,11 @@ fn a_device_says_what_it_is_joined_to(cx: &mut TestAppContext) {
     // It leads to the rack that the switch is in.
     click(cx, "joined-0");
     assert_eq!(floors.read_with(cx, |f, _| f.picked().to_vec()), ["spot-rack-1".into()]);
+    // And back to the desk, once.
+    click(cx, "floor-led-back");
+    assert_eq!(floors.read_with(cx, |f, _| f.picked().to_vec()), ["spot-desk-1".into()]);
+    choose(cx, "spot-rack-1");
+    assert!(bounds(cx, "floor-led-back").is_none());
     choose(cx, "spot-phone");
     assert!(joined(cx).is_empty() && bounds(cx, "no-cable").is_some());
     choose(cx, "spot-camera");

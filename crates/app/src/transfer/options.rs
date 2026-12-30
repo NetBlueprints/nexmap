@@ -778,7 +778,12 @@ impl ExportWindow {
             picks.push(((both, false), "Only access points and cameras".into()));
         }
         let one = |(kind, n): &(String, usize)| {
-            ((Kinds::from([kind.clone()]), false), SharedString::from(format!("Only {kind} ({n})")))
+            let name = match kind.as_str() {
+                kind if kind == point => "access points",
+                kind if kind == kinds::cameras() => "cameras",
+                kind => kind,
+            };
+            ((Kinds::from([kind.clone()]), false), SharedString::from(format!("Only {name} ({n})")))
         };
         picks.extend(here.iter().map(one));
         if has_racks {

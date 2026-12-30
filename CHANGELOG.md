@@ -46,6 +46,7 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **Skip at the first start** takes you to your library, and leaves no sample project in your folder.
 - The first time you save a project, NexMap says where its file is, with a button that shows it.
 - A tour that runs on a sample says so.
+- If you add a device by typing, short names are found first: "ap" is an access point, not an API gateway.
 
 ### Fixed
 

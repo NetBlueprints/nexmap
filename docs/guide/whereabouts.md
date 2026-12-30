@@ -42,7 +42,7 @@ To change a room, choose it. Drag a corner or a wall, click a wall twice for one
 
 A room may be drawn in two parts, also on two floors. They belong together.
 
-> If your devices came from a list with a column for the room, such as "Open office", these names are your rooms. Draw the room and choose the name, and all that the list has there belongs to it. **Put them there** then places the rest of them. Capitals and spaces make no difference.
+> If your devices came from a list with a column for the room, such as "Open office", these names are your rooms. Draw the room and choose the name, and all that the list has there belongs to it. **Put into it** then places the rest of them. Capitals and spaces make no difference.
 
 ## Add a device
 
@@ -88,7 +88,7 @@ After following such a link, **Back to** beside the name of the project returns 
 
 ### What it is joined to
 
-Choose a device, and **Joined to** at the right says where its cables go, such as `Switch 1 port 7`. Cables are followed through patch panels. Click one to go to the device at the other end.
+Choose a device, and **Joined to** at the right says where its cables go, such as `Switch 1 port 7`. Cables are followed through patch panels. Click one to go to the device at the other end, and **Back to** there returns to the first.
 
 - **Cable** is a cable drawn in the racks. **Ends here** is one that leads to this port, where nobody said how it goes on.
 - **On the diagram** is a link of the diagram without a cable yet. Where nobody said the port either, it says **Drawn on the diagram, no port yet**.
@@ -130,7 +130,7 @@ To show the floors on the whole screen, [present](present.md) them with the butt
 
 Pan and zoom as on the diagram. **Fit to window** (<kbd>F</kbd>) shows all of the floor. **The next floor** and **The floor before** are <kbd>Page Down</kbd> and <kbd>Page Up</kbd>.
 
-Double-click a floor in the list to give it another name, or use **Rename the floor**. With nothing chosen, <kbd>F2</kbd> does it too. Drag the floors to put them in order, or use **Move the floor up in the list** (<kbd>Alt</kbd>+<kbd>Up</kbd>) and **Move the floor down in the list** (<kbd>Alt</kbd>+<kbd>Down</kbd>). The menu of a right click has all of this, and **Delete the plan of the floor**. That says how many places go with the plan. The devices and racks stay in your project.
+Double-click a floor in the list to give it another name, or use **Rename the floor**. With nothing chosen, <kbd>F2</kbd> does it too, and with one device chosen it goes to the name of that. Drag the floors to put them in order, or use **Move the floor up in the list** (<kbd>Alt</kbd>+<kbd>Up</kbd>) and **Move the floor down in the list** (<kbd>Alt</kbd>+<kbd>Down</kbd>). The menu of a right click has all of this, and **Delete the plan of the floor**. That says how many places go with the plan. The devices and racks stay in your project.
 
 Racks are as large as they really are. Devices keep a size you can read, become dots where they are close together, and are counted when you are far out. Come closer to see them one by one.
 
