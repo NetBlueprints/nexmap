@@ -12,6 +12,10 @@ use nexmap_running::plan::{Ask, Design, Key};
 
 #[path = "life_paper/mod.rs"]
 mod paper;
+#[path = "life_views/mod.rs"]
+mod views;
+#[path = "life_views/random.rs"]
+mod views_random;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum To {
@@ -39,6 +43,8 @@ struct Dev {
     watts: Option<f64>,
     /// What it can carry, for a UPS or a strip.
     rated: Option<f64>,
+    /// In the one rack, on feed A (0), B (1) or both (2).
+    rack: Option<u8>,
     status: Status,
 }
 
@@ -164,10 +170,37 @@ fn is_doubtful(p: &Plan, l: &(usize, usize, bool, How)) -> bool {
     l.3 == How::Link && has_cable(p, l.0) && has_cable(p, l.1)
 }
 
+/// What gear in the rack is fed by where nobody has drawn its cords: the strip of its feed, or
+/// the UPS of that feed where the rack has no strips, or the wall. A strip hangs on the UPS of its
+/// feed. With strips in the rack and none on its own feed, it has no outlet.
+fn in_rack(p: &Plan, d: usize, feed: u8) -> Vec<Option<usize>> {
+    let on = |strip: bool, f: u8| {
+        (0..p.devs.len()).find(|i| {
+            let o = &p.devs[*i];
+            o.kind == DeviceType::Ups && o.strip == strip && o.rack == Some(f)
+        })
+    };
+    if p.devs[d].kind == DeviceType::Ups {
+        return vec![on(false, feed).filter(|_| p.devs[d].strip)];
+    }
+    let any_strip = on(true, 0).is_some() || on(true, 1).is_some();
+    let feeds = (0..2).filter(|f| feed == 2 || feed == *f);
+    feeds
+        .filter_map(|f| match on(true, f) {
+            Some(strip) => Some(Some(strip)),
+            None if any_strip => None,
+            None => Some(on(false, f)),
+        })
+        .collect()
+}
+
 fn sources(p: &Plan, d: usize) -> Vec<Option<usize>> {
     let said: Vec<Option<usize>> = p.plugs.iter().filter(|c| c.0 == d).map(|c| c.1).collect();
     if !said.is_empty() {
         return said;
+    }
+    if let Some(feed) = p.devs[d].rack {
+        return in_rack(p, d, feed);
     }
     use DeviceType::*;
     let mut out = Vec::new();
@@ -395,8 +428,13 @@ impl<'a> Calc<'a> {
         });
         // A way out that there was, and is not there now.
         let out = |up: &[bool], g: &[usize], d: usize| self.lines.iter().any(|l| up[*l] && g[*l] == g[d]);
-        let cut =
-            (0..up.len()).map(|d| up[d] && out(&self.calm, &self.calm_g, d) && !out(&up, &g, d)).collect();
+        // Where no line was in reach, it is cut off when it had others to talk to and has none.
+        let cut = (0..up.len())
+            .map(|d| match out(&self.calm, &self.calm_g, d) {
+                true => up[d] && !out(&up, &g, d),
+                false => up[d] && self.is_alone(d, &up, &g),
+            })
+            .collect();
         Now { who: who.collect(), svc: at.iter().map(|a| !a.is_empty()).collect(), dev: up, cut }
     }
 }
@@ -521,7 +559,13 @@ fn truth(p: &Plan, b: &Broken) -> Ends {
         dev: (0..p.devs.len()).map(|i| join(0, i, p.devs[i].status)).collect(),
         svc: (0..p.svcs.len()).map(|i| join(1, i, p.svcs[i].status)).collect(),
         who: (0..p.who.len()).map(|i| join(2, i, Status::Used)).collect(),
-        cut: (0..p.devs.len()).map(|i| join(3, i, p.devs[i].status)).collect(),
+        // What is planned, or no longer in use, is never told as newly cut off.
+        cut: (0..p.devs.len())
+            .map(|i| match p.devs[i].status {
+                Status::Used => join(3, i, Status::Used),
+                _ => End::GoesOn,
+            })
+            .collect(),
     }
 }
 
@@ -548,6 +592,11 @@ fn document(p: &Plan) -> Document {
         Status::Out => Some(Lifecycle::Decommissioned),
     };
     let ports = p.links.len();
+    let rack = Rack::new("R1", 48);
+    let (rack_id, mut ru) = (rack.id.clone(), 1);
+    if p.devs.iter().any(|d| d.rack.is_some()) {
+        doc.racks.insert(rack);
+    }
     for (i, d) in p.devs.iter().enumerate() {
         let mut own = Device::new(d.kind.clone(), 0., 0., layer.clone());
         (own.id, own.name, own.status) = (id('d', i), format!("d{i}"), state(d.status));
@@ -567,6 +616,15 @@ fn document(p: &Plan) -> Document {
                     ..Interface::new(format!("Port {n}"))
                 })
                 .collect();
+        }
+        if let Some(feed) = d.rack {
+            own.rack_id = Some(rack_id.clone());
+            own.ru = Some(ru);
+            ru += own.ru_span.unwrap_or(1).max(3);
+            own.power_feed = Some([PowerFeed::A, PowerFeed::B, PowerFeed::Both][feed as usize].clone());
+            if d.strip {
+                own.interfaces = (0..24).map(|n| Interface::new(format!("Outlet {n}"))).collect();
+            }
         }
         doc.devices.insert(own);
     }
@@ -657,7 +715,7 @@ fn keys(b: &Broken) -> Vec<Key> {
 fn app(p: &Plan, design: &Design, b: &Broken) -> Option<Ends> {
     let ask = Ask::whole(design, &keys(b))?;
     let end = |key: Key| match design.at(&key) {
-        Some(i) if design.is_dark(i) => End::Off,
+        Some(i) if design.is_off(i) => End::Off,
         Some(i) if ask.end(i).is_finite() => End::Stops(f64::from(ask.end(i))),
         _ => End::GoesOn,
     };
@@ -689,6 +747,8 @@ struct Has {
     guesses: bool,
     /// People at no device.
     anywhere: bool,
+    /// Power in a rack, by the feeds alone.
+    racks: bool,
     /// Everything has its place and its cable.
     placed: bool,
 }
@@ -762,7 +822,14 @@ fn random(dice: &mut Dice, has: Has) -> Plan {
         let transfer = strip && has.transfer && dice.one_in(2);
         let known = !(has.unknown_battery && dice.one_in(2));
         let watts = (!(has.unknown_watts && dice.one_in(3))).then(|| dice.pick(&[10., 50., 200.]));
+        let racked =
+            has.racks && matches!(kind, Server | Switch | Nas | Ups | Router) && !transfer && !dice.one_in(4);
+        let feed = if racked { dice.roll(if power { 2 } else { 3 }) as u8 } else { 0 };
+        // One strip and one UPS for each feed, so that it is plain which one it is.
+        let there = |d: &Dev| d.kind == Ups && d.strip == strip && d.rack == Some(feed);
+        let rack = (racked && !(power && p.devs.iter().any(there))).then_some(feed);
         p.devs.push(Dev {
+            rack,
             strip,
             transfer,
             wh: (power && !strip && known).then(|| dice.pick(&[40., 100., 333.])),
@@ -799,6 +866,7 @@ fn random(dice: &mut Dice, has: Has) -> Plan {
     if has.placed {
         if !p.devs.iter().any(|d| d.kind == Isp) {
             p.devs.push(Dev {
+                rack: None,
                 kind: Isp,
                 strip: false,
                 transfer: false,
@@ -816,7 +884,10 @@ fn random(dice: &mut Dice, has: Has) -> Plan {
     }
     let n = p.devs.len();
     for d in 1..n {
-        if p.devs[d].kind == Isp || dice.one_in(3) && !p.devs[d].transfer {
+        if p.devs[d].kind == Isp
+            || p.devs[d].rack.is_some() && (p.devs[d].kind == Ups || !dice.one_in(6))
+            || dice.one_in(3) && !p.devs[d].transfer
+        {
             continue;
         }
         for _ in 0..if p.devs[d].transfer { 2 } else { 1 + dice.roll(2) } {
@@ -945,6 +1016,9 @@ fn smaller(p: &Plan) -> Vec<Plan> {
         });
         if p.devs[d].status != Status::Used {
             with(&|q| q.devs[d].status = Status::Used);
+        }
+        if p.devs[d].rack.is_some() {
+            with(&|q| q.devs[d].rack = None);
         }
         if p.devs[d].rated.is_some() {
             with(&|q| q.devs[d].rated = None);
@@ -1079,7 +1153,7 @@ fn differ(p: &Plan, b: &Broken) -> Vec<(String, End, End)> {
     // Cut off is said of the first moment only, for now.
     let now = |e: End| matches!(e, End::Stops(t) if t < 0.05);
     for i in (0..said.cut.len()).filter(|i| !skip_d(*i)) {
-        let is_there = p.devs[i].kind != DeviceType::Ups && !p.lines_gone_only(b, i);
+        let is_there = p.devs[i].kind != DeviceType::Ups;
         if is_there
             && now(said.cut[i]) != now(own.cut[i])
             && own.cut[i] != End::NotKnown
@@ -1089,13 +1163,6 @@ fn differ(p: &Plan, b: &Broken) -> Vec<(String, End, End)> {
         }
     }
     out
-}
-
-impl Plan {
-    /// Reserved for ways out that the stress test knows and this calculation does not.
-    fn lines_gone_only(&self, _: &Broken, _: usize) -> bool {
-        !self.devs.iter().any(|d| d.kind == DeviceType::Isp)
-    }
 }
 
 type Kinds = std::collections::BTreeMap<String, (usize, String)>;
@@ -1174,7 +1241,9 @@ fn tell(p: &Plan) -> String {
             "d{i}={kind}{}{}{}{}",
             d.watts.map_or(" ?W".into(), |w| if w > 0. { format!(" {w}W") } else { String::new() }),
             d.wh.map_or(String::new(), |w| format!(" {w}Wh")),
-            d.rated.map_or(String::new(), |w| format!(" rated {w}")),
+            d.rated.map_or(String::new(), |w| format!(" rated {w}"))
+                + &d.rack
+                    .map_or(String::new(), |f| format!(" in the rack on {}", ["A", "B", "both"][f as usize])),
             if d.status == Status::Used { String::new() } else { format!(" {:?}", d.status) }
         )
     });
@@ -1192,6 +1261,15 @@ fn rounds(usual: usize) -> usize {
     std::env::var("ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(usual)
 }
 
+/// `SEED` for other designs than the usual ones.
+fn seed() -> u64 {
+    std::env::var("SEED")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(0x9e37_79b9_7f4a_7c15)
+}
+
 const PLAIN: Has = Has {
     cables: false,
     transfer: false,
@@ -1205,6 +1283,7 @@ const PLAIN: Has = Has {
     gaps: false,
     guesses: false,
     anywhere: false,
+    racks: false,
     placed: true,
 };
 
@@ -1226,6 +1305,8 @@ fn three_answers() {
         ("data kept on", Has { data: true, ..PLAIN }),
         ("gaps", Has { gaps: true, ..PLAIN }),
         ("people at no device", Has { anywhere: true, ..PLAIN }),
+        ("power in a rack", Has { racks: true, ..PLAIN }),
+        ("power in a rack, loose ends", Has { racks: true, placed: false, ..PLAIN }),
         ("proposed needs", Has { guesses: true, ..PLAIN }),
         (
             "everything",
@@ -1242,6 +1323,7 @@ fn three_answers() {
                 gaps: true,
                 guesses: true,
                 anywhere: true,
+                racks: false,
                 placed: false,
             },
         ),
@@ -1252,7 +1334,7 @@ fn three_answers() {
         if only.as_deref().is_some_and(|o| o != name) {
             continue;
         }
-        let (asked, answers, wrong, found) = compare(has, rounds(400), 0x9e37_79b9_7f4a_7c15);
+        let (asked, answers, wrong, found) = compare(has, rounds(400), seed());
         bad += wrong;
         println!("== {name}: {asked} questions, {answers} answers, {wrong} differ");
         for (what, (n, shown)) in found {
@@ -1313,6 +1395,7 @@ fn what_is_left_open() {
 fn the_calculation_follows_the_decisions() {
     use DeviceType::*;
     let dev = |kind: DeviceType| Dev {
+        rack: None,
         strip: false,
         transfer: false,
         wh: None,
@@ -1439,6 +1522,45 @@ fn the_calculation_follows_the_decisions() {
     p.svcs =
         vec![Svc { hosts: vec![To::Dev(0), To::Dev(2)], needs: vec![need(&[To::Dev(3)])], ..Svc::default() }];
     assert_eq!(truth(&p, &gone(1)).svc[0], End::GoesOn);
+
+    // 9. Cut off: a switch behind a router, with the line drawn elsewhere or not at all. One that
+    // was alone before is not newly cut off, nor is one that still has somebody.
+    let mut p = Plan {
+        devs: vec![dev(Isp), dev(Router), dev(Switch), dev(Server)],
+        links: vec![link(1, 2)],
+        ..Plan::default()
+    };
+    let cut = |p: &Plan, d: usize| truth(p, &gone(d)).cut;
+    assert_eq!(cut(&p, 1), [End::GoesOn, End::GoesOn, End::Stops(0.), End::GoesOn]);
+    p.links.push(link(2, 3));
+    assert_eq!(cut(&p, 1), [End::GoesOn; 4]);
+    // With the line behind the router, those left together are without it.
+    p.links.push(link(0, 1));
+    assert_eq!(cut(&p, 1)[2..], [End::Stops(0.), End::Stops(0.)]);
+    // An access point that a planned switch feeds is off before; the switch is not told as lost.
+    let p = Plan {
+        devs: vec![dev(Isp), dev(AccessPoint), Dev { status: Status::Planned, ..dev(Switch) }],
+        links: vec![link(0, 1), (1, 2, true, How::Link)],
+        ..Plan::default()
+    };
+    let ends = truth(&p, &gone(1));
+    assert_eq!((ends.dev[1], ends.cut[2]), (End::Off, End::GoesOn));
+
+    // 10. In a rack nobody has to draw cords: feed A is the strip on A, and that hangs on its UPS.
+    let racked = |kind, strip, feed| Dev { strip, rack: Some(feed), ..dev(kind) };
+    let p = Plan {
+        devs: vec![
+            racked(Ups, true, 0),
+            racked(Ups, false, 0),
+            racked(Server, false, 0),
+            racked(Nas, false, 2),
+        ],
+        ..Plan::default()
+    };
+    let ends = truth(&p, &gone(1));
+    assert_eq!(ends.dev[0], End::Stops(0.));
+    assert_eq!((ends.dev[2], ends.dev[3]), (End::Stops(0.), End::Stops(0.)));
+    assert_eq!(in_rack(&p, 3, 1), []);
 
     // Open through a proxy: it runs, and nobody can open it.
     let mut p = Plan { devs: vec![dev(Server), dev(Laptop)], links: vec![link(0, 1)], ..Plan::default() };
