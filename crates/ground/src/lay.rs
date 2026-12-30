@@ -83,8 +83,12 @@ impl Crowd {
 /// How wide and deep a rack is on its plan, in units. `None` for anything else, and while
 /// the plan has no scale.
 pub fn footprint(doc: &Document, plan: &FloorPlan, what: &SpotThing) -> Option<(f64, f64)> {
+    footprint_of(plan, doc.racks.get(what.id.as_str()).filter(|_| what.kind == SpotKind::Rack)?)
+}
+
+/// The same of a rack that need not be in the design yet.
+pub fn footprint_of(plan: &FloorPlan, rack: &Rack) -> Option<(f64, f64)> {
     let metres = plan.metres_per_unit.filter(|m| *m > 0.)?;
-    let rack = doc.racks.get(what.id.as_str()).filter(|_| what.kind == SpotKind::Rack)?;
     let (wide, deep) = in_metres(rack);
     Some((wide / metres, deep / metres))
 }

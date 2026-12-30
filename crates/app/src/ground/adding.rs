@@ -60,6 +60,8 @@ pub enum Goal {
 pub(super) struct Paper {
     /// Millimetres of paper to one pixel of the picture.
     pub mm: f64,
+    /// The file it is from. Its pages are mostly drawn at one scale.
+    pub file: PathBuf,
     pub scales: Vec<Scale>,
 }
 
@@ -82,6 +84,7 @@ pub(super) enum Step {
 #[derive(Clone)]
 pub(super) struct Choosing {
     file: PdfFile,
+    path: PathBuf,
     /// How large the file is.
     bytes: u64,
     pages: Vec<Page>,
@@ -124,7 +127,7 @@ fn open(path: &Path, cancel: &Cancel) -> Result<Opened, SharedString> {
             let all = file.pages(1, cancel).map_err(words)?;
             match all.pages.as_slice() {
                 [one] if all.count == 1 => {
-                    page(&file, one.number, cancel).map(|t| Opened::Taken(Box::new(t)))
+                    page(&file, path, one.number, cancel).map(|t| Opened::Taken(Box::new(t)))
                 }
                 _ => Ok(Opened::Pages(file, std::fs::metadata(path).map_or(u64::MAX, |m| m.len()), all)),
             }
@@ -151,7 +154,7 @@ fn words(why: PdfError) -> SharedString {
 }
 
 /// Reads one page.
-fn page(file: &PdfFile, number: u32, cancel: &Cancel) -> Result<Taken, SharedString> {
+fn page(file: &PdfFile, path: &Path, number: u32, cancel: &Cancel) -> Result<Taken, SharedString> {
     let plan = file.page(number, cancel).map_err(words)?;
     let (width, height) = match &plan.drawing {
         // Hundredths of a millimetre.
@@ -159,7 +162,7 @@ fn page(file: &PdfFile, number: u32, cancel: &Cancel) -> Result<Taken, SharedStr
         pdf::Drawing::Pixels { width, height, .. } => (f64::from(*width), f64::from(*height)),
     };
     let picture = picture::keep(&plan.drawing.href(), width, height).ok_or(KINDLESS)?;
-    let paper = Some(Paper { mm: plan.width_mm / width, scales: plan.scales });
+    let paper = Some(Paper { mm: plan.width_mm / width, file: path.to_owned(), scales: plan.scales });
     Ok(Taken { picture, paper, notes: plan.notes })
 }
 
@@ -170,9 +173,10 @@ fn small(page: &Page) -> Option<(u32, Arc<RenderImage>)> {
 }
 
 impl Choosing {
-    fn new(file: PdfFile, bytes: u64, all: Pages) -> Self {
+    fn new(file: PdfFile, path: PathBuf, bytes: u64, all: Pages) -> Self {
         let mut this = Self {
             file,
+            path,
             bytes,
             pages: Vec::new(),
             count: all.count,
@@ -262,15 +266,16 @@ impl Floors {
         let step = Step::Reading(format!("Reading {name}").into());
         self.start_adding(path, goal, step, window, cx);
         let path = path.to_owned();
+        let from = path.clone();
         self.aside(
             window,
             cx,
             move |cancel| open(&path, cancel),
-            |this, opened, window, cx| match opened {
+            move |this, opened, window, cx| match opened {
                 Opened::Taken(taken) => this.lay_below(*taken, window, cx),
                 Opened::Pages(file, bytes, all) => {
                     if let Some(adding) = &mut this.adding {
-                        adding.step = Step::Pages(Box::new(Choosing::new(file, bytes, all)));
+                        adding.step = Step::Pages(Box::new(Choosing::new(file, from, bytes, all)));
                     }
                 }
             },
@@ -337,7 +342,7 @@ impl Floors {
     fn take_page(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(adding) = &mut self.adding else { return };
         let Step::Pages(choosing) = &adding.step else { return };
-        let file = choosing.file.clone();
+        let (file, path) = (choosing.file.clone(), choosing.path.clone());
         let step = Step::Reading(format!("Reading page {number} of {}", adding.name).into());
         if let Step::Pages(choosing) = std::mem::replace(&mut adding.step, step) {
             self.last_file = Some((adding.name.clone(), choosing));
@@ -346,7 +351,7 @@ impl Floors {
         self.aside(
             window,
             cx,
-            move |cancel| page(&file, number, cancel),
+            move |cancel| page(&file, &path, number, cancel),
             |this, taken, window, cx| this.lay_below(taken, window, cx),
         );
         cx.notify();

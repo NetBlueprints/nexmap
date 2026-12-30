@@ -50,6 +50,8 @@ A room may be drawn in two parts, also on two floors. They belong together.
 
 Or double-click on the plan where it stands, or choose **Add a device here** in the menu of a right click. That adds one, and **Another** beside the message goes on with the same kind.
 
+For a **Rack**, NexMap asks how high it is, with the usual one on top. It is a real rack, in [Racks](rack-designer.md) as well, in the room where you put it, or else on that floor.
+
 It gets a name, which you change at the right, and belongs to the room it stands in. It is a device like any other, so it is on the diagram too.
 
 ## Place devices and racks

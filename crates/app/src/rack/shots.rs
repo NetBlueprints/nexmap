@@ -463,8 +463,19 @@ pub fn shots() -> Vec<Shot> {
     add("panel-behind", 1440., 900., with_a_phone, |this, _, cx| {
         this.show_single(true, cx);
         this.show_side(Side::Rear, cx);
-        this.zoom(2.4, Some(nexmap_model::Point { x: 300., y: 130. }), cx);
+        this.zoom(2.4, Some(nexmap_model::Point { x: 80., y: 130. }), cx);
     });
+    // The line "Next" stays the lowest when something is said above it.
+    for (name, size) in [("run-said", (1440., 900.)), ("run-said-small", (880., 600.))] {
+        add(name, size.0, size.1, site, |this, _, cx| {
+            this.show_single(true, cx);
+            let ends = (port(this.document(), "patch-01", 20), port(this.document(), "dist-02", 20));
+            if let (Some(a), Some(b)) = ends {
+                this.connect(a, b, cx);
+            }
+            this.say("Connected with something said after it.", crate::ui::Tone::Good, cx);
+        });
+    }
     add("cable-move", 1440., 900., site, |this, _, cx| {
         this.show_single(true, cx);
         let ends = (port(this.document(), "core-01", 1), port(this.document(), "dist-03", 30));

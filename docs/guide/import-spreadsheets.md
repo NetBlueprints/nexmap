@@ -31,23 +31,25 @@ yard-1,camera,Example,V2,cctv,Yard,10.20.30.11,Faces the gate,dome
 
 | Field | Columns it finds by itself |
 | --- | --- |
-| **Name** (needed) | name, device, device name, hostname, host, asset name. If none of them is there: item, product, article, and beside a quantity also description. |
-| **Type** | type, device type, device role, role, kind |
+| **Name** (needed) | name, device, device name, hostname, host, asset name, computer name. If none of them is there: item, product, article, and beside a quantity also description. |
+| **Type** | type, device type, device role, role, kind, asset type |
 | **Vendor** | vendor, manufacturer, make, brand |
-| **Model** | model, model number, model no, make/model. From **Make/Model**, the first word becomes the vendor. |
+| **Model** | model, model number, model no, model name, make/model. From **Make/Model**, the first word becomes the vendor. |
 | **Role** | role, device role, function |
 | **Location** | location, site, building, floor, room, rack. With a column each for the building, the floor and the room, all of them go in, as "Head Office, First, Closet 1F". |
-| **Management IP** | management ip, mgmt ip, ip, ip address, address, primary ip |
+| **Management IP** | management ip, mgmt ip, management address, mgmt address, ip, ip address, primary ip, IPv4, IP-Adresse, adresse ip. A column **Address** or **Host** too, if it holds IP addresses. The one for management comes first. |
 | **Notes** | notes, description, comment, remarks |
 | **Look** | look, form, form factor, variant |
 | **Status** | status, state, lifecycle. `Planned`, `Active`, `Maintenance` and `Decommissioned` are read. |
-| **Serial number** | serial, serial number, serial no |
-| **Asset tag** | asset tag, asset, asset number |
-| **Owner** | owner, owned by, used by, user, assigned to, person. Beside a column such as **Password**, a user is taken for a name to sign in with, and left out. |
+| **Serial number** | serial, serial number, serial no, s/n, service tag |
+| **Asset tag** | asset tag, asset, asset number, inventory number |
+| **Owner** | owner, owned by, used by, user, assigned to, checked out to, person. Beside a column such as **Password** or **Login**, or if one of them is `admin`, a user is taken for a name to sign in with, and left out. |
 | **Warranty ends** | warranty expiry, warranty ends, warranty |
 | **Quantity** | qty, quantity, count, amount, pcs, pieces |
 
 A list of parts with **Item** and **Qty** works as well. A row that asks for three adds three devices, "Server 1" to "Server 3", and up to 100 for one row. Without a column for the type, NexMap takes it from the name of the item where it knows it. A quantity that is not a whole number, such as `1.5`, `-3` or `two`, adds one device, and NexMap says so at the row and above the list of columns. After the import, the note counts what your design has gained. To put such a list in a rack, use [Paste a parts list](rack-designer.md).
+
+NexMap knows the usual names of the columns in lists from NetBox, Snipe-IT, GLPI and PRTG, in English. Columns that it does not know are named above the table, and you can match them by hand. In a list from NetBox, **Role** is the type and **Type** the model.
 
 Rows without a name are skipped. Notes count the rows as your sheet does, with the headings. NexMap says at each row what to look at before you import:
 

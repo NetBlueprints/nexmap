@@ -328,7 +328,7 @@ impl Floors {
                         .xsmall()
                         .label(words)
                         .on_click(cx.listener(move |this, _, window, cx| match &then {
-                            Then::Another(kind) => this.begin_another(kind.clone(), window, cx),
+                            Then::Another(sort) => this.begin_another(sort.clone(), window, cx),
                             Then::PutAll => {
                                 this.focus.focus(window, cx);
                                 this.put_all(cx);

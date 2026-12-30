@@ -13,6 +13,7 @@ use nexmap_ground::{
 };
 use nexmap_model::{Id, Point as Place, RoomOutline, SpotKind, SpotThing};
 
+use super::making::New;
 use super::{
     stage::{Drag, On, around},
     view::{Floors, Tool},
@@ -192,9 +193,10 @@ impl Floors {
     }
 
     fn look(&self, what: &SpotThing) -> Option<Look> {
-        if let Some(new) = self.hand.as_ref().and_then(|h| h.new.as_ref()).filter(|n| n.device.id == what.id)
+        if let Some(New::Device(_, device)) = self.hand.as_ref().and_then(|h| h.new.as_ref())
+            && device.id == what.id
         {
-            return Some(editor::look(&new.device));
+            return Some(editor::look(device));
         }
         self.doc.devices.get(what.id.as_str()).filter(|_| what.kind == SpotKind::Device).map(editor::look)
     }
@@ -641,7 +643,7 @@ impl Floors {
             }
         }
         if let Some(hand) = &self.hand {
-            let drawn = match lay::footprint(&self.doc, sheet.plan, &hand.what) {
+            let drawn = match self.footprint(sheet.plan, &hand.what) {
                 Some((wide, deep)) if wide.min(deep) * pen.scale >= 9. => {
                     Drawn::Rack(wide * pen.scale, deep * pen.scale)
                 }

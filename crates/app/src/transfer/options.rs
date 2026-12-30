@@ -143,7 +143,7 @@ impl ExportWindow {
             out.push(field("Addresses", own, cx).into_any_element());
         }
         if !self.secrets.is_empty() {
-            let choose = Self::pick(cx, |c, v| c.leave_secrets = Some(v));
+            let choose = Self::pick(cx, |c, keep: bool| c.leave_secrets = Some(!keep));
             let shown = if self.all_secrets { self.secrets.len() } else { SECRETS };
             let more = self.secrets.len().saturating_sub(shown);
             let own = div()
@@ -168,13 +168,7 @@ impl ExportWindow {
                         ),
                     )
                 })
-                .child(toggle(
-                    "leave-secrets",
-                    "Leave them out of this export",
-                    c.leaves_secrets(),
-                    cx,
-                    choose,
-                ))
+                .child(toggle("keep-secrets", "Keep them in this export", !c.leaves_secrets(), cx, choose))
                 .child(quiet("Your project stays as it is. Not every password can be recognised.", cx))
                 .when(kind == Kind::Package && matches!(c.sealed, Sealed::Protected(_)), |el| {
                     let words =
@@ -352,7 +346,8 @@ impl ExportWindow {
             Kind::Labels => self.label_options(&mut out, cx),
             Kind::Configs => self.config_options(&mut out, cx),
             Kind::SafeCopy => {
-                out.extend(self.kinds_option(|_| true, cx));
+                let kinds = self.kinds_option(|_| true, None, cx);
+                out.extend(kinds.map(|own| field("Show", own, cx).into_any_element()));
                 out.push(
                     toggle(
                         "keep-hardware",
@@ -705,7 +700,11 @@ impl ExportWindow {
         let stands: HashSet<&Id> =
             here.iter().filter(|s| s.what.kind == SpotKind::Device).map(|s| &s.what.id).collect();
         out.extend(self.only_option(&stands, racks, cx));
-        out.extend(self.kinds_option(|d| stands.contains(&d.id), cx));
+        let choose = Self::pick(cx, |c, v| c.floor_racks = v);
+        let name = format!("Racks ({racks})");
+        let switch =
+            (racks > 0).then(|| toggle("floor-racks", name, c.floor_racks, cx, choose).into_any_element());
+        let kinds = self.kinds_option(|d| stands.contains(&d.id), switch, cx);
         let fewer = here.iter().any(|s| !self.is_wanted(&s.what));
         let pictures = self.design.floor_plans.iter().any(|p| p.picture.is_some());
         let shown = div()
@@ -713,10 +712,7 @@ impl ExportWindow {
             .flex_col()
             .gap_1p5()
             .child(eyebrow("Show", cx))
-            .when(racks > 0, |el| {
-                let choose = Self::pick(cx, |c, v| c.floor_racks = v);
-                el.child(toggle("floor-racks", format!("Racks ({racks})"), c.floor_racks, cx, choose))
-            })
+            .children(kinds)
             .child(toggle("names", "Names", c.labels, cx, Self::pick(cx, |c, v| c.labels = v)))
             .when(!c.labels, |el| {
                 el.child(quiet(
@@ -777,6 +773,11 @@ impl ExportWindow {
         if both.is_subset(&all.0) {
             picks.push(((both, false), "Only access points and cameras".into()));
         }
+        if all.0.contains(kinds::cameras()) {
+            let mut rest = all.0.clone();
+            rest.remove(kinds::cameras());
+            picks.insert(1, ((rest, has_racks), "Without cameras".into()));
+        }
         let one = |(kind, n): &(String, usize)| {
             let name = match kind.as_str() {
                 kind if kind == point => "access points",
@@ -798,20 +799,21 @@ impl ExportWindow {
         });
         let now: Kept = (all.0.difference(&c.floor_leave_out).cloned().collect(), has_racks && c.floor_racks);
         if !seen.contains(&now) {
-            picks.push((now.clone(), "Your own choice".into()));
+            picks.push((now.clone(), "Own choice".into()));
         }
-        // Another floor may have kinds that this one has not, and they are left out as well.
+        // Another floor may have kinds that this one has not, and they are left out as well where
+        // only some are wanted.
         let known = kinds::among(self.design.devices.iter());
         let choose = Self::pick(cx, move |c, (kept, racks): Kept| {
-            let everything = kept == all.0 && racks == has_racks;
+            let whole = racks == has_racks && all.0.iter().all(|k| k == kinds::cameras() || kept.contains(k));
             for (kind, _) in &known {
-                if everything || kept.contains(kind) {
+                if kept.contains(kind) || (whole && !all.0.contains(kind)) {
                     c.floor_leave_out.remove(kind);
                 } else {
                     c.floor_leave_out.insert(kind.clone());
                 }
             }
-            c.floor_racks = racks || everything;
+            c.floor_racks = racks || whole;
         });
         let own = menu("floor-only", "What is on it", &now, picks, choose);
         let own = div().debug_selector(|| "floor-only".into()).child(own);

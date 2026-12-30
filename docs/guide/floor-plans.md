@@ -10,7 +10,7 @@ In [Whereabouts](whereabouts.md), a floor can have its plan under it: the drawin
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/whereaboutsscale-dark.webp"><img src="images/whereaboutsscale-light.webp" alt="Setting the scale: a line between the two ends of a wall on a floor plan, and a field for how long it is"></picture>
 
-If the page itself says what scale it has, such as 1:50, NexMap offers that, and says how large the sheet would be. It is only taken when you choose it, as pages are often printed at another size.
+If the page itself says what scale it has, such as 1:50, NexMap offers that, and says how large the sheet would be. It is only taken when you choose it, as pages are often printed at another size. If another page of the same file has a scale already, NexMap offers that first, such as **As Floor 1, 1:100**. It knows of the other page until you close NexMap.
 
 You can also choose **Skip for now**. You can draw, place and find everything without a scale, but nothing has a length. **Set the scale of the floor** is there whenever you know it, also to correct one. Nothing on the floor moves.
 
@@ -54,15 +54,14 @@ Choose **Export** on a floor. The kind [Floor plan](export.md#floor-plan) is cho
 | --- | --- |
 | **File type** | PDF, PNG or SVG. A PDF has a page for each floor, turned whichever way makes it larger. A picture has one floor. |
 | **Floor** | All of them, or one. It begins with the one that is open. NexMap says which floors are not in the file, and **Take all floors** changes that. |
-| **What is on it** | Everything, only access points and cameras, only one kind, or only racks |
-| **Leave out** | Any kinds of things, cameras with one click and the rest under **More kinds** |
-| **Racks** | Whether the racks are on it |
+| **What is on it** | Everything, without cameras, only access points and cameras, only one kind, or only racks. It turns the switches under it for you. |
+| **Show** | A switch for each kind of thing, and one for **Racks**. What is on is in the file. If there are many kinds, **More kinds** shows the rest. |
 | **Names** | Off, each thing says only what kind it is, and rooms and floors have no names |
 | **The plan under it** | The page or drawing under the floor. Only the part that the floor shows is in the file. What is written there can be read, also without **Names**. |
 | **Paper** | A4, A3 or Letter, for a PDF |
 | **Size** | 1 to 4 times, for a PNG |
 
-What you leave out is not in the file, and the legend counts only what is there. Your project keeps everything. A camera that is drawn in the plan itself stays, unless you leave out **The plan under it**.
+What is off is not in the file, and the legend counts only what is there. Your project keeps everything. A camera that is drawn in the plan itself stays, unless **The plan under it** is off.
 
 Where things stand so close together that their names have no room, NexMap says how many. A larger paper has room for more. A floor without a scale says **Not to scale**.
 

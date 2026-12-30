@@ -35,7 +35,7 @@ use super::{
     adding::{Adding, Choosing, Paper},
     below::Below,
     finding::Flight,
-    making::{New, Picking},
+    making::{New, Picking, Sort},
     naming::Naming,
     paint::Kept,
     shelf::FloorNaming,
@@ -115,8 +115,8 @@ pub(super) struct Said {
 /// What can be done next, at a button beside what was said.
 #[derive(Clone)]
 pub(super) enum Then {
-    /// One more device of the same kind.
-    Another(Kind),
+    /// One more of the same kind.
+    Another(Sort),
     /// The rest of what belongs to the chosen room goes into it.
     PutAll,
     /// The new picture goes under the other floors that showed the old one.
@@ -202,6 +202,8 @@ pub struct Floors {
     /// The kinds a new device can be, while they are shown.
     pub(super) picking: Option<Picking>,
     pub(super) made_last: Option<Kind>,
+    /// The rack that was added here last.
+    pub(super) made_rack: Option<&'static nexmap_rack::catalogue::RackKind>,
     /// Where the menu was opened.
     pub(super) asked_at: Option<Place>,
     /// Things that stand in another room than is written down.
@@ -370,6 +372,7 @@ impl Floors {
             hand: None,
             picking: None,
             made_last: None,
+            made_rack: None,
             asked_at: None,
             offers: Vec::new(),
             measured: Vec::new(),
@@ -855,10 +858,18 @@ impl Floors {
         places.into_iter().find(free).unwrap_or(start)
     }
 
+    /// How large a rack is on its plan, also one that is only in the hand.
+    pub(super) fn footprint(&self, plan: &FloorPlan, what: &SpotThing) -> Option<(f64, f64)> {
+        match self.hand.as_ref().filter(|h| h.what.is(what)).and_then(|h| h.new.as_ref()) {
+            Some(New::Rack(_, rack)) => lay::footprint_of(plan, rack),
+            _ => lay::footprint(&self.doc, plan, what),
+        }
+    }
+
     /// How large something is on the plan, for putting things beside each other.
     pub(super) fn body(&self, what: &SpotThing) -> f64 {
         let Some(plan) = self.open_plan() else { return 1. };
-        match lay::footprint(&self.doc, plan, what) {
+        match self.footprint(plan, what) {
             Some((wide, deep)) => wide.max(deep),
             None => lay::natural(plan),
         }

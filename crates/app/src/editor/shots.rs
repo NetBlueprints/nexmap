@@ -435,6 +435,12 @@ pub fn shots() -> Vec<Shot> {
     shots.extend(bench("description", (1440., 1300.), housed, |b, _, cx| {
         b.session().update(cx, |s, cx| s.select([Id::from("PP1")].into(), false, cx));
     }));
+    fn choose(b: &mut Workbench, id: &str, cx: &mut Context<Workbench>) {
+        b.session().update(cx, |s, cx| s.select([Id::from(id)].into(), false, cx));
+    }
+    shots.extend(bench("link-in-use", FULL, panelled, |b, _, cx| choose(b, "in-use", cx)));
+    shots.extend(bench("link-on-to", FULL, panelled, |b, _, cx| choose(b, "on-to", cx)));
+    shots.extend(bench("link-on-to-small", SMALL, panelled, |b, _, cx| choose(b, "on-to", cx)));
     shots.extend(bench("5000", FULL, large, |_, _, _| {}));
     shots.extend(tabbed("5000-panel", FULL, large, Tab::Inventory, |_, _, _| {}));
     let scattered = || {
@@ -713,6 +719,22 @@ fn housed() -> Document {
     }
     for (a, b) in [("SW01", "SRV-1"), ("SW01", "AP-1"), ("SW01", "AP-2")] {
         document.links.insert(Link::new(a.into(), b.into(), layer.clone()));
+    }
+    document
+}
+
+/// A line to a port that has a cable already, and one that ends at a patch panel.
+fn panelled() -> Document {
+    let mut document = housed();
+    let layer = document.layers.at(0).map(|l| l.id.clone()).unwrap_or_default();
+    for (id, (a, from), (b, to)) in [
+        ("in-use", ("AP-1", None), ("SW01", Some("gi13"))),
+        ("on-to", ("AP-2", None), ("PP1", Some("PP1-1r"))),
+    ] {
+        let mut link = Link::new(a.into(), b.into(), layer.clone());
+        (link.id, link.source_iface_id) = (id.into(), from.map(|p: &str| p.into()));
+        link.target_iface_id = to.map(|p: &str| p.into());
+        document.links.insert(link);
     }
     document
 }

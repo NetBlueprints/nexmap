@@ -13,17 +13,18 @@ Where everything stands: your floor plans, with your devices and racks on them.
   Then drag your devices and racks from **Not placed yet** to where they are, or put all of a room there at once.
   Whoever does not want it switches it off in the settings, and loses nothing.
 - **Floor plans come from a PDF or a picture**: choose the page, and click two points to say how large it is, or take the
-  scale the page names. Straighten a crooked scan, keep only a part of the page, and choose how strongly it shows. When
-  the plan is drawn anew, replace it, and everything on it stays where it is.
+  scale the page names, or that of another page of the same file. Straighten a crooked scan, keep only a part of the
+  page, and choose how strongly it shows. When the plan is drawn anew, replace it, and everything on it stays where it is.
 - **Rename floors where their names are**, with a double-click or F2, and put them in order by dragging or with
   Alt+Up and Alt+Down.
 - **Add devices right on the plan**: double-click where one stands, or press A, and choose what it is. Access points,
   cameras, printers and phones are on top, and several of a kind go down one after the other. Each is on the diagram too.
+  A rack asks how high it is, and is in Racks as well.
 - **The rooms of your list are the rooms you draw.** If you imported devices with their rooms, choose the name of a room as
   you draw it, and all that belongs there does. What stood there before is written into the room in the same step.
 - **Search all floors at once** for a device, a rack, a room or somebody, by name, address or serial number. Enter goes
   there. What is not placed yet is found too, and a chosen device says what it is joined to, such as "Switch 1 port 7",
-  also over a patch panel. A click goes there, and **Back to** returns.
+  also over a patch panel, and a switch names what is at the other end. A click goes there, and **Back to** returns.
 - **Show in Whereabouts** leads from a device, a rack, a room or Lifelines to where it stands, and **Back to** returns
   to where you were, after every link from one side to another.
 - **Work on many things at once**: drag a frame round them with Shift held, then line them up, space them
@@ -31,7 +32,7 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **Take a floor with you as a PDF, PNG or SVG**, with a scale bar, the day and a legend that counts what is there. A PDF
   has a page for each floor, and so has the handoff package. **Present** shows the floors too.
 - **A floor for the electrician**: choose **Only access points and cameras**, or any other kinds, and the file, its legend
-  and its counts have only those. Racks have a switch of their own.
+  and its counts have only those. **Without cameras** is there too, and each kind and the racks have a switch.
 - **A safe copy leaves floor plans out** unless you want them in it, and their pictures unless you want those too. Then
   only the part that a floor shows goes along, cut out and not just hidden. **Throw the rest away** does the same in
   your own project.
@@ -66,6 +67,8 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
   cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
   before, and lists the notes that it leaves out.
+- **A switch that is on means the same everywhere in the export window**: it is in the file. For lines that look like
+  passwords it was the other way round, and says **Keep them in this export** now.
 - **A cable can go from a rack to something outside it**, such as a phone or a camera: the cable tool finds it by name,
   and its details in Racks have **Connect it to a port**. They told you to put it in a slot before, from a list where it
   never was. The lists and Lifelines know such a cable, but no line is drawn to it in the rack.
@@ -83,6 +86,12 @@ Where everything stands: your floor plans, with your devices and racks on them.
   the one that the plan and the lists name. The list of power cords names it as well, as "not plugged in".
 - **Import a spreadsheet** takes a column such as "Used by", "User", "Assigned to" or "Person" for the owner. It says at
   the top and at the bottom which columns are not used, and before the import how many zones it will draw round sites.
+- **Import a spreadsheet** finds more columns by itself: "Mgmt address", "Management address", "IP-Adresse", "Service tag",
+  "Checked out to" and the usual ones in lists from NetBox, Snipe-IT, GLPI and PRTG. What it does not know is named, and
+  you can match it by hand. The address for management comes before any other, and a street is no longer taken for one.
+- Names to sign in with stay out of the owner: a user beside "Password", "Pass" or "Login", and "admin / …" with a
+  password behind it.
+- A list with "Name", "Hostname" and "Model" is read as devices, and no longer as ports.
 - **Import a spreadsheet** knows the words that **Paste a parts list** knows, such as "Core switch".
 - A "Tablet" in an import, in NexText or in the list of Lifelines is a tablet, so "every tablet" finds it, and
   "every smartphone" does not.
@@ -92,6 +101,11 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **The score of some racks falls, by up to 10 points.** Where a strip or a transfer switch trips, gear on one feed was
   hidden behind that, so a rack could score better because something in it trips. The score and the suggestions see such
   gear now.
+- **The score of a rack with cables to phones, cameras or access points in the rooms rises**, by up to 25 points. They count
+  neither as faults nor as weak points of the rack any more. In 36,000 made-up racks without such a cable, 398 scores
+  fell and none rose. With a few of these in each, 33,520 rose and 224 fell.
+- **A drawing without names** lists its places from A on, names several VLANs of one device by their letters alone, so
+  that these stay clear of what is beside them, and says "Without names" in the title block of a blueprint, not "Untitled".
 - Undoing **Add rack gear to the diagram** clears the selection and goes back to what you saw before.
 - The guide says how to start NexMap from the `.tar.gz`, and that a rule about workstations stands beside one about PCs.
 - **A file dropped right after a key was pressed** is taken now. Before, nothing happened until the pointer had moved.

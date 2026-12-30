@@ -539,6 +539,55 @@ fn a_page_of_a_pdf_becomes_a_floor_with_the_scale_it_names(cx: &mut TestAppConte
     assert_eq!(bench.document(cx).floor_plans.len(), 0);
 }
 
+/// The pages of one file mostly have one scale, so that of the first is offered for the next, and
+/// not taken before somebody says so.
+#[gpui_kit::test]
+fn the_scale_of_one_page_is_offered_for_the_next(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, undrawn());
+    let take = |cx: &mut VisualTestContext, page: &'static str| {
+        drop_on(cx, PAGES);
+        wait_to_see(cx, "adding-close");
+        if bounds(cx, "adding-new").is_some() {
+            click(cx, "adding-new");
+        }
+        wait_to_see(cx, page);
+        click(cx, page);
+        wait_to_see(cx, "floor-task");
+    };
+    take(cx, "plan-page-1");
+    assert!(bounds(cx, "scale-same-0").is_none(), "there is no other page yet");
+    let floors = bench.floors(cx);
+    let first = floors.read_with(cx, |f, _| f.floor().cloned().unwrap());
+    let doc = bench.document(cx);
+    // A scale that no page names, so it can only come from the other floor.
+    let metres = 17. / doc.floor_plans.get(first.as_str()).unwrap().width;
+    let session = bench.shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).session.clone());
+    session.update(cx, |s, cx| {
+        let set = |d: &mut Document| {
+            let _ = d.floor_plans.update(first.as_str(), |p| p.metres_per_unit = Some(metres));
+        };
+        s.attempt("Set the scale", cx, set);
+    });
+    settle(cx);
+    take(cx, "plan-page-2");
+    let second = floors.read_with(cx, |f, _| f.floor().cloned().unwrap());
+    assert_ne!(first, second);
+    let scale = |cx: &mut VisualTestContext| {
+        bench.document(cx).floor_plans.get(second.as_str()).unwrap().metres_per_unit
+    };
+    assert_eq!(scale(cx), None, "nothing is taken silently");
+    click(cx, "scale-same-0");
+    let doc = bench.document(cx);
+    let ratio = |id: &Id| {
+        let plan = doc.floor_plans.get(id.as_str()).unwrap();
+        plan.metres_per_unit.unwrap() * plan.picture.as_ref().unwrap().scale
+    };
+    assert!((ratio(&first) / ratio(&second) - 1.).abs() < 1e-6);
+    assert!(bounds(cx, "floor-task").is_none());
+    bench.undo(cx);
+    assert_eq!(scale(cx), None);
+}
+
 #[gpui_kit::test]
 fn a_scale_is_set_by_two_points_or_left_for_later(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, undrawn());
@@ -1356,6 +1405,77 @@ fn a_drawn_room_is_the_one_that_the_list_names(cx: &mut TestAppContext) {
         (0, 0)
     );
     assert!(doc.devices.iter().all(|d| d.location_id.is_none()));
+}
+
+/// A rack that is added here is a real one: it asks how high, and is in Racks.
+#[gpui_kit::test]
+fn a_rack_is_added_where_it_stands_and_is_in_racks(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, samples::office());
+    let floors = bench.floors(cx);
+    let before = bench.document(cx);
+    press(cx, "a");
+    type_in(cx, "rack");
+    press(cx, "enter");
+    assert!(bounds(cx, "floor-kinds").is_some(), "it asks how high");
+    assert_eq!(bench.document(cx), before);
+    type_in(cx, "wall 12");
+    press(cx, "enter");
+    let held = floors.read_with(cx, |f, _| f.in_hand().unwrap());
+    let kitchen = nexmap_ground::shape::middle(before.room_outlines.get("outline-kitchen").unwrap());
+    bench.click_at(cx, kitchen.x, kitchen.y);
+    press(cx, "escape");
+    let doc = bench.document(cx);
+    assert_eq!((doc.racks.len(), doc.devices.len()), (before.racks.len() + 1, before.devices.len()));
+    let new = doc.racks.iter().find(|r| !before.racks.contains(r.id.as_str())).unwrap();
+    assert_eq!(
+        (&new.name, new.ru_height, new.location_id.as_ref().map(Id::as_str)),
+        (&held, 12, Some("kitchen"))
+    );
+    assert!(before.racks.iter().all(|r| r.name != new.name));
+    let spot = doc.spot_of(&SpotThing::rack(new.id.clone())).unwrap();
+    assert!((spot.x - kitchen.x).abs() < 5. && (spot.y - kitchen.y).abs() < 5., "{spot:?}");
+    assert!(bench.words(cx).contains("in Racks as well"), "{}", bench.words(cx));
+    // A number is the height, and not a part of the width.
+    press(cx, "a");
+    type_in(cx, "rack");
+    press(cx, "enter");
+    type_in(cx, "9");
+    press(cx, "enter");
+    bench.click_at(cx, kitchen.x, kitchen.y);
+    press(cx, "escape");
+    assert_eq!(bench.document(cx).racks.iter().filter(|r| r.ru_height == 9).count(), 1);
+    bench.undo(cx);
+    press(cx, "a");
+    type_in(cx, "rack");
+    press(cx, "enter");
+    type_in(cx, "wall 12");
+    press(cx, "enter");
+    press(cx, "enter");
+    press(cx, "escape");
+    bench.undo(cx);
+    assert_eq!(bench.document(cx), doc);
+    press(cx, "a");
+    type_in(cx, "rack");
+    press(cx, "enter");
+    press(cx, "enter");
+    press(cx, "enter");
+    press(cx, "escape");
+    // Another is as high, and with the usual one a second Enter is enough.
+    click(cx, "floor-said-then");
+    press(cx, "enter");
+    press(cx, "escape");
+    press(cx, "a");
+    press(cx, "enter");
+    press(cx, "enter");
+    press(cx, "enter");
+    press(cx, "escape");
+    let doc = bench.document(cx);
+    let high = doc.racks.iter().filter(|r| r.ru_height == 12 && !before.racks.contains(r.id.as_str()));
+    assert_eq!(high.count(), 4);
+    for _ in 0..4 {
+        bench.undo(cx);
+    }
+    assert_eq!(bench.document(cx), before, "one step for each");
 }
 
 #[gpui_kit::test]

@@ -701,11 +701,11 @@ fn a_safe_copy_leaves_out_the_kinds_that_were_chosen(cx: &mut TestAppContext) {
     let view = bench.choose(cx, Kind::SafeCopy);
     view.update(cx, |v, cx| v.set(cx, |c| c.keep_floors = true));
     settle(cx);
-    assert!(cx.debug_bounds("leave-Printer").is_none() && cx.debug_bounds("kinds-left-out").is_none());
-    button(cx, "leave-Cameras");
+    assert!(cx.debug_bounds("show-Printer").is_none() && cx.debug_bounds("kinds-left-out").is_none());
+    button(cx, "show-Cameras");
     assert!(cx.debug_bounds("kinds-left-out").is_some());
     button(cx, "export-more-kinds");
-    button(cx, "leave-Printer");
+    button(cx, "show-Printer");
     button(cx, "export-save");
     bench.answer(cx, "Copy.nexmap");
     let copy = fs::read_to_string(bench.out("Copy.nexmap")).unwrap();
@@ -729,18 +729,27 @@ fn a_floor_goes_out_with_only_the_cameras_and_access_points(cx: &mut TestAppCont
         view.read_with(cx, |v, _| (v.choices().floor_leave_out.len(), v.choices().floor_racks))
     };
     assert_eq!(left(cx), (0, true));
-    // One thing is taken out by itself, and the menu says that it is a choice of one's own.
-    button(cx, "leave-Cameras");
-    button(cx, "floor-racks");
-    assert_eq!(left(cx), (1, false));
-    // One click for the opposite.
+    // Without cameras is one click.
     button(cx, "floor-only");
     for key in ["down", "down", "enter"] {
         press(cx, key);
     }
     let kinds: Vec<String> = view.read_with(cx, |v, _| v.choices().floor_leave_out.iter().cloned().collect());
+    assert_eq!((kinds, left(cx)), (vec!["Camera".to_owned()], (1, true)));
+    button(cx, "show-Cameras");
+    assert_eq!(left(cx), (0, true), "on is in the file");
+    // One thing is taken out by itself, and the menu says that it is a choice of one's own.
+    button(cx, "show-Cameras");
+    button(cx, "floor-racks");
+    assert_eq!(left(cx), (1, false));
+    // One click for the opposite.
+    button(cx, "floor-only");
+    for key in ["down", "down", "down", "enter"] {
+        press(cx, key);
+    }
+    let kinds: Vec<String> = view.read_with(cx, |v, _| v.choices().floor_leave_out.iter().cloned().collect());
     assert!(kinds.len() > 3 && !kinds.iter().any(|k| k == "Camera" || k == "Access point"), "{kinds:?}");
-    assert!(cx.debug_bounds("kinds-left-out").is_some() && cx.debug_bounds("leave-Printer").is_some());
+    assert!(cx.debug_bounds("kinds-left-out").is_some() && cx.debug_bounds("show-Printer").is_some());
     button(cx, "export-save");
     bench.answer(cx, "Floor.svg");
     let text = fs::read_to_string(bench.out("Floor.svg")).unwrap();

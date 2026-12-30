@@ -35,6 +35,12 @@ fn words(one: &Joined) -> (&'static str, String) {
         How::Cable => ("Cable", format!("{from}{to}{over}, by cable.")),
         How::Halfway => ("Ends here", format!("{from}{to}{over}. Nobody said where it goes on from there.")),
         How::Air => ("Wi-Fi", format!("{from}{to}, by Wi-Fi.")),
+        How::Line if one.from_panel => (
+            "Partly drawn",
+            format!(
+                "{from}{to}{over}. The way on from the panel is drawn on the diagram, and no cable is recorded for it yet."
+            ),
+        ),
         How::Line if !one.over.is_empty() => (
             "Partly drawn",
             format!(
@@ -138,6 +144,9 @@ impl Floors {
         };
         let far = one.far.clone();
         let under = match one.how {
+            How::Line if one.from_panel => {
+                Some(format!("Over {}, no cable from there yet", one.over.join(" and ")))
+            }
             How::Line if !one.over.is_empty() => {
                 Some(format!("Over {}, no cable to it yet", one.over.join(" and ")))
             }

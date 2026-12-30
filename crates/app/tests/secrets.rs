@@ -711,7 +711,7 @@ fn what_is_typed_while_exporting_is_looked_through_before_the_file_is_written(cx
             String::from_utf8_lossy(&made.bytes).contains(secret)
         };
         assert!(holds(cx));
-        let row = cx.debug_bounds("leave-secrets").unwrap();
+        let row = cx.debug_bounds("keep-secrets").unwrap();
         cx.simulate_click(gpui_kit::point(row.right() - px(8.), row.center().y), Default::default());
         settle(cx);
         assert!(!holds(cx), "it can be left out");

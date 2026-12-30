@@ -645,7 +645,7 @@ fn a_device_says_what_it_is_joined_to_and_no_more() {
 
 #[test]
 fn a_line_to_a_panel_goes_on_along_the_cable_from_there() {
-    use nexmap_ground::joined::{How, joined};
+    use nexmap_ground::joined::{How, Joined, joined};
     use nexmap_model::Link;
     let mut doc = nexmap_ground::samples::cabled();
     // The desk has only a line now, to the back of the panel whose front is cabled to the switch.
@@ -670,6 +670,15 @@ fn a_line_to_a_panel_goes_on_along_the_cable_from_there() {
     let [desk] = &of("desk-1")[..] else { panic!("one row") };
     assert_eq!((desk.how, desk.to.as_str(), desk.far.as_str()), (How::Line, "Switch 1 port 7", "switch"));
     assert_eq!(desk.over, ["Panel A port 1"]);
+    // The switch says the same from its end, once, and no longer that its cable ends at the panel.
+    let back: Vec<Joined> =
+        of("switch").into_iter().filter(|j| j.own.as_deref() == Some(&desk.to[14..])).collect();
+    let [back] = &back[..] else { panic!("one row: {back:?}") };
+    assert_eq!((back.how, back.to.as_str(), back.far.as_str()), (How::Line, "Desk 1", "desk-1"));
+    assert!(back.over == desk.over && back.from_panel && !desk.from_panel);
+    // Neither by Wi-Fi nor where no cable goes on.
+    let far: Vec<Id> = of("switch").into_iter().map(|j| j.far).collect();
+    assert!(!far.iter().any(|id| ["phone", "desk-2", "desk-3"].contains(&id.as_str())), "{far:?}");
     // Where no cable goes on, nobody said the port, or it is no cable at all, it ends at the panel.
     for (id, how, to) in [
         ("desk-2", How::Line, "Panel A port 3"),

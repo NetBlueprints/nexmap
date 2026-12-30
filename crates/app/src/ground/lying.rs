@@ -14,7 +14,7 @@ use gpui_kit::{
 use nexmap_art::Icon;
 use nexmap_engine::LengthUnit;
 use nexmap_ground::{plans, sheet::Aim, units};
-use nexmap_model::{Point as Place, Rect};
+use nexmap_model::{FloorPlan, Point as Place, Rect};
 
 use super::{
     adding::Goal,
@@ -236,7 +236,35 @@ impl Floors {
             };
             Some(Offer { metres, words, size: self.sized(&sized, cx) })
         };
-        paper.scales.iter().filter_map(offer).take(4).collect()
+        let same = self.offers_of_file(cx);
+        let own = paper.scales.iter().filter_map(offer);
+        // Another page says it already.
+        own.filter(|o| !same.iter().any(|s| (s.metres / o.metres - 1.).abs() < 0.01)).take(4).collect()
+    }
+
+    /// The scales that other pages of the same file have already, by their floors.
+    fn offers_of_file(&self, cx: &App) -> Vec<Offer> {
+        let paper = |p: &FloorPlan| self.papers.get(&p.picture.as_ref()?.picture_id);
+        let Some((plan, own)) = self.open_plan().and_then(|p| Some((p, paper(p)?))) else {
+            return Vec::new();
+        };
+        let mut out: Vec<Offer> = Vec::new();
+        for other in plans::in_order(&self.doc).into_iter().filter(|p| p.id != plan.id) {
+            let Some(from) = paper(other).filter(|from| from.file == own.file) else { continue };
+            let Some(ratio) = plans::on_paper(other, from.mm) else { continue };
+            let Some(metres) = plans::from_paper(plan, own.mm, ratio) else { continue };
+            let Ok(sized) = plans::sized(plan, metres) else { continue };
+            if out.iter().any(|o| (o.metres / metres - 1.).abs() < 0.01) {
+                continue;
+            }
+            // Two points are never clicked quite exactly.
+            let near = ratio.round().max(1.);
+            let is = if (ratio / near - 1.).abs() < 0.0005 { "" } else { "about " };
+            let words = format!("As {}, {is}1:{near}", plans::told_apart(&self.doc, other));
+            out.push(Offer { metres, words, size: self.sized(&sized, cx) });
+        }
+        out.truncate(3);
+        out
     }
 
     fn sized(&self, sized: &plans::Sized, cx: &App) -> String {
@@ -413,7 +441,7 @@ impl Floors {
 
     fn scale_body(&self, cx: &mut Context<Self>) -> Div {
         let bad = crate::theme::Signal::of(cx).bad;
-        let offers = self.offers(cx);
+        let (same, offers) = (self.offers_of_file(cx), self.offers(cx));
         let tried = self.tried(cx);
         let sound = matches!(tried, Some(Ok(_)));
         let slanted = self.measured.is_empty() && self.is_photo();
@@ -459,31 +487,38 @@ impl Floors {
                 )
             })
             .children(said.map(|(words, wrong)| quiet(words, cx).when(wrong, |el| el.text_color(bad))))
+            .when(!same.is_empty() && self.measured.is_empty(), |el| {
+                el.child(eyebrow("Or like another page of this file", cx))
+                    .children(self.scales("scale-same", same, cx))
+            })
             .when(!offers.is_empty() && self.measured.is_empty(), |el| {
                 let one = offers.len() == 1;
                 el.child(eyebrow(if one { "Or as the page says" } else { "Or one that the page names" }, cx))
-                    .children(offers.into_iter().enumerate().map(|(i, offer)| {
-                        let Offer { metres, words, size } = offer;
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2p5()
-                            .child(
-                                Button::new(("scale-offer", i))
-                                    .debug_selector(move || format!("scale-offer-{i}"))
-                                    .outline()
-                                    .small()
-                                    .label(words)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.take_offer_of_page(metres, cx);
-                                        this.focus.focus(window, cx);
-                                    })),
-                            )
-                            .child(
-                                quiet(format!("The sheet is {size} then"), cx).flex_1().min_w_0().truncate(),
-                            )
-                    }))
+                    .children(self.scales("scale-offer", offers, cx))
             })
+    }
+
+    /// Scales to choose from, each with how large the sheet would be.
+    fn scales(&self, id: &'static str, offers: Vec<Offer>, cx: &mut Context<Self>) -> Vec<Div> {
+        let row = |(i, Offer { metres, words, size }): (usize, Offer)| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .child(
+                    Button::new((id, i))
+                        .debug_selector(move || format!("{id}-{i}"))
+                        .outline()
+                        .small()
+                        .label(words)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.take_offer_of_page(metres, cx);
+                            this.focus.focus(window, cx);
+                        })),
+                )
+                .child(quiet(format!("The sheet is {size} then"), cx).flex_1().min_w_0().truncate())
+        };
+        offers.into_iter().enumerate().map(row).collect()
     }
 
     // ---- beside the drawing -------------------------------------------------------------

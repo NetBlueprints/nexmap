@@ -38,6 +38,9 @@ pub struct Joined {
     /// The panels on the way, with their ports. A line of the diagram has the one it is drawn to,
     /// where cables lead on from that.
     pub over: Vec<String>,
+    /// The cable is at this end, and the line of the diagram goes on from the last panel to the far
+    /// device. Otherwise such a line is at this end.
+    pub from_panel: bool,
     /// Whether somebody said which port it is at, there or here.
     pub port: bool,
 }
@@ -56,6 +59,18 @@ fn is_wireless(link: &Link) -> bool {
     ["wi-fi", "wifi", "wireless", "wlan", "802.11"].iter().any(|w| said.contains(w))
 }
 
+/// A line that somebody drew, and that stands for a cable.
+fn is_drawn(link: &Link) -> bool {
+    link.inferred != Some(true) && !is_wireless(link)
+}
+
+/// The port of a patch panel that a line is drawn to.
+fn panel_port(doc: &Document, device: &Id, iface: &Option<Id>) -> Option<PortRef> {
+    let is_panel = doc.devices.get(device.as_str()).is_some_and(|d| passes_through(&d.device_type));
+    let iface_id = iface.clone().filter(|_| is_panel)?;
+    Some(PortRef { device_id: device.clone(), iface_id })
+}
+
 /// All that a device is joined to: cables first, then what only the diagram says, and power last.
 pub fn joined(doc: &Document, device: &Device) -> Vec<Joined> {
     let name = |id: &Id| placing::name(doc, &SpotThing::device(id.clone()));
@@ -70,7 +85,7 @@ pub fn joined(doc: &Document, device: &Device) -> Vec<Joined> {
     };
     let mut out: Vec<Joined> = Vec::new();
     // The far port of each cable that is known to its end, by the own port.
-    let mut known: Vec<(Id, Id)> = Vec::new();
+    let mut known: Vec<(Id, PortRef)> = Vec::new();
     let has = doc.rack_cables.iter().any(|c| [&c.a_end, &c.b_end].iter().any(|e| e.device_id == device.id));
     // Many a device has no cable and no line to a panel, and needs none of this.
     let wiring = LazyCell::new(|| Wiring::new(doc));
@@ -90,9 +105,17 @@ pub fn joined(doc: &Document, device: &Device) -> Vec<Joined> {
                 TraceEnd::Reached => How::Cable,
                 _ => How::Halfway,
             };
-            known.push((port.id.clone(), last.port.device_id.clone()));
+            known.push((port.id.clone(), last.port.clone()));
             let far = last.port.device_id.clone();
-            out.push(Joined { how, own: own(port), far, to: named(&last.port), over, port: true });
+            out.push(Joined {
+                how,
+                own: own(port),
+                far,
+                to: named(&last.port),
+                over,
+                from_panel: false,
+                port: true,
+            });
         }
     }
     for link in doc.links.iter() {
@@ -112,9 +135,7 @@ pub fn joined(doc: &Document, device: &Device) -> Vec<Joined> {
         };
         // A line to a port of a panel goes on along the cable from there. The first piece is still
         // only drawn, so it is a line all the same.
-        let is_panel = doc.devices.get(far.as_str()).is_some_and(|d| passes_through(&d.device_type));
-        let panel = (far_id.clone().filter(|_| how == How::Line && is_panel))
-            .map(|iface_id| PortRef { device_id: far.clone(), iface_id });
+        let panel = panel_port(doc, far, &far_id).filter(|_| how == How::Line);
         let beyond = panel.and_then(|panel| {
             let (to, port) = wiring.leads_on(&panel).filter(|(to, _)| to.id != device.id)?;
             Some((panel, PortRef { device_id: to.id.clone(), iface_id: port.id.clone() }))
@@ -124,7 +145,9 @@ pub fn joined(doc: &Document, device: &Device) -> Vec<Joined> {
             None => (far, far_id),
         };
         // What a cable says already is not said twice.
-        let said = known.iter().any(|(port, to)| to == far && own_id.as_ref().is_none_or(|own| own == port));
+        let said = known
+            .iter()
+            .any(|(port, to)| to.device_id == *far && own_id.as_ref().is_none_or(|own| own == port));
         if said {
             continue;
         }
@@ -143,7 +166,52 @@ pub fn joined(doc: &Document, device: &Device) -> Vec<Joined> {
         let port = far_port.is_some() || own.is_some();
         let to = at(&name(far), far_port.as_deref());
         let over = beyond.iter().map(|(panel, _)| named(panel)).collect();
-        out.push(Joined { how, own, far: far.clone(), to, over, port });
+        out.push(Joined { how, own, far: far.clone(), to, over, from_panel: false, port });
+    }
+    // The same way from its other end: a cable of this device leads to a panel, and a line of the
+    // diagram goes on from there.
+    if has {
+        let mut led: Vec<Joined> = Vec::new();
+        for link in doc.links.iter().filter(|l| is_drawn(l)) {
+            let (a, b) = (
+                (&link.source_id, &link.source_iface_id, &link.source_interface),
+                (&link.target_id, &link.target_iface_id, &link.target_interface),
+            );
+            for ((far, far_iface, far_word), (panel, panel_iface, _)) in [(a, b), (b, a)] {
+                let Some(panel) = panel_port(doc, panel, panel_iface) else { continue };
+                let Some((to, port)) = wiring.leads_on(&panel) else { continue };
+                let Some(other) = doc.devices.get(far.as_str()) else { continue };
+                if to.id != device.id || *far == device.id {
+                    continue;
+                }
+                // Cables all the way say it already.
+                let said = |(own, end): &(Id, PortRef)| {
+                    *own == port.id
+                        && end.device_id == *far
+                        && far_iface.as_ref().is_none_or(|iface| *iface == end.iface_id)
+                };
+                if known.iter().any(said) {
+                    continue;
+                }
+                let far_port = far_iface.as_ref().and_then(|id| other.interface(id.as_str()));
+                let far_port = far_port.map(|p| p.name.as_str()).or(far_word.as_deref());
+                let row = Joined {
+                    how: How::Line,
+                    own: own(port),
+                    far: far.clone(),
+                    to: at(&name(far), far_port),
+                    over: vec![named(&panel)],
+                    from_panel: true,
+                    port: true,
+                };
+                if !led.contains(&row) {
+                    led.push(row);
+                }
+            }
+        }
+        // That a cable ends at the panel is only half of it then.
+        out.retain(|one| one.how != How::Halfway || !led.iter().any(|row| row.own == one.own));
+        out.extend(led);
     }
     out.sort_by_key(|j| j.how);
     out

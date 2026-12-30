@@ -326,6 +326,13 @@ pub fn from_paper(plan: &FloorPlan, mm_per_pixel: f64, ratio: f64) -> Option<f64
     (metres.is_finite() && metres > 0.).then_some(metres)
 }
 
+/// How many times larger the building is than the paper, from the scale that a plan has already.
+pub fn on_paper(plan: &FloorPlan, mm_per_pixel: f64) -> Option<f64> {
+    let metres = plan.metres_per_unit.filter(|m| *m > 0.)?;
+    let ratio = metres * 1000. * plan.picture.as_ref()?.scale / mm_per_pixel;
+    (ratio.is_finite() && ratio > 0.).then_some(ratio)
+}
+
 /// Sets the scale as it was worked out before, such as by [`from_paper`].
 pub fn set_metres(doc: &mut Document, id: &Id, metres_per_unit: f64) -> Result<Sized, Refusal> {
     let sized = sized(plan(doc, id)?, metres_per_unit)?;

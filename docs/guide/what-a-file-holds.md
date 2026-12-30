@@ -1,6 +1,6 @@
 # What a file holds
 
-What a switch leaves out is not in the file: not in the picture, and not hidden behind it either, as details, as a title or for a search. The preview is made from the same copy as the file. These are the choices of the [export window](export.md) that leave something out.
+Every switch in the export window means the same: on is in the file. What is off is not in it: not in the picture, and not hidden behind it either, as details, as a title or for a search. The preview is made from the same copy as the file. These are the choices of the [export window](export.md) that leave something out.
 
 ## By export
 
@@ -11,8 +11,8 @@ What a switch leaves out is not in the file: not in the picture, and not hidden 
 | **Documentation**, **Handoff package** | About the drawings only | About the drawings only | Always the whole design |
 | **Rack drawing** | Racks are "Rack 1" and rooms "Place A" | Has none | Only those racks. A cable that leaves them says so. |
 | **Lifelines** | Each thing says what kind it is, and the list is left out | Go with the names | Always all of it |
-| **Floor plan** | Each thing says what kind it is. What is written on the plan under it stays. | Has none | Only that floor. With [**What is on it**](floor-plans.md#give-a-floor-to-somebody), only those kinds of things: the others are not drawn, not named and not counted. **Racks** has a switch of its own. |
-| **Safe copy** | Always without names | Always with other ones | [Kinds of things](passwords.md#save-a-safe-copy) can be left out |
+| **Floor plan** | Each thing says what kind it is. What is written on the plan under it stays. | Has none | Only that floor. Each [kind of thing](floor-plans.md#give-a-floor-to-somebody) has a switch, and so have racks. What is off is not drawn, not named and not counted. |
+| **Safe copy** | Always without names | Always with other ones | [Kinds of things](passwords.md#save-a-safe-copy) can be switched off |
 
 The sheet, the install packet and the lists are there for their names, so they have no such switch. For someone who must not see them, use a [safe copy](passwords.md#save-a-safe-copy).
 

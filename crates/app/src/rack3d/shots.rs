@@ -79,6 +79,10 @@ pub fn shots() -> Vec<Shot> {
         single(this, "core", cx);
         aim(this, (240., 1500., 0.), 0.5, 0.2, 900.);
     });
+    add("close-rear", 1440., 900., site, |this, _, cx| {
+        single(this, "core", cx);
+        aim(this, (240., 1890., -100.), 3.3, 0.05, 700.);
+    });
     add("near", 1440., 900., site, |this, _, cx| {
         row(this, cx);
         aim(this, (300., 1560., 0.), -0.45, 0.16, 2300.);

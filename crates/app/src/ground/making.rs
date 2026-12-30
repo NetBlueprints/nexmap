@@ -10,8 +10,13 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_ground::placing;
-use nexmap_model::{Device, DeviceType, Document, Id, Point as Place, SpotThing};
+use nexmap_engine::LengthUnit;
+use nexmap_ground::{placing, units};
+use nexmap_model::{Device, DeviceType, Document, Id, Point as Place, Rack, SpotThing};
+use nexmap_rack::{
+    areas,
+    catalogue::{RACK_KINDS, RackKind, rack_kind},
+};
 
 use super::view::{Floors, Hand, Then, Tool};
 use crate::{
@@ -28,17 +33,96 @@ pub(super) struct Picking {
     _heard: Subscription,
 }
 
-/// A device that is in the hand and not in the design yet.
-pub(super) struct New {
-    pub kind: Kind,
-    pub device: Device,
+/// What can be added here, to begin another one like it.
+#[derive(Clone)]
+pub(super) enum Sort {
+    Device(Kind),
+    Rack(&'static RackKind),
+}
+
+/// Something that is in the hand and not in the design yet.
+pub(super) enum New {
+    Device(Kind, Box<Device>),
+    /// A rack is a real one, which is in Racks as well.
+    Rack(&'static RackKind, Box<Rack>),
+}
+
+impl New {
+    fn sort(&self) -> Sort {
+        match self {
+            Self::Device(kind, _) => Sort::Device(kind.clone()),
+            Self::Rack(kind, _) => Sort::Rack(kind),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Device(_, device) => &device.name,
+            Self::Rack(_, rack) => &rack.name,
+        }
+    }
+
+    fn what(&self) -> SpotThing {
+        match self {
+            Self::Device(_, device) => SpotThing::device(device.id.clone()),
+            Self::Rack(_, rack) => SpotThing::rack(rack.id.clone()),
+        }
+    }
 }
 
 /// What mostly stands on a floor, in the order it is asked for.
-const USUAL: [DeviceType; 8] = {
+const USUAL: [DeviceType; 9] = {
     use DeviceType::*;
-    [AccessPoint, Camera, Printer, IpPhone, EndUser, Laptop, DoorController, Tv]
+    [AccessPoint, Camera, Printer, IpPhone, EndUser, Laptop, DoorController, Tv, DeviceType::Rack]
 };
+
+/// The rack that is most likely meant, and why: one of the look that was asked for, the last one
+/// added here, or one like most of the others.
+fn usual_rack(
+    doc: &Document,
+    last: Option<&'static RackKind>,
+    look: Option<&str>,
+) -> (&'static RackKind, &'static str) {
+    let by_look = match look {
+        Some("two-post") => Some("open-42u"),
+        Some("four-post") => Some("frame-42u"),
+        Some("wall") => Some("wall-12u"),
+        _ => None,
+    };
+    if let Some(kind) = by_look.and_then(rack_kind) {
+        return (kind, "Usual");
+    }
+    if let Some(last) = last {
+        return (last, "Added last");
+    }
+    let like =
+        |kind: &RackKind| doc.racks.iter().filter(|r| r.preset_id.as_deref() == Some(kind.key)).count();
+    // The first of those that are equally many.
+    let most = RACK_KINDS.iter().rev().max_by_key(|kind| like(kind)).filter(|kind| like(kind) > 0);
+    most.map_or((&RACK_KINDS[0], "Usual"), |kind| (kind, "Like the others"))
+}
+
+/// How high the rack is, and what kind, with the usual one on top.
+fn racks(usual: (&'static RackKind, &'static str), unit: LengthUnit) -> Vec<PickerChoice> {
+    // What a unit of height is, in metres.
+    const UNIT: f64 = 0.04445;
+    let mut all: Vec<&RackKind> = RACK_KINDS.iter().collect();
+    all.sort_by_key(|kind| kind.key != usual.0.key);
+    let choice = |kind: &RackKind| PickerChoice {
+        key: kind.key.into(),
+        icon: Some(editor::device_icon(&DeviceType::Rack)),
+        // Nearly all are 19 inches wide, so that is no news.
+        title: kind.label.trim_end_matches(", 19-inch").into(),
+        detail: match kind.key == usual.0.key {
+            true => usual.1.into(),
+            false => format!("{} inside", units::show(f64::from(kind.height) * UNIT, unit)).into(),
+        },
+        // Without the 19 inches, or a 9 would find every one of them.
+        also: format!("{} units {}", kind.height, kind.hint).to_lowercase(),
+        deep: false,
+    };
+    all.into_iter().map(choice).collect()
+}
 
 /// Every kind there is, with what one mostly looks for here on top.
 fn choices(last: Option<&Kind>) -> Vec<PickerChoice> {
@@ -68,18 +152,54 @@ impl Floors {
         if self.open_plan().is_none() {
             return self.say("Add a floor plan first, then there is somewhere to put it.", Tone::Info, cx);
         }
+        let words = ("Add a device", "No device is called that.");
+        self.pick_from(
+            choices(self.made_last.as_ref()),
+            words,
+            place,
+            window,
+            cx,
+            move |this, key, window, cx| {
+                let kind = Kind::from_key(key);
+                if kind.device_type != DeviceType::Rack {
+                    kind.remember(cx);
+                }
+                this.begin_kind(kind, place, window, cx);
+            },
+        );
+    }
+
+    /// Asks how high the rack is, with the usual one chosen.
+    fn begin_rack(&mut self, kind: Kind, place: Option<Place>, window: &mut Window, cx: &mut Context<Self>) {
+        let all = racks(usual_rack(&self.doc, self.made_rack, kind.look), Self::unit(cx));
+        self.made_last = Some(Kind { look: None, ..kind });
+        let words = ("How high is the rack?", "No rack is called that. You can change its height in Racks.");
+        self.pick_from(all, words, place, window, cx, move |this, key, window, cx| {
+            if let Some(kind) = rack_kind(key) {
+                this.begin_sort(Sort::Rack(kind), place, window, cx);
+            }
+        });
+    }
+
+    /// Opens a list where the thing is to stand, and goes on with what is picked.
+    fn pick_from(
+        &mut self,
+        all: Vec<PickerChoice>,
+        (title, empty): (&'static str, &'static str),
+        place: Option<Place>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl Fn(&mut Self, &str, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         self.drop_draft();
         (self.tool, self.hand, self.naming, self.popup) = (Tool::Select, None, None, None);
-        let all = choices(self.made_last.as_ref());
-        let picker = cx.new(|cx| Picker::new(all, "Add a device", "No device is called that.", window, cx));
+        let picker = cx.new(|cx| Picker::new(all, title, empty, window, cx));
         picker.update(cx, |picker, cx| picker.focus(window, cx));
         let heard = cx.subscribe_in(&picker, window, move |this, _, event, window, cx| {
             this.picking = None;
             this.focus.focus(window, cx);
             if let PickerEvent::Picked(key) = event {
-                let kind = Kind::from_key(key);
-                kind.remember(cx);
-                this.begin_kind(kind, place, window, cx);
+                then(this, key, window, cx);
             }
             cx.notify();
         });
@@ -100,12 +220,22 @@ impl Floors {
         if self.open_plan().is_none() {
             return self.say("Add a floor plan first, then there is somewhere to put it.", Tone::Info, cx);
         }
-        self.drop_draft();
-        (self.tool, self.naming, self.popup, self.picking) = (Tool::Select, None, None, None);
+        if kind.device_type == DeviceType::Rack {
+            return self.begin_rack(kind, place, window, cx);
+        }
         let kind = kind.as_last_time(cx);
         self.made_last = Some(kind.clone());
+        self.begin_sort(Sort::Device(kind), place, window, cx);
+    }
+
+    fn begin_sort(&mut self, sort: Sort, place: Option<Place>, window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_draft();
+        (self.tool, self.naming, self.popup, self.picking) = (Tool::Select, None, None, None);
+        if let Sort::Rack(kind) = &sort {
+            self.made_rack = Some(kind);
+        }
         self.focus.focus(window, cx);
-        let Some(new) = self.new_of(kind, cx) else { return };
+        let Some(new) = self.new_of(sort, cx) else { return };
         match place {
             Some(at) => drop(self.put_new(new, at, cx)),
             None => {
@@ -116,63 +246,84 @@ impl Floors {
         cx.notify();
     }
 
-    fn new_of(&self, kind: Kind, cx: &App) -> Option<New> {
-        let device = self.session.read(cx).draft(kind.clone(), Place::default())?;
-        Some(New { kind, device })
+    fn new_of(&self, sort: Sort, cx: &App) -> Option<New> {
+        Some(match sort {
+            Sort::Device(kind) => {
+                let device = self.session.read(cx).draft(kind.clone(), Place::default())?;
+                New::Device(kind, Box::new(device))
+            }
+            Sort::Rack(kind) => {
+                let name = areas::names_from(&self.doc, "Rack 1", 1).pop()?;
+                New::Rack(kind, Box::new(kind.rack(name)))
+            }
+        })
     }
 
     fn take_new(&mut self, new: New, at: Option<Place>) {
-        let what = SpotThing::device(new.device.id.clone());
+        let what = new.what();
         let at = at.unwrap_or_else(|| self.good_place(&what));
         self.hand = Some(Hand { what, at, new: Some(new) });
     }
 
-    /// Puts a new device down where the hand is, and takes another of its kind.
+    /// Puts something new down where the hand is, and takes another of its kind.
     pub(super) fn put_down_new(&mut self, new: New, at: Place, cx: &mut Context<Self>) {
-        let kind = new.kind.clone();
+        let sort = new.sort();
         if !self.put_new(new, at, cx) {
             return;
         }
-        if let Some(next) = self.new_of(kind, cx) {
+        if let Some(next) = self.new_of(sort, cx) {
             // It is under the pointer, or beside the last one for the keyboard.
             self.take_new(next, self.pointer.map(|_| at));
         }
     }
 
     /// Another one like it.
-    pub(super) fn begin_another(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn begin_another(&mut self, sort: Sort, window: &mut Window, cx: &mut Context<Self>) {
         self.said = None;
-        self.begin_kind(kind, None, window, cx);
+        self.begin_sort(sort, None, window, cx);
     }
 
     fn put_new(&mut self, new: New, at: Place, cx: &mut Context<Self>) -> bool {
-        let New { kind, mut device } = new;
         let Some(plan) = self.open_plan() else { return false };
         let (id, floor) = (plan.id.clone(), plan.location_id.clone());
         let known = |place: &Id| self.doc.locations.contains(place.as_str());
         let room = self.doc.outline_at(&id, at).and_then(|o| o.location_id.clone()).filter(known);
         // Nothing was said about it before, so it belongs where it is put.
         let home = room.clone().or_else(|| floor.filter(known));
-        if home.is_some() {
-            device.location_id = home;
-        }
-        let near = beside(&self.doc, &id, &device);
-        (device.x, device.y) = (near.x, near.y);
-        let (what, name) = (SpotThing::device(device.id.clone()), device.name.clone());
-        let placed = self.change("Add a device", cx, |doc| {
-            editor::with_room(doc, |doc| {
-                doc.devices.insert(device);
-                placing::put(doc, &id, &what, at)
-            })
-        });
+        let (sort, name) = (new.sort(), new.name().to_owned());
+        let (placed, side) = match new {
+            New::Device(_, mut device) => {
+                if home.is_some() {
+                    device.location_id = home;
+                }
+                let near = beside(&self.doc, &id, &device);
+                (device.x, device.y) = (near.x, near.y);
+                let what = SpotThing::device(device.id.clone());
+                let placed = self.change("Add a device", cx, |doc| {
+                    editor::with_room(doc, |doc| {
+                        doc.devices.insert(*device);
+                        placing::put(doc, &id, &what, at)
+                    })
+                });
+                (placed, "on the diagram")
+            }
+            New::Rack(kind, rack) => {
+                let placed = self.change("Add rack", cx, |doc| {
+                    let made = areas::add_racks(doc, kind, vec![rack.name], home.as_ref(), None);
+                    let what = SpotThing::rack(made.into_iter().next().unwrap_or_default());
+                    placing::put(doc, &id, &what, at)
+                });
+                (placed, "in Racks")
+            }
+        };
         let Some(placed) = placed else { return false };
         audio::play(Sound::Place, cx);
         self.choose(vec![placed.spot], cx);
         let stands = room.and_then(|id| self.doc.locations.get(id.as_str()).map(|l| l.name.clone()));
         let stands = stands.map_or_else(|| "is placed".into(), |room| format!("is in {room} now"));
-        self.say_done(format!("{name} {stands}, and on the diagram as well."), cx);
+        self.say_done(format!("{name} {stands}, and {side} as well."), cx);
         if let Some(said) = &mut self.said {
-            said.then = Some(Then::Another(kind));
+            said.then = Some(Then::Another(sort));
         }
         true
     }
@@ -180,7 +331,7 @@ impl Floors {
     /// What is in the hand, by name.
     pub(super) fn held_name(&self) -> String {
         match &self.hand {
-            Some(Hand { new: Some(new), .. }) => new.device.name.clone(),
+            Some(Hand { new: Some(new), .. }) => new.name().to_owned(),
             Some(hand) => placing::name(&self.doc, &hand.what),
             None => String::new(),
         }
