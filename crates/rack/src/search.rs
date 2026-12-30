@@ -1,12 +1,12 @@
-//! Finding gear in the racks.
+//! Finding gear in the racks, and what a cable goes to from there.
 
 use nexmap_model::{Device, Document};
 
 use crate::Fleet;
 
-/// Mounted devices that match a text by name, model, owner, tag, serial number,
-/// address, port or VLAN, in the order you would walk past them: rack by rack,
-/// from the top down.
+/// Devices that match a text by name, model, owner, tag, serial number, address, port or
+/// VLAN, in the order you would walk past them: rack by rack, from the top down. Then those
+/// in no rack, by name.
 pub fn find<'a>(document: &'a Document, text: &str) -> Vec<&'a Device> {
     let wanted = text.trim().to_lowercase();
     if wanted.is_empty() {
@@ -20,6 +20,10 @@ pub fn find<'a>(document: &'a Document, text: &str) -> Vec<&'a Device> {
         here.sort_by_key(|d| std::cmp::Reverse(d.ru));
         out.extend(here);
     }
+    let mut outside: Vec<&Device> =
+        document.devices.iter().filter(|d| !fleet.is_mounted(d) && matches(d, &wanted)).collect();
+    outside.sort_by(|a, b| a.name.cmp(&b.name));
+    out.extend(outside);
     out
 }
 
@@ -61,7 +65,7 @@ mod tests {
         let doc =
             document([rack("r1", 42)], [owned, racked("b", Switch, 5, 1), vlan, device("off", Switch)], []);
         let names = |text: &str| -> Vec<&str> { find(&doc, text).iter().map(|d| d.name.as_str()).collect() };
-        assert_eq!(names("SWITCH"), ["b", "a"]);
+        assert_eq!(names("SWITCH"), ["b", "a", "off"]);
         assert_eq!(names("field"), ["a"]);
         assert_eq!((names("vlan 120"), names("VLAN120"), names("120")), (vec!["c"], vec!["c"], vec!["c"]));
         assert!(names("  ").is_empty());

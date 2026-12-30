@@ -14,6 +14,16 @@ Ports in use have a lit ring. Point at a port to see what it is and whether it i
 
 **Cable tool** (<kbd>W</kbd>) saves you from hitting small ports. While it is on, drag from one device to another, and each takes its first free port that fits. A power cord takes the nearest free outlet, unless the [lists](rack-handoff.md) plan another one for it. Drag from a strip or a transfer switch to a device, or the other way.
 
+### To something outside the racks
+
+A phone, a camera or an access point hangs on a rack without standing in it. **Find in the racks** (<kbd>/</kbd>) finds those too, after the gear in the racks.
+
+1. Press <kbd>/</kbd>, type its name and press <kbd>Enter</kbd>. Its details open.
+2. Choose **Connect it to a port**. A cable begins at its first free port. If nobody gave it ports, it gets the usual ones of its kind.
+3. Choose the port at the other end, such as one on the back of the patch panel.
+
+It works the other way round too: with a cable in your hand, find the phone, and the button says **Connect it to** and the port you began at. Its details and the port in the rack name each other. No line is drawn for it, as the rack does not show where it stands. [Whereabouts](whereabouts.md) does.
+
 ## Cable many ports
 
 After you connect two ports, NexMap offers the pair that follows: port 2 to port 2, then 3 to 3. For a device with two power supplies, the second one is offered an outlet on the other feed.
@@ -21,7 +31,7 @@ After you connect two ports, NexMap offers the pair that follows: port 2 to port
 - **Connect** makes the next cable. **Continue the run of cables** is <kbd>.</kbd>
 - **All 23** makes the rest at once. The number is how many more there are.
 
-**Connect ports** (<kbd>P</kbd>) does it from lists. Pick a port on each side, a label and a colour. Search by device, port or rack. Then choose **Connect**, or **Connect all** for the pairs that follow.
+**Connect ports** (<kbd>P</kbd>) does it from lists. Pick a port on each side, a label and a colour. Search by device, port or rack. What stands outside the racks is at the end of the list. Then choose **Connect**, or **Connect all** for the pairs that follow.
 
 **Patch from the diagram** makes a cable for every link you drew between devices in racks. It uses the ports that the links name, and otherwise free ones that fit each other. It shows you the list first, with the links it could not patch and why. New cables are labelled P-001 and up. If some take [something in between](#something-in-between), it asks once for all of them, and says how many there are.
 

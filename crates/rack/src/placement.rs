@@ -547,6 +547,11 @@ impl Space<'_> {
 /// rack, or drawn on the network and never racked.
 pub fn unplaced(document: &Document) -> Vec<&Device> {
     let fleet = Fleet::new(document);
+    document.devices.iter().filter(|d| !fleet.is_mounted(d) && belongs_in_a_rack(d)).collect()
+}
+
+/// Whether gear is for a rack, or was in one. A phone or a camera is not, wherever its cable goes.
+pub fn belongs_in_a_rack(device: &Device) -> bool {
     let was_racked = |d: &Device| {
         d.ru_span.is_some() || d.rack_id.is_some() || d.rack_accessory.is_some() || crate::gear::is_parked(d)
     };
@@ -571,7 +576,7 @@ pub fn unplaced(document: &Document) -> Vec<&Device> {
             || d.device_type == nexmap_model::DeviceType::PatchPanel;
         for_a_rack && usually
     };
-    document.devices.iter().filter(|d| !fleet.is_mounted(d) && (rack_gear(d) || was_racked(d))).collect()
+    rack_gear(device) || was_racked(device)
 }
 
 #[cfg(test)]

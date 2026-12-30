@@ -1,7 +1,7 @@
 //! Cabling: the cable tool, moving a cable's end, carrying on a run, and the
 //! window that joins ports picked from lists.
 
-use std::{rc::Rc, sync::Arc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui_kit::{
     component::{
@@ -19,7 +19,7 @@ use nexmap_rack::{
     cabling::{
         COLOURS, ConnectError, Plug, check_move, first_free, following, left_without, move_end, used_ports,
     },
-    placement::Slot,
+    placement::{Slot, belongs_in_a_rack},
     power::nearest_outlet,
 };
 
@@ -88,13 +88,8 @@ impl RackDesigner {
                     if !self.cable_tool && other.is_none() {
                         return None;
                     }
-                    let mut outfits = self.outfits.borrow_mut();
-                    let same =
-                        |d: &Device| d.device_type == device.device_type && d.ru_span == device.ru_span;
-                    if !outfits.get(id).is_some_and(same) {
-                        outfits.insert(id.clone(), nexmap_rack::layouts::with_usual_ports(device)?);
-                    }
-                    return first_free(outfits.get(id)?, &self.floor.cabled, from);
+                    self.dress(device);
+                    return first_free(self.outfits.borrow().get(id)?, &self.floor.cabled, from);
                 }
                 if !self.cable_tool {
                     return None;
@@ -110,6 +105,38 @@ impl RackDesigner {
             }
             _ => None,
         }
+    }
+
+    /// Finds the usual ports of gear that was drawn without any. They are given to it with its first
+    /// cable.
+    fn dress(&self, device: &Device) {
+        let mut outfits = self.outfits.borrow_mut();
+        let same = |d: &Device| d.device_type == device.device_type && d.ru_span == device.ru_span;
+        if !outfits.get(&device.id).is_some_and(same)
+            && let Some(outfit) = nexmap_rack::layouts::with_usual_ports(device)
+        {
+            outfits.insert(device.id.clone(), outfit);
+        }
+    }
+
+    /// Takes the cable in the hand to gear that no rack shows, such as a phone in a room. Without one,
+    /// a cable begins there.
+    pub fn plug_in_outside(&mut self, id: &Id, cx: &mut Context<Self>) {
+        let hit = Hit::Device(id.clone());
+        // It has no port to press here, so it is as with the cable tool.
+        let tool = std::mem::replace(&mut self.cable_tool, true);
+        let ends = match &self.cable_from {
+            Some(from) => self.ends_meant(from, &hit).map(|(from, to)| (Some(from), to)),
+            None => self.port_meant(&hit, None).map(|to| (None, to)),
+        };
+        self.cable_tool = tool;
+        let held = self.cable_from.is_some();
+        let Some((from, to)) = ends else { return self.refuse(self.no_port(id, held), cx) };
+        if from.is_some() {
+            self.cable_from = from;
+        }
+        self.cables = true;
+        self.pick_port(to, cx);
     }
 
     /// Both ends of a cable that goes to what is pressed. Where it began at gear and not at a
@@ -277,6 +304,11 @@ impl RackDesigner {
 
     /// What can follow a cable, or why nothing does where a supply still waits for its cord.
     fn after(&self, a: &PortRef, b: &PortRef) -> (Vec<(PortRef, PortRef)>, Option<String>) {
+        // The other ports of a phone are for something else: what follows is another phone.
+        let outside = |at: &PortRef| self.floor.device(&at.device_id).is_some_and(|d| !belongs_in_a_rack(d));
+        if outside(a) || outside(b) {
+            return Default::default();
+        }
         let next = following(self.document(), a, b);
         let without = next.is_empty().then(|| left_without(self.document(), a, b)).flatten();
         let words = without.map(|(inlet, feed)| {
@@ -381,8 +413,10 @@ impl RackDesigner {
     /// hand, or the device that is selected.
     pub fn open_ports(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let has_ports = |id: &Id| self.floor.device(id).is_some_and(|d| !d.interfaces.is_empty());
-        if self.floor.gear.iter().flatten().filter(|id| has_ports(id)).count() < 2 {
-            return self.refuse("Put at least two devices with ports in a rack first.", cx);
+        let racked = self.floor.gear.iter().flatten().filter(|id| has_ports(id)).count();
+        if racked == 0 || self.document().devices.iter().filter(|d| may_have_ports(d)).count() < 2 {
+            return self
+                .refuse("Put a device with ports in a rack first, and have another to join it to.", cx);
         }
         let from = self.cable_from.take();
         self.moving = None;
@@ -427,8 +461,10 @@ impl RackDesigner {
     /// Lists every port again, after the design has changed.
     pub(super) fn read_ports(&mut self, cx: &mut Context<Self>) {
         let document = self.document().clone();
+        document.devices.iter().filter(|d| may_have_ports(d)).for_each(|d| self.dress(d));
+        let outfits = self.outfits.borrow().clone();
         let Some(Dialog::Ports(dialog)) = &mut self.dialog else { return };
-        let read = cx.background_spawn(async move { list_ports(&document) });
+        let read = cx.background_spawn(async move { list_ports(&document, &outfits) });
         dialog._reading = Some(cx.spawn(async move |this, cx| {
             let all = read.await;
             let _ = this.update(cx, |this, cx| {
@@ -831,30 +867,47 @@ pub struct PortDialog {
     _events: [Subscription; 2],
 }
 
-/// Every port of every racked device, in the order the racks stand.
-fn list_ports(document: &Document) -> Vec<PortLine> {
+/// Whether there is something to plug a cable into. What runs on a machine has no ports of its own.
+fn may_have_ports(device: &Device) -> bool {
+    let runs = matches!(device.device_type, DeviceType::Vm | DeviceType::Container);
+    !device.interfaces.is_empty() || super::view::is_bare_gear(device) && !runs
+}
+
+/// Every port of every racked device, in the order the racks stand, and then those of what stands
+/// outside them, by name. `outfits` has the usual ports of what was drawn without any.
+fn list_ports(document: &Document, outfits: &HashMap<Id, Device>) -> Vec<PortLine> {
     let fleet = nexmap_rack::Fleet::new(document);
     let used = used_ports(document);
     let mut out = Vec::new();
+    let mut add = |device: &Device, place: SharedString| {
+        let bare = super::view::is_bare_gear(device);
+        let device = outfits.get(&device.id).filter(|_| bare).unwrap_or(device);
+        let name: SharedString = device.name.clone().into();
+        for port in &device.interfaces {
+            let at = PortRef { device_id: device.id.clone(), iface_id: port.id.clone() };
+            out.push(PortLine {
+                text: format!("{} {} {place}", device.name, port.name).to_lowercase(),
+                device: name.clone(),
+                name: port.name.clone().into(),
+                place: place.clone(),
+                takes: connector(device, port),
+                used: used.contains(&at),
+                port: at,
+            });
+        }
+    };
     for rack in fleet.racks() {
         let mut gear = fleet.gear_in(rack.id.as_str()).to_vec();
         gear.sort_by_key(|d| std::cmp::Reverse(Slot::of(d).top()));
         for device in gear {
-            let place: SharedString = format!("{} U{}", rack.name, Slot::of(device).ru).into();
-            let name: SharedString = device.name.clone().into();
-            for port in &device.interfaces {
-                let at = PortRef { device_id: device.id.clone(), iface_id: port.id.clone() };
-                out.push(PortLine {
-                    text: format!("{} {} {place}", device.name, port.name).to_lowercase(),
-                    device: name.clone(),
-                    name: port.name.clone().into(),
-                    place: place.clone(),
-                    takes: connector(device, port),
-                    used: used.contains(&at),
-                    port: at,
-                });
-            }
+            add(device, format!("{} U{}", rack.name, Slot::of(device).ru).into());
         }
+    }
+    let mut outside: Vec<&Device> =
+        document.devices.iter().filter(|d| !fleet.is_mounted(d) && may_have_ports(d)).collect();
+    outside.sort_by(|a, b| a.name.cmp(&b.name));
+    for device in outside {
+        add(device, "Not in a rack".into());
     }
     out
 }

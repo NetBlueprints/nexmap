@@ -50,6 +50,10 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
   cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
   before, and lists the notes that it leaves out.
+- **A cable can go from a rack to something outside it**, such as a phone or a camera: the cable tool finds it by name,
+  and its details in Racks have **Connect it to a port**. They told you to put it in a slot before, from a list where it
+  never was. The lists and Lifelines know such a cable, but no line is drawn to it in the rack.
+- A phone or a camera with a cable was listed as a fault for being in no rack, and lowered the score. Now it does neither.
 - The next power cord goes to the nearest free outlet that fits, for the second input of a transfer switch too, and it is
   the one that the plan and the lists name. The list of power cords names it as well, as "not plugged in".
 - **Import a spreadsheet** knows the words that **Paste a parts list** knows, such as "Core switch".

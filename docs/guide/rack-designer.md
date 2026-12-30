@@ -113,7 +113,7 @@ A copy gets new names. Addresses, serial numbers and asset tags stay with the or
 
 Click a rack's name to choose the rack itself, for example to delete it. Hold <kbd>Shift</kbd> or <kbd>Ctrl</kbd> to [choose several](rack-areas.md#move-racks-from-room-to-room). The right mouse button has a menu for gear, racks and rooms.
 
-Deleting a rack does not delete its gear. That waits under **Unplaced gear**, as do devices you drew that could go in a rack.
+Deleting a rack does not delete its gear. That waits under **Unplaced gear**, as do devices you drew that could go in a rack. A phone, a camera or a printer is not among them, but [a cable can go to it](rack-cabling.md#to-something-outside-the-racks).
 
 The bin beside a device there deletes the device itself. If it is on the diagram too, NexMap first says so, with the number of its links, and asks. Leave a device in the list if it is only not meant for a rack.
 
