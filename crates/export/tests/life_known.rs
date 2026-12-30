@@ -344,12 +344,18 @@ impl<'a> Calc<'a> {
             // Which cable they use is written nowhere, and makes nothing doubtful. A machine with
             // nobody left to talk to is out of their reach too.
             (Place::Somewhere, Place::Net) | (Place::Net, Place::Somewhere) => line(),
-            (Place::Somewhere, Place::Dev(d)) | (Place::Dev(d), Place::Somewhere) => !self.is_alone(d, up, g),
+            (Place::Somewhere, Place::Dev(d)) | (Place::Dev(d), Place::Somewhere) => {
+                // Somebody else's cloud is reached over the internet from anywhere.
+                let is_cloud = self.p.devs[d].kind == DeviceType::Cloud && !is_line(self.p, d);
+                !self.is_alone(d, up, g) && (!is_cloud || line())
+            }
             (Place::Somewhere, _) | (_, Place::Somewhere) => true,
-            (Place::Dev(a), Place::Dev(b)) => g[a] == g[b] || self.calm_g[a] != self.calm_g[b] && maybe(true),
+            (Place::Dev(a), Place::Dev(b)) => {
+                let is_drawn = self.is_reached(a, b, up, g) && self.is_reached(b, a, up, g);
+                g[a] == g[b] && is_drawn || self.calm_g[a] != self.calm_g[b] && maybe(true)
+            }
             (Place::Dev(d), Place::Net) | (Place::Net, Place::Dev(d)) => {
-                let drawn = self.lines.iter().any(|l| self.calm[*l] && self.calm_g[*l] == self.calm_g[d]);
-                let now = self.lines.iter().any(|l| up[*l] && g[*l] == g[d]);
+                let (drawn, now) = (self.had_line(d), self.has_internet(d, up, g));
                 now && !self.b.net || !drawn && maybe(line())
             }
             (_, Place::Net) | (Place::Net, _) => maybe(line()),
@@ -363,6 +369,24 @@ impl<'a> Calc<'a> {
             (0..up.len()).any(|o| o != d && up[o] && g[o] == g[d] && self.p.devs[o].kind != DeviceType::Ups)
         };
         others(&self.calm, &self.calm_g) && !others(up, g)
+    }
+
+    /// Whether it is joined to a line at rest.
+    fn had_line(&self, d: usize) -> bool {
+        self.lines.iter().any(|l| self.calm[*l] && self.calm_g[*l] == self.calm_g[d])
+    }
+
+    /// Whether what runs on this device can use the internet now. A cloud is on it itself.
+    fn has_internet(&self, d: usize, up: &[bool], g: &[usize]) -> bool {
+        let is_cloud = up[d] && self.p.devs[d].kind == DeviceType::Cloud && !is_line(self.p, d);
+        is_cloud && !self.b.net || self.is_online(d, up, g)
+    }
+
+    /// The way to a cloud that is drawn beside the line leads over the line all the same, for
+    /// everything that has one. A way through such a cloud to something else is as it is drawn.
+    fn is_reached(&self, cloud: usize, from: usize, up: &[bool], g: &[usize]) -> bool {
+        let beside = self.p.devs[cloud].kind == DeviceType::Cloud && !self.outside[cloud];
+        !beside || cloud == from || !self.had_line(from) || self.has_internet(from, up, g)
     }
 
     /// Everything that a service can do its work at. Largest set that holds together.
@@ -2047,6 +2071,10 @@ fn the_calculation_follows_the_decisions() {
     assert_eq!((ends.dev[3], ends.who[0]), (End::GoesOn, End::GoesOn));
 }
 
+fn p_who(any: &[To]) -> Who {
+    Who { at: vec![], needs: vec![Want { any: any.to_vec(), least: 1, optional: false }] }
+}
+
 /// "Cut off" or "without internet", clouds, and the parts a network falls into.
 #[test]
 fn the_calculation_knows_the_parts() {
@@ -2139,6 +2167,54 @@ fn the_calculation_knows_the_parts() {
     assert_eq!((ends.dev[3], ends.cut[3]), (End::GoesOn, End::GoesOn));
     assert_eq!((ends.svc[0], ends.svc[1]), (End::GoesOn, End::Stops(0.)));
     assert_eq!(truth(&p, &mains).dev[3], End::GoesOn);
+    // The line fails, and Mail is drawn as a cloud beside the firewall. It runs, and nobody in the
+    // office reaches it.
+    let need = |any: &[To]| Want { any: any.to_vec(), least: 1, optional: false };
+    let on = |d: usize| Svc { hosts: vec![To::Dev(d)], ..Svc::default() };
+    let mut p = plan(&[Isp, Firewall, Switch, EndUser, Cloud], &[(0, 1), (1, 2), (2, 3), (1, 4)]);
+    p.svcs = vec![Svc { needs: vec![need(&[To::Net])], ..on(4) }];
+    p.who = vec![
+        Who { at: vec![3], needs: vec![need(&[To::Svc(0)])] },
+        Who { at: vec![], ..p_who(&[To::Svc(0)]) },
+    ];
+    let ends = truth(&p, &gone(0));
+    assert_eq!((ends.svc[0], ends.offline[3]), (End::GoesOn, Some(true)));
+    assert_eq!(ends.who, [End::Stops(0.); 2]);
+    // With a second line it is reached, and with none drawn at all the drawing counts.
+    p.devs.push(own(Isp));
+    p.links.push(link(5, 2));
+    assert_eq!(truth(&p, &gone(0)).who, [End::GoesOn; 2]);
+    p.links.retain(|l| l.0 != 0 && l.0 != 5);
+    assert_eq!(truth(&p, &gone(0)).who[0], End::GoesOn);
+
+    // A cloud between two sites, with the line at the main router: the branch stays joined, and is
+    // without internet as the office is. What runs on the server there goes on for the office.
+    let kinds = [Isp, Router, EndUser, Cloud, Router, Server, EndUser];
+    let mut p = plan(&kinds, &[(0, 1), (1, 2), (1, 3), (3, 4), (4, 5), (4, 6)]);
+    p.svcs = vec![on(5), Svc { needs: vec![need(&[To::Svc(0)])], ..on(2) }];
+    p.who = vec![p_who(&[To::Svc(0)]), p_who(&[To::Svc(1)]), p_who(&[To::Net])];
+    (p.who[0].at, p.who[1].at, p.who[2].at) = (vec![2], vec![6], vec![6]);
+    let ends = truth(&p, &gone(0));
+    assert_eq!((ends.svc, ends.parts), (vec![End::GoesOn; 2], whole()));
+    assert_eq!(ends.who, [End::GoesOn, End::GoesOn, End::Stops(0.)]);
+    assert_eq!([1, 2, 4, 5, 6].map(|d| ends.offline[d]), [Some(true); 5]);
+    // What the drawing cannot tell apart from this: a rented server behind a cloud beside the
+    // firewall looks like a branch and stays reachable, and what runs on the cloud between the
+    // sites looks like Mail and is out of reach.
+    let mut rented = plan(&[Isp, Firewall, EndUser, Cloud, Server], &[(0, 1), (1, 2), (1, 3), (3, 4)]);
+    rented.svcs = vec![on(4)];
+    rented.who = vec![Who { at: vec![2], ..p_who(&[To::Svc(0)]) }];
+    assert_eq!(truth(&rented, &gone(0)).who, [End::GoesOn]);
+    let mut shared = p.clone();
+    shared.svcs[0] = on(3);
+    assert_eq!(truth(&shared, &gone(0)).who[0], End::Stops(0.));
+    // The cloud itself fails: two parts.
+    let ends = truth(&p, &gone(3));
+    assert_eq!((ends.parts, ends.who[0]), (now(&[&[1, 2], &[4, 5, 6]]), End::Stops(0.)));
+    // The line at the cloud instead: the branch still has the internet.
+    p.links[0] = link(0, 3);
+    assert_eq!(truth(&p, &gone(0)).who, [End::GoesOn; 3]);
+
     // Where no line is drawn, the cloud is the line.
     let p = plan(&[Cloud, Router, Server], &[(0, 1), (1, 2)]);
     let ends = truth(&p, &Broken { net: true, ..Broken::default() });
