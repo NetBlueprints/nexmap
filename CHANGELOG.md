@@ -78,6 +78,9 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **Connect** in the line "Next" stays where it is while messages come and go, so you can press it again and again.
 - **Ports and parts** of a phone or a camera is a plain box, without the ears of a rack unit and without parts that such
   a device cannot have. Its examples for hardware are gone too. A card terminal is no longer listed as a till.
+- **A camera that is on the diagram and also cabled is no longer missing from the diagram.** NexMap listed its cable as a
+  run that the diagram does not show, and offered to draw a second line beside the first. The same goes for PCs, phones
+  and anything else outside the racks, and for a run that is drawn from patch panel to patch panel.
 - A phone or a camera with a cable was listed as a fault for being in no rack, and lowered the score. Now it does neither.
 - The next power cord goes to the nearest free outlet that fits, for the second input of a transfer switch too, and it is
   the one that the plan and the lists name. The list of power cords names it as well, as "not plugged in".

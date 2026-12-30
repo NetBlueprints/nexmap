@@ -316,8 +316,9 @@ pub enum Missing {
     Incomplete,
 }
 
-/// The network diagram compared with the cabling. Only links between racked gear
-/// are compared: nothing else has cabling to disagree with.
+/// The network diagram compared with the cabling. Only links between racked gear are
+/// compared, and those to a camera or a PC with a cable of its own: nothing else has cabling
+/// to disagree with.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Comparison {
     /// Links with the run that carries them.
@@ -328,7 +329,7 @@ pub struct Comparison {
     /// Power runs. A network diagram does not show power, so they are not missing
     /// from it.
     pub power: Vec<Circuit>,
-    /// Links with an end that is not in a rack.
+    /// Links with an end that is not in a rack, and no cable that could be theirs.
     pub not_racked: usize,
     /// Cables that are part of no complete run.
     pub loose_cables: usize,
@@ -363,8 +364,11 @@ pub(crate) fn compare(fleet: &Fleet, circuits: Vec<Circuit>) -> Comparison {
         document.rack_cables.iter().flat_map(|c| [&c.a_end.device_id, &c.b_end.device_id]).collect();
 
     let mounted = |id: &Id| fleet.device(id).is_some_and(|d| fleet.is_mounted(d));
-    let links: Vec<_> =
-        document.links.iter().filter(|l| mounted(&l.source_id) && mounted(&l.target_id)).collect();
+    let racked = |l: &nexmap_model::Link| mounted(&l.source_id) && mounted(&l.target_id);
+    let has_run = |l: &nexmap_model::Link| by_pair.contains_key(&pair(&l.source_id, &l.target_id));
+    let is_panel = |id: &Id| fleet.device(id).is_some_and(|d| passes_through(&d.device_type));
+    let to_panel = |l: &nexmap_model::Link| is_panel(&l.source_id) || is_panel(&l.target_id);
+    let links: Vec<_> = document.links.iter().filter(|l| racked(l) || has_run(l) || to_panel(l)).collect();
     out.not_racked = document.links.len() - links.len();
 
     let mut used = vec![false; circuits.len()];
@@ -399,23 +403,28 @@ pub(crate) fn compare(fleet: &Fleet, circuits: Vec<Circuit>) -> Comparison {
     let wiring = Wiring::new(document);
     // A line that ends at a panel has the part of the run up to there.
     let as_far = |link: &nexmap_model::Link| {
-        let (a, b) = exact(link)?;
+        let (a, b) = exact(link).filter(|_| to_panel(link))?;
         let trace = wiring.trace(&a);
         let hops = trace.hops.iter().position(|h| h.port == b).filter(|at| *at > 0)? + 1;
-        let is_panel =
-            |at: &PortRef| fleet.device(&at.device_id).is_some_and(|d| passes_through(&d.device_type));
         let cables = Trace { hops: trace.hops[..hops].to_vec(), end: trace.end }.cables().cloned().collect();
-        (is_panel(&a) || is_panel(&b)).then_some(Circuit { a, b, cables, hops, carries: Carries::Frames })
+        Some(Circuit { a, b, cables, hops, carries: Carries::Frames })
     };
+    let unused = circuits.iter().zip(&used).filter(|(c, used)| !**used && c.carries.is_network());
+    let left: HashSet<_> = unused.map(|(c, _)| pair(&c.a.device_id, &c.b.device_id)).collect();
+    let is_left = |l: &nexmap_model::Link| left.contains(&pair(&l.source_id, &l.target_id));
+    let mut in_parts: HashSet<Id> = HashSet::new();
     for (slot, link) in matched.iter().zip(&links) {
         if slot.is_none()
             && let Some(part) = as_far(link)
         {
+            in_parts.extend(part.cables.iter().cloned());
             out.cabled.push((link.id.clone(), part));
             continue;
         }
         match slot {
             Some(i) => out.cabled.push((link.id.clone(), circuits[*i].clone())),
+            // Outside the racks nobody has to say how something is cabled.
+            None if !racked(link) && !is_left(link) => out.not_racked += 1,
             None if touched.contains(&link.source_id) || touched.contains(&link.target_id) => {
                 out.not_cabled.push((link.id.clone(), Missing::Incomplete));
             }
@@ -425,7 +434,8 @@ pub(crate) fn compare(fleet: &Fleet, circuits: Vec<Circuit>) -> Comparison {
     let in_a_run: HashSet<&Id> = circuits.iter().flat_map(|c| &c.cables).collect();
     out.loose_cables = document.rack_cables.iter().filter(|c| !in_a_run.contains(&c.id)).count();
     for (circuit, used) in circuits.into_iter().zip(used) {
-        if !used {
+        // Drawn from panel to panel, all of the run is on the diagram too.
+        if !used && !circuit.cables.iter().all(|c| in_parts.contains(c)) {
             (if circuit.carries.is_network() { &mut out.not_drawn } else { &mut out.power }).push(circuit);
         }
     }
@@ -711,7 +721,13 @@ mod tests {
         (pp.rack_id, pp.ru) = (Some("r1".into()), Some(5));
         let mut doc = document(
             [rack("r1", 42)],
-            [end("sw", Switch), end("srv", Server), pp, device("off", Server), end("ups", Ups)],
+            [
+                end("sw", Switch),
+                end("srv", Server),
+                pp,
+                with_ports(device("off", Server), 2),
+                end("ups", Ups),
+            ],
             cables,
         );
         doc.links.extend(links);
@@ -749,6 +765,65 @@ mod tests {
         assert!(
             compared(vec![named(link("h", "sw", "srv"), Some("sw-0"), None)], two[..1].to_vec()).matches()
         );
+    }
+
+    #[test]
+    fn a_camera_that_is_cabled_and_drawn_agrees_too() {
+        let cables = vec![cable("1", ("sw", "sw-0"), ("off", "off-0"))];
+        for link in [link("l", "sw", "off"), named(link("l", "sw", "off"), Some("sw-0"), Some("off-0"))] {
+            let c = compared(vec![link], cables.clone());
+            assert!(c.matches());
+            assert_eq!((c.cabled.len(), c.not_racked), (1, 0));
+        }
+        let other = named(link("l", "sw", "off"), Some("sw-1"), Some("off-0"));
+        let c = compared(vec![other], cables.clone());
+        assert_eq!((c.not_cabled.len(), c.not_drawn.len(), c.not_racked), (1, 1, 0));
+        // One cable says nothing about a second line to it.
+        let c = compared(vec![link("l", "sw", "off"), link("m", "sw", "off")], cables);
+        assert!(c.matches());
+        assert_eq!((c.cabled.len(), c.not_racked), (1, 1));
+    }
+
+    #[test]
+    fn a_camera_behind_a_panel_agrees_however_its_link_is_drawn() {
+        let through =
+            vec![cable("1", ("sw", "sw-0"), ("pp", "ppf1")), cable("2", ("pp", "ppr1"), ("off", "off-0"))];
+        // To the switch, with its ports and without.
+        for link in [link("l", "off", "sw"), named(link("l", "off", "sw"), Some("off-0"), Some("sw-0"))] {
+            let c = compared(vec![link], through.clone());
+            assert!(c.matches());
+            assert_eq!((c.cabled[0].1.cables.len(), c.cabled.len(), c.not_racked), (2, 1, 0));
+        }
+        // As far as the panel, which leaves the way on to the switch to be drawn.
+        let to_panel = named(link("l", "off", "pp"), Some("off-0"), Some("ppr1"));
+        let c = compared(vec![to_panel.clone()], through.clone());
+        assert_eq!((c.cabled.len(), c.not_cabled.len(), c.not_drawn.len(), c.not_racked), (1, 0, 1, 0));
+        // From panel to panel all of it is there.
+        let on = named(link("m", "pp", "sw"), Some("ppf1"), Some("sw-0"));
+        let c = compared(vec![to_panel, on], through.clone());
+        assert!(c.matches());
+        assert_eq!((c.cabled.len(), c.not_racked), (2, 0));
+        // Without its ports nobody knows which one of the panel is meant.
+        assert_eq!(compared(vec![link("l", "off", "pp")], through).not_racked, 1);
+    }
+
+    #[test]
+    fn two_cables_to_a_camera_stay_two() {
+        let two =
+            vec![cable("1", ("sw", "sw-0"), ("off", "off-0")), cable("2", ("sw", "sw-1"), ("off", "off-1"))];
+        let c = compared(vec![link("a", "sw", "off")], two.clone());
+        assert_eq!((c.cabled.len(), c.not_drawn.len()), (1, 1), "the second is missing");
+        let own = |id: &str, port: &str| {
+            named(link(id, "sw", "off"), Some(&format!("sw-{port}")), Some(&format!("off-{port}")))
+        };
+        for links in
+            [vec![link("a", "sw", "off"), link("b", "sw", "off")], vec![own("a", "1"), own("b", "0")]]
+        {
+            let c = compared(links, two.clone());
+            assert!(c.matches());
+            let cables: HashSet<_> = c.cabled.iter().map(|(_, run)| &run.cables).collect();
+            assert_eq!((c.cabled.len(), cables.len(), c.not_racked), (2, 2, 0));
+        }
     }
 
     #[test]
