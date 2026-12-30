@@ -22,7 +22,7 @@ const LEAST: f64 = 0.004;
 /// A press that moves less than this is a click.
 const SLACK: f32 = 5.;
 /// How far a point is pulled to what it snaps to.
-const REACH: f64 = 10.;
+pub(super) const REACH: f64 = 10.;
 
 /// Where the drawing is looked at from: points of the screen to one unit, and where the corner
 /// of the sheet is.
@@ -129,8 +129,12 @@ impl Floors {
         let (w, h) = (f64::from(self.size.0), f64::from(self.size.1));
         let Some(plan) = self.open_plan() else { return Eye::default() };
         let all = plans::bounds(&self.doc, plan);
-        // Clear of the tools, and of what is said under the drawing.
-        let (gap, top, foot) = (28., 66., 62.);
+        // Clear of the tools and what a task says, and of what is said under the drawing. In a
+        // low window a drawing that can be aimed at counts for more.
+        let (gap, tools, foot) = (28., 66., 62.);
+        let more = if self.tool == Tool::Scale { self.scales_named().saturating_sub(1) } else { 0 };
+        let said = if self.tool.is_task() { 132. + 34. * more as f64 } else { 0. };
+        let top = tools + said.min(h - tools - foot - 200.).max(0.);
         let room = ((w - gap * 2.).max(40.), (h - top - foot).max(40.));
         let (least, most) = self.limits();
         let scale = (room.0 / all.width.max(1.)).min(room.1 / all.height.max(1.)).clamp(least, most);
@@ -285,7 +289,7 @@ impl Floors {
         } else if let Some(hand) = &mut self.hand {
             hand.at = self.eye.back((f32::from((at - self.origin).x), f32::from((at - self.origin).y)));
             cx.notify();
-        } else if self.tool == Tool::Measure && self.measured.len() == 1 {
+        } else if self.measured.len() % 2 == 1 {
             cx.notify();
         }
     }
@@ -348,6 +352,7 @@ impl Floors {
                 let from = self.snap(from).at;
                 Drag::Box { from, to: from }
             }
+            _ if self.tool == Tool::Crop && self.hand.is_none() => Drag::Box { from, to: from },
             Some(On::Spot(id)) => {
                 if !self.picked.contains(&id) {
                     if extend { self.toggle(&id, cx) } else { self.choose(vec![id], cx) }
@@ -389,6 +394,7 @@ impl Floors {
             }
             Some(Drag::Moving { from, by }) => *by = Place { x: to.x - from.x, y: to.y - from.y },
             Some(Drag::Within { to: end, .. }) => *end = to,
+            Some(Drag::Box { to: end, .. }) if self.tool == Tool::Crop => *end = to,
             Some(Drag::Box { to: end, .. }) => {
                 let snapped = self.snap_with(Aim {
                     at: to,
@@ -474,6 +480,11 @@ impl Floors {
                 spots.extend(found.into_iter().filter(|id| !self.picked.contains(id)));
                 self.choose(spots, cx);
             }
+            Some(Drag::Box { from, to }) if self.tool == Tool::Crop => {
+                if let Some(area) = self.part_of_page(from, to) {
+                    self.crop(area, cx);
+                }
+            }
             Some(Drag::Box { from, to }) => {
                 let area = around(from, to);
                 let corners = [
@@ -532,6 +543,9 @@ impl Floors {
                 self.measured.push(at);
                 audio::play(Sound::Snap, cx);
             }
+            Tool::Scale | Tool::LineUp | Tool::Straighten => self.click_task(at, window, cx),
+            // It is dragged, and a click of it says nothing yet.
+            Tool::Crop => {}
             Tool::Select => match on {
                 Some(On::Group(i)) => {
                     let area = self.group_area(i);
@@ -571,8 +585,25 @@ impl Floors {
         dots.map(|s| Rect { x: s.x, y: s.y, width: 1., height: 1. }).reduce(|a, b| a.union(&b))
     }
 
+    /// The part of the page between two corners, as far as there is a page.
+    fn part_of_page(&self, a: Place, b: Place) -> Option<Rect> {
+        let (plan, area) = (self.open_plan()?, around(a, b));
+        let (left, top) = (area.x.max(0.), area.y.max(0.));
+        let (right, bottom) =
+            ((area.x + area.width).min(plan.width), (area.y + area.height).min(plan.height));
+        let part = Rect { x: left, y: top, width: right - left, height: bottom - top };
+        (part.width.min(part.height) * self.eye.scale >= 8.).then_some(part)
+    }
+
     /// Takes the corner under the pointer away, or the last one of a draft, or what is chosen.
     pub(super) fn back(&mut self, cx: &mut Context<Self>) {
+        if self.tool.is_task() {
+            if self.measured.pop().is_some() {
+                audio::play(Sound::Undo, cx);
+                cx.notify();
+            }
+            return;
+        }
         if self.tool == Tool::Room {
             if self.draft.back() {
                 audio::play(Sound::Undo, cx);
@@ -625,7 +656,8 @@ impl Floors {
             (Some(Drag::Sliding { .. } | Drag::Moving { .. } | Drag::Bending { .. }), ..) => {
                 CursorStyle::ClosedHand
             }
-            (_, Tool::Room | Tool::Measure, _) | (Some(Drag::Within { .. }), ..) => CursorStyle::Crosshair,
+            (Some(Drag::Within { .. }), ..) => CursorStyle::Crosshair,
+            (_, tool, _) if tool != Tool::Select => CursorStyle::Crosshair,
             _ if self.hand.is_some() => CursorStyle::ClosedHand,
             (_, _, Some(On::Room(_)) | None) => CursorStyle::Arrow,
             (_, _, Some(_)) => CursorStyle::PointingHand,
@@ -710,6 +742,7 @@ impl Floors {
                                             this.bring_into_sight();
                                         }
                                         this.lay_out(window, cx);
+                                        this.look_below(window, cx);
                                     });
                                 }
                             },
@@ -742,8 +775,10 @@ impl Floors {
             }))
             .when(has_floor, |el| el.child(self.tools(window, cx)).child(self.corner(cx)))
             .children(self.foot(cx))
+            .children(self.task_card(cx))
             .children(self.naming_card(window, cx))
             .children(self.first_card(cx))
+            .children(self.adding_card(cx))
             .when(self.popup.is_some(), |el| el.children(self.render_popup()))
             .drag_over::<Carried>({
                 let spark = Signal::of(cx).spark;

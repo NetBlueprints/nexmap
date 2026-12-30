@@ -44,16 +44,29 @@ pub enum Making {
     Both,
     /// What runs on the machines, before any of them is drawn.
     Services,
+    /// The plan of a floor, and where things stand on it.
+    Floors,
 }
 
 impl Making {
-    pub const ALL: [Self; 4] = [Self::Network, Self::Racks, Self::Both, Self::Services];
+    pub const ALL: [Self; 5] = [Self::Network, Self::Racks, Self::Both, Self::Services, Self::Floors];
 
-    /// What there is to choose from. Whoever has Lifelines off in the settings is not asked
-    /// about it.
+    /// What there is to choose from. Whoever has Lifelines or the floors off in the settings is
+    /// not asked about them.
     pub fn offered(cx: &App) -> Vec<Self> {
-        let lifelines = settings::with(cx, |s| s.services);
-        Self::ALL.into_iter().filter(|m| lifelines || *m != Self::Services).collect()
+        let (lifelines, floors) = settings::with(cx, |s| (s.services, s.floors));
+        let offered = |m: &Self| match m {
+            Self::Services => lifelines,
+            Self::Floors => floors,
+            _ => true,
+        };
+        Self::ALL.into_iter().filter(offered).collect()
+    }
+
+    /// The same for somebody who opens NexMap for the first time, and gets an example of it. A
+    /// floor begins with a plan of one's own.
+    pub fn offered_first(cx: &App) -> Vec<Self> {
+        Self::offered(cx).into_iter().filter(|m| *m != Self::Floors).collect()
     }
 
     pub fn name(self) -> &'static str {
@@ -62,6 +75,7 @@ impl Making {
             Self::Racks => "Rack design",
             Self::Both => "Both together",
             Self::Services => crate::running::name(),
+            Self::Floors => "Start from a floor plan",
         }
     }
 
@@ -75,6 +89,7 @@ impl Making {
             }
             Self::Both => "One project with a diagram and racks that share the same gear.",
             Self::Services => "Write down what runs on your machines, and see what stops when one fails.",
+            Self::Floors => "Take a PDF or a picture of a floor, and say where everything stands.",
         }
     }
 
@@ -85,6 +100,7 @@ impl Making {
             Self::Racks => "racks",
             Self::Both => "both",
             Self::Services => "services",
+            Self::Floors => "floors",
         }
     }
 
@@ -97,6 +113,7 @@ impl Making {
         match self {
             Self::Racks => Side::Racks,
             Self::Services => Side::Services,
+            Self::Floors => Side::Floors,
             Self::Network | Self::Both => Side::Diagram,
         }
     }

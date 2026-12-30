@@ -2,13 +2,16 @@
 
 use std::{
     cell::{Ref, RefCell},
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     rc::Rc,
     time::Duration,
 };
 
 use gpui_kit::{
-    component::input::{InputEvent, InputState},
+    component::{
+        input::{InputEvent, InputState},
+        slider::{SliderEvent, SliderState},
+    },
     *,
 };
 use nexmap_engine::LengthUnit;
@@ -25,6 +28,8 @@ use nexmap_model::{Document, FloorPlan, Id, Point as Place, RoomOutline, Spot, S
 use nexmap_plan::text::plural;
 
 use super::{
+    adding::{Adding, Choosing, Paper},
+    below::Below,
     naming::Naming,
     paint::Kept,
     stage::{Drag, Eye, On},
@@ -44,6 +49,8 @@ pub enum FloorsEvent {
     Export,
     /// Show a device where it is drawn, or a rack in the rack designer.
     Show(Id),
+    /// Files were dropped on something that lies over the drawing.
+    Dropped(ExternalPaths),
     /// What the details of a device ask for.
     Details(InspectorEvent),
 }
@@ -55,6 +62,14 @@ pub enum Tool {
     Select,
     Room,
     Measure,
+    /// Two points and the length between them say how large the floor is.
+    Scale,
+    /// Two corners of the picture, and where each belongs.
+    LineUp,
+    /// The two ends of a wall that should be level or upright.
+    Straighten,
+    /// Round the part of a page that is this floor.
+    Crop,
 }
 
 /// A line of the list of what is not placed yet.
@@ -114,7 +129,7 @@ pub struct Floors {
     pub(super) hand: Option<Hand>,
     /// Things that stand in another room than is written down.
     pub(super) offers: Vec<SpotThing>,
-    /// The two ends of what was measured last.
+    /// The two ends of what was measured last, and the points of a task.
     pub(super) measured: Vec<Place>,
     pub(super) popup: Option<(Point<Pixels>, Entity<component::menu::PopupMenu>, Subscription)>,
     pub(super) kept: Rc<RefCell<Kept>>,
@@ -122,6 +137,18 @@ pub struct Floors {
     pub(super) find: Entity<InputState>,
     pub(super) wide: Entity<InputState>,
     pub(super) deep: Entity<InputState>,
+    /// How long it is between the two points of a scale.
+    pub(super) long: Entity<InputState>,
+    pub(super) strength: Entity<SliderState>,
+    /// How strongly the picture shows while that is being changed.
+    pub(super) strong: Option<f64>,
+    /// A file that is being brought in.
+    pub(super) adding: Option<Adding>,
+    /// The PDF used last, as the next floor is mostly on another page of it.
+    pub(super) last_file: Option<(SharedString, Box<Choosing>)>,
+    /// What the pages say about their size, by their pictures, while the project is open.
+    pub(super) papers: HashMap<Id, Paper>,
+    pub(super) below: RefCell<Below>,
     pub(super) library_open: Option<bool>,
     pub(super) panel_open: Option<bool>,
     pub(super) said: Option<Said>,
@@ -158,6 +185,15 @@ impl Floors {
     ) -> Self {
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("Search what is not placed"));
         let [wide, deep] = [(); 2].map(|()| cx.new(|cx| InputState::new(window, cx)));
+        let long = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(match settings::length_unit(cx) {
+                LengthUnit::Metres => "Such as 4.2 m",
+                LengthUnit::Feet => "Such as 13 ft 9 in",
+            })
+        });
+        let strength = cx.new(|_| {
+            SliderState::new().min(5.).max(100.).step(5.).default_value((plans::STRENGTH * 100.) as f32)
+        });
         let inspector = cx.new(|cx| Inspector::new(session.clone(), analysis, cx));
         let mut events = vec![
             cx.subscribe_in(&find, window, |this, _, event, window, cx| match event {
@@ -185,6 +221,22 @@ impl Floors {
                 cx.emit(FloorsEvent::Details(event.clone()));
             }),
         ];
+        events.push(cx.subscribe_in(&long, window, |this, _, event, window, cx| match event {
+            InputEvent::Change => cx.notify(),
+            InputEvent::PressEnter { .. } => this.take_length(window, cx),
+            _ => {}
+        }));
+        events.push(cx.subscribe(&strength, |this, _, event: &SliderEvent, cx| match event {
+            SliderEvent::Change(value) => {
+                this.strong = Some(f64::from(value.end()) / 100.);
+                cx.notify();
+            }
+            SliderEvent::Release(value) => this.set_strength(f64::from(value.end()) / 100., cx),
+        }));
+        events.push(cx.on_release(|this, cx| {
+            this.stop_adding_quietly();
+            this.below.borrow_mut().clear(cx);
+        }));
         for input in [&wide, &deep] {
             events.push(cx.subscribe_in(input, window, |this, _, event, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
@@ -224,6 +276,13 @@ impl Floors {
             find,
             wide,
             deep,
+            long,
+            strength,
+            strong: None,
+            adding: None,
+            last_file: None,
+            papers: HashMap::new(),
+            below: RefCell::default(),
             library_open: None,
             panel_open: None,
             said: None,
@@ -346,6 +405,10 @@ impl Floors {
         (self.draft, self.snapped, self.naming) = (Draft::default(), None, None);
         self.measured.clear();
         self.picked.clear();
+        self.strong = None;
+        if self.tool.is_task() {
+            self.tool = Tool::Select;
+        }
         (self.room, self.drag, self.hover) = (None, None, None);
     }
 
@@ -955,12 +1018,18 @@ impl Floors {
         if tool == Tool::Measure && !self.has_scale() {
             return self.refuse("This floor has no scale yet, so nothing on it has a length.", cx);
         }
-        if self.open_plan().is_none() {
-            return;
+        let Some(plan) = self.open_plan() else { return };
+        if matches!(tool, Tool::LineUp | Tool::Straighten | Tool::Crop) && plan.picture.is_none() {
+            return self.refuse("There is no picture under this floor. Lay one under it first.", cx);
         }
         self.tool = tool;
         (self.draft, self.snapped, self.naming, self.hand) = (Draft::default(), None, None, None);
         self.measured.clear();
+        if tool.is_task() {
+            // What was typed for another wall would be taken for this one.
+            self.fits = true;
+            self.said = None;
+        }
         if tool != Tool::Select {
             self.choose(Vec::new(), cx);
         }
@@ -969,7 +1038,7 @@ impl Floors {
 
     /// Whether anything is under way that Esc would leave.
     pub(super) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.popup.take().is_some() {
+        if self.popup.take().is_some() || self.stop_adding(cx) {
             self.focus.focus(window, cx);
             return cx.notify();
         }
@@ -1030,7 +1099,12 @@ impl Floors {
 
     /// Something is being drawn or carried past, so nothing should come in the way.
     pub fn has_hands_full(&self) -> bool {
-        self.drag.is_some() || self.hand.is_some() || self.naming.is_some() || !self.draft.is_empty()
+        self.drag.is_some()
+            || self.hand.is_some()
+            || self.naming.is_some()
+            || self.adding.is_some()
+            || self.tool.is_task()
+            || !self.draft.is_empty()
     }
 
     pub(super) fn show_drawn(&mut self, cx: &mut Context<Self>) {

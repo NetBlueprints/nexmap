@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use gpui_kit::{
-    component::{ActiveTheme as _, Sizable as _, input::Input},
+    component::{ActiveTheme as _, Sizable as _, input::Input, menu::DropdownMenu as _},
     prelude::FluentBuilder as _,
     *,
 };
@@ -13,6 +13,7 @@ use nexmap_model::{Id, SpotKind};
 use nexmap_plan::text::plural;
 
 use super::{
+    self as act,
     stage::{Carried, CarriedFloor, Ghost},
     view::{Floors, Line},
 };
@@ -32,6 +33,7 @@ impl Floors {
         let (border, muted) = (cx.theme().border, cx.theme().muted_foreground);
         let count = self.to_place();
         let floors = self.floor_rows(window, cx);
+        let (focus, last) = (self.focus.clone(), self.last_name());
         let lines = self.lines.len();
         let shown = self.shown.iter().filter(|i| self.waiting.get(**i).is_some_and(|w| !w.nowhere)).count();
         let list = uniform_list(
@@ -69,9 +71,29 @@ impl Floors {
                     .child(eyebrow("Floors", cx))
                     .child(div().flex_1())
                     .child(
-                        icon_button("floor-add", Icon::Plus, "Add an empty floor")
+                        icon_button("floor-add", Icon::Plus, "Add a floor")
                             .debug_selector(|| "floor-add".into())
-                            .on_click(cx.listener(|this, _, _, cx| this.begin_floor(cx))),
+                            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                                let last = last.clone();
+                                let menu = menu.action_context(focus.clone()).min_w(px(230.)).menu_with_icon(
+                                    "Add a floor plan",
+                                    icon(Icon::Image),
+                                    Box::new(act::AddPlan),
+                                );
+                                let menu = match last {
+                                    Some(name) => menu.menu_with_icon(
+                                        format!("Another page of {name}"),
+                                        icon(Icon::Docs),
+                                        Box::new(act::AddPage),
+                                    ),
+                                    None => menu,
+                                };
+                                menu.menu_with_icon(
+                                    "Add an empty floor",
+                                    icon(Icon::Plus),
+                                    Box::new(act::AddFloor),
+                                )
+                            }),
                     ),
             )
             .child(

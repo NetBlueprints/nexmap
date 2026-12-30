@@ -388,7 +388,7 @@ impl Shell {
         self.open_project(id, then, window, cx);
     }
 
-    fn keep(&self, cx: &mut Context<Self>) {
+    pub(crate) fn keep(&self, cx: &mut Context<Self>) {
         if let Some(project) = self.project() {
             project.update(cx, Project::keep);
         }
@@ -691,12 +691,28 @@ impl Shell {
             cx.subscribe_in(&view, window, |this, _, Chosen { document, making }, window, cx| {
                 this.uncover(window, cx);
                 start::remember(*making, cx);
+                if *making == Making::Floors {
+                    return this.begin_floors(window, cx);
+                }
                 let mut document = document.clone();
                 logo::give(&mut document, cx);
                 this.create_as(document, Some(*making), window, cx);
             }),
         ];
         self.cover(view, events, window, cx);
+    }
+
+    /// Makes a project that begins with the plan of a floor, and asks for that. Without one it can
+    /// still begin with an empty floor.
+    fn begin_floors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut document = nexmap_model::Document::new("Untitled");
+        logo::give(&mut document, cx);
+        let before = self.floors();
+        self.create_as(document, Some(Making::Floors), window, cx);
+        // The project that is open may not let itself be left yet.
+        if let Some(floors) = self.floors().filter(|floors| before.as_ref() != Some(floors)) {
+            floors.update(cx, |floors, cx| floors.choose_plan(crate::ground::Goal::New, window, cx));
+        }
     }
 
     pub(crate) fn listen(&self, el: Div, cx: &mut Context<Self>) -> Div {
@@ -744,6 +760,17 @@ impl Shell {
             }))
             .on_action(cx.listener(|this, _: &NewServices, window, cx| {
                 this.begin(Some(Making::Services), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewFloors, window, cx| {
+                if this.is_busy(window, cx) || this.presentation().is_some() {
+                    return;
+                }
+                // Somebody who has them off is asked what to make instead.
+                if !Making::offered(cx).contains(&Making::Floors) {
+                    return this.begin(None, window, cx);
+                }
+                this.keep(cx);
+                this.begin_floors(window, cx);
             }))
             .on_action(cx.listener(|this, _: &NewRackDesign, window, cx| {
                 this.begin(Some(Making::Racks), window, cx);

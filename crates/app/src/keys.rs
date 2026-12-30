@@ -13,6 +13,7 @@ actions!(
         NewDiagram,
         NewRackDesign,
         NewServices,
+        NewFloors,
         StartExample,
         OpenFile,
         OpenDiagram,

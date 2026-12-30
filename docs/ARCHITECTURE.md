@@ -95,7 +95,7 @@ and have a crate of their own, `nexmap-picture`.
 
 **A PDF is never kept.** `pdf` in `nexmap-images` reads one page of it and gives back a drawing
 that goes on like any other picture on the canvas. `PdfFile::pages` lists the pages with their
-size and a small picture, and `PdfFile::page` reads one. No window uses it yet.
+size and a small picture, and `PdfFile::page` reads one.
 
 1. It all happens in the process of `--read-picture`, and there alone. Where none can be started
    it says so: no thread does it, as the library has no limits of its own that would hold.

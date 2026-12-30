@@ -135,6 +135,7 @@ fn making_words(making: Making) -> (&'static str, &'static str) {
         Making::Racks => ("A rack design", "Gear in racks, with power and cables"),
         Making::Both => ("Both together", "One project, seen from two sides"),
         Making::Services => (crate::running::name(), "What runs where, and what stops without it"),
+        Making::Floors => (crate::ground::name(), "Where everything stands in the building"),
     }
 }
 
@@ -359,7 +360,7 @@ impl Intro {
             at.unwrap_or(0).saturating_add_signed(by).min(count.saturating_sub(1))
         };
         if self.question == 0 {
-            let all = Making::offered(cx);
+            let all = Making::offered_first(cx);
             let at = all.iter().position(|m| *m == self.choices.making);
             self.choices.making = all[beside(at, all.len())];
         } else if self.question == 2 {
@@ -419,6 +420,7 @@ impl Intro {
                     Making::Racks => "Where will the racks stand?",
                     Making::Both => "What is it for?",
                     Making::Services => "Where are the machines?",
+                    Making::Floors => "What is it for?",
                 },
                 "We will set up a first design to match. You can change everything.",
             ),
@@ -427,10 +429,12 @@ impl Intro {
             0 => self
                 .options(
                     title,
-                    Making::offered(cx).into_iter().map(|m| (making_words(m), self.choices.making == m)),
+                    Making::offered_first(cx)
+                        .into_iter()
+                        .map(|m| (making_words(m), self.choices.making == m)),
                     low,
                     cx,
-                    |this, i, cx| this.choices.making = Making::offered(cx)[i],
+                    |this, i, cx| this.choices.making = Making::offered_first(cx)[i],
                 )
                 .into_any_element(),
             2 => self

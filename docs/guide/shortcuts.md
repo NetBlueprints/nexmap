@@ -18,6 +18,7 @@ These work on every screen. Those about a project need one to be open.
 | New project | <kbd>Ctrl</kbd>+<kbd>N</kbd> | <kbd>Cmd</kbd>+<kbd>N</kbd> |
 | New network diagram | - | - |
 | New project of what runs | - | - |
+| New project from a floor plan | - | - |
 | New rack design | - | - |
 | Find the mistake: a guided example | - | - |
 | Open a file | <kbd>Ctrl</kbd>+<kbd>O</kbd> | <kbd>Cmd</kbd>+<kbd>O</kbd> |
@@ -300,7 +301,14 @@ These work on the floors, where you say where everything stands.
 | --- | --- | --- |
 | Undo | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | <kbd>Cmd</kbd>+<kbd>Z</kbd> |
 | Redo | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Cmd</kbd>+<kbd>Y</kbd> |
+| Add a floor plan | - | - |
+| Add another page of the same file | - | - |
 | Add an empty floor | - | - |
+| Set the scale of the floor | - | - |
+| Show only a part of the page | - | - |
+| Turn the floor | - | - |
+| Straighten the floor | - | - |
+| Line up the picture with the rooms | - | - |
 | Draw a room | <kbd>R</kbd> | <kbd>R</kbd> |
 | Choose and move things | <kbd>V</kbd> | <kbd>V</kbd> |
 | Measure between two points | <kbd>M</kbd> | <kbd>M</kbd> |

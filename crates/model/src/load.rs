@@ -814,6 +814,7 @@ const PLAN_PICTURE: &[(&str, Rule)] = &[
     ("y", Geometry(0.)),
     ("scale", NumberOr(1.)),
     ("turn", ANY),
+    ("strength", ANY),
 ];
 const ROOM_OUTLINE: &[(&str, Rule)] = &[("floorPlanId", Reference), ("locationId", Reference)];
 const SPOT: &[(&str, Rule)] =

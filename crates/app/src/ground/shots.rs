@@ -4,7 +4,10 @@ use gpui_kit::{AnyView, App, AppContext as _, Context, Window};
 use nexmap_ground::samples;
 use nexmap_model::{Device, DeviceType, Document, Id, Point as Place, SpotThing};
 
-use super::view::{Floors, Tool};
+use super::{
+    adding::Goal,
+    view::{Floors, Tool},
+};
 use crate::{
     frames::Shot,
     shell::{Shell, Side},
@@ -80,6 +83,36 @@ fn undrawn() -> Document {
     doc.remove_floor_plan(&"plan".into());
     doc
 }
+
+/// The ground floor with the page of the architect under it.
+fn drawn() -> Document {
+    samples::drawn()
+}
+
+/// The same before anybody drew a room or placed anything.
+fn traced() -> Document {
+    let mut doc = samples::drawn();
+    let page = doc.floor_plans.get("plan").cloned();
+    doc.remove_floor_plan(&"plan".into());
+    doc.floor_plans.extend(page.map(|p| nexmap_model::FloorPlan { metres_per_unit: None, north: None, ..p }));
+    doc
+}
+
+/// A picture that is not in the file any more.
+fn without_picture() -> Document {
+    let mut doc = samples::drawn();
+    doc.assets = Default::default();
+    doc
+}
+
+fn strong(floors: &mut Floors, strength: f64, cx: &mut Context<Floors>) {
+    floors.set_strength(strength, cx);
+}
+
+/// Three pages: two floors, and both on one page.
+const PAGES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/plans/office.pdf");
+/// One page, which names its scale.
+const PAGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../images/tests/plans/cairo-a3.pdf");
 
 fn unscaled() -> Document {
     let mut doc = samples::office();
@@ -159,6 +192,40 @@ pub fn shots() -> Vec<Shot> {
         ("20-small-full", large, SMALL, |_, _, _| {}),
         ("23-ways", all_ways, WIDE, |_, _, _| {}),
         ("22-crowded", crowded, WIDE, |_, _, _| {}),
+        ("24-plan", drawn, WIDE, |_, _, _| {}),
+        ("25-plan-strong", drawn, WIDE, |f, _, cx| strong(f, 1., cx)),
+        ("26-plan-faint", drawn, WIDE, |f, _, cx| strong(f, 0.25, cx)),
+        ("27-plan-near", drawn, WIDE, |f, _, cx| {
+            f.go_to(nexmap_model::Rect { x: 60., y: 440., width: 700., height: 500. }, cx);
+        }),
+        ("28-plan-small", drawn, SMALL, |_, _, _| {}),
+        ("29-plan-4k", drawn, (3840., 2160.), |_, _, _| {}),
+        ("30-pages", undrawn, WIDE, |f, w, cx| f.read_plan(PAGES.as_ref(), Goal::New, w, cx)),
+        ("30-pages-small", undrawn, SMALL, |f, w, cx| f.read_plan(PAGES.as_ref(), Goal::New, w, cx)),
+        ("31-scale", undrawn, WIDE, |f, w, cx| f.read_plan(PAGE.as_ref(), Goal::New, w, cx)),
+        ("31-scale-small", undrawn, SMALL, |f, w, cx| f.read_plan(PAGE.as_ref(), Goal::New, w, cx)),
+        ("32-length", traced, WIDE, |f, w, cx| {
+            f.use_tool(Tool::Scale, cx);
+            f.measured = vec![Place { x: 110., y: 110. }, Place { x: 1470., y: 110. }];
+            f.long.update(cx, |input, cx| input.set_value("13.6", w, cx));
+        }),
+        ("33-crop", traced, WIDE, |f, _, cx| {
+            f.use_tool(Tool::Crop, cx);
+            f.drag = Some(super::stage::Drag::Box {
+                from: Place { x: 60., y: 70. },
+                to: Place { x: 2040., y: 1330. },
+            });
+        }),
+        ("34-line-up", drawn, WIDE, |f, _, cx| {
+            f.use_tool(Tool::LineUp, cx);
+            f.measured = vec![Place { x: 700., y: 1290. }, Place { x: 690., y: 1290. }];
+        }),
+        ("35-missing", without_picture, WIDE, |_, _, _| {}),
+        ("36-dropped", drawn, WIDE, |f, w, cx| f.take_plan("Upper floor.pdf".as_ref(), w, cx)),
+        ("37-refused", undrawn, WIDE, |f, w, cx| {
+            f.read_plan("Harbour.dwg".as_ref(), Goal::New, w, cx);
+        }),
+        ("38-traced", traced, WIDE, |_, _, _| {}),
         ("21-measured", office, WIDE, |f, _, cx| {
             f.use_tool(Tool::Measure, cx);
             f.measured = vec![Place { x: 640., y: 1000. }, Place { x: 1420., y: 1000. }];

@@ -69,6 +69,15 @@ fn work(d: &mut Document, dice: &mut Dice) {
                 let _ = plans::set_picture(d, &plan, &made);
             }
         }
+        5 if dice.roll(4) == 0 => {
+            let (from, size) = (dice.point(), dice.point());
+            drop(plans::crop(d, &plan, Rect { x: from.x, y: from.y, width: size.x, height: size.y }));
+        }
+        5 if dice.roll(3) == 0 => drop(plans::turn(d, &plan, dice.roll(9) as u8)),
+        5 if dice.roll(3) == 0 => drop(plans::straighten(d, &plan, dice.point(), dice.point())),
+        5 if dice.roll(4) == 0 => drop(plans::whole_page(d, &plan)),
+        5 if dice.roll(4) == 0 => drop(plans::set_strength(d, &plan, dice.number())),
+        6 if dice.roll(6) == 0 => drop(plans::another_of(d, &plan)),
         5 => drop(plans::line_up(d, &plan, [dice.point(), dice.point()], [dice.point(), dice.point()])),
         6 if dice.roll(6) == 0 => _ = d.remove_floor_plan(&plan),
         7 => drop(plans::move_before(d, &plan, None)),

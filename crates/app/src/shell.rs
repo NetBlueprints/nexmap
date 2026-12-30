@@ -1547,6 +1547,7 @@ impl Shell {
             FloorsEvent::GoHome => self.go_home(window, cx),
             FloorsEvent::Save => self.save(&Save, window, cx),
             FloorsEvent::Export => self.export(window, cx),
+            FloorsEvent::Dropped(paths) => self.dropped(paths.paths(), window, cx),
             FloorsEvent::Show(id) => self.show_object(id.clone(), window, cx),
             FloorsEvent::Details(event) => {
                 let Stage::Design(design) = &self.stage else { return };
@@ -2019,6 +2020,9 @@ impl Shell {
         {
             return self.open_compose(None, Some(path.clone()), window, cx);
         }
+        if self.dropped_plan(paths, window, cx) {
+            return;
+        }
         let is_project = |path: &PathBuf| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("nexmap"));
         let (projects, others): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(is_project);
         if others.is_empty() {
@@ -2038,6 +2042,75 @@ impl Shell {
         }
         let files = others.into_iter().map(Incoming::File).collect();
         self.transfer.update(cx, |transfer, cx| transfer.import_all(files, window, cx));
+    }
+
+    /// Takes a dropped file as the plan of a floor where it can only be that: any picture while the
+    /// floors are shown, and a PDF everywhere, as nothing else is read from one. Elsewhere it asks
+    /// first. Returns whether that was so.
+    fn dropped_plan(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let ends = |path: &PathBuf, all: &[&str]| {
+            path.extension().is_some_and(|e| all.iter().any(|a| e.eq_ignore_ascii_case(a)))
+        };
+        let pdf = |path: &PathBuf| ends(path, &["pdf"]);
+        let picture = |path: &PathBuf| pdf(path) || ends(path, &["png", "jpg", "jpeg", "webp", "gif", "svg"]);
+        if let (Some(Side::Floors), Some(floors)) = (self.showing(), self.floors()) {
+            let Some(path) = paths.iter().find(|p| picture(p)).cloned() else { return false };
+            if self.is_busy(window, cx) || self.presentation().is_some() {
+                return true;
+            }
+            floors.update(cx, |floors, cx| floors.take_plan(&path, window, cx));
+            if paths.len() > 1 {
+                inform("One plan at a time: the first one was taken.", window, cx);
+            }
+            return true;
+        }
+        let ([path], true) = (paths, settings::with(cx, |s| s.floors)) else { return false };
+        if !pdf(path) || self.is_busy(window, cx) || self.presentation().is_some() {
+            return false;
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let (words, answer) = if self.is_open() {
+            (
+                "NexMap reads the plan of a floor from a PDF. It goes to the floors of this project.",
+                "Add it as a floor plan",
+            )
+        } else if self.is_home() {
+            (
+                "NexMap reads the plan of a floor from a PDF, and can start a project with it.",
+                "Start a project with it",
+            )
+        } else {
+            return false;
+        };
+        let (this, path) = (cx.entity().downgrade(), path.clone());
+        let notice = Notification::info(words).id::<PlanDropped>().title(name).autohide(false).action(
+            move |_, _, _| {
+                let (this, path) = (this.clone(), path.clone());
+                Button::new("take-plan")
+                    .debug_selector(|| "take-plan".into())
+                    .primary()
+                    .label(answer)
+                    .on_click(move |_, window, cx| {
+                        let _ = this.update(cx, |this, cx| this.take_plan(&path, window, cx));
+                    })
+            },
+        );
+        notes::tell(notice, window, cx);
+        true
+    }
+
+    /// Goes to the floors with the plan of one, in the open project or in a new one.
+    fn take_plan(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
+        window.remove_notification::<PlanDropped>(cx);
+        if self.is_open() {
+            self.turn_to(Side::Floors, window, cx);
+        } else {
+            self.keep(cx);
+            self.create_as(Document::new("Untitled"), Some(Making::Floors), window, cx);
+        }
+        if let Some(floors) = self.floors() {
+            floors.update(cx, |floors, cx| floors.read_plan(path, crate::ground::Goal::New, window, cx));
+        }
     }
 
     pub fn is_open(&self) -> bool {
@@ -2436,6 +2509,9 @@ struct NotKept;
 struct NotSaved;
 struct Changed;
 struct StillOpen;
+
+/// What to do with a PDF that was dropped.
+struct PlanDropped;
 
 /// Says that the work could not be kept, or could not be saved to its file.
 fn not_safe(reason: SharedString, unkept: bool, window: &mut Window, cx: &mut App) {
@@ -2850,6 +2926,16 @@ impl Render for Shell {
                 let start = Start { kind: Some(transfer::Kind::SafeCopy), ..Start::default() };
                 this.transfer.update(cx, |transfer, cx| transfer.export(start, window, cx));
             }))
+            // After a key nothing counts as pointed at until the pointer moves, and a file that is
+            // brought from another window moves none. The drop would go nowhere.
+            .on_drag_move(|e: &DragMoveEvent<ExternalPaths>, window, cx| {
+                if window.last_input_was_keyboard() {
+                    let moved = e.event.clone();
+                    window.defer(cx, |window, cx| {
+                        window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+                    });
+                }
+            })
             .on_drop(
                 cx.listener(|this, paths: &ExternalPaths, window, cx| {
                     this.dropped(paths.paths(), window, cx)

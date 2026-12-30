@@ -16,12 +16,13 @@ use nexmap_plan::text::plural;
 
 use super::{
     self as act,
+    adding::Goal,
     view::{Floors, FloorsEvent, Tool},
 };
 use crate::{
     assets::icon,
     editor::fields::{Pick, chooser},
-    home::pieces::{dot, icon_button, tip},
+    home::pieces::{dot, icon_button, quiet, tip},
     keys, overlay,
     running::plan::afloat,
     transfer::{SafeCopy, SetPassword},
@@ -382,7 +383,7 @@ impl Floors {
 
     /// How to begin, while there is no floor.
     pub(super) fn first_card(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if self.open_plan().is_some() {
+        if self.open_plan().is_some() || self.adding.is_some() {
             return None;
         }
         let muted = cx.theme().muted_foreground;
@@ -401,6 +402,9 @@ impl Floors {
         };
         let card = afloat(cx)
             .debug_selector(|| "floor-first".into())
+            .on_drop(cx.listener(|_, paths: &ExternalPaths, _, cx| {
+                cx.emit(FloorsEvent::Dropped(paths.clone()));
+            }))
             .w(px(430.))
             .max_w(px((self.size.0 - 24.).max(200.)))
             .p_5()
@@ -411,24 +415,39 @@ impl Floors {
                 div()
                     .text_size(px(17.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Draw a floor, and see where everything is."),
+                    .child("Add a floor plan, and see where everything is."),
             )
-            .children(has.map(|has| {
-                div().text_sm().text_color(muted).child(format!("Your design has {has} to place."))
+            .child(div().text_sm().text_color(muted).child(match has {
+                Some(has) => format!("Your {has}, each at its place, on the plan of your building."),
+                None => "Every room, rack and device at its place, on the plan of your building.".into(),
             }))
             .child(
-                div().flex().flex_wrap().gap_2().child(
-                    Button::new("floor-begin")
-                        .debug_selector(|| "floor-begin".into())
-                        .primary()
-                        .icon(icon(Icon::Plus))
-                        .label("Start with an empty floor")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.begin_floor(cx);
-                            this.focus.focus(window, cx);
-                        })),
-                ),
-            );
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        Button::new("floor-plan")
+                            .debug_selector(|| "floor-plan".into())
+                            .primary()
+                            .icon(icon(Icon::Image))
+                            .label("Add a floor plan")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.choose_plan(Goal::New, window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("floor-begin")
+                            .debug_selector(|| "floor-begin".into())
+                            .outline()
+                            .label("Start with an empty floor")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.begin_floor(cx);
+                                this.focus.focus(window, cx);
+                            })),
+                    ),
+            )
+            .child(quiet("A PDF or a picture. You can also drop the file here.", cx));
         Some(div().absolute().inset_0().flex().items_center().justify_center().child(card))
     }
 
@@ -590,6 +609,13 @@ impl Floors {
             RoomTool => |this, window, cx| this.use_tool(Tool::Room, cx);
             MeasureTool => |this, window, cx| this.use_tool(Tool::Measure, cx);
             AddFloor => |this, window, cx| this.begin_floor(cx);
+            AddPlan => |this, window, cx| this.choose_plan(Goal::New, window, cx);
+            AddPage => |this, window, cx| this.another_page(window, cx);
+            SetScale => |this, window, cx| this.use_tool(Tool::Scale, cx);
+            TurnFloor => |this, window, cx| this.turn_floor(cx);
+            Straighten => |this, window, cx| this.use_tool(Tool::Straighten, cx);
+            Crop => |this, window, cx| this.use_tool(Tool::Crop, cx);
+            LineUp => |this, window, cx| this.use_tool(Tool::LineUp, cx);
             NextFloor => |this, window, cx| this.step_floor(false, cx);
             PreviousFloor => |this, window, cx| this.step_floor(true, cx);
             PutAllHere => |this, window, cx| this.put_all(cx);

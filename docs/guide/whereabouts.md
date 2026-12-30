@@ -6,16 +6,60 @@ The diagram shows how things are joined, and the racks show what is in them. **W
 
 In an open project, choose **Whereabouts** in the bar at the very top. The command is **Go to the floors** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>). Your design has devices already, so NexMap says how many there are to place.
 
-Choose **Start with an empty floor**. It gets a size to begin with, which you change at the right under **Width** and **Depth**. Type lengths as you say them: `18 m`, `350 cm` or `60 ft 6 in`. With **Add an empty floor**, the plus above the list, you begin the next one.
+There are two ways to begin:
 
-If your project has [places](places.md), the first floor without a plan is taken. At the right, under **Floor**, you can say that it is another one.
+- **Add a floor plan** takes the drawing of a floor that you have: see [Add a floor plan](#add-a-floor-plan).
+- **Start with an empty floor** gives you an empty sheet.
+
+An empty floor gets a size to begin with, which you change at the right under **Width** and **Depth**. Type lengths as you say them: `18 m`, `350 cm` or `60 ft 6 in`. The plus above the list of floors begins the next one, with a plan or with **Add an empty floor**.
+
+If your project has [places](places.md), the lowest floor without a plan is taken. At the right, under **Floor**, you can say that it is another one.
 
 > If you never want to see this side, switch off **Whereabouts: where everything stands** in the [settings](settings.md#canvas). Nothing you have made is lost: a project that has a floor plan keeps it, and shows it.
+
+You have no project yet? Choose **Start from a floor plan** under **New project**, or the command **New project from a floor plan**.
+
+## Add a floor plan
+
+1. Choose **Add a floor plan**, or drop the file on the drawing. NexMap takes PDF, PNG, JPG, WebP, GIF and SVG. If you have a DWG or another drawing file, save it as a PDF in the program it was drawn with.
+2. If a PDF has several pages, choose the one with the floor. The others are there later: choose **Add another page of the same file**, or the plus above the list.
+3. Say how large it is. Click the two ends of something whose length you know, such as a wall, and type how long it is. Something long is more exact than a door.
+
+If the page itself says what scale it has, such as 1:50, NexMap offers that, and says how large the sheet would be. It is only taken when you choose it, as pages are often printed at another size.
+
+You can also choose **Skip for now**. You can draw, place and find everything without a scale, but nothing has a length. **Set the scale of the floor** is there whenever you know it, also to correct one. Nothing on the floor moves.
+
+If you drop a file while a floor is open, NexMap asks whether it is a floor of its own or the picture under this one. Reading a large plan takes a few seconds, and you can cancel it.
+
+A plan you add is kept in your project. The file it came from is not changed, and not needed any more.
+
+### Get it to lie right
+
+These are at the right under **Picture**, when nothing on the floor is chosen. Each is one step to undo.
+
+| You want to | Choose |
+| --- | --- |
+| See the picture less or more | **Strength** |
+| Turn it by a quarter | **Turn** |
+| Make a crooked scan straight | **Straighten**, then click the two ends of a wall that should be level or upright |
+| Leave out the title, or a second floor on the same page | **Crop**, then drag round what is this floor |
+| Have the rest of the page back | **Show the whole page** |
+| Make a floor of another part of the page | **Another floor on this page** |
+
+The commands for these are **Turn the floor**, **Straighten the floor** and **Show only a part of the page**. **Turn** and **Straighten** turn the rooms and things as well, so that all of it still fits. In dark mode, a white plan is shown dark, with its colours kept.
+
+> **Crop** leaves the rest out of sight. The whole page is still in the project, and goes along when you pass the project on. If something on it is not for others, remove it from the file before you add it.
+
+### When the plan is drawn anew
+
+Choose **Replace** and the new file. The rooms, devices and racks stay where they are, and the new picture lies where the old one was. If it has another shape, NexMap asks you to line it up: click a corner in the picture and then where that corner belongs, and the same with a second corner far from the first. **Line up with the rooms**, or the command **Line up the picture with the rooms**, does this at any time.
+
+If the picture is missing or cannot be read, the floor goes on without it, with all that is on it.
 
 ## Draw the rooms
 
 1. Choose **Room** at the top, or run **Draw a room** (<kbd>R</kbd>).
-2. Drag from one corner to the other. For other shapes, click corner by corner. The length of each wall is beside it, and corners keep to those of other rooms and to right angles.
+2. Drag from one corner to the other. For other shapes, click corner by corner. With a floor plan below, draw over its walls. The length of each wall is beside it, and corners keep to those of other rooms and to right angles.
 3. Click the first corner again, or press <kbd>Enter</kbd>. <kbd>Backspace</kbd> takes the last corner back, and <kbd>Esc</kbd> leaves it.
 4. Say which room it is. All rooms of your project are in the list, and the one that fits best is on top. Type a name that is not there, and it is a new room.
 
@@ -48,7 +92,7 @@ The blue shape in front of a camera is only its direction. It does not show how 
 
 **Take off the plan** (<kbd>Delete</kbd>) puts a thing back under **Not placed yet**. It stays in your project.
 
-The details at the right are the same as beside the diagram, with where it stands above them. **On the diagram** or **Open in Racks** goes to where it is drawn, as **Show where it is drawn** does in the menu of a right click,, and **Take off** takes it off the plan.
+The details at the right are the same as beside the diagram, with where it stands above them. **On the diagram** or **Open in Racks** goes to where it is drawn, as **Show where it is drawn** does in the menu of a right click, and **Take off** takes it off the plan.
 
 ## Look around
 

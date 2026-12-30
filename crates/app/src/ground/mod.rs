@@ -2,8 +2,12 @@
 //!
 //! What a floor holds and how it is laid out is in [`nexmap_ground`]. This is the screen:
 //! [`view`] knows what is chosen and does what is asked, [`stage`] hears the pointer, `paint`
-//! draws, and `shelf`, `panel` and `naming` are what stands beside the drawing.
+//! draws, and `shelf`, `panel` and `naming` are what stands beside the drawing. The picture under
+//! a floor is brought in by `adding`, laid right by `lying`, and made for the screen by `below`.
 
+mod adding;
+mod below;
+mod lying;
 mod naming;
 mod paint;
 mod panel;
@@ -14,6 +18,8 @@ mod shots;
 mod stage;
 mod view;
 
+pub use adding::Goal;
+pub use below::Look;
 use gpui_kit::{App, actions};
 use nexmap_library::Side;
 #[cfg(feature = "frames")]
@@ -42,6 +48,13 @@ actions!(
         RoomTool,
         MeasureTool,
         AddFloor,
+        AddPlan,
+        AddPage,
+        SetScale,
+        TurnFloor,
+        Straighten,
+        Crop,
+        LineUp,
         NextFloor,
         PreviousFloor,
         PutAllHere,

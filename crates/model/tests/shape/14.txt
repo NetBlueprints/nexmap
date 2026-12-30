@@ -133,6 +133,7 @@ floorPlans[].north: number
 floorPlans[].order: number
 floorPlans[].picture.pictureId: text
 floorPlans[].picture.scale: number
+floorPlans[].picture.strength: number
 floorPlans[].picture.turn: number
 floorPlans[].picture.x: number
 floorPlans[].picture.y: number

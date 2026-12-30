@@ -1,9 +1,14 @@
 //! Made-up floors for tests, pictures and timings. Nothing in them is of anybody.
 
+use std::fmt::Write as _;
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use nexmap_model::{
-    Device, DeviceType, Document, FloorPlan, Id, Location, LocationKind, Point, Rack, RoomOutline, Spot,
-    SpotThing,
+    Device, DeviceType, Document, FloorPlan, Id, Location, LocationKind, PlanPicture, Point, Rack, Rect,
+    RoomOutline, Spot, SpotThing,
 };
+
+use crate::{picture, plans};
 
 fn points(all: &[(f64, f64)]) -> Vec<Point> {
     all.iter().map(|(x, y)| Point { x: *x, y: *y }).collect()
@@ -152,6 +157,99 @@ pub fn large() -> Document {
                 Point { x: x + a, y: y + b },
             ));
         }
+    }
+    doc
+}
+
+/// How large the page that an architect would hand over is, in hundredths of a millimetre: A3.
+const PAPER: (f64, f64) = (42000., 29700.);
+
+/// The drawing of a floor as it would be on paper, 1:50, as an SVG. Walls, doors, windows,
+/// lengths, a grid and a box with what it is, all drawn by us.
+pub fn page(doc: &Document, plan: &str, title: &str) -> String {
+    // A centimetre of the building is a fifth of a millimetre of paper.
+    let mut out =
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="420mm" height="297mm" viewBox="0 0 2100 1485"><rect width="2100" height="1485" fill="#fff"/><defs><pattern id="h" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V9" stroke="#999" stroke-width="1"/></pattern></defs><g font-family="sans-serif" fill="none" stroke="#111" stroke-width="1.5"><rect x="15" y="15" width="2070" height="1455" stroke-width="3"/>"##.to_owned();
+    let mut add = |text: String| {
+        let _ = write!(out, "{text}");
+    };
+    // The grid of the columns, with a letter each.
+    for (n, x) in (0..6).map(|n| (n, 110. + 376. * f64::from(n))) {
+        let letter = char::from(b'A' + n as u8);
+        add(format!(
+            r##"<path d="M{x} 62V1330" stroke="#888" stroke-width="0.8" stroke-dasharray="24 6 4 6"/><circle cx="{x}" cy="42" r="16" stroke="#555"/><text x="{x}" y="48" font-size="17" text-anchor="middle" stroke="none" fill="#333">{letter}</text>"##
+        ));
+    }
+    let outlines: Vec<_> = doc.room_outlines.iter().filter(|o| o.floor_plan_id.as_str() == plan).collect();
+    let path = |corners: &[Point]| {
+        let dots: Vec<_> = corners.iter().map(|p| format!("{} {}", p.x + 50., p.y + 50.)).collect();
+        format!("M{}Z", dots.join("L"))
+    };
+    // A wall is a dark line with a hatched middle. The outer one goes round all of it.
+    let outer = points(&[(60., 60.), (1940., 60.), (1940., 1240.), (60., 1240.)]);
+    let walls: Vec<_> = outlines.iter().map(|o| path(&o.corners)).chain([path(&outer)]).collect();
+    for (colour, wide) in [("#111", 15), ("#fff", 12), ("url(#h)", 12)] {
+        let d = walls.concat();
+        add(format!(r##"<path d="{d}" stroke="{colour}" stroke-width="{wide}"/>"##));
+    }
+    for (n, room) in outlines.iter().enumerate() {
+        let (Some(a), Some(b)) = (room.corners.first(), room.corners.get(1)) else { continue };
+        let (x, y, wide) = (a.x + 50., a.y + 50., b.x - a.x);
+        // Windows in the upper wall, a door near its left end, and the number of the room.
+        if a.y < 100. {
+            for w in 0..(wide / 230.) as i32 {
+                let x = x + 60. + f64::from(w) * 220.;
+                add(format!(
+                    r##"<path d="M{x} {0}H{1}M{x} {y}H{1}M{x} {2}H{1}" stroke-width="1.2"/><path d="M{x} {y}H{1}" stroke="#fff" stroke-width="8"/><path d="M{x} {y}H{1}" stroke-width="1"/>"##,
+                    y - 6.,
+                    x + 120.,
+                    y + 6.
+                ));
+            }
+        } else {
+            let x = x + wide - 150.;
+            add(format!(
+                r##"<path d="M{x} {y}h90" stroke="#fff" stroke-width="17"/><path d="M{x} {y}v90a90 90 0 0 0 90 -90"/>"##
+            ));
+        }
+        let (tx, ty) = (x + 45., y + 42.);
+        add(format!(
+            r##"<text x="{tx}" y="{ty}" font-size="20" text-anchor="middle" stroke="none" fill="#222">0.{:02}</text><path d="M{x} {1}h{wide}M{x} {2}v16M{3} {2}v16" stroke="#a33" stroke-width="0.9"/><text x="{4}" y="{5}" font-size="13" text-anchor="middle" stroke="none" fill="#a33">{6:.2}</text>"##,
+            n + 1,
+            y + 64.,
+            y + 56.,
+            x + wide,
+            x + wide / 2.,
+            y + 60.,
+            wide / 100.
+        ));
+    }
+    // Something in the rooms: two rows of tables and a kitchen.
+    for (x, y) in
+        (0..5).flat_map(|n| [(150. + 160. * f64::from(n), 190.), (150. + 160. * f64::from(n), 325.)])
+    {
+        add(format!(
+            r##"<rect x="{x}" y="{y}" width="140" height="70" stroke="#777"/><circle cx="{}" cy="{}" r="20" stroke="#777"/>"##,
+            x + 70.,
+            y + 92.
+        ));
+    }
+    add(r##"<path d="M1500 1210h440v-60h-440zM1560 1210v-60M1640 1210v-60M1720 1210v-60" stroke="#777"/><path d="M1500 1345h585v125h-585zM1500 1385h585M1800 1385v85" stroke-width="2"/>"##.into());
+    add(format!(
+        r##"<g stroke="none" fill="#111"><text x="1515" y="1373" font-size="22">{title}</text><text x="1515" y="1430" font-size="17">Scale 1:50</text><text x="1815" y="1430" font-size="17">A3</text></g></g></svg>"##
+    ));
+    out
+}
+
+/// The office with the drawing of its ground floor under it, exactly where the rooms are.
+pub fn drawn() -> Document {
+    let mut doc = office();
+    let href = format!("data:image/svg+xml;base64,{}", STANDARD.encode(page(&doc, "plan", "Ground floor")));
+    if let Some(page) = picture::keep(&href, PAPER.0, PAPER.1) {
+        doc.add_picture(&page);
+        let lies = PlanPicture { x: -50., y: -50., scale: 0.05, ..PlanPicture::new(page.id) };
+        doc.floor_plans.update("plan", |p| p.picture = Some(lies));
+        let _ = plans::crop(&mut doc, &"plan".into(), Rect { x: -50., y: -50., width: 2100., height: 1485. });
     }
     doc
 }

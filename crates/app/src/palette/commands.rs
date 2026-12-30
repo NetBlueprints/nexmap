@@ -141,6 +141,7 @@ commands! {
         "New project" NewFile Nothing "create blank template start" => k::NewProject;
         "New network diagram" Topology Nothing "create project blank template start draw" => k::NewDiagram;
         "New project of what runs" Isometric Nothing "create services docker virtual machines containers lifelines start" => k::NewServices;
+        "New project from a floor plan" Location Nothing "create whereabouts pdf building rooms start where things stand" => k::NewFloors;
         "New rack design" Rack Nothing "create project cabinet template start server room" => k::NewRackDesign;
         "Find the mistake: a guided example" Star Nothing "learn tutorial help first steps start practice lesson" => k::StartExample;
         "Open a file" FolderOpen Nothing "load import nexmap" => k::OpenFile;
@@ -411,7 +412,14 @@ commands! {
     Floors "Floors" {
         "Undo" Undo Nothing "back" => g::Undo;
         "Redo" Redo Nothing "again" => g::Redo;
+        "Add a floor plan" Image Nothing "new pdf picture drawing scan storey level import" => g::AddPlan;
+        "Add another page of the same file" Docs Nothing "pdf floor plan next" => g::AddPage;
         "Add an empty floor" Plus Nothing "new floor plan storey level building" => g::AddFloor;
+        "Set the scale of the floor" Measure Nothing "size length calibrate how large 1:100" => g::SetScale;
+        "Show only a part of the page" Lasso Nothing "crop cut trim floor plan" => g::Crop;
+        "Turn the floor" Rotate Nothing "rotate quarter plan" => g::TurnFloor;
+        "Straighten the floor" AlignMiddle Nothing "crooked scan rotate level" => g::Straighten;
+        "Line up the picture with the rooms" Snap Nothing "align floor plan move" => g::LineUp;
         "Draw a room" Shape Nothing "outline walls tool" => g::RoomTool;
         "Choose and move things" Select Nothing "select tool pointer" => g::SelectTool;
         "Measure between two points" Measure Nothing "length distance tool ruler" => g::MeasureTool;

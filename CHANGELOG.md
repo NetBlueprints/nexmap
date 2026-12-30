@@ -4,10 +4,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
-- **Whereabouts shows where everything stands.** It is the fourth side of a project, in the bar at the very top. Begin
-  an empty floor, draw its rooms with their lengths beside them, and say which rooms they are. Then drag your devices and
-  racks from **Not placed yet** to where they are, or put all of a room there at once.
+- **Whereabouts shows where everything stands.** It is the fourth side of a project, in the bar at the very top. Add
+  the plan of a floor, or begin an empty one. Draw its rooms with their lengths beside them, and say which rooms they are.
+  Then drag your devices and racks from **Not placed yet** to where they are, or put all of a room there at once.
   Whoever does not want it switches it off in the settings, and loses nothing.
+- **Floor plans come from a PDF or a picture**: choose the page, and click two points to say how large it is, or take the
+  scale the page names. Straighten a crooked scan, keep only a part of the page, and choose how strongly it shows. When
+  the plan is drawn anew, replace it, and everything on it stays where it is.
+- **A file dropped right after a key was pressed** is taken now. Before, nothing happened until the pointer had moved.
 
 ## 0.7.2
 

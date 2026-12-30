@@ -118,13 +118,17 @@ fn another_picture_takes_the_place_of_the_first_and_everything_stays() {
     let old = corners(&doc);
     assert_eq!(plans::set_picture(&mut doc, &plan, &made("bb", 2000., 2000.)), Ok(Lies::Same));
     assert!(corners(&doc).iter().zip(old).all(|(a, b)| near(*a, b)));
-    assert_eq!(plans::set_picture(&mut doc, &plan, &made("ccc", 2000., 3000.)), Ok(Lies::Check));
     assert_eq!(kept(&doc), before);
+    // One that is longer is not cut off: the sheet gets longer too, and nothing else moves.
+    assert_eq!(plans::set_picture(&mut doc, &plan, &made("ccc", 2000., 3000.)), Ok(Lies::Check));
+    let now = kept(&doc);
+    assert_eq!((&now.0, &now.1, now.2, now.3), (&before.0, &before.1, before.2, before.3));
+    assert_eq!((now.4, corners(&doc)[2]), (1950., at(1650., 1950.)));
     // What was under it before goes with the file. The design stays small.
     let saved = load(to_json(&doc).unwrap().as_bytes()).unwrap().document;
     assert_eq!(saved.assets.len(), 1);
     plans::remove_picture(&mut doc, &plan).unwrap();
-    assert_eq!(kept(&doc), before);
+    assert_eq!(kept(&doc), now);
 }
 
 #[test]
@@ -133,18 +137,40 @@ fn a_picture_is_lined_up_by_two_points() {
     let plan = Id::from("plan");
     plans::set_picture(&mut doc, &plan, &made("a", 1000., 650.)).unwrap();
     let lies = |doc: &Document| doc.floor_plans.get("plan").unwrap().picture.clone().unwrap();
+    let rack = |doc: &Document| doc.spots.get("spot-rack-1").unwrap().at();
+    let first = rack(&doc);
     // Two marks of the picture, and where they should be.
     let marks = [at(100., 100.), at(700., 400.)];
     let from = marks.map(|m| lies(&doc).onto_plan(m));
     let to = [at(300., 250.), at(500., 1400.)];
     plans::line_up(&mut doc, &plan, from, to).unwrap();
     let now = lies(&doc);
-    assert!(marks.iter().zip(to).all(|(m, t)| near(now.onto_plan(*m), t)), "{now:?}");
+    // The sheet got larger, so that nothing of the picture is cut off. The rooms and things
+    // went with it.
+    assert!(!plans::is_cropped(&doc, doc.floor_plans.get("plan").unwrap()));
+    let on = |doc: &Document, p: Point| at(p.x + rack(doc).x - first.x, p.y + rack(doc).y - first.y);
+    assert!(rack(&doc) != first);
+    assert!(marks.iter().zip(to).all(|(m, t)| near(now.onto_plan(*m), on(&doc, t))), "{now:?}");
     assert!(now.turn.is_some());
     // Back again, it is as it was.
-    plans::line_up(&mut doc, &plan, to, from).unwrap();
-    assert!(near(lies(&doc).onto_plan(marks[1]), from[1]) && lies(&doc).turn.is_none());
+    let (there, back) = (to.map(|p| on(&doc, p)), from.map(|p| on(&doc, p)));
+    plans::line_up(&mut doc, &plan, there, back).unwrap();
+    assert!(near(lies(&doc).onto_plan(marks[1]), on(&doc, from[1])) && lies(&doc).turn.is_none());
     assert_eq!(plans::line_up(&mut doc, &plan, [to[0]; 2], from), Err(Refusal::TooClose));
+}
+
+#[test]
+fn a_hand_that_is_not_steady_turns_no_picture() {
+    let (a, to) = (at(100., 100.), [at(300., 250.), at(700., 250.)]);
+    let long = 2f64.hypot(100.);
+    // Two beside it on a hundred: that is no turn, also when all is turned by a quarter.
+    for (b, meant) in [(at(200., 102.), at(100. + long, 100.)), (at(98., 200.), at(100., 100. + long))] {
+        let [first, second] = plans::not_quite([a, b], to, 2.5);
+        assert!(first == a && near(second, meant), "{second:?}");
+        assert_eq!(plans::not_quite([a, b], to, 1.5), [a, b]);
+    }
+    assert_eq!(plans::not_quite([a, at(200., 106.)], to, 2.5), [a, at(200., 106.)]);
+    assert_eq!(plans::not_quite([a, at(200., 100.)], to, 2.5), [a, at(200., 100.)]);
 }
 
 #[test]
@@ -488,7 +514,7 @@ fn an_empty_floor_begins_where_a_plan_is_missing() {
     // Every floor has one now, so there is a new floor in the only building.
     let second = plans::begin(&mut doc, plans::FIRST).unwrap();
     let plan = doc.floor_plans.get(second.as_str()).unwrap();
-    assert_eq!(plans::title(&doc, plan), "Harbour/North wing/Floor 1");
+    assert_eq!(plans::title(&doc, plan), "Harbour/North wing/Floor 2");
     plans::set_size(&mut doc, &second, 12.5, 8.).unwrap();
     let plan = doc.floor_plans.get(second.as_str()).unwrap();
     assert_eq!((plan.width, plan.height), (1250., 800.));
@@ -498,4 +524,126 @@ fn an_empty_floor_begins_where_a_plan_is_missing() {
     let mut blank = nexmap_model::Document::new("Blank");
     let only = plans::begin(&mut blank, plans::FIRST).unwrap();
     assert_eq!(plans::title(&blank, blank.floor_plans.get(only.as_str()).unwrap()), "Floor 1");
+}
+
+fn sheet_of(doc: &Document) -> (f64, f64) {
+    let plan = doc.floor_plans.get("plan").unwrap();
+    (plan.width, plan.height)
+}
+
+/// Where things and corners of rooms are over the picture, whatever has been done to the sheet.
+fn over_the_picture(doc: &Document) -> Vec<Point> {
+    let plan = doc.floor_plans.get("plan").unwrap();
+    let [zero, right, _, down] = plans::picture_corners(doc, plan).unwrap();
+    let along = |p: Point, to: Point| {
+        let (x, y) = (to.x - zero.x, to.y - zero.y);
+        ((p.x - zero.x) * x + (p.y - zero.y) * y) / (x * x + y * y)
+    };
+    let corners = doc.room_outlines.iter().flat_map(|o| o.corners.clone());
+    let all = doc.spots.iter().map(|s| s.at()).chain(corners);
+    all.map(|p| at(along(p, right) * 1000., along(p, down) * 1000.)).collect()
+}
+
+fn all_near(a: &[Point], b: &[Point]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| near(*a, *b))
+}
+
+#[test]
+fn a_sheet_is_cut_to_a_part_of_the_page_and_made_whole_again() {
+    let mut doc = office();
+    let plan = Id::from("plan");
+    plans::set_picture(&mut doc, &plan, &made("a", 1000., 650.)).unwrap();
+    let is_cropped = |doc: &Document| plans::is_cropped(doc, doc.floor_plans.get("plan").unwrap());
+    let over = over_the_picture(&doc);
+    assert!(!is_cropped(&doc));
+    plans::crop(&mut doc, &plan, Rect { x: 1000., y: 0., width: 1000., height: 700. }).unwrap();
+    assert!(is_cropped(&doc) && sheet_of(&doc) == (1000., 700.));
+    assert_eq!(doc.spots.get("spot-rack-1").unwrap().at(), at(540., 260.));
+    assert!(all_near(&over_the_picture(&doc), &over));
+    // Too small a part is a slip of the hand.
+    let slip = Rect { x: 10., y: 10., width: 2., height: 300. };
+    assert_eq!(plans::crop(&mut doc, &plan, slip), Err(Refusal::TooSmall));
+    // A new edition of a page that was cut to a part stays cut to that part.
+    assert_eq!(plans::set_picture(&mut doc, &plan, &made("bb", 2000., 1300.)), Ok(Lies::Same));
+    assert_eq!(sheet_of(&doc), (1000., 700.));
+    plans::whole_page(&mut doc, &plan).unwrap();
+    assert!(!is_cropped(&doc) && sheet_of(&doc) == (2000., 1300.));
+    assert_eq!(doc.spots.get("spot-rack-1").unwrap().at(), at(1540., 260.));
+}
+
+#[test]
+fn two_floors_of_one_page_have_one_picture_and_one_scale() {
+    let mut doc = office();
+    let plan = Id::from("plan");
+    assert_eq!(plans::another_of(&mut doc.clone(), &plan), Err(Refusal::NoPicture));
+    plans::set_picture(&mut doc, &plan, &made("a", 1000., 650.)).unwrap();
+    plans::set_strength(&mut doc, &plan, 0.3).unwrap();
+    plans::crop(&mut doc, &plan, Rect { x: 0., y: 0., width: 1000., height: 700. }).unwrap();
+    let new = plans::another_of(&mut doc, &plan).unwrap();
+    let other = doc.floor_plans.get(new.as_str()).unwrap();
+    assert_eq!(
+        (other.location_id.as_ref().map(Id::as_str), other.metres_per_unit),
+        (Some("upper"), Some(0.01))
+    );
+    // All of the page, to choose the other part from.
+    assert_eq!((other.width, other.height, doc.assets.len()), (2000., 1300., 1));
+    assert_eq!(plans::strength(other.picture.as_ref().unwrap()), 0.3);
+    assert_eq!(sheet_of(&doc), (1000., 700.));
+}
+
+#[test]
+fn a_floor_is_turned_with_all_that_is_on_it() {
+    let mut doc = office();
+    let plan = Id::from("plan");
+    plans::set_picture(&mut doc, &plan, &made("a", 1000., 650.)).unwrap();
+    let (over, before) = (over_the_picture(&doc), doc.clone());
+    plans::turn(&mut doc, &plan, 1).unwrap();
+    assert_eq!(sheet_of(&doc), (1300., 2000.));
+    assert!(all_near(&over_the_picture(&doc), &over));
+    // The top of the page looks to the right now, and north and the camera with it.
+    assert!(near(doc.spots.get("spot-rack-1").unwrap().at(), at(1300. - 260., 1540.)));
+    assert_eq!(doc.floor_plans.get("plan").unwrap().north, Some(110.));
+    assert_eq!(doc.spots.get("spot-camera").unwrap().turn, Some(45.));
+    assert_eq!(doc.spots.get("spot-rack-1").unwrap().turn, Some(90.));
+    plans::turn(&mut doc, &plan, 3).unwrap();
+    assert_eq!(sheet_of(&doc), (2000., 1300.));
+    assert!(near(doc.spots.get("spot-rack-1").unwrap().at(), before.spots.get("spot-rack-1").unwrap().at()));
+    assert!(doc.floor_plans.get("plan").unwrap().picture.as_ref().unwrap().turn.is_none());
+}
+
+#[test]
+fn a_crooked_page_is_made_straight_along_a_wall() {
+    let plan = Id::from("plan");
+    // A wall that falls by one in twenty, clicked either way round, and one that should stand.
+    for (a, b) in
+        [((200., 300.), (1200., 350.)), ((1200., 350.), (200., 300.)), ((800., 200.), (750., 1200.))]
+    {
+        let mut doc = office();
+        plans::set_picture(&mut doc, &plan, &made("a", 1000., 650.)).unwrap();
+        let over = over_the_picture(&doc);
+        let by = plans::straighten(&mut doc, &plan, at(a.0, a.1), at(b.0, b.1)).unwrap();
+        assert!((by + 2.8624).abs() < 0.001, "{by}");
+        assert!(all_near(&over_the_picture(&doc), &over));
+        // Nothing of the page is cut off by it.
+        assert!(sheet_of(&doc).0 > 2000. && sheet_of(&doc).1 > 1300.);
+        assert!(!plans::is_cropped(&doc, doc.floor_plans.get("plan").unwrap()));
+        // The racks are not said to be turned for so little.
+        assert_eq!(doc.spots.get("spot-rack-1").unwrap().turn, None);
+        let short = plans::straighten(&mut doc, &plan, at(5., 5.), at(5.5, 5.));
+        assert_eq!(short, Err(Refusal::TooClose));
+    }
+}
+
+#[test]
+fn the_scale_of_a_page_is_worked_out_from_its_paper() {
+    let mut doc = Document::new("Test");
+    let id = plans::begin_over(&mut doc, &made("a", 4967., 3508.)).unwrap();
+    // A3 at 300 dots an inch, 1:100.
+    let plan = doc.floor_plans.get(id.as_str()).unwrap();
+    let metres = plans::from_paper(plan, 25.4 / 300., 100.).unwrap();
+    assert!((metres * plan.width - 42.05).abs() < 0.01, "{metres}");
+    let sized = plans::set_metres(&mut doc, &id, metres).unwrap();
+    assert!((sized.width - 42.05).abs() < 0.01);
+    assert!(plans::from_paper(doc.floor_plans.get(id.as_str()).unwrap(), 0., 100.).is_none());
+    assert!(plans::set_metres(&mut doc, &id, 1e9).is_err());
 }

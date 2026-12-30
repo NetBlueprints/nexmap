@@ -15,6 +15,13 @@ use nexmap_app::{assets::Assets, editor, frames, home, intro::Look, rack, settin
 const ENTRANCE: Duration = Duration::from_millis(400);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Pictures are read by a process of their own, as in the app.
+    if nexmap_images::worker::answer(std::env::args_os())
+        || nexmap_picture::process::answer(std::env::args_os())
+    {
+        return Ok(());
+    }
+    nexmap_images::worker::use_this_program();
     let mut args = std::env::args().skip(1);
     let folder = PathBuf::from(args.next().ok_or("usage: frames <folder> [name]")?);
     let wanted = args.next().unwrap_or_default();

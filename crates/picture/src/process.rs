@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Ask, Done, MAX_PIXELS, Made, PictureError, Pixels, Use, aside, limit, work};
+use crate::{Ask, Done, Lying, MAX_PIXELS, Made, PictureError, Pixels, Use, aside, limit, work};
 
 /// The one argument that makes the app read pictures and nothing else.
 pub const ASKED: &str = "--read-pictures";
@@ -278,6 +278,9 @@ impl Ask {
             Self::Fit { place, most } => (2, place, most),
             Self::Draw { wanted: Use::Screen, most } => (3, [0.; 4], most),
             Self::Draw { wanted: Use::Print { width, height }, most } => (4, [width, height, 0., 0.], most),
+            Self::Lie(Lying { turn, wide, x, y, width, height }) => {
+                (5, [turn, wide, x, y], u64::from(width) << 32 | u64::from(height))
+            }
         };
         let mut out = vec![kind];
         sizes.iter().for_each(|n| out.extend(n.to_le_bytes()));
@@ -293,13 +296,27 @@ impl Ask {
             *n = f64::from_bits(number(from)?);
         }
         let (most, length) = (number(from)?, number(from)?);
-        let [width, height, ..] = sizes;
+        let [width, height, x, y] = sizes;
         let ask = match kind {
             0 => Self::Read,
             1 => Self::Look,
             2 => Self::Fit { place: sizes, most },
             3 => Self::Draw { wanted: Use::Screen, most },
             4 => Self::Draw { wanted: Use::Print { width, height }, most },
+            5 => {
+                let lying = Lying {
+                    turn: width,
+                    wide: height,
+                    x,
+                    y,
+                    width: (most >> 32) as u32,
+                    height: most as u32,
+                };
+                if !lying.is_sound() {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                Self::Lie(lying)
+            }
             _ => return Err(io::ErrorKind::InvalidData.into()),
         };
         Ok((ask, length))
@@ -310,6 +327,7 @@ impl Ask {
         match self {
             Self::Read | Self::Look => 0,
             Self::Fit { most, .. } | Self::Draw { most, .. } => (most + most / 8 + 4096).min(2 * MAX_PIXELS),
+            Self::Lie(lying) => u64::from(lying.width) * u64::from(lying.height),
         }
     }
 }
@@ -380,7 +398,7 @@ fn answered(from: &mut impl Read, ask: &Ask) -> io::Result<Result<Done, PictureE
                 notes: notes.lines().map(str::to_owned).collect(),
             }))
         }
-        (1, Ask::Fit { .. } | Ask::Draw { .. }) => {
+        (1, Ask::Fit { .. } | Ask::Draw { .. } | Ask::Lie(_)) => {
             let (width, height) = (side(number(from)?)?, side(number(from)?)?);
             let count = u64::from(width) * u64::from(height);
             if count == 0 || count > ask.most() {

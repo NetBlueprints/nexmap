@@ -2,11 +2,11 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 use gpui_kit::{
-    AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
-    VisualTestContext, component::Root, px, size, test::TestWindowExt as _,
+    AppContext as _, Bounds, Entity, ExternalPaths, FileDropEvent, Modifiers, MouseButton, Pixels, Point,
+    TestAppContext, VisualTestContext, component::Root, px, size, test::TestWindowExt as _,
 };
 use nexmap_app::{
     editor,
@@ -17,6 +17,7 @@ use nexmap_app::{
     transfer,
 };
 use nexmap_ground::{plans, samples};
+use nexmap_images::worker;
 use nexmap_library::{Library, NewProject, Places};
 use nexmap_model::{Document, Id, SpotThing};
 use serde_json::json;
@@ -28,6 +29,9 @@ struct Bench {
 
 /// Opens a design as somebody finds it in their library, on the floors.
 fn open(cx: &mut TestAppContext, design: Document) -> (Bench, &mut VisualTestContext) {
+    // Pictures are read by another process, which the clock of a test knows nothing of.
+    worker::use_program(env!("CARGO_BIN_EXE_nexmap").into());
+    cx.executor().allow_parking();
     let folder = tempfile::tempdir().unwrap();
     let places = Places { data: folder.path().join("data"), library: folder.path().join("designs") };
     let (mut library, _) = Library::open(places.clone()).unwrap();
@@ -110,6 +114,34 @@ fn undrawn() -> Document {
     doc
 }
 
+/// Two floors, and both on one page, drawn by us.
+const PAGES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/plans/office.pdf");
+
+fn drop_on(cx: &mut VisualTestContext, file: impl Into<PathBuf>) {
+    let position = gpui_kit::point(px(700.), px(450.));
+    let paths = ExternalPaths(vec![file.into()].into());
+    cx.simulate_event(FileDropEvent::Entered { position, paths });
+    cx.run_until_parked();
+    cx.simulate_event(FileDropEvent::Submit { position });
+    settle(cx);
+}
+
+/// Waits for a file to be read.
+fn wait_for(cx: &mut VisualTestContext, what: &str, is: impl Fn(&mut VisualTestContext) -> bool) {
+    for _ in 0..400 {
+        settle(cx);
+        if is(cx) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    panic!("{what} did not come");
+}
+
+fn wait_to_see(cx: &mut VisualTestContext, name: &'static str) {
+    wait_for(cx, name, |cx| bounds(cx, name).is_some());
+}
+
 fn device(id: &str) -> SpotThing {
     SpotThing::device(id.into())
 }
@@ -172,7 +204,7 @@ fn an_empty_floor_is_begun_drawn_and_filled(cx: &mut TestAppContext) {
     assert_eq!(doc.room_outlines.len(), 1);
     let room = doc.room_outlines.at(0).unwrap();
     let place = doc.locations.get(room.location_id.as_ref().unwrap().as_str()).unwrap();
-    assert_eq!(place.name, "Archive", "the one that is on this floor");
+    assert_eq!(place.parent_id, Some("ground".into()), "one that is on this floor");
     let b = room.bounds().unwrap();
     assert!((b.width - 800.).abs() < 12. && (b.height - 520.).abs() < 12., "{b:?}");
     // One step back for the walls, and one for the floor.
@@ -386,4 +418,214 @@ fn what_is_chosen_is_shown_where_it_is_drawn(cx: &mut TestAppContext) {
     let chosen =
         shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).session.read(cx).selection().clone());
     assert_eq!(chosen, [Id::from("phone")].into());
+}
+
+fn plan_of(doc: &Document, n: usize) -> nexmap_model::FloorPlan {
+    plans::in_order(doc)[n].clone()
+}
+
+#[gpui_kit::test]
+fn a_page_of_a_pdf_becomes_a_floor_with_the_scale_it_names(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, undrawn());
+    let before = bench.document(cx);
+    assert!(bounds(cx, "floor-plan").is_some() && bounds(cx, "floor-begin").is_some());
+    drop_on(cx, PAGES);
+    wait_to_see(cx, "plan-page-3");
+    // Nothing is in the project before a page is chosen.
+    assert_eq!(bench.document(cx), before);
+    click(cx, "plan-page-1");
+    wait_to_see(cx, "floor-task");
+    let doc = bench.document(cx);
+    let plan = plan_of(&doc, 0);
+    assert_eq!(plans::name(&doc, &plan), "Ground floor", "the lowest that has no plan");
+    assert!(plan.picture.is_some() && plan.metres_per_unit.is_none());
+    // The scale is offered, and taken only when somebody says so.
+    let floors = bench.floors(cx);
+    assert_eq!(floors.read_with(cx, |f, _| f.tool()), Tool::Scale);
+    click(cx, "scale-offer-0");
+    let sized = plans::size_of(&plan_of(&bench.document(cx), 0)).unwrap();
+    assert!((sized.0 - 21.).abs() < 0.01 && (sized.1 - 14.85).abs() < 0.01, "{sized:?}");
+    assert!(bounds(cx, "floor-task").is_none());
+    // The scale is one step back, and the floor another.
+    bench.undo(cx);
+    assert!(plan_of(&bench.document(cx), 0).metres_per_unit.is_none());
+    bench.undo(cx);
+    assert_eq!(bench.document(cx).floor_plans.len(), 0);
+}
+
+#[gpui_kit::test]
+fn a_scale_is_set_by_two_points_or_left_for_later(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, undrawn());
+    drop_on(cx, PAGES);
+    wait_to_see(cx, "plan-page-1");
+    click(cx, "plan-page-1");
+    wait_to_see(cx, "floor-task");
+    click(cx, "task-leave");
+    let floors = bench.floors(cx);
+    assert_eq!(floors.read_with(cx, |f, _| f.tool()), Tool::Select);
+    assert!(plan_of(&bench.document(cx), 0).metres_per_unit.is_none());
+    click(cx, "floor-scale");
+    // The upper wall of the large office is 13.60 long: from 22 to 294 of the 420 mm.
+    let wide = plan_of(&bench.document(cx), 0).width;
+    let at = |mm: f64| mm / 420. * wide;
+    bench.click_at(cx, at(22.), at(22.));
+    assert!(bounds(cx, "scale-length").is_none());
+    bench.click_at(cx, at(294.), at(22.));
+    assert!(bounds(cx, "scale-length").is_some());
+    type_in(cx, "a lot");
+    press(cx, "enter");
+    assert!(plan_of(&bench.document(cx), 0).metres_per_unit.is_none());
+    press(cx, "secondary-a");
+    type_in(cx, "13.6 m");
+    press(cx, "enter");
+    let sized = plans::size_of(&plan_of(&bench.document(cx), 0)).unwrap();
+    assert!((sized.0 - 21.).abs() < 0.1, "{sized:?}");
+    assert!(bounds(cx, "floor-task").is_none());
+}
+
+#[gpui_kit::test]
+fn a_file_dropped_on_a_floor_is_for_that_one_or_another(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, samples::drawn());
+    let before = bench.document(cx);
+    let new = tempfile::tempdir().unwrap();
+    let file = new.path().join("Ground floor, new.svg");
+    // The new edition says something else in its corner.
+    std::fs::write(&file, samples::page(&before, "plan", "Ground floor, second edition")).unwrap();
+    drop_on(cx, &file);
+    assert!(bounds(cx, "adding-new").is_some());
+    press(cx, "escape");
+    assert!(bounds(cx, "floor-adding").is_none());
+    drop_on(cx, &file);
+    click(cx, "adding-under");
+    let id = |doc: &Document| plan_of(doc, 0).picture.unwrap().picture_id;
+    wait_for(cx, "the new picture", |cx| id(&bench.document(cx)) != id(&before));
+    let after = bench.document(cx);
+    // Everything on it stayed, and it lies where the one before lay.
+    assert_eq!((&after.spots, &after.room_outlines), (&before.spots, &before.room_outlines));
+    let corners = |doc: &Document| plans::picture_corners(doc, &plan_of(doc, 0)).unwrap();
+    let near = |a: nexmap_model::Point, b: nexmap_model::Point| (a.x - b.x).hypot(a.y - b.y) < 2.;
+    assert!(corners(&after).iter().zip(corners(&before)).all(|(a, b)| near(*a, b)));
+    assert_eq!((after.floor_plans.len(), after.assets.len()), (1, 2));
+
+    drop_on(cx, &file);
+    click(cx, "adding-new");
+    wait_for(cx, "a second floor", |cx| bench.document(cx).floor_plans.len() == 2);
+}
+
+#[gpui_kit::test]
+fn a_file_that_will_not_do_says_why_and_changes_nothing(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, undrawn());
+    let before = bench.document(cx);
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("Broken.pdf");
+    std::fs::write(&file, b"%PDF-1.7\nnot one at all").unwrap();
+    drop_on(cx, &file);
+    wait_to_see(cx, "adding-failed");
+    assert!(bounds(cx, "adding-other").is_some());
+    click(cx, "adding-close");
+    assert!(bounds(cx, "floor-adding").is_none() && bounds(cx, "floor-first").is_some());
+    // And one that somebody no longer wants while it is read.
+    let floors = bench.floors(cx);
+    floors.update_in(cx, |f, window, cx| {
+        f.read_plan(PAGES.as_ref(), nexmap_app::ground::Goal::New, window, cx);
+        assert!(f.is_adding());
+    });
+    cx.update(|window, _| window.refresh());
+    press(cx, "escape");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    settle(cx);
+    assert!(!floors.read_with(cx, |f, _| f.is_adding()));
+    assert_eq!(bench.document(cx), before);
+}
+
+#[gpui_kit::test]
+fn a_part_of_a_page_is_a_floor_and_the_rest_another(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, undrawn());
+    drop_on(cx, PAGES);
+    wait_to_see(cx, "plan-page-3");
+    click(cx, "plan-page-3");
+    wait_to_see(cx, "floor-task");
+    // The page says 1:100, and it holds for both.
+    click(cx, "scale-offer-0");
+    let whole = plan_of(&bench.document(cx), 0);
+    let (w, h) = (whole.width, whole.height);
+    click(cx, "floor-crop");
+    let (from, to) = (bench.at(cx, 0.01 * w, 0.2 * h), bench.at(cx, 0.495 * w, 0.8 * h));
+    drag(cx, from, to);
+    let left = plan_of(&bench.document(cx), 0);
+    assert!((left.width / w - 0.485).abs() < 0.01 && (left.height / h - 0.6).abs() < 0.01);
+    click(cx, "floor-another");
+    let doc = bench.document(cx);
+    assert_eq!((doc.floor_plans.len(), doc.assets.len()), (2, 1));
+    let other = plan_of(&doc, 1);
+    assert_eq!((other.metres_per_unit, other.width), (left.metres_per_unit, w));
+    assert_eq!(plans::name(&doc, &other), "First floor");
+    let floors = bench.floors(cx);
+    assert_eq!(floors.read_with(cx, |f, _| f.tool()), Tool::Crop);
+    press(cx, "escape");
+    // And all of the page is there again when it is wanted.
+    click(cx, &format!("floor-{}", left.id));
+    click(cx, "floor-whole");
+    let back = plan_of(&bench.document(cx), 0);
+    assert!((back.width - w).abs() < 1. && (back.height - h).abs() < 1.);
+    assert!(bounds(cx, "floor-whole").is_none());
+}
+
+#[gpui_kit::test]
+fn a_picture_is_lined_up_turned_and_taken_away(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, samples::drawn());
+    let start = bench.document(cx);
+    click(cx, "picture-line-up");
+    // Two corners of the picture, each a little beside where it belongs.
+    for (x, y) in [(150., 150.), (110., 110.), (1500., 1250.), (1470., 1290.)] {
+        bench.click_at(cx, x, y);
+    }
+    let lined = bench.document(cx);
+    assert_ne!(plan_of(&lined, 0).picture, plan_of(&start, 0).picture);
+    let floors = bench.floors(cx);
+    assert_eq!(floors.read_with(cx, |f, _| f.tool()), Tool::Select);
+    bench.undo(cx);
+    assert_eq!(bench.document(cx), start);
+
+    click(cx, "floor-turn");
+    let turned = plan_of(&bench.document(cx), 0);
+    assert_eq!((turned.width, turned.height), (1485., 2100.));
+    bench.undo(cx);
+    click(cx, "floor-straighten");
+    for (x, y) in [(110., 110.), (1470., 130.)] {
+        bench.click_at(cx, x, y);
+    }
+    assert!(bench.words(cx).contains("0.8 degrees"), "{}", bench.words(cx));
+    bench.undo(cx);
+
+    click(cx, "picture-off");
+    let bare = bench.document(cx);
+    assert!(plan_of(&bare, 0).picture.is_none());
+    assert_eq!((&bare.spots, &bare.room_outlines), (&start.spots, &start.room_outlines));
+    assert!(bounds(cx, "picture-add").is_some());
+}
+
+#[gpui_kit::test]
+fn a_plan_without_its_picture_still_works(cx: &mut TestAppContext) {
+    let mut doc = samples::drawn();
+    doc.assets = Default::default();
+    let (bench, cx) = open(cx, doc);
+    assert!(bounds(cx, "picture-missing").is_some() && bounds(cx, "picture-replace").is_some());
+    bench.click_at(cx, 1590., 310.);
+    assert_eq!(bench.floors(cx).read_with(cx, |f, _| f.picked().len()), 1);
+}
+
+#[gpui_kit::test]
+fn a_pdf_on_the_diagram_asks_before_it_goes_to_the_floors(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, undrawn());
+    press(cx, "secondary-shift-d");
+    if bench.shell.read_with(cx, |s, _| s.showing()) != Some(Side::Diagram) {
+        click(cx, "side-diagram");
+    }
+    drop_on(cx, PAGES);
+    assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Diagram));
+    wait_to_see(cx, "take-plan");
+    click(cx, "take-plan");
+    assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Floors));
+    wait_to_see(cx, "plan-page-1");
 }

@@ -12,6 +12,7 @@ In about ten minutes you draw a small network, give it addresses, see what NexMa
    - **Rack design**: gear in racks. See [Put a rack together](rack-designer.md).
    - **Both together**: one project with a diagram and racks that share the same gear.
    - **Lifelines**: what runs on your machines, and what stops without them. See [What runs on your machines](services.md).
+   - **Start from a floor plan**: where things stand in your building. See [Whereabouts](whereabouts.md).
    - **New to NexMap?**: a small office with [one mistake to find](examples.md#new-to-nexmap-find-the-mistake), if you would rather try before you draw.
 3. Choose **Blank**. The others are [ready-made designs](examples.md) to change.
 

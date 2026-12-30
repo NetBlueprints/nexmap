@@ -211,27 +211,36 @@ impl Floors {
             let zero = bounds.origin + point(px(self.eye.at.0 as f32), px(self.eye.at.1 as f32));
             let wall = paper.blend(ink.opacity(if dark { 0.62 } else { 0.74 }));
             let mut pen = Pen { window, cx, zero, scale: self.eye.scale, paper, ink, muted, wall, signal };
-            self.ground(&sheet, bounds, border, &mut pen);
+            let pictured = self.ground(&sheet, bounds, border, &mut pen);
             self.rooms(&sheet, bounds, &mut pen);
             self.things(&sheet, &kept.laid, bounds, sprites, &mut pen);
-            self.names(&sheet, &kept.laid, bounds, &mut pen);
+            self.names(&sheet, &kept.laid, bounds, pictured, &mut pen);
             self.under_way(&sheet, sprites, &mut pen);
             self.ruler(bounds, &mut pen);
         });
     }
 
-    /// The sheet itself, with a line for each metre or every few feet.
-    fn ground(&self, sheet: &Sheet, bounds: Bounds<Pixels>, border: Hsla, pen: &mut Pen) {
+    /// The sheet itself with its picture, or with a line for each metre or every few feet. Returns
+    /// whether there is a picture.
+    fn ground(&self, sheet: &Sheet, bounds: Bounds<Pixels>, border: Hsla, pen: &mut Pen) -> bool {
         let plan = sheet.plan;
         let area = pen.area([0., 0., plan.width * pen.scale, plan.height * pen.scale]);
         pen.window.paint_quad(quad(area, px(2.), pen.paper, px(1.), border, BorderStyle::Solid));
-        let Some(metres) = plan.metres_per_unit.filter(|m| *m > 0.) else { return };
+        let inside = area.inset(px(1.));
+        if self.paint_below(inside.intersect(&bounds), area.origin, pen.window, pen.cx) {
+            // Where the edge is between two pixels, the picture may have covered it.
+            let clear = gpui_kit::transparent_black();
+            pen.window.paint_quad(quad(area, px(2.), clear, px(1.), border, BorderStyle::Solid));
+            // It has lines enough.
+            return true;
+        }
+        let Some(metres) = plan.metres_per_unit.filter(|m| *m > 0.) else { return false };
         let metre = pen.scale / metres;
         let feet = Self::unit(pen.cx) == nexmap_engine::LengthUnit::Feet;
         let steps =
             if feet { [1., 5., 10., 50., 100.].map(|n| n * 0.3048) } else { [1., 5., 10., 50., 100.] };
         let Some(step) = steps.into_iter().find(|n| n * metre >= if feet { 30. } else { 16. }) else {
-            return;
+            return false;
         };
         let seen = area.intersect(&bounds);
         let (faint, step) = (pen.ink.opacity(0.05), step * metre);
@@ -255,6 +264,7 @@ impl Floors {
             ));
             i += 1;
         }
+        false
     }
 
     fn rooms(&self, sheet: &Sheet, bounds: Bounds<Pixels>, pen: &mut Pen) {
@@ -478,13 +488,18 @@ impl Floors {
         }
     }
 
-    fn names(&self, sheet: &Sheet, laid: &Laid, bounds: Bounds<Pixels>, pen: &mut Pen) {
+    /// Over a picture each name has ground of its own, so that no line runs through it.
+    fn names(&self, sheet: &Sheet, laid: &Laid, bounds: Bounds<Pixels>, pictured: bool, pen: &mut Pen) {
         for name in &laid.rooms {
             let area = pen.area(name.area);
             // A name that is under way with its walls would stand anywhere.
             let bent = sheet.rooms.get(name.of).is_some_and(|r| self.bent(&r.outline.id).is_some());
             if bent || !area.intersects(&bounds) {
                 continue;
+            }
+            if pictured {
+                let ground = pen.paper.opacity(0.86);
+                pen.window.paint_quad(fill(area.dilate(px(3.)), ground).corner_radii(px(3.)));
             }
             let wide = pen.write(&name.text, area.origin, Words::Room, pen.ink.opacity(0.88));
             if !name.after.is_empty() {
@@ -508,7 +523,7 @@ impl Floors {
             if !area.intersects(&bounds) {
                 continue;
             }
-            if name.over || (chosen && dragged.is_some()) {
+            if pictured || name.over || (chosen && dragged.is_some()) {
                 pen.window
                     .paint_quad(fill(area.dilate(px(2.)), pen.paper.opacity(0.92)).corner_radii(px(3.)));
             }
@@ -597,7 +612,9 @@ impl Floors {
                 pen.dot(at, side - 4., pen.paper);
             }
         }
-        if let Some(first) = self.measured.first() {
+        if self.tool == Tool::LineUp {
+            self.lined_up(pen);
+        } else if let Some(first) = self.measured.first() {
             let end = self.measured.get(1).copied().or_else(|| Some(self.place_at(self.pointer?)));
             if let Some(end) = end {
                 let (a, b) = (pen.at(*first), pen.at(end));
@@ -627,6 +644,22 @@ impl Floors {
                 let below = px(drawn.size().1 as f32 / 2. + 16.);
                 pen.plate(&name, at + point(px(0.), below), Words::Thing, spark);
             }
+        }
+    }
+
+    /// Corners of the picture, each with an arrow to where it belongs.
+    fn lined_up(&self, pen: &mut Pen) {
+        let spark = pen.signal.spark;
+        for pair in self.measured.chunks(2) {
+            let from = pen.at(pair[0]);
+            let end = pair.get(1).copied().or_else(|| Some(self.near_room(self.place_at(self.pointer?))));
+            if let Some(end) = end {
+                let to = pen.at(end);
+                pen.line(&[from, to], false, 2., spark);
+                let ring = Bounds::centered_at(to, size(px(14.), px(14.)));
+                pen.window.paint_quad(outline(ring, spark, BorderStyle::Solid).corner_radii(px(7.)));
+            }
+            pen.dot(from, 8., spark);
         }
     }
 

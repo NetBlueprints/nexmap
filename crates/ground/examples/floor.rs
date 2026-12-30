@@ -14,7 +14,7 @@ use nexmap_engine::LengthUnit;
 use nexmap_ground::{
     picture, placing,
     plans::{self, in_order},
-    samples::office,
+    samples::{office, page},
     sheet::Sheet,
     units,
 };
@@ -150,6 +150,28 @@ fn main() -> io::Result<()> {
     let kept = picture::keep(&read.href, read.width, read.height).unwrap();
     println!("the picture lies {:?}", plans::set_picture(&mut doc, &plan, &kept).unwrap());
     fs::write(dir.join("floor-picture.svg"), draw(&doc, in_order(&doc)[0], Theme::Light))?;
+    // The pages of the PDF in crates/app/tests/plans: two floors, and both on one page. It is
+    // made of these with `rsvg-convert -f pdf`.
+    let ground = page(&office(), "plan", "Ground floor");
+    let mut upper = office();
+    upper.room_outlines.remove("outline-meeting");
+    let upper = page(&upper, "plan", "First floor");
+    let half = |svg: &str, x: i32| {
+        svg.replacen(
+            "width=\"420mm\" height=\"297mm\"",
+            &format!("x=\"{x}\" y=\"370\" width=\"1050\" height=\"742\""),
+            1,
+        )
+    };
+    let both = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="420mm" height="297mm" viewBox="0 0 2100 1485"><rect width="2100" height="1485" fill="#fff"/>{}{}</svg>"##,
+        half(&ground, 0),
+        half(&upper, 1050)
+    )
+    .replace("1:50", "1:100");
+    for (n, svg) in [ground, upper, both].iter().enumerate() {
+        fs::write(dir.join(format!("page-{}.svg", n + 1)), svg)?;
+    }
     println!("{}", dir.display());
     Ok(())
 }

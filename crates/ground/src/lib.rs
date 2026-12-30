@@ -53,6 +53,12 @@ pub enum Refusal {
     Outline(#[from] shape::Fault),
     #[error("These two points are too close together. Choose two that are further apart.")]
     TooClose,
+    #[error("That is too small a part. Drag round all of the floor.")]
+    TooSmall,
+    #[error("That would put part of the floor too far away.")]
+    TooFar,
+    #[error("There is no picture under this floor.")]
+    NoPicture,
     #[error("This floor has no scale yet, so nobody can say how long anything is.")]
     NoScale,
     /// The size the floor would have.

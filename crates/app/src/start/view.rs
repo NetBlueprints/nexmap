@@ -127,6 +127,8 @@ fn groups(step: Option<Making>, offered: Vec<Making>) -> Vec<Group> {
             let ready = Example::ALL.into_iter().map(Choice::Runs);
             vec![group(None, [Choice::Blank].into_iter().chain(ready).collect())]
         }
+        // It has no second step: what it begins from is a file.
+        Some(Making::Floors) => vec![group(None, vec![Choice::Blank])],
         Some(Making::Both) => {
             // The diagram is made from the cables, so one without any is no start for both.
             let joined = |ready: &Ready| ready.on_both_sides(LengthUnit::default()).is_some();
@@ -219,6 +221,10 @@ impl Starts {
         let both = making == Making::Both;
         let unit = settings::length_unit(cx);
         let document = match choice {
+            Choice::Make(Making::Floors) => {
+                audio::play(Sound::Select, cx);
+                return cx.emit(Chosen { document: Document::new("Untitled"), making: Making::Floors });
+            }
             Choice::Make(making) => {
                 audio::play(Sound::Select, cx);
                 return self.turn(Some(making), window, cx);
@@ -387,8 +393,9 @@ impl Starts {
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(Making::Both.name()))
             .child(quiet(Making::Both.about(), cx).flex_1().min_w_0())
             .child(icon(Icon::ArrowRight).size(px(14.)).text_color(muted));
-        let services = lifelines.map(|at| {
-            self.card(at, Choice::Make(Making::Services), window, cx)
+        let floors = self.choices().position(|c| matches!(c, Choice::Make(Making::Floors)));
+        let row = |at: usize, making: Making, glyph: Icon, cx: &mut Context<Self>| {
+            self.card(at, Choice::Make(making), window, cx)
                 .flex()
                 .items_center()
                 .gap_3()
@@ -401,12 +408,14 @@ impl Starts {
                         .justify_center()
                         .w(px(57.))
                         .text_color(muted)
-                        .child(icon(Icon::Isometric).size(px(17.))),
+                        .child(icon(glyph).size(px(17.))),
                 )
-                .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(Making::Services.name()))
-                .child(quiet(Making::Services.about(), cx).flex_1().min_w_0())
+                .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(making.name()))
+                .child(quiet(making.about(), cx).flex_1().min_w_0())
                 .child(icon(Icon::ArrowRight).size(px(14.)).text_color(muted))
-        });
+        };
+        let services = lifelines.map(|at| row(at, Making::Services, Icon::Isometric, cx));
+        let floors = floors.map(|at| row(at, Making::Floors, Icon::Location, cx));
         let guided = self
             .card(count - 1, Choice::Guided, window, cx)
             .flex()
@@ -434,6 +443,7 @@ impl Starts {
             .child(div().flex().gap_4().child(network).child(racks))
             .child(both)
             .children(services)
+            .children(floors)
             .child(guided)
     }
 
@@ -462,7 +472,7 @@ impl Starts {
                 _ if slim => 8,
                 Making::Racks => 5,
                 Making::Network => 4,
-                Making::Both | Making::Services => 3,
+                Making::Both | Making::Services | Making::Floors => 3,
             };
             let across = ((width - 40.) / (least + 12.)).floor().clamp(1., most as f32) as usize;
             // Two even rows read better than one with a straggler below it.
@@ -522,7 +532,7 @@ impl Starts {
             Making::Racks if short => 150.,
             Making::Racks => 196.,
             Making::Both => 150.,
-            Making::Services => 200.,
+            Making::Services | Making::Floors => 200.,
             Making::Network => 118.,
         };
         // Racks in one group share a scale, so their sizes can be compared.
@@ -618,6 +628,7 @@ impl Render for Starts {
             Some(Making::Services) => {
                 ("What runs on your machines", "Start empty, or from one that is close to yours.")
             }
+            Some(Making::Floors) => ("Where everything stands", "Start from the plan of a floor."),
         };
         let body = match self.step {
             None => div().flex_1().min_h_0().child(
@@ -722,7 +733,7 @@ pub fn first(making: Making, place: crate::intro::Place, unit: LengthUnit) -> (D
             Place::Shop => crate::shell::starter(place),
             _ => Example::Office.document(),
         },
-        (Making::Network, _) | (_, None) => crate::shell::starter(place),
+        (Making::Network | Making::Floors, _) | (_, None) => crate::shell::starter(place),
         (Making::Racks, Some(room)) => room.document(unit),
         (Making::Both, Some(room)) => {
             both_sides(Ready::Room(room), unit).unwrap_or_else(|| room.document(unit))

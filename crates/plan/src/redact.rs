@@ -467,7 +467,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
 fn floor_plans(doc: &Document, out: &mut Document, ids: &mut Ids, pictures: bool) -> usize {
     let mut lost = 0;
     for p in doc.floor_plans.iter() {
-        let own = p.picture.as_ref().and_then(|lies| Some((lies, doc.picture(&lies.picture_id)?)));
+        let own = p.picture.as_ref().and_then(|lies| Some((lies, doc.picture_or_drawing(&lies.picture_id)?)));
         lost += usize::from(p.picture.is_some() && !(pictures && own.is_some()));
         let picture = own.filter(|_| pictures).map(|(lies, picture)| {
             out.add_picture(&picture);
@@ -476,6 +476,7 @@ fn floor_plans(doc: &Document, out: &mut Document, ids: &mut Ids, pictures: bool
                 y: lies.y,
                 scale: lies.scale,
                 turn: lies.turn,
+                strength: lies.strength,
                 ..PlanPicture::new(picture.id)
             }
         });

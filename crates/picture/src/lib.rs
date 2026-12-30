@@ -9,6 +9,7 @@ mod cost;
 mod gif;
 pub mod limit;
 mod look;
+mod lying;
 pub mod process;
 
 use std::{
@@ -34,6 +35,7 @@ use resvg::{tiny_skia, usvg};
 use bitmap::{Bitmap, NoBitmap};
 
 pub use cost::is_fair;
+pub use lying::Lying;
 
 /// Pixels in a picture, which decide how much memory it takes to open.
 pub const MAX_PIXELS: u64 = 100_000_000;
@@ -171,6 +173,8 @@ enum Ask {
         wanted: Use,
         most: u64,
     },
+    /// As it lies somewhere, or a part of that.
+    Lie(Lying),
 }
 
 /// What came of it.
@@ -223,6 +227,13 @@ fn work(ask: Ask, bytes: &[u8]) -> Result<Done, PictureError> {
                 fitted(unpack(bytes, format)?, wanted, most)
             }
             None => drawn(bytes, wanted, most)?,
+        }),
+        Ask::Lie(lying) => Done::Pixels(match format {
+            Some(format) => {
+                pixels_of(bytes, format)?;
+                lying::pixels(&unpack(bytes, format)?.into_rgba8(), &lying)?
+            }
+            None => lying::shapes(&open_svg(bytes)?, &lying)?,
         }),
     })
 }
@@ -599,6 +610,19 @@ fn drawn(bytes: &[u8], wanted: Use, most: u64) -> Result<Pixels, PictureError> {
     let pixels = draw(&tree, scale, most)?;
     let (width, height) = (pixels.width(), pixels.height());
     Ok(Pixels { width, height, rgba: pixels.take_demultiplied() })
+}
+
+/// A picture as it lies under something, turned and at a scale, or only a window onto that. An SVG
+/// is drawn as sharp as it is asked for. Where that takes too much, what comes back is smaller, and
+/// still all of the window. It may take a while.
+pub fn to_lie(bytes: &[u8], lying: Lying) -> Result<Pixels, PictureError> {
+    if !lying.is_sound() {
+        return Err(PictureError::Damaged);
+    }
+    match ask(Ask::Lie(lying), bytes)? {
+        Done::Pixels(pixels) => Ok(pixels),
+        _ => Err(PictureError::Damaged),
+    }
 }
 
 /// Whether a picture of a design can be shown, and whether it is one that moves.

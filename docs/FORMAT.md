@@ -23,7 +23,7 @@ are stored in it, and nothing is ever fetched.
 | `services`, `people`, `plugs` | What runs on the devices or is needed from outside, who uses it and looks after it, and what gear outside racks is plugged into |
 | `floorPlans`, `roomOutlines`, `spots` | Plans of floors, where the rooms are on them, and where devices and racks stand |
 | `invariants`, `customRules`, `enforcedRules` | The rules the design has to keep |
-| `assets` | Pictures that belong to the design, each once: `id`, `kind` (`picture`), `width`, `height` and `href`, a `data:` address with a PNG or WebP, or a JPEG under a floor plan. A `drawing` in the place of `picture` is one kept as shapes. No version makes one yet, and one that is shown is kept. Anything else in the list is kept as it is, and never shown. |
+| `assets` | Pictures that belong to the design, each once: `id`, `kind` (`picture`), `width`, `height` and `href`, a `data:` address with a PNG or WebP, or a JPEG under a floor plan. A `drawing` in the place of `picture` is one kept as shapes, an SVG drawn anew from a PDF or an SVG, and only a floor plan shows one. Anything else in the list is kept as it is, and never shown. |
 | `interfaces`, `customFields` | Reserved. Kept as they are. |
 
 Every object has an `id` that is text and never changes. Things refer to each other by it,
@@ -97,7 +97,9 @@ Of format 14:
   `height`. Everything on it is in these units. `metresPerUnit` says how large one is. Absent means that nobody has said,
   and then no lengths are shown. So setting the scale changes one number and moves nothing.
 - `picture` says which entry of `assets` lies under it and how: a point of it is made larger by `scale`, turned by `turn`
-  about its top left corner, and moved to `x`, `y`. So another picture takes its place while everything stays.
+  about its top left corner, and moved to `x`, `y`. So another picture takes its place while everything stays. What lies beside the
+  sheet is not shown, so a part of a page is a smaller sheet, and all of the page is still in the file. `strength`, from 0
+  to 1, says how strongly it shows. Absent, it is up to the program.
 - `locationId` of a plan is the floor, and of an **outline** the room. A room may have several outlines. Absent, or not
   in the design, it means that nobody has said which. A room and its outline go on without each other.
 - A **spot** is where a thing stands: the middle of it. `what` has a `kind`, `device` or `rack`, and an `id`. A thing has one

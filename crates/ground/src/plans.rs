@@ -2,7 +2,7 @@
 
 use nexmap_engine::LengthUnit;
 use nexmap_model::{
-    Document, FloorPlan, Id, Location, LocationKind, MAX_COORD, Picture, PlanPicture, Point, Rect,
+    Document, FloorPlan, Id, Location, LocationKind, MAX_COORD, Picture, PlanPicture, Point, Rect, SpotKind,
 };
 use nexmap_plan::{colour::location_chain, places};
 
@@ -131,21 +131,34 @@ pub const FIRST_IN_FEET: (f64, f64) = (60. * 0.3048, 50. * 0.3048);
 /// Begins an empty floor at once: of the first floor of the design that has no plan, or else
 /// of a new one. Which floor it is and how large can be said afterwards.
 pub fn begin(doc: &mut Document, (width, height): (f64, f64)) -> Result<Id, Refusal> {
-    let start = Start::Sized { width, height };
+    begin_with(doc, Start::Sized { width, height })
+}
+
+/// The same with a picture of the floor under it.
+pub fn begin_over(doc: &mut Document, picture: &Picture) -> Result<Id, Refusal> {
+    begin_with(doc, Start::Picture(picture))
+}
+
+fn begin_with(doc: &mut Document, start: Start) -> Result<Id, Refusal> {
     let free = |id: &Id| !doc.floor_plans.iter().any(|p| p.location_id.as_ref() == Some(id));
     let floor = floors_to_choose(doc).into_iter().map(|c| c.id).find(free);
     if doc.floor_plans.len() >= MOST_PLANS {
         return Err(Refusal::TooManyPlans);
     }
+    if let Start::Picture(picture) = start {
+        doc.room_for([picture])?;
+    }
     let floor = floor.unwrap_or_else(|| new_floor(doc, None));
     add(doc, Some(&floor), start)
 }
 
-/// Adds a floor to the places of the design. Without a name it is the next number. It is in
+/// Adds a floor to the places of the design. Without a name it gets the next number. It is in
 /// the building there is, when there is only one.
 pub fn new_floor(doc: &mut Document, name: Option<&str>) -> Id {
     let taken = |name: &str| doc.locations.iter().any(|l| l.name.trim().eq_ignore_ascii_case(name));
-    let next = || (1..).map(|n| format!("Floor {n}")).find(|n| !taken(n)).unwrap_or_default();
+    // Beside a ground floor and a first floor the next one is hardly the first.
+    let from = doc.locations.iter().filter(|l| l.kind == LocationKind::Floor).count().max(1);
+    let next = || (from..).map(|n| format!("Floor {n}")).find(|n| !taken(n)).unwrap_or_default();
     let name = name.map(str::trim).filter(|n| !n.is_empty()).map_or_else(next, str::to_owned);
     let only = |kind: LocationKind| {
         let mut all = doc.locations.iter().filter(|l| l.kind == kind);
@@ -212,18 +225,45 @@ pub struct Choice {
     pub reason: String,
 }
 
-/// Every floor a new plan may be of. Those without a plan come first.
+/// How high a floor is, from what people call floors. The lowest comes first where nobody has
+/// said anything, as plans mostly begin with the ground floor.
+fn level(name: &str) -> i32 {
+    let name = name.trim().to_lowercase();
+    let words: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let has = |all: &[&str]| words.iter().any(|w| all.contains(w));
+    const COUNTED: [&str; 10] =
+        ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+    if has(&["ground", "lobby", "erdgeschoss", "eg", "rdc"]) {
+        return 0;
+    }
+    if has(&["basement", "cellar", "parking", "keller", "ug"]) {
+        return 200;
+    }
+    if let Some(n) = COUNTED.iter().position(|w| words.contains(w)) {
+        return n as i32 + 1;
+    }
+    words.iter().find_map(|w| w.parse::<i32>().ok()).filter(|n| (0..150).contains(n)).unwrap_or(150)
+}
+
+/// Every floor a new plan may be of. Those without a plan come first, the lowest above the
+/// others.
 pub fn floors_to_choose(doc: &Document) -> Vec<Choice> {
-    let mut all: Vec<(u8, Choice)> = Vec::new();
+    type Rank<'a> = (u8, Option<&'a Id>, i32);
+    let mut all: Vec<(Rank, Choice)> = Vec::new();
     for (id, _) in places::paths(doc) {
         let Some(place) = doc.locations.get(id.as_str()).filter(|l| l.kind == LocationKind::Floor) else {
             continue;
         };
         let has = doc.floor_plans.iter().any(|p| p.location_id.as_ref() == Some(&place.id));
         let (rank, reason) = if has { (1, "Has a plan already") } else { (0, "Has no plan yet") };
+        let rank = (rank, place.parent_id.as_ref(), level(&place.name));
         all.push((rank, Choice { name: label(doc, &id), id, reason: reason.into() }));
     }
-    all.sort_by_key(|(rank, _)| *rank);
+    // Those of one building stay together, in the order of the names of the buildings.
+    let mut buildings: Vec<_> = all.iter().map(|((_, building, _), _)| *building).collect();
+    buildings.dedup();
+    let nth = |building| buildings.iter().position(|b| *b == building);
+    all.sort_by_key(|((rank, building, level), _)| (*rank, nth(*building), *level));
     all.into_iter().map(|(_, choice)| choice).collect()
 }
 
@@ -244,10 +284,28 @@ pub fn scale_of(doc: &Document, id: &Id, a: Point, b: Point, metres: f64) -> Res
     if !long.is_finite() || long < sheet / 1000. {
         return Err(Refusal::TooClose);
     }
-    let per_unit = metres / long;
-    let (width, height) = (plan.width * per_unit, plan.height * per_unit);
+    sized(plan, metres / long)
+}
+
+/// How large a floor is when so many metres are one unit, if a floor can be that large.
+pub fn sized(plan: &FloorPlan, metres_per_unit: f64) -> Result<Sized, Refusal> {
+    let (width, height) = (plan.width * metres_per_unit, plan.height * metres_per_unit);
     likely(&[width.max(height)], (width, height))?;
-    Ok(Sized { metres_per_unit: per_unit, width, height })
+    Ok(Sized { metres_per_unit, width, height })
+}
+
+/// What the scale of a plan is, from what the page under it says: how many millimetres of paper
+/// one pixel of the picture is, and how many times larger the building is than the paper.
+pub fn from_paper(plan: &FloorPlan, mm_per_pixel: f64, ratio: f64) -> Option<f64> {
+    let metres = plan.picture.as_ref()?.scale.recip() * mm_per_pixel * ratio / 1000.;
+    (metres.is_finite() && metres > 0.).then_some(metres)
+}
+
+/// Sets the scale as it was worked out before, such as by [`from_paper`].
+pub fn set_metres(doc: &mut Document, id: &Id, metres_per_unit: f64) -> Result<Sized, Refusal> {
+    let sized = sized(plan(doc, id)?, metres_per_unit)?;
+    doc.floor_plans.update(id.as_str(), |p| p.metres_per_unit = Some(metres_per_unit));
+    Ok(sized)
 }
 
 /// Sets the scale from two points and the length between them. Nothing on the plan moves.
@@ -295,6 +353,7 @@ pub fn set_picture(doc: &mut Document, id: &Id, picture: &Picture) -> Result<Lie
     without.room_for([picture])?;
     let (wide, high) = (f64::from(picture.width), f64::from(picture.height));
     let old = plan.picture.as_ref().and_then(|lies| Some((lies, size(doc, &lies.picture_id)?)));
+    let whole = !is_cropped(doc, plan);
     let lies = match old {
         Some((lies, (was_wide, was_high))) => {
             // By its width, about its top left corner, as a plan drawn anew mostly gets longer
@@ -325,6 +384,10 @@ pub fn set_picture(doc: &mut Document, id: &Id, picture: &Picture) -> Result<Lie
     };
     doc.add_picture(picture);
     doc.floor_plans.update(id.as_str(), |p| p.picture = Some(lies.0));
+    // A page that is longer than the one before it is not cut off for that.
+    if whole {
+        let _ = whole_page(doc, id);
+    }
     Ok(lies.1)
 }
 
@@ -333,11 +396,27 @@ pub fn remove_picture(doc: &mut Document, id: &Id) -> Result<(), Refusal> {
     doc.floor_plans.update(id.as_str(), |p| p.picture = None).ok_or(Refusal::NoPlan)
 }
 
+/// The points of a picture for [`line_up`], when they say to turn it by so little (or by so
+/// little more than a quarter) that it is only a hand that was not steady: the second is off by
+/// no more than `reach`. They say the quarter then.
+pub fn not_quite([a, b]: [Point; 2], [to, too]: [Point; 2], reach: f64) -> [Point; 2] {
+    let turn = (too.y - to.y).atan2(too.x - to.x) - (b.y - a.y).atan2(b.x - a.x);
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let over = turn - (turn / quarter).round() * quarter;
+    if over == 0. || over.abs() * away(a, b) > reach {
+        return [a, b];
+    }
+    let (sin, cos) = over.sin_cos();
+    let (x, y) = (b.x - a.x, b.y - a.y);
+    [a, Point { x: a.x + x * cos - y * sin, y: a.y + x * sin + y * cos }]
+}
+
 /// Lines a picture up by two points: what is at `from` on the plan now comes to lie at `to`.
 /// It is moved, turned and made larger or smaller, but never pulled out of shape.
 pub fn line_up(doc: &mut Document, id: &Id, from: [Point; 2], to: [Point; 2]) -> Result<(), Refusal> {
     let plan = plan(doc, id)?;
     let least = plan.width.max(plan.height) / 1000.;
+    let whole = !is_cropped(doc, plan);
     let (was, is) = (away(from[0], from[1]), away(to[0], to[1]));
     if !(was.is_finite() && is.is_finite()) || was < least || is < least {
         return Err(Refusal::TooClose);
@@ -354,6 +433,182 @@ pub fn line_up(doc: &mut Document, id: &Id, from: [Point; 2], to: [Point; 2]) ->
         let whole = (lies.turn.unwrap_or(0.) + turn.to_degrees()).rem_euclid(360.);
         // What is left of a turn that was none is rounding.
         lies.turn = Some(whole).filter(|t| *t > 1e-7 && *t < 360. - 1e-7);
+    });
+    // Nobody has cut anything off it, so nothing of it may be lost beside the sheet now.
+    if whole {
+        let _ = whole_page(doc, id);
+    }
+    Ok(())
+}
+
+/// How much of a side may be missing before a picture counts as cut off.
+const EDGE: f64 = 0.005;
+
+/// The sheet and all of the picture, also what is not shown of it.
+fn page(doc: &Document, plan: &FloorPlan) -> Rect {
+    let sheet = Rect { x: 0., y: 0., width: plan.width, height: plan.height };
+    let corners = picture_corners(doc, plan).into_iter().flatten().map(sane);
+    corners.fold(sheet, |all, p| all.union(&Rect { x: p.x, y: p.y, width: 0., height: 0. }))
+}
+
+/// Whether part of the picture lies beside the sheet, and so is not shown.
+pub fn is_cropped(doc: &Document, plan: &FloorPlan) -> bool {
+    let all = page(doc, plan);
+    all.width > plan.width * (1. + EDGE) || all.height > plan.height * (1. + EDGE)
+}
+
+/// Cuts the sheet to a part of itself, or makes it larger. All that is on it stays where it is
+/// over the picture, and is still there if it lies outside then.
+pub fn crop(doc: &mut Document, id: &Id, to: Rect) -> Result<(), Refusal> {
+    let plan = plan(doc, id)?;
+    let least = plan.width.max(plan.height) / 100.;
+    if !(to.width >= least && to.height >= least && to.x.is_finite() && to.y.is_finite()) {
+        return Err(Refusal::TooSmall);
+    }
+    if to.width.max(to.height) > MAX_COORD {
+        return Err(Refusal::TooFar);
+    }
+    let by = Point { x: -to.x, y: -to.y };
+    each_point(doc, id, |p| Point { x: p.x + by.x, y: p.y + by.y })?;
+    doc.floor_plans.update(id.as_str(), |p| {
+        (p.width, p.height) = (to.width, to.height);
+    });
+    Ok(())
+}
+
+/// Shows all of the picture again.
+pub fn whole_page(doc: &mut Document, id: &Id) -> Result<(), Refusal> {
+    let plan = plan(doc, id)?;
+    let all = page(doc, plan);
+    let sheet = Rect { x: 0., y: 0., width: plan.width, height: plan.height };
+    if all == sheet { Ok(()) } else { crop(doc, id, all) }
+}
+
+/// Another floor that is on the same page: the same picture, all of it, at the same scale.
+pub fn another_of(doc: &mut Document, id: &Id) -> Result<Id, Refusal> {
+    let own = plan(doc, id)?.clone();
+    let picture = own.picture.as_ref().and_then(|p| doc.picture_or_drawing(&p.picture_id));
+    let new = begin_with(doc, Start::Picture(&picture.ok_or(Refusal::NoPicture)?))?;
+    doc.floor_plans.update(new.as_str(), |p| {
+        let (Some(lies), Some(own_lies)) = (&mut p.picture, &own.picture) else { return };
+        (lies.scale, lies.turn, lies.strength) = (own_lies.scale, own_lies.turn, own_lies.strength);
+        (lies.x, lies.y) = (own_lies.x, own_lies.y);
+        (p.width, p.height) = (own.width, own.height);
+        (p.metres_per_unit, p.north) = (own.metres_per_unit, own.north);
+    });
+    let _ = whole_page(doc, &new);
+    Ok(new)
+}
+
+/// Moves everything that is on a plan by the same rule: rooms, things and the corner of the
+/// picture. If one of them would be further away than a file can say, nothing moves, as a room
+/// would lose its shape.
+fn each_point(doc: &mut Document, id: &Id, to: impl Fn(Point) -> Point) -> Result<(), Refusal> {
+    let corners = doc.room_outlines.iter().filter(|o| o.floor_plan_id == *id).flat_map(|o| &o.corners);
+    let spots = doc.spots.iter().filter(|s| s.floor_plan_id == *id).map(|s| s.at());
+    let picture = plan(doc, id)?.picture.as_ref().map(|lies| Point { x: lies.x, y: lies.y });
+    if corners.copied().chain(spots).chain(picture).map(&to).any(|p| sane(p) != p) {
+        return Err(Refusal::TooFar);
+    }
+    let rooms: Vec<Id> =
+        doc.room_outlines.iter().filter(|o| o.floor_plan_id == *id).map(|o| o.id.clone()).collect();
+    for room in rooms {
+        doc.room_outlines.update(room.as_str(), |o| o.corners.iter_mut().for_each(|p| *p = to(*p)));
+    }
+    let spots: Vec<Id> = doc.spots.iter().filter(|s| s.floor_plan_id == *id).map(|s| s.id.clone()).collect();
+    for spot in spots {
+        doc.spots.update(spot.as_str(), |s| {
+            let at = to(s.at());
+            (s.x, s.y) = (at.x, at.y);
+        });
+    }
+    doc.floor_plans.update(id.as_str(), |p| {
+        if let Some(lies) = &mut p.picture {
+            let at = to(Point { x: lies.x, y: lies.y });
+            (lies.x, lies.y) = (at.x, at.y);
+        }
+    });
+    Ok(())
+}
+
+/// Turns a whole floor about the middle of its sheet, with all that is on it.
+fn turn_all(doc: &mut Document, id: &Id, degrees: f64) -> Result<(), Refusal> {
+    let plan = plan(doc, id)?;
+    let (sin, cos) = match degrees.rem_euclid(360.) {
+        90. => (1., 0.),
+        180. => (0., -1.),
+        270. => (-1., 0.),
+        turn => turn.to_radians().sin_cos(),
+    };
+    let from = (plan.width / 2., plan.height / 2.);
+    // A quarter lays the sheet on its other side. A little only turns what is on it.
+    let (width, height) = if cos == 0. { (plan.height, plan.width) } else { (plan.width, plan.height) };
+    let round = |n: Option<f64>| {
+        let n = (n.unwrap_or(0.) + degrees).rem_euclid(360.);
+        Some(n).filter(|n| *n > 1e-7 && *n < 360. - 1e-7)
+    };
+    each_point(doc, id, |p| {
+        let (x, y) = (p.x - from.0, p.y - from.1);
+        Point { x: x * cos - y * sin + width / 2., y: x * sin + y * cos + height / 2. }
+    })?;
+    doc.floor_plans.update(id.as_str(), |p| {
+        (p.width, p.height) = (width, height);
+        p.north = p.north.map(|n| round(Some(n)).unwrap_or(0.));
+        if let Some(lies) = &mut p.picture {
+            lies.turn = round(lies.turn);
+        }
+    });
+    // Things look the same way in the building as before. Only a turn that one can see is
+    // written down for a rack that nobody has turned.
+    let spots: Vec<Id> = doc.spots.iter().filter(|s| s.floor_plan_id == *id).map(|s| s.id.clone()).collect();
+    for spot in spots {
+        doc.spots.update(spot.as_str(), |s| {
+            if s.turn.is_some() || (cos.abs() < 0.8 && s.what.kind == SpotKind::Rack) {
+                s.turn = Some(round(s.turn).unwrap_or(0.));
+            }
+        });
+    }
+    Ok(())
+}
+
+/// Turns a floor to the right by so many quarters.
+pub fn turn(doc: &mut Document, id: &Id, quarters: u8) -> Result<(), Refusal> {
+    turn_all(doc, id, f64::from(quarters % 4) * 90.)
+}
+
+/// Turns a floor by as little as it takes for a line between two points to be level or upright,
+/// for a page that lay crooked when it was scanned. Returns the degrees.
+pub fn straighten(doc: &mut Document, id: &Id, a: Point, b: Point) -> Result<f64, Refusal> {
+    let plan = plan(doc, id)?;
+    let long = away(a, b);
+    if !long.is_finite() || long < plan.width.max(plan.height) / 1000. {
+        return Err(Refusal::TooClose);
+    }
+    let way = (b.y - a.y).atan2(b.x - a.x).to_degrees();
+    let by = (way / 90.).round() * 90. - way;
+    let whole = !is_cropped(doc, plan);
+    turn_all(doc, id, by)?;
+    // Its corners reach further than before, and what is there is not to be cut off.
+    if whole {
+        let _ = whole_page(doc, id);
+    }
+    Ok(by)
+}
+
+/// How strongly the picture shows when nobody has said.
+pub const STRENGTH: f64 = 0.6;
+
+pub fn strength(lies: &PlanPicture) -> f64 {
+    lies.strength.filter(|n| n.is_finite()).unwrap_or(STRENGTH).clamp(0., 1.)
+}
+
+pub fn set_strength(doc: &mut Document, id: &Id, strength: f64) -> Result<(), Refusal> {
+    plan(doc, id)?;
+    let strength = if strength.is_finite() { strength.clamp(0., 1.) } else { STRENGTH };
+    doc.floor_plans.update(id.as_str(), |p| {
+        if let Some(lies) = &mut p.picture {
+            lies.strength = Some(strength);
+        }
     });
     Ok(())
 }
@@ -372,12 +627,10 @@ pub fn picture_corners(doc: &Document, plan: &FloorPlan) -> Option<[Point; 4]> {
     Some([(0., 0.), (x, 0.), (x, y), (0., y)].map(|(x, y)| lies.onto_plan(Point { x, y })))
 }
 
-/// All there is to see of a plan: the sheet, the picture and the rooms. Things are placed
-/// inside this, so none is ever lost far out.
+/// All there is to see of a plan: the sheet, which the picture ends with, and the rooms. Things
+/// are placed inside this, so none is ever lost far out.
 pub fn bounds(doc: &Document, plan: &FloorPlan) -> Rect {
-    let dot = |p: Point| Rect { x: p.x, y: p.y, width: 0., height: 0. };
     let sheet = Rect { x: 0., y: 0., width: plan.width, height: plan.height };
     let rooms = doc.room_outlines.iter().filter(|o| o.floor_plan_id == plan.id).filter_map(|o| o.bounds());
-    let picture = picture_corners(doc, plan).into_iter().flatten().map(|p| dot(sane(p)));
-    rooms.chain(picture).fold(sheet, |all, one| all.union(&one))
+    rooms.fold(sheet, |all, one| all.union(&one))
 }

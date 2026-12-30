@@ -76,6 +76,7 @@ fn faces(turn: f64) -> &'static str {
 impl Floors {
     pub(super) fn panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         self.follow_size(window, cx);
+        self.follow_strength(window, cx);
         let frame = div()
             .w(px(WIDE))
             .flex_none()
@@ -324,11 +325,12 @@ impl Floors {
             .when_some(size, |el, (wide, deep)| {
                 el.child(fact("Area", units::show_area(wide * deep, Self::unit(cx)), cx))
             })
-            .when(size.is_none(), |el| {
-                el.child(quiet("This floor has no scale, so nothing on it has a length.", cx))
-            })
             .child(fact("Drawn rooms", rooms.to_string(), cx))
             .child(fact("On this floor", self.held(None), cx))
+            .child(self.about_scale(cx))
+            .child(div().h(px(1.)).bg(cx.theme().border))
+            .child(self.about_picture(cx))
+            .child(div().h(px(1.)).bg(cx.theme().border))
             .child(
                 button("floor-remove", Icon::Trash, "Delete this plan")
                     .tooltip("Its rooms, devices and racks stay in the project")

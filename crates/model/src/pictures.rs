@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 use crate::{Document, Id, SCHEMA_VERSION};
 
 const KIND: &str = "picture";
-/// A drawing kept as shapes, such as a page of a PDF. No version writes one yet. This one
-/// keeps those that are shown and counts what they take, and does not draw them.
+/// A drawing kept as shapes, such as a page of a PDF. Only a floor plan shows one, so
+/// [`Document::picture`] does not give it out.
 const DRAWING: &str = "drawing";
 /// How the id of a picture begins, before the hash.
 const NAMED: &str = "sha256-";
@@ -61,8 +61,12 @@ impl PartialEq for Picture {
 impl Picture {
     /// Reads an entry, without looking into the picture itself.
     fn read(entry: &Value) -> Option<Self> {
+        Self::of_kind(entry, KIND)
+    }
+
+    fn of_kind(entry: &Value, kind: &str) -> Option<Self> {
         let side = |name: &str| entry[name].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0);
-        if entry["kind"].as_str() != Some(KIND) {
+        if entry["kind"].as_str() != Some(kind) {
             return None;
         }
         let id = entry["id"].as_str().filter(|id| id.starts_with(NAMED))?;
@@ -75,9 +79,15 @@ impl Picture {
     }
 
     pub(crate) fn to_value(&self) -> Value {
+        let kind = if self.is_drawing() { DRAWING } else { KIND };
         json!({
-            "id": self.id, "kind": KIND, "width": self.width, "height": self.height, "href": &*self.href,
+            "id": self.id, "kind": kind, "width": self.width, "height": self.height, "href": &*self.href,
         })
+    }
+
+    /// Whether it is kept as shapes, and not as pixels.
+    pub fn is_drawing(&self) -> bool {
+        self.href.starts_with("data:image/svg+xml")
     }
 
     /// Bytes in it, near enough.
@@ -99,9 +109,15 @@ impl Document {
         Picture::read(self.assets.iter().find(|entry| entry["id"].as_str() == Some(id.as_str()))?)
     }
 
+    /// The same for what lies under a floor plan, which may also be a drawing.
+    pub fn picture_or_drawing(&self, id: &Id) -> Option<Picture> {
+        let entry = self.assets.iter().find(|entry| entry["id"].as_str() == Some(id.as_str()))?;
+        Picture::read(entry).or_else(|| Picture::of_kind(entry, DRAWING))
+    }
+
     /// Puts a picture into the design, once. Whatever shows it then refers to its id.
     pub fn add_picture(&mut self, picture: &Picture) {
-        let there = self.picture(&picture.id);
+        let there = self.picture_or_drawing(&picture.id);
         if there.is_some_and(|other| other == *picture && other.href == picture.href) {
             return;
         }

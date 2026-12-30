@@ -1462,7 +1462,8 @@ pub struct FloorPlan {
 }
 
 /// How a picture lies on a floor plan. A point `u, v` of the picture, in its own pixels, is
-/// first made larger by `scale`, then turned, then moved to `x, y`.
+/// first made larger by `scale`, then turned, then moved to `x, y`. Only what is on the sheet is
+/// shown of it, so a sheet of part of a page is smaller than its picture.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanPicture {
@@ -1476,6 +1477,9 @@ pub struct PlanPicture {
     /// Degrees clockwise, about that corner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<f64>,
+    /// How strongly it shows through, from 0 to 1. Absent when nobody has said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strength: Option<f64>,
     #[serde(flatten)]
     pub other: Other,
 }
