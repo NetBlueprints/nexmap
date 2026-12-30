@@ -5,12 +5,13 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use nexmap_model::{Device, DeviceType, Document, Id, LinkMode};
+use nexmap_model::{CableKind, Device, DeviceType, Document, Id, LinkMode, PortRef};
 
 use crate::{
+    fit::connector,
     graph::{Edge, Graph},
     issue::{Code, Issue},
-    topology::display_name,
+    topology::{carries_power, display_name},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,13 +48,16 @@ pub fn analyze_health(document: &Document) -> HealthReport {
 
     let mut issues = Vec::new();
     let points = single_points_in(&graph);
+    // The racks may join what the drawing does not, and the number goes by the drawing alone.
+    let as_drawn =
+        if !points.is_empty() && has_more_in_racks(document) { ", as drawn on the diagram" } else { "" };
     for point in &points {
         let name = graph.position(point.device.as_str()).map_or("A device", |i| display_name(devices[i]));
         let others = match point.isolates {
             1 => "1 device".to_owned(),
             n => format!("{n} devices"),
         };
-        let message = format!("{name} is a single point of failure. Losing it cuts off {others}.");
+        let message = format!("{name} is a single point of failure. Losing it cuts off {others}{as_drawn}.");
         issues.push(Issue::new(Code::SinglePointOfFailure, message, [&point.device]));
     }
 
@@ -96,6 +100,47 @@ pub fn analyze_health(document: &Document) -> HealthReport {
         segments,
         scan_derived,
     }
+}
+
+/// Whether a cable in the racks joins two devices that no link joins, also over patch panels.
+fn has_more_in_racks(document: &Document) -> bool {
+    let port = |end: &PortRef| {
+        let device = document.devices.get(end.device_id.as_str())?;
+        Some((device, device.interface(end.iface_id.as_str())?))
+    };
+    let is_panel = |end: &PortRef| port(end).is_some_and(|(d, _)| d.device_type == DeviceType::PatchPanel);
+    let gives_power = |end: &PortRef| port(end).is_some_and(|(d, p)| connector(d, p).is_power());
+    let mut beside: HashMap<&PortRef, Vec<&PortRef>> = HashMap::new();
+    for cable in document.rack_cables.iter() {
+        if cable.kind == Some(CableKind::Console) || gives_power(&cable.a_end) || gives_power(&cable.b_end) {
+            continue;
+        }
+        beside.entry(&cable.a_end).or_default().push(&cable.b_end);
+        beside.entry(&cable.b_end).or_default().push(&cable.a_end);
+    }
+    // Where a run that starts at a port comes out. A panel hands it on to its other face.
+    let ends = |from: &PortRef| -> Vec<Id> {
+        let (mut seen, mut next, mut out) = (HashSet::from([from.clone()]), vec![from.clone()], Vec::new());
+        while let Some(at) = next.pop() {
+            let face = port(&at).filter(|_| is_panel(&at)).and_then(|(_, p)| p.through_to.clone());
+            let face = face.map(|iface_id| PortRef { device_id: at.device_id.clone(), iface_id });
+            for to in beside.get(&at).into_iter().flatten().map(|to| (*to).clone()).chain(face) {
+                if !is_panel(&to) {
+                    out.push(to.device_id);
+                } else if seen.insert(to.clone()) {
+                    next.push(to);
+                }
+            }
+        }
+        out
+    };
+    let pair = |a: &Id, b: &Id| if a < b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) };
+    let links = document.links.iter().filter(|l| !carries_power(l));
+    let drawn: HashSet<(Id, Id)> = links.map(|l| pair(&l.source_id, &l.target_id)).collect();
+    let starts = beside.keys().filter(|p| !is_panel(p));
+    starts.into_iter().any(|from| {
+        ends(from).iter().any(|to| *to != from.device_id && !drawn.contains(&pair(to, &from.device_id)))
+    })
 }
 
 /// Links of one port-channel must agree on VLANs and mode, or the bundle does
@@ -181,6 +226,25 @@ pub(crate) fn single_points_in(graph: &Graph) -> Vec<SinglePoint> {
 pub fn is_outside(kind: &DeviceType) -> bool {
     use DeviceType::*;
     matches!(kind, Isp | Cloud | Vpc | CloudSubnet | Cdn)
+}
+
+/// Whether a kind of device only ever stands for something at a provider: it runs there, on power and
+/// lines that are none of ours. A VPN gateway, a cluster or an object store can be one's own.
+pub fn is_at_provider(kind: &DeviceType) -> bool {
+    use DeviceType::*;
+    matches!(
+        kind,
+        Cloud
+            | Vpc
+            | CloudSubnet
+            | InternetGateway
+            | NatGateway
+            | RouteTable
+            | SecurityGroup
+            | ManagedDb
+            | Serverless
+            | Cdn
+    )
 }
 
 /// How many single points of failure there would be with one device gone.

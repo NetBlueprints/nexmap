@@ -147,7 +147,7 @@ fn what_stops_the_most_is_right() {
 }
 
 #[test]
-#[ignore = "the internet and what is only planned are counted as devices that stop (dark in plan/ask.rs)"]
+#[ignore = "an internet gateway is a way out for Health (exits in health.rs), and none in this calculation"]
 fn what_stops_the_most_is_right_everywhere() {
     assert_eq!(all(&groups(), &|_| ()), 0);
 }

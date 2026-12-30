@@ -52,6 +52,8 @@ pub struct Outcome {
     pub is_shut: bool,
     /// Into which parts the network falls that cannot reach each other, by node.
     pub falls: Falls,
+    /// How the parts come about in each world.
+    courses: Vec<Course>,
     /// Devices that Health counts as lost at once and for certain where no line is in reach.
     pub strays: Vec<usize>,
     /// They have lost the way out, and not the greater part of the network.
@@ -293,6 +295,7 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
         rest,
         is_shut: usual.is_shut,
         falls: Falls::new(&courses, &mut |world| run(net, &Upset { world, ..upset.clone() }).course),
+        courses,
         strays,
         is_way_out: usual.strays.1,
         asked: upset.broken.clone(),
@@ -300,6 +303,16 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
 }
 
 impl Outcome {
+    /// The parts it is in at once, without a word on what comes later.
+    pub(crate) fn falls_now(&self, net: &Net, upset: &Upset) -> Falls {
+        let now = |mut course: Course| {
+            course.moments.retain(|m| m.0 == 0);
+            course
+        };
+        let all: Vec<Course> = self.courses.iter().cloned().map(now).collect();
+        Falls::new(&all, &mut |world| now(run(net, &Upset { world, ..upset.clone() }).course))
+    }
+
     pub fn stops(&self, node: usize) -> bool {
         matches!(self.fates.get(node), Some(Fate::Stops { .. }))
     }

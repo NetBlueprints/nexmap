@@ -1890,7 +1890,6 @@ fn why_the_parts_are_open() {
 
 /// The same with everything that stands for something at a provider.
 #[test]
-#[ignore = "until a VPC, a cloud subnet, an internet gateway and the like follow the rules for a cloud"]
 fn at_a_provider() {
     in_every_group(true, true);
 }
@@ -2689,7 +2688,6 @@ fn a_cloud_is_not_cut_off_by_our_line() {
 
 /// The internet is no device, so a service out there takes none with it.
 #[test]
-#[ignore = "the internet counts as a device that stops with the last service on it (dark in plan/ask.rs)"]
 fn the_internet_is_no_device_that_stops() {
     let p = Plan {
         devs: vec![own(DeviceType::Nas)],

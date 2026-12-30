@@ -466,7 +466,6 @@ fn heaviest(p: &Plan, doc: &Document, found: &mut Found) -> usize {
 }
 
 #[test]
-#[ignore = "the order after a power cut leaves out a circle with a member that goes on"]
 fn the_paper_says_what_the_plan_says() {
     let mut dice = Dice(seed());
     let mut found = Found::default();
@@ -493,7 +492,6 @@ fn the_paper_says_what_the_plan_says() {
 
 /// A need for two of three, and one that is optional, in every text that tells of needs.
 #[test]
-#[ignore = "the typed list takes two of them for any one"]
 fn a_need_for_two_is_told_as_one_for_two() {
     let host = |n: usize| Dev {
         rack: None,

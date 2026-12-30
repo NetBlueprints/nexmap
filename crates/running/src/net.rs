@@ -444,36 +444,6 @@ impl Net {
         self.spare = (0..count).filter(is_spare).collect();
     }
 
-    /// Devices that people use and that work, and have lost their way to the internet.
-    pub fn offline(&self, state: &State, upset: &Upset) -> Vec<usize> {
-        let now = self.groups(state, upset);
-        let before = &self.calm[0].groups;
-        let is_used = |n: &Node| {
-            use DeviceType::*;
-            n.sort.as_ref().is_some_and(|k| {
-                matches!(
-                    k,
-                    PointOfSale
-                        | EndUser
-                        | Laptop
-                        | Mobile
-                        | Printer
-                        | Camera
-                        | Tv
-                        | GameConsole
-                        | IpPhone
-                        | SmartSpeaker
-                        | Iot
-                        | VideoRecorder
-                        | Server
-                        | Nas
-                ) || *k == card_terminal()
-            })
-        };
-        let lost = |i: &usize| state.on(*i) && before.is_out(*i) && !now.is_out(*i);
-        self.nodes.iter().enumerate().filter(|(_, n)| is_used(n)).map(|(i, _)| i).filter(lost).collect()
-    }
-
     /// The order in which things come back: power, the lines, the network from the line on, the
     /// machines, the services and the people, and none of them before what it needs. Those with
     /// the same number come back together.

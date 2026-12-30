@@ -183,7 +183,6 @@ fn rooms_says_what_the_plan_says() {
 }
 
 #[test]
-#[ignore = "Rooms takes what is only planned for a way, and some that is not known for certain (tale.rs)"]
 fn rooms_says_what_the_plan_says_everywhere() {
     assert_eq!(all(&groups()), 0);
 }

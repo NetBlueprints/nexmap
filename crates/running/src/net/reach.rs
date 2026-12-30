@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use nexmap_engine::{
     graph::Edge,
-    health::{exits, is_outside},
+    health::{exits, is_at_provider},
 };
-use nexmap_model::{Device, Document};
+use nexmap_model::{Device, DeviceType, Document};
 
 use super::{
     Doubt, Kind, Net, State, Status, Upset, World,
@@ -78,6 +78,16 @@ impl Net {
         self.exits.contains(&node) && !self.calm_of(World::default()).groups.is_out(node)
     }
 
+    /// What the way out of the network of a node is, where it has one: the first of a line, a cloud,
+    /// a router, a firewall and a load balancer.
+    pub(crate) fn way_out_of(&self, node: usize) -> Option<&DeviceType> {
+        use DeviceType::*;
+        let groups = &self.calm_of(World::default()).groups;
+        let own = self.exits.iter().filter(|e| groups.of(**e) == groups.of(node));
+        let rank = |kind: &&DeviceType| [Isp, Cloud, Router, Firewall].iter().position(|k| k == *kind);
+        own.filter_map(|e| self.nodes[*e].sort.as_ref()).min_by_key(|k| rank(k).unwrap_or(usize::MAX))
+    }
+
     pub(crate) fn reach<'a>(&'a self, state: &'a State, now: &'a Moment, upset: &Upset) -> Reach<'a> {
         let calm = self.calm_of(upset.world);
         Reach {
@@ -97,7 +107,7 @@ impl Net {
         let own = &self.nodes[node];
         self.status[node] == Status::InUse
             && matches!(own.kind, Kind::Gear { .. })
-            && !own.sort.as_ref().is_some_and(is_outside)
+            && !own.sort.as_ref().is_some_and(is_at_provider)
     }
 
     /// Whether somebody is at a device and has no need that must be met.
