@@ -3,7 +3,11 @@
 use std::ops::Range;
 
 use gpui_kit::{
-    component::{self, ActiveTheme as _, Sizable as _, input::Input, menu::DropdownMenu as _},
+    component::{
+        self, ActiveTheme as _, Sizable as _,
+        input::{Input, InputEvent, InputState, SelectAll},
+        menu::DropdownMenu as _,
+    },
     prelude::FluentBuilder as _,
     *,
 };
@@ -20,15 +24,61 @@ use super::{
 use crate::{
     assets::icon,
     home::pieces::{icon_button, quiet, scrolls, tip},
+    motion,
     theme::Signal,
     tour::{mark, marked},
     ui::eyebrow,
 };
 
+/// A floor that is getting another name, and the field for it.
+pub(super) struct FloorNaming {
+    id: Id,
+    input: Entity<InputState>,
+    _heard: Subscription,
+}
+
 pub(super) const WIDE: f32 = 236.;
 pub(super) const ROW: f32 = 42.;
 
 impl Floors {
+    /// Lets one write another name for a floor where its name is.
+    pub fn rename_floor(&mut self, id: Option<Id>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = id.or_else(|| self.plan.clone()) else { return };
+        let Some(plan) = self.doc.floor_plans.get(id.as_str()) else { return };
+        let name = plans::floor(&self.doc, plan).map(|l| l.name.trim().to_owned()).unwrap_or_default();
+        let width = f32::from(window.viewport_size().width);
+        if !self.sides(width).0 {
+            self.library_open = Some(true);
+            if width < super::screen::ROOMY {
+                self.panel_open = Some(false);
+            }
+        }
+        let input =
+            cx.new(|cx| InputState::new(window, cx).default_value(name).placeholder("Name of the floor"));
+        let heard = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::PressEnter { .. } => {
+                this.focus.focus(window, cx);
+                this.take_floor_name(cx);
+            }
+            InputEvent::Blur => this.take_floor_name(cx),
+            _ => {}
+        });
+        input.update(cx, |input, cx| input.focus(window, cx));
+        motion::next_frame(window, |window, cx| window.dispatch_action(Box::new(SelectAll), cx));
+        self.floor_naming = Some(FloorNaming { id, input, _heard: heard });
+        cx.notify();
+    }
+
+    fn take_floor_name(&mut self, cx: &mut Context<Self>) {
+        let Some(FloorNaming { id, input, .. }) = self.floor_naming.take() else { return };
+        cx.notify();
+        let name = input.read(cx).value().trim().to_owned();
+        let was = self.doc.floor_plans.get(id.as_str()).map(|p| plans::name(&self.doc, p));
+        if !name.is_empty() && was.is_some_and(|was| was != name) {
+            self.change("Rename the floor", cx, |doc| plans::rename(doc, &id, &name));
+        }
+    }
+
     pub(super) fn shelf(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let (border, muted) = (cx.theme().border, cx.theme().muted_foreground);
         let count = self.to_place();
@@ -214,10 +264,21 @@ impl Floors {
                 under = Some(own);
             }
             let (id, open) = (plan.id.clone(), self.plan.as_ref() == Some(&plan.id));
+            if let Some(naming) = self.floor_naming.as_ref().filter(|n| n.id == id) {
+                out.push(
+                    div()
+                        .debug_selector(|| "floor-name".into())
+                        .py_0p5()
+                        .child(Input::new(&naming.input).small().aria_label("Name of the floor"))
+                        .into_any_element(),
+                );
+                continue;
+            }
             let name: SharedString = plans::name(&self.doc, plan).into();
             let things =
                 self.doc.spots.iter().filter(|s| s.floor_plan_id == id && self.doc.is_standing(s)).count();
             let (to, dropped, selector) = (id.clone(), id.clone(), id.to_string());
+            let [named, up, down, asked] = [(); 4].map(|()| id.clone());
             out.push(
                 div()
                     .id(SharedString::from(format!("floor-{id}")))
@@ -250,12 +311,32 @@ impl Floors {
                     .on_drop(cx.listener(move |this, carried: &CarriedFloor, _, cx| {
                         this.drop_floor(&carried.0, &dropped, cx);
                     }))
+                    // While the keyboard is on one of them, these are for that one.
+                    .on_action(cx.listener(move |this, _: &act::SayRoom, window, cx| {
+                        this.rename_floor(Some(named.clone()), window, cx);
+                    }))
+                    .on_action(cx.listener(move |this, _: &act::FloorUp, _, cx| {
+                        this.shift_floor(Some(&up), true, cx);
+                    }))
+                    .on_action(cx.listener(move |this, _: &act::FloorDown, _, cx| {
+                        this.shift_floor(Some(&down), false, cx);
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            window.prevent_default();
+                            this.open_floor_menu(&asked, event.position, window, cx);
+                        }),
+                    )
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         // The keys are for the drawing again, unless somebody came here with them.
                         if !matches!(event, ClickEvent::Keyboard(_)) {
                             this.focus.focus(window, cx);
                         }
                         this.show_floor(&to, cx);
+                        if event.click_count() > 1 && !matches!(event, ClickEvent::Keyboard(_)) {
+                            this.rename_floor(Some(to.clone()), window, cx);
+                        }
                     }))
                     .into_any_element(),
             );

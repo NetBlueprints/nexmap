@@ -30,7 +30,7 @@ use nexmap_images::{
 };
 use nexmap_model::{Id, Picture};
 
-use super::view::{Floors, FloorsEvent, Tool};
+use super::view::{Floors, FloorsEvent, Then, Tool};
 use crate::{
     assets::icon,
     audio::{self, Sound},
@@ -38,6 +38,7 @@ use crate::{
     motion,
     running::plan::afloat,
     transfer::guard,
+    ui::Tone,
 };
 
 /// Files that a person can choose here, in words.
@@ -401,6 +402,14 @@ impl Floors {
         self.focus.focus(window, cx);
         match adding.goal {
             Goal::New => {
+                let twin = self
+                    .doc
+                    .floor_plans
+                    .iter()
+                    .find(|p| p.picture.as_ref().is_some_and(|lies| lies.picture_id == picture.id));
+                let twin =
+                    twin.map(|p| format!(" It is the same picture as under {}.", plans::name(&self.doc, p)));
+                let twin = twin.unwrap_or_default();
                 let Some(id) = self.change("Add floor plan", cx, |doc| plans::begin_over(doc, &picture))
                 else {
                     return;
@@ -409,15 +418,29 @@ impl Floors {
                 self.panel_open = Some(true);
                 let name = self.open_plan().map(|p| plans::name(&self.doc, p)).unwrap_or_default();
                 self.use_tool(Tool::Scale, cx);
-                self.say_done(format!("This is the plan of {name} now.{notes}"), cx);
+                self.say_done(format!("This is the plan of {name} now.{twin}{notes}"), cx);
             }
             Goal::Under(id) => {
-                let first = self.doc.floor_plans.get(id.as_str()).is_none_or(|p| p.picture.is_none());
+                let before = self.doc.floor_plans.get(id.as_str()).and_then(|p| p.picture.as_ref());
+                let before = before.map(|lies| lies.picture_id.clone());
+                let first = before.is_none();
+                if before.as_ref() == Some(&picture.id) {
+                    return self.say("That is the picture that was there already.", Tone::Info, cx);
+                }
+                // Two floors can be parts of one page, and then the new page is mostly for both.
+                let others = before.map(|before| plans::showing(&self.doc, &before, &id));
+                let others: Vec<(Id, String)> = others
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| (p.id.clone(), plans::name(&self.doc, p)))
+                    .collect();
                 let done = self.change("Change the picture of a floor", cx, |doc| {
                     plans::set_picture(doc, &id, &picture)
                 });
                 let Some(lies) = done else { return };
                 self.show_floor(&id, cx);
+                // All of the new one is to be seen, unless nothing has changed its place.
+                self.fits |= lies != Lies::Same;
                 match lies {
                     Lies::Whole => self.use_tool(Tool::Scale, cx),
                     Lies::Same => {}
@@ -435,10 +458,38 @@ impl Floors {
                         "The new picture has another shape, so see whether it lies right. Everything on it stayed."
                     }
                 };
-                self.say_done(format!("{how}{notes}"), cx);
+                let (floors, names): (Vec<Id>, Vec<String>) = others.into_iter().unzip();
+                let too = match names.as_slice() {
+                    [] => String::new(),
+                    [one] => format!(" {one} still shows the old one."),
+                    many => format!(" {} still show the old one.", many.join(" and ")),
+                };
+                self.say_done(format!("{how}{too}{notes}"), cx);
+                if let Some(said) = self.said.as_mut().filter(|_| !floors.is_empty()) {
+                    said.then = Some(Then::ReplaceToo(floors, Box::new(picture)));
+                }
             }
         }
         audio::play(Sound::Place, cx);
+    }
+
+    /// Lays the picture that is under one floor now under others too, each as its old one lay.
+    pub(super) fn replace_too(&mut self, floors: &[Id], picture: &Picture, cx: &mut Context<Self>) {
+        let done = self.change("Change the picture of a floor", cx, |doc| {
+            floors.iter().map(|id| plans::set_picture(doc, id, picture)).collect::<Result<Vec<_>, _>>()
+        });
+        let Some(lies) = done else { return };
+        audio::play(Sound::Place, cx);
+        let names: Vec<String> = (floors.iter())
+            .filter_map(|id| Some(plans::name(&self.doc, self.doc.floor_plans.get(id.as_str())?)))
+            .collect();
+        let names = names.join(" and ");
+        let check = if lies.contains(&Lies::Check) {
+            " It has another shape, so see there whether it lies right."
+        } else {
+            ""
+        };
+        self.say_done(format!("{names} shows the new picture as well.{check}"), cx);
     }
 
     // ---- how it looks ---------------------------------------------------------------

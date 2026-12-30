@@ -681,6 +681,9 @@ icons! {
     Rotate "rotate" {
         "M20 12a8 8 0 1 1-2.4-5.7L20 8.5" "M20 4v4.5h-4.5"; ""; (12.0, 12.0, 1.5)
     }
+    RotateLeft "rotate-left" {
+        "M4 12a8 8 0 1 0 2.4-5.7L4 8.5" "M4 4v4.5h4.5"; ""; (12.0, 12.0, 1.5)
+    }
     FlipHorizontal "flip-horizontal" {
         "M9 6v12H2.5z" "M15 6v12h6.5z" "M12 3v2.5" "M12 10.5v3" "M12 18.5V21"; "M9 6v12H2.5z";
     }

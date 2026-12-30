@@ -210,6 +210,21 @@ pub fn set_floor(doc: &mut Document, id: &Id, floor: Option<&Id>) -> Result<(), 
     doc.floor_plans.update(id.as_str(), |p| p.location_id = floor.cloned()).ok_or(Refusal::NoPlan)
 }
 
+/// Gives the floor of a plan another name. A plan of no floor in particular gets one with it.
+pub fn rename(doc: &mut Document, id: &Id, name: &str) -> Result<(), Refusal> {
+    let own = floor(doc, plan(doc, id)?).map(|l| l.id.clone());
+    match own {
+        Some(own) => {
+            doc.locations.update(own.as_str(), |l| l.name = name.trim().to_owned());
+            Ok(())
+        }
+        None => {
+            let new = new_floor(doc, Some(name));
+            set_floor(doc, id, Some(&new))
+        }
+    }
+}
+
 /// Puts a plan before another one, or last.
 pub fn move_before(doc: &mut Document, id: &Id, before: Option<&Id>) -> Result<(), Refusal> {
     plan(doc, id)?;
@@ -492,6 +507,12 @@ pub fn whole_page(doc: &mut Document, id: &Id) -> Result<(), Refusal> {
     let all = page(doc, plan);
     let sheet = Rect { x: 0., y: 0., width: plan.width, height: plan.height };
     if all == sheet { Ok(()) } else { crop(doc, id, all) }
+}
+
+/// The other floors that show this picture, in their order.
+pub fn showing<'a>(doc: &'a Document, picture: &Id, but: &Id) -> Vec<&'a FloorPlan> {
+    let shows = |p: &&FloorPlan| p.picture.as_ref().is_some_and(|lies| lies.picture_id == *picture);
+    in_order(doc).into_iter().filter(shows).filter(|p| p.id != *but).collect()
 }
 
 /// Another floor that is on the same page: the same picture, all of it, at the same scale.

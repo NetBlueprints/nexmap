@@ -573,7 +573,7 @@ fn everything_is_found_and_the_name_counts_most() {
     assert_eq!(found("camera 3")[0].about, "Not placed yet");
     assert_eq!(found("camera 3")[0].at, None);
     let switch = &found("192.0.2.2")[0];
-    assert_eq!(switch.about, "Address 192.0.2.2, In Rack 1, Ground floor, Server room");
+    assert_eq!(switch.about, "In Rack 1, Ground floor, Server room, Address 192.0.2.2");
     assert_eq!(switch.at, Some((plan.clone(), at(1540., 260.))));
     assert_eq!(names("phone"), ["Front desk phone", "Conference phone"], "the one on this plan");
     // Its look counts as what it is, as "every tablet" does in a rule.

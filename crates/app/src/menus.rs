@@ -325,6 +325,7 @@ pub fn menus(scope: Scope, alone: bool, offered: Offered) -> Vec<Menu> {
             item("Add an Empty Floor", Box::new(g::AddFloor)),
             item("Next Floor", Box::new(g::NextFloor)),
             item("Previous Floor", Box::new(g::PreviousFloor)),
+            item("Rename the Floor", Box::new(g::RenameFloor)),
             rule(),
             item("Draw a Room", Box::new(g::RoomTool)),
             item("Say Which Room It Is", Box::new(g::SayRoom)),

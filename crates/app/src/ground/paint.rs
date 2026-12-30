@@ -626,9 +626,9 @@ impl Floors {
                     let middle = point((a.x + b.x) / 2., (a.y + b.y) / 2. - px(16.));
                     pen.plate(&text, middle, Words::Count, spark);
                 }
-                pen.dot(b, 8., spark);
+                self.set_point(b, self.measured.len() > 1, pen);
             }
-            pen.dot(pen.at(*first), 8., spark);
+            self.set_point(pen.at(*first), true, pen);
         }
         if let Some(at) = self.cross_seen().filter(|_| self.tool != Tool::Select) {
             let at = pen.at(at);
@@ -672,7 +672,16 @@ impl Floors {
                 let ring = Bounds::centered_at(to, size(px(14.), px(14.)));
                 pen.window.paint_quad(outline(ring, spark, BorderStyle::Solid).corner_radii(px(7.)));
             }
-            pen.dot(from, 8., spark);
+            self.set_point(from, true, pen);
+        }
+    }
+
+    /// A point that is set can be taken hold of, and looks like it.
+    fn set_point(&self, at: Point<Pixels>, is_set: bool, pen: &mut Pen) {
+        let spark = pen.signal.spark;
+        pen.dot(at, if is_set { 12. } else { 8. }, spark);
+        if is_set {
+            pen.dot(at, 6., pen.paper);
         }
     }
 

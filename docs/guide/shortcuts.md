@@ -331,6 +331,10 @@ These work on the floors, where you say where everything stands.
 | Show where it is drawn | - | - |
 | The next floor | <kbd>Page Down</kbd> | <kbd>Page Down</kbd> |
 | The floor before | <kbd>Page Up</kbd> | <kbd>Page Up</kbd> |
+| Rename the floor | - | - |
+| Move the floor up in the list | <kbd>Alt</kbd>+<kbd>Up</kbd> | <kbd>Option</kbd>+<kbd>Up</kbd> |
+| Move the floor down in the list | <kbd>Alt</kbd>+<kbd>Down</kbd> | <kbd>Option</kbd>+<kbd>Down</kbd> |
+| Delete the plan of the floor | - | - |
 | Search all floors | <kbd>Ctrl</kbd>+<kbd>F</kbd> | <kbd>Cmd</kbd>+<kbd>F</kbd> |
 | Fit to window | <kbd>F</kbd> or <kbd>Shift</kbd>+<kbd>1</kbd> | <kbd>F</kbd> or <kbd>Shift</kbd>+<kbd>1</kbd> |
 | Zoom in | <kbd>+</kbd> or <kbd>=</kbd> | <kbd>+</kbd> or <kbd>=</kbd> |

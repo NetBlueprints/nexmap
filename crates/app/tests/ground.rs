@@ -367,6 +367,64 @@ fn floors_are_gone_through_and_put_in_order(cx: &mut TestAppContext) {
     assert_eq!(now[..3], [all[1].clone(), all[2].clone(), all[0].clone()]);
 }
 
+#[gpui_kit::test]
+fn a_floor_is_renamed_and_moved_where_its_name_is(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, samples::large());
+    let order = |doc: &Document| plans::in_order(doc).iter().map(|p| p.id.clone()).collect::<Vec<Id>>();
+    let name = |doc: &Document, id: &Id| plans::name(doc, doc.floor_plans.get(id.as_str()).unwrap());
+    let start = bench.document(cx);
+    let all = order(&start);
+    // Twice on the name, and the old one is there to be written over.
+    let at = bounds(cx, &format!("floor-{}", all[1])).unwrap().center();
+    for clicks in [1, 2] {
+        let (position, modifiers, button) = (at, Modifiers::default(), MouseButton::Left);
+        cx.simulate_event(gpui_kit::MouseDownEvent {
+            position,
+            modifiers,
+            button,
+            click_count: clicks,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui_kit::MouseUpEvent { position, modifiers, button, click_count: clicks });
+        settle(cx);
+    }
+    assert!(bounds(cx, "floor-name").is_some());
+    press(cx, "secondary-a");
+    type_in(cx, "Tower, top");
+    press(cx, "enter");
+    let now = bench.document(cx);
+    assert_eq!(name(&now, &all[1]), "Tower, top");
+    assert!(bounds(cx, "floor-name").is_none());
+    bench.undo(cx);
+    assert_eq!(bench.document(cx), start, "one step");
+    // With nothing chosen F2 is about the floor, and Esc leaves its name as it was.
+    press(cx, "f2");
+    assert!(bounds(cx, "floor-name").is_some());
+    type_in(cx, "Nothing");
+    press(cx, "escape");
+    assert!(bounds(cx, "floor-name").is_none());
+    assert_eq!(bench.document(cx), start);
+    // One place up, and there is nothing over the first.
+    press(cx, "alt-up");
+    press(cx, "alt-up");
+    assert_eq!(order(&bench.document(cx))[..2], [all[1].clone(), all[0].clone()]);
+    press(cx, "alt-down");
+    assert_eq!(order(&bench.document(cx)), all);
+    // The menu has the same.
+    let at = bounds(cx, &format!("floor-{}", all[2])).unwrap().center();
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    settle(cx);
+    assert!(bounds(cx, "floor-menu").is_some());
+    press(cx, "down enter");
+    assert!(bounds(cx, "floor-name").is_some(), "its first line is to rename it");
+    press(cx, "escape");
+    let things = start.spots.iter().filter(|s| s.floor_plan_id == all[2]).count();
+    click(cx, "floor-remove");
+    assert!(bench.words(cx).contains(&format!("the places of {things} things")), "{}", bench.words(cx));
+    click(cx, "floor-said-undo");
+    assert_eq!(bench.document(cx).spots.len(), start.spots.len());
+}
+
 /// The keys go on working after a click on a floor in the list.
 #[gpui_kit::test]
 fn a_key_is_for_the_drawing_right_after_a_click_on_a_floor(cx: &mut TestAppContext) {
@@ -490,6 +548,13 @@ fn a_scale_is_set_by_two_points_or_left_for_later(cx: &mut TestAppContext) {
     bench.click_at(cx, at(22.), at(22.));
     assert!(bounds(cx, "scale-length").is_none());
     assert_eq!(end(cx), before, "the other end stays where it was aimed at");
+    // The second one lands far beside it, and is drawn to where it belongs.
+    bench.click_at(cx, at(250.), at(40.));
+    assert!(bounds(cx, "scale-length").is_some());
+    assert_eq!(end(cx), before, "and nothing moves for the length either");
+    let [from, to] = [(250., 40.), (294., 22.)].map(|(x, y)| bench.at(cx, at(x), at(y)));
+    drag(cx, from, to);
+    // A click on it is no new measurement, and leaves the keyboard in the field.
     bench.click_at(cx, at(294.), at(22.));
     assert!(bounds(cx, "scale-length").is_some());
     type_in(cx, "a lot");
@@ -501,6 +566,49 @@ fn a_scale_is_set_by_two_points_or_left_for_later(cx: &mut TestAppContext) {
     let sized = plans::size_of(&plan_of(&bench.document(cx), 0)).unwrap();
     assert!((sized.0 - 21.).abs() < 0.1, "{sized:?}");
     assert!(bounds(cx, "floor-task").is_none());
+}
+
+/// Whoever has come closer to look at a wall keeps that part in sight, and a point that is let go
+/// of half way is where it was.
+#[gpui_kit::test]
+fn a_task_leaves_the_plan_where_it_is(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, samples::drawn());
+    let floors = bench.floors(cx);
+    let start = bench.document(cx);
+    let corner = |cx: &mut VisualTestContext| {
+        floors.read_with(cx, |f, _| f.window_at(nexmap_model::Point { x: 110., y: 110. }))
+    };
+    for closer in [false, true] {
+        if closer {
+            press(cx, "+");
+        }
+        let before = corner(cx);
+        for task in ["floor-straighten", "floor-scale"] {
+            click(cx, task);
+            // There is no strip of tools beside a task.
+            assert!(bounds(cx, "floor-tools").is_none() && bounds(cx, "floor-task").is_some());
+            if closer || task == "floor-straighten" {
+                assert_eq!(corner(cx), before, "{task}, closer: {closer}");
+            }
+            press(cx, "escape");
+            assert_eq!(corner(cx), before);
+        }
+    }
+    press(cx, "f");
+    click(cx, "floor-straighten");
+    bench.click_at(cx, 400., 500.);
+    let (from, to) = (bench.at(cx, 400., 500.), bench.at(cx, 110., 110.));
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    settle(cx);
+    press(cx, "escape");
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    settle(cx);
+    drag(cx, from, to);
+    bench.click_at(cx, 1470., 130.);
+    assert!(bench.words(cx).contains("0.8 degrees"), "{}", bench.words(cx));
+    bench.undo(cx);
+    assert_eq!(bench.document(cx), start);
 }
 
 #[gpui_kit::test]
@@ -526,6 +634,31 @@ fn a_file_dropped_on_a_floor_is_for_that_one_or_another(cx: &mut TestAppContext)
     let near = |a: nexmap_model::Point, b: nexmap_model::Point| (a.x - b.x).hypot(a.y - b.y) < 2.;
     assert!(corners(&after).iter().zip(corners(&before)).all(|(a, b)| near(*a, b)));
     assert_eq!((after.floor_plans.len(), after.assets.len()), (1, 2));
+    // Another floor from the same page shows the old one still, until somebody says otherwise.
+    let floors = bench.floors(cx);
+    let twice = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| floors.update(cx, |f, cx| f.another_part(cx)));
+        settle(cx);
+        press(cx, "escape");
+    };
+    twice(cx);
+    let third = new.path().join("Ground floor, newer.svg");
+    std::fs::write(&third, samples::page(&before, "plan", "Ground floor, third edition")).unwrap();
+    drop_on(cx, &third);
+    click(cx, "adding-under");
+    wait_to_see(cx, "floor-said-then");
+    let ids = |doc: &Document| {
+        doc.floor_plans.iter().map(|p| p.picture.clone().unwrap().picture_id).collect::<Vec<_>>()
+    };
+    let now = ids(&bench.document(cx));
+    assert_ne!(now[0], now[1]);
+    click(cx, "floor-said-then");
+    let now = ids(&bench.document(cx));
+    assert!(now[0] == now[1] && now[0] != id(&after), "{}", bench.words(cx));
+    bench.undo(cx);
+    bench.undo(cx);
+    bench.undo(cx);
+    assert_eq!(bench.document(cx).floor_plans.len(), 1);
 
     drop_on(cx, &file);
     click(cx, "adding-new");
@@ -945,6 +1078,28 @@ fn a_link_leads_to_the_floor_from_every_side_and_back_again(cx: &mut TestAppCont
     press(cx, "secondary-shift-b");
     press(cx, "secondary-shift-b");
     assert_eq!((showing(cx), from(cx)), (Side::Racks, None));
+
+    // Back on the floor it is chosen and in sight again, whatever was chosen elsewhere.
+    press(cx, "secondary-shift-w");
+    cx.update(|window, cx| {
+        floors.update(cx, |f, cx| {
+            f.reveal(&nexmap_ground::find::Target::Thing(device("desk-1")), window, cx);
+        });
+    });
+    settle(cx);
+    click(cx, "spot-show");
+    assert_eq!((showing(cx), from(cx)), (Side::Diagram, Some(Side::Floors)));
+    session.update(cx, |s, cx| s.choose_only(["camera-2".into()].into(), cx));
+    cx.update(|_, cx| {
+        floors.update(cx, |f, cx| {
+            f.choose(vec!["spot-camera-2".into()], cx);
+            f.look_from((9000., 9000.), cx);
+        });
+    });
+    press(cx, "secondary-shift-b");
+    assert_eq!((showing(cx), picked(cx)), (Side::Floors, vec!["spot-desk-1".into()]));
+    assert!(floors.read_with(cx, |f, _| f.shows(&"spot-desk-1".into())));
+    assert_eq!(session.read_with(cx, |s, _| s.selection().clone()), [Id::from("desk-1")].into());
 
     // A service stands where its machine does, and somebody in their room.
     let of = |cx: &mut VisualTestContext, key: Key| {

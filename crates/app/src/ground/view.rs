@@ -26,7 +26,9 @@ use nexmap_ground::{
     sheet::{Sheet, Snapped},
     units,
 };
-use nexmap_model::{Document, FloorPlan, Id, Point as Place, Rect, RoomOutline, Spot, SpotKind, SpotThing};
+use nexmap_model::{
+    Document, FloorPlan, Id, Picture, Point as Place, Rect, RoomOutline, Spot, SpotKind, SpotThing,
+};
 use nexmap_plan::text::plural;
 
 use super::{
@@ -36,6 +38,7 @@ use super::{
     making::{New, Picking},
     naming::Naming,
     paint::Kept,
+    shelf::FloorNaming,
     stage::{Drag, Eye, On},
 };
 use crate::{
@@ -44,6 +47,10 @@ use crate::{
     settings,
     ui::Tone,
 };
+
+/// How far down the card for the scale reaches once it asks for the length. It is given that much
+/// from the start, or the other end of a wall would go off as somebody aims at it.
+const SCALE_CARD: f32 = 160.;
 
 /// What this asks of the window.
 #[derive(Clone, Debug, PartialEq)]
@@ -112,6 +119,8 @@ pub(super) enum Then {
     Another(Kind),
     /// The rest of what belongs to the chosen room goes into it.
     PutAll,
+    /// The new picture goes under the other floors that showed the old one.
+    ReplaceToo(Vec<Id>, Box<Picture>),
 }
 
 /// Something from the list on its way to its place.
@@ -121,6 +130,16 @@ pub(super) struct Hand {
     pub at: Place,
     /// It is not in the design yet.
     pub new: Option<New>,
+}
+
+/// Where somebody was on the floors before a link led them away.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Stand {
+    plan: Option<Id>,
+    picked: Vec<Id>,
+    room: Option<Id>,
+    eye: Eye,
+    fits: bool,
 }
 
 pub struct Floors {
@@ -168,6 +187,8 @@ pub struct Floors {
     pub(super) draft: Draft,
     pub(super) snapped: Option<Snapped>,
     pub(super) naming: Option<Naming>,
+    /// A floor of the list that is getting another name.
+    pub(super) floor_naming: Option<FloorNaming>,
     pub(super) hand: Option<Hand>,
     /// The kinds a new device can be, while they are shown.
     pub(super) picking: Option<Picking>,
@@ -335,6 +356,7 @@ impl Floors {
             draft: Draft::default(),
             snapped: None,
             naming: None,
+            floor_naming: None,
             hand: None,
             picking: None,
             made_last: None,
@@ -522,16 +544,45 @@ impl Floors {
         }
     }
 
+    /// Moves a floor by one place in the list.
+    pub(super) fn shift_floor(&mut self, id: Option<&Id>, up: bool, cx: &mut Context<Self>) {
+        let Some(id) = id.cloned().or_else(|| self.plan.clone()) else { return };
+        let order: Vec<Id> = plans::in_order(&self.doc).into_iter().map(|p| p.id.clone()).collect();
+        let Some(at) = order.iter().position(|o| *o == id) else { return };
+        let before = match up {
+            true if at == 0 => return,
+            true => order.get(at - 1),
+            false if at + 1 == order.len() => return,
+            false => order.get(at + 2),
+        };
+        self.move_floor(&id, before, cx);
+    }
+
     pub(super) fn remove_floor(&mut self, cx: &mut Context<Self>) {
         let Some(plan) = self.open_plan() else { return };
         let (id, name) = (plan.id.clone(), plans::name(&self.doc, plan));
+        let things = self.doc.spots.iter().filter(|s| s.floor_plan_id == id && self.doc.is_standing(s));
+        let rooms = self.doc.room_outlines.iter().filter(|o| o.floor_plan_id == id).count();
+        // What went with it cannot be told from the floor that is open next.
+        let mut went = Vec::new();
+        match things.count() {
+            0 => {}
+            n => went.push(format!("the places of {}", plural(n, "thing"))),
+        }
+        if rooms > 0 {
+            went.push(plural(rooms, "drawn room"));
+        }
+        let went = match went.is_empty() {
+            true => String::new(),
+            false => format!(", and with it {}", went.join(" and ")),
+        };
         let gone = self.change("Delete floor plan", cx, |doc| {
             if doc.remove_floor_plan(&id) { Ok(()) } else { Err(Refusal::NoPlan) }
         });
         if gone.is_some() {
             audio::play(Sound::Delete, cx);
             self.say_done(
-                format!("The plan of {name} is gone. Its rooms, devices and racks are still in the project."),
+                format!("The plan of {name} is gone{went}. The devices and racks are still in the project."),
                 cx,
             );
         }
@@ -1162,7 +1213,10 @@ impl Floors {
         self.measured.clear();
         if tool.is_task() {
             // What was typed for another wall would be taken for this one.
-            (self.fits, self.card_ends) = (true, 0.);
+            // One finds the two ends where one looks now, so nothing moves for that. Of a page
+            // one has to see all to say which part it is.
+            self.card_ends = if tool == Tool::Scale { SCALE_CARD } else { 0. };
+            self.fits |= tool == Tool::Crop;
             self.said = None;
         }
         if tool != Tool::Select {
@@ -1173,6 +1227,10 @@ impl Floors {
 
     /// Whether anything is under way that Esc would leave.
     pub(super) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.floor_naming.take().is_some() {
+            self.focus.focus(window, cx);
+            return cx.notify();
+        }
         if self.picking.take().is_some() || self.popup.take().is_some() || self.stop_adding(cx) {
             self.focus.focus(window, cx);
             return cx.notify();
@@ -1189,7 +1247,7 @@ impl Floors {
             return cx.notify();
         }
         self.focus.focus(window, cx);
-        if self.drag.take().is_some() || self.hand.take().is_some() {
+        if self.drop_drag() || self.hand.take().is_some() {
             return cx.notify();
         }
         if !self.draft.is_empty() || !self.measured.is_empty() {
@@ -1260,6 +1318,37 @@ impl Floors {
         }
     }
 
+    /// What is open and chosen, to come back to.
+    pub(crate) fn stand(&self) -> Stand {
+        Stand {
+            plan: self.plan.clone(),
+            picked: self.picked.clone(),
+            room: self.room.clone(),
+            eye: self.eye,
+            fits: self.fits,
+        }
+    }
+
+    /// Goes back there, with what was chosen in sight.
+    pub(crate) fn stand_again(&mut self, stand: Stand, cx: &mut Context<Self>) {
+        if stand.plan.as_ref().is_some_and(|id| self.doc.floor_plans.contains(id.as_str())) {
+            self.show_floor_quietly(stand.plan);
+            (self.eye, self.fits, self.flight) = (stand.eye, stand.fits, None);
+            (self.picked, self.room) = (stand.picked, stand.room);
+        }
+        self.settle(cx);
+        self.chosen_anew(cx);
+        self.follow = true;
+    }
+
+    /// Somebody has come here by themselves. What is chosen on the floor is what the details are
+    /// about, whatever was chosen elsewhere meanwhile.
+    pub(crate) fn shown_again(&mut self, cx: &mut Context<Self>) {
+        if !self.picked.is_empty() {
+            self.tell_session(cx);
+        }
+    }
+
     /// What is chosen here.
     pub fn chosen_target(&self) -> Option<nexmap_ground::find::Target> {
         if let Some(room) = self.room.as_ref().and_then(|id| self.outline(id)?.location_id.clone()) {
@@ -1283,6 +1372,12 @@ impl Floors {
     /// The name of what is in the hand.
     pub fn in_hand(&self) -> Option<String> {
         self.hand.as_ref().map(|_| self.held_name())
+    }
+
+    /// Looks from somewhere else, for tests.
+    pub fn look_from(&mut self, at: (f64, f64), cx: &mut Context<Self>) {
+        (self.eye.at, self.fits) = (at, false);
+        cx.notify();
     }
 
     pub fn picked(&self) -> &[Id] {

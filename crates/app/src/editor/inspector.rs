@@ -912,7 +912,10 @@ impl Inspector {
     /// What NexMap found about one thing, so it is seen where it can be put right.
     fn findings(&self, id: &Id, cx: &mut Context<Self>) -> Option<AnyElement> {
         let issues = self.analysis.read(cx).issues.clone();
-        let about: Vec<&Issue> = issues.iter().filter(|i| i.objects.contains(id)).take(4).collect();
+        // On a floor what it is joined to stands right over this.
+        let told = |i: &&Issue| self.on_floors && i.code == Code::DisconnectedDevice;
+        let about: Vec<&Issue> =
+            issues.iter().filter(|i| i.objects.contains(id) && !told(i)).take(4).collect();
         if about.is_empty() {
             return None;
         }

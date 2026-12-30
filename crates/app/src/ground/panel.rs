@@ -32,6 +32,8 @@ use crate::{
 };
 
 pub(super) const WIDE: f32 = 292.;
+/// So many of what a rack holds are named.
+const HELD: usize = 12;
 
 fn section() -> Div {
     div().flex().flex_col().gap_2p5().px_3().py_3()
@@ -113,7 +115,7 @@ impl Floors {
             (Some((rack, spot)), _) => self.about_rack(&rack, &spot, cx),
             (_, Some(room)) => self.about_room(&room, window, cx),
             _ if !self.picked.is_empty() => self.about_several(cx),
-            _ if self.open_plan().is_some() => self.about_floor(cx),
+            _ if self.open_plan().is_some() => self.about_floor(window, cx),
             _ => section().child(quiet("What is known about a floor, a room or a device stands here.", cx)),
         };
         frame.child(
@@ -221,23 +223,36 @@ impl Floors {
             .child(div().flex_1().text_color(cx.theme().muted_foreground).child(label))
             .child(now)
             .child(
-                icon_button("turn-left", Icon::Undo, "Turn to the left (Shift T)")
+                icon_button("turn-left", Icon::RotateLeft, "Turn to the left (Shift T)")
                     .debug_selector(|| "turn-left".into())
                     .on_click(cx.listener(|this, _, _, cx| this.turn_picked(-45., cx))),
             )
             .child(
-                icon_button("turn-right", Icon::Redo, "Turn to the right (T)")
+                icon_button("turn-right", Icon::Rotate, "Turn to the right (T)")
                     .debug_selector(|| "turn-right".into())
                     .on_click(cx.listener(|this, _, _, cx| this.turn_picked(45., cx))),
             )
     }
 
     fn about_rack(&mut self, rack: &Rack, spot: &Spot, cx: &mut Context<Self>) -> Div {
-        let gear = self.doc.devices.iter().filter(|d| d.rack_id.as_ref() == Some(&rack.id)).count();
+        let mut gear: Vec<_> =
+            self.doc.devices.iter().filter(|d| d.rack_id.as_ref() == Some(&rack.id)).collect();
+        // From the top, as one stands before it.
+        gear.sort_by(|a, b| b.ru.partial_cmp(&a.ru).unwrap_or(std::cmp::Ordering::Equal));
+        let (count, rest) = (gear.len(), gear.len().saturating_sub(HELD));
+        let mut names: Vec<String> = (gear.iter().take(HELD))
+            .map(|d| placing::name(&self.doc, &SpotThing::device(d.id.clone())))
+            .collect();
+        if rest > 0 {
+            names.push(format!("and {rest} more"));
+        }
         section()
             .child(title(placing::name(&self.doc, &spot.what), "Rack", cx))
             .child(fact("Height", format!("{} U", rack.ru_height), cx))
-            .child(fact("Holds", plural(gear, "device"), cx))
+            .child(fact("Holds", plural(count, "device"), cx))
+            .when(count > 0, |el| {
+                el.child(quiet(names.join(", "), cx).debug_selector(|| "rack-holds".into()))
+            })
             .child(div().h(px(1.)).bg(cx.theme().border))
             .child(self.standing(spot, cx).p_0())
     }
@@ -281,12 +296,12 @@ impl Floors {
                     .flex()
                     .gap_1p5()
                     .child(
-                        button("several-left", Icon::Undo, "Turn left")
+                        button("several-left", Icon::RotateLeft, "Turn left")
                             .flex_1()
                             .on_click(cx.listener(|this, _, _, cx| this.turn_picked(-45., cx))),
                     )
                     .child(
-                        button("several-right", Icon::Redo, "Turn right")
+                        button("several-right", Icon::Rotate, "Turn right")
                             .flex_1()
                             .on_click(cx.listener(|this, _, _, cx| this.turn_picked(45., cx))),
                     ),
@@ -380,7 +395,7 @@ impl Floors {
             ))
     }
 
-    fn about_floor(&mut self, cx: &mut Context<Self>) -> Div {
+    fn about_floor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let Some(plan) = self.open_plan().cloned() else { return div() };
         let name = plans::name(&self.doc, &plan);
         let round = plan.location_id.as_ref().map(|id| plans::round(&self.doc, id)).unwrap_or_default();
@@ -397,7 +412,18 @@ impl Floors {
             let key = key.clone();
             let _ = this.update(cx, |this, cx| this.take_floor(&key, cx));
         });
-        let rooms = self.doc.room_outlines.iter().filter(|o| o.floor_plan_id == plan.id).count();
+        // The sheet is larger than the building, so this is what somebody lays a carpet by.
+        let rooms: Vec<f64> = (self.doc.room_outlines.iter())
+            .filter(|o| o.floor_plan_id == plan.id)
+            .map(RoomOutline::area)
+            .collect();
+        let rooms = match plan.metres_per_unit.filter(|m| *m > 0. && !rooms.is_empty()) {
+            Some(m) => {
+                let all = units::show_area(rooms.iter().sum::<f64>() * m * m, Self::unit(cx));
+                format!("{}, {all} in all", rooms.len())
+            }
+            None => rooms.len().to_string(),
+        };
         let size = plans::size_of(&plan);
         let side = |label: &'static str, input: &Entity<InputState>, cx: &App| {
             div()
@@ -409,8 +435,12 @@ impl Floors {
                 .child(eyebrow(label, cx))
                 .child(Input::new(input).small().aria_label(label))
         };
+        let called = plan.location_id.clone().filter(|id| self.doc.locations.contains(id.as_str()));
+        let called = called
+            .map(|id| fields::field(&self.session, Field::PlaceName, std::slice::from_ref(&id), window, cx));
         section()
             .child(title(name, round, cx))
+            .children(called)
             .child(floor)
             .when(size.is_some(), |el| {
                 el.child(
@@ -423,9 +453,9 @@ impl Floors {
                 )
             })
             .when_some(size, |el, (wide, deep)| {
-                el.child(fact("Area", units::show_area(wide * deep, Self::unit(cx)), cx))
+                el.child(fact("Area of the sheet", units::show_area(wide * deep, Self::unit(cx)), cx))
             })
-            .child(fact("Drawn rooms", rooms.to_string(), cx))
+            .child(fact("Drawn rooms", rooms, cx))
             .child(fact("On this floor", self.held(None), cx))
             .child(self.about_scale(cx))
             .child(div().h(px(1.)).bg(cx.theme().border))
@@ -433,7 +463,7 @@ impl Floors {
             .child(div().h(px(1.)).bg(cx.theme().border))
             .child(
                 button("floor-remove", Icon::Trash, "Delete this plan")
-                    .tooltip("Its rooms, devices and racks stay in the project")
+                    .tooltip("What stands on it loses its place there, and stays in the project")
                     .on_click(cx.listener(|this, _, _, cx| this.remove_floor(cx))),
             )
     }

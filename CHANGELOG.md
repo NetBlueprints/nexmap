@@ -15,6 +15,8 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **Floor plans come from a PDF or a picture**: choose the page, and click two points to say how large it is, or take the
   scale the page names. Straighten a crooked scan, keep only a part of the page, and choose how strongly it shows. When
   the plan is drawn anew, replace it, and everything on it stays where it is.
+- **Rename floors where their names are**, with a double-click or F2, and put them in order by dragging or with
+  Alt+Up and Alt+Down.
 - **Add devices right on the plan**: double-click where one stands, or press A, and choose what it is. Access points,
   cameras, printers and phones are on top, and several of a kind go down one after the other. Each is on the diagram too.
 - **The rooms of your list are the rooms you draw.** If you imported devices with their rooms, choose the name of a room as
@@ -36,6 +38,12 @@ Where everything stands: your floor plans, with your devices and racks on them.
   with its plan.
 - **Older versions keep your floors.** NexMap 0.3.0 to 0.7.3 open a project that has some, say that a newer version saved
   it, do not show them, and leave them in the file. A project without floors is saved as before.
+
+### Changed
+
+- **Skip at the first start** takes you to your library, and leaves no sample project in your folder.
+- The first time you save a project, NexMap says where its file is, with a button that shows it.
+- A tour that runs on a sample says so.
 
 ### Fixed
 

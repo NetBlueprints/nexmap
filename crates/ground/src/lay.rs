@@ -835,7 +835,9 @@ fn names(
             }
         }
         let drawn = things[i];
-        if done.contains(&i) || (matches!(drawn, Drawn::Dot | Drawn::Counted) && !is_chosen(i)) {
+        // From far away a rack is a dot too, and of those there are few.
+        let nameless = drawn == Drawn::Counted || (drawn == Drawn::Dot && !is_rack(i));
+        if done.contains(&i) || (nameless && !is_chosen(i)) {
             continue;
         }
         let name = placing::name(doc, &sheet.spots[i].what);

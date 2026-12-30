@@ -44,6 +44,8 @@ pub struct Choices {
     pub place: Place,
     /// Only asked where the system wants less of it.
     pub motion: Wish,
+    /// Nobody wanted to be asked, so nothing is made for them either.
+    pub skipped: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -361,11 +363,10 @@ impl Intro {
         }
     }
 
-    /// Ends it without an answer. Whoever does not want to be asked is not asked for a file.
+    /// Ends it without an answer. Whoever does not want to be asked finds nothing in their folder
+    /// that they did not make.
     fn skip(&mut self, cx: &mut Context<Self>) {
-        if self.choices.making == Making::Floors {
-            self.choices.making = Making::default();
-        }
+        self.choices.skipped = true;
         self.finish(cx);
     }
 
@@ -785,7 +786,7 @@ mod tests {
     fn a_floor_plan_needs_one_answer_and_no_file_comes_of_skipping(cx: &mut TestAppContext) {
         let (intro, cx) = open(cx, true);
         intro.update(cx, |i, _| i.asks_motion = false);
-        let floors = |i: &Intro| (i.finished, i.choices().making == Making::Floors);
+        let floors = |i: &Intro| (i.finished, i.choices().making == Making::Floors && !i.choices().skipped);
         cx.simulate_keystrokes("down down down down");
         assert_eq!(intro.read_with(cx, |i, _| floors(i)), (false, true), "it is the last");
         cx.simulate_keystrokes("enter");

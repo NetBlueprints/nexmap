@@ -428,8 +428,8 @@ commands! {
         "Measure between two points" Measure Nothing "length distance tool ruler" => g::MeasureTool;
         "Put all of this room here" Location Nothing "place devices racks" => g::PutAllHere;
         "Say which room it is" Edit Nothing "name rename room" => g::SayRoom;
-        "Turn to the right" Redo Nothing "rotate clockwise front direction" => g::TurnRight;
-        "Turn to the left" Undo Nothing "rotate front direction" => g::TurnLeft;
+        "Turn to the right" Rotate Nothing "rotate clockwise front direction" => g::TurnRight;
+        "Turn to the left" RotateLeft Nothing "rotate front direction" => g::TurnLeft;
         "Align left" AlignLeft Several "line up" => g::AlignLeft;
         "Align centre" AlignCentre Several "center line up" => g::AlignCentre;
         "Align right" AlignRight Several "line up" => g::AlignRight;
@@ -442,6 +442,10 @@ commands! {
         "Show where it is drawn" Topology Nothing "diagram rack device open" => g::ShowDrawn;
         "The next floor" ChevronDown Nothing "down page" => g::NextFloor;
         "The floor before" ChevronUp Nothing "up page previous" => g::PreviousFloor;
+        "Rename the floor" Edit Nothing "name call storey level" => g::RenameFloor;
+        "Move the floor up in the list" ChevronUp Nothing "order sort storey" => g::FloorUp;
+        "Move the floor down in the list" ChevronDown Nothing "order sort storey" => g::FloorDown;
+        "Delete the plan of the floor" Trash Nothing "remove storey" => g::DeleteFloor;
         "Search all floors" Search Nothing "find device rack room person address serial number where" => g::Find;
         "Fit to window" Fit Nothing "zoom everything" => g::Fit;
         "Zoom in" ZoomIn Nothing "bigger" => g::ZoomIn;

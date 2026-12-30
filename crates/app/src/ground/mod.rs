@@ -32,6 +32,7 @@ use nexmap_library::Side;
 pub use part::only_shown;
 #[cfg(feature = "frames")]
 pub use shots::shots;
+pub(crate) use view::Stand;
 pub use view::{Floors, FloorsEvent, Tool};
 
 use crate::keys;
@@ -67,6 +68,10 @@ actions!(
         LineUp,
         NextFloor,
         PreviousFloor,
+        RenameFloor,
+        FloorUp,
+        FloorDown,
+        DeleteFloor,
         PutAllHere,
         SayRoom,
         TurnRight,
@@ -128,6 +133,8 @@ pub fn init(cx: &mut App) {
             ("backspace", Box::new(Back)),
             ("pagedown", Box::new(NextFloor)),
             ("pageup", Box::new(PreviousFloor)),
+            ("alt-up", Box::new(FloorUp)),
+            ("alt-down", Box::new(FloorDown)),
             ("secondary-z", Box::new(Undo)),
             ("secondary-shift-z", Box::new(Redo)),
             ("secondary-y", Box::new(Redo)),

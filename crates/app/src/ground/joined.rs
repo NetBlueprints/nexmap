@@ -85,6 +85,9 @@ impl Floors {
                     .aria_label("Joined to")
                     .flex()
                     .flex_col()
+                    // The rows reach a little to each side, and nothing of them is cut off.
+                    .mx(px(-6.))
+                    .px(px(6.))
                     .max_h(px(168.))
                     .overflow_y_scroll()
                     .children(rows),

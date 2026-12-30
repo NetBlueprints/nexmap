@@ -329,6 +329,12 @@ pub fn shots() -> Vec<Shot> {
             let corners = [(100., 100.), (900., 100.), (900., 620.), (100., 620.)];
             f.ask_name(corners.map(|(x, y)| Place { x, y }).to_vec(), w, cx);
         }),
+        ("54-rename", drawn, WIDE, |f, w, cx| f.rename_floor(None, w, cx)),
+        ("55-straighten-small", drawn, SMALL, |f, _, cx| {
+            f.use_tool(Tool::Straighten, cx);
+            f.measured = vec![Place { x: 110., y: 110. }];
+            f.pointer = Some(f.window_at(Place { x: 1470., y: 130. }));
+        }),
         ("guide-whole", whole, GUIDE, |f, _, cx| choose(f, "camera", cx)),
         ("guide-scale", traced, GUIDE, |f, w, cx| {
             f.use_tool(Tool::Scale, cx);

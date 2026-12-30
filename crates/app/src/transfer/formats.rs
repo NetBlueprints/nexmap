@@ -150,7 +150,7 @@ impl Kind {
             Self::Package => "Everything about the project in one ZIP.",
             Self::SafeCopy => "The same design without its identity, to share with a vendor or a forum.",
             Self::Plan => "What runs where, and what it needs, as a picture or for printing.",
-            Self::Floor => "Where things stand, with a scale bar and a legend. A PDF has every floor.",
+            Self::Floor => "Where things stand, with a scale bar and a legend. A PDF can hold every floor.",
             Self::Sheet => {
                 "The whole design on one page, for somebody who has never seen it. A large one has more pages."
             }

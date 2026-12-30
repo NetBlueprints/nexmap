@@ -8,6 +8,7 @@ use nexmap_model::{Document, Id, SpotThing};
 use nexmap_running::plan::Key;
 
 use crate::{
+    ground::Stand,
     notes,
     running::{Face, RunningView},
     settings,
@@ -19,6 +20,8 @@ use crate::{
 pub struct Left {
     pub side: Side,
     chosen: HashSet<Id>,
+    /// The floors have rooms and racks to choose too, and a part that is looked at.
+    floors: Option<Stand>,
 }
 
 /// Steps back that are kept.
@@ -78,7 +81,9 @@ impl Shell {
     ) {
         let Some(design) = self.design_mut() else { return go(self, window, cx) };
         let (session, mut came) = (design.session.clone(), std::mem::take(&mut design.came));
-        let here = Left { side: design.showing, chosen: session.read(cx).selection().clone() };
+        let floors = design.floors.as_ref().filter(|_| design.showing == Side::Floors);
+        let floors = floors.map(|floors| floors.read(cx).stand());
+        let here = Left { side: design.showing, chosen: session.read(cx).selection().clone(), floors };
         go(self, window, cx);
         let Some(design) = self.design_mut().filter(|d| d.session == session) else { return };
         if design.showing != here.side {
@@ -110,6 +115,9 @@ impl Shell {
                 let chosen = left.chosen.into_iter().filter(there).collect();
                 session.choose_only(chosen, cx);
             });
+        }
+        if let Some((floors, stand)) = self.floors().zip(left.floors) {
+            floors.update(cx, |floors, cx| floors.stand_again(stand, cx));
         }
         if let Some(design) = self.design_mut() {
             design.came = came;

@@ -77,6 +77,8 @@ pub fn find(doc: &Document, typed: &str, open: Option<&Id>) -> Vec<Found> {
     }
     // With what is said before the floor and the room.
     let mut all: Vec<(u8, bool, Vec<String>, Found)> = Vec::new();
+    // Where it stands is what one asked for, so what it was found by comes last.
+    let mut by: HashMap<Id, String> = HashMap::new();
     let elsewhere = |at: &Option<(Id, Point)>| !at.as_ref().is_some_and(|(plan, _)| Some(plan) == open);
     let mut add = |rank: u8, target: Target, name: String, said: Vec<String>, at: Option<(Id, Point)>| {
         all.push((rank, elsewhere(&at), said, Found { target, name, about: String::new(), at }));
@@ -158,7 +160,8 @@ pub fn find(doc: &Document, typed: &str, open: Option<&Id>) -> Vec<Found> {
         };
         if let Some((rank, matched)) = own.or_else(other).or_else(kind).or_else(by_words) {
             let what = SpotThing::device(device.id.clone());
-            let said = matched.into_iter().chain(doc.rack_of(device).map(in_rack)).collect();
+            by.extend(matched.map(|matched| (device.id.clone(), matched)));
+            let said = doc.rack_of(device).map(in_rack).into_iter().collect();
             add(rank, Target::Thing(what.clone()), placing::name(doc, &what), said, stands(device));
         }
     }
@@ -210,6 +213,13 @@ pub fn find(doc: &Document, typed: &str, open: Option<&Id>) -> Vec<Found> {
                 }
                 (Target::Thing(_), None) => said.push("Not placed yet".into()),
                 (Target::Person(_), _) => said.push("at no device yet".into()),
+            }
+            let person = said.first().is_some_and(|s| s.starts_with("At "));
+            if let Target::Thing(what) = &found.target
+                && what.kind == SpotKind::Device
+                && !person
+            {
+                said.extend(by.get(&what.id).cloned());
             }
             found.about = said.join(", ");
             found

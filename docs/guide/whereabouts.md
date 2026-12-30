@@ -84,7 +84,7 @@ What stands on a floor comes first, each with its floor and room. What is not pl
 
 From here, **On the diagram** and **Open in Racks** go the other way, and **In Lifelines** shows what runs on a machine or what a room looks like there.
 
-After following such a link, **Back to** beside the name of the project returns you to where you were. The command is **Go back to where you came from** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>), and the back button of a mouse does it too.
+After following such a link, **Back to** beside the name of the project returns you to where you were, with what was chosen there in sight. The command is **Go back to where you came from** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>), and the back button of a mouse does it too.
 
 ### What it is joined to
 
@@ -124,11 +124,13 @@ The details at the right are the same as beside the diagram, with where it stand
 
 Of a page under a floor, only the part that is shown ever goes into such a file.
 
-To show the floors on the whole screen, [present](present.md) them with <kbd>F5</kbd>.
+To show the floors on the whole screen, [present](present.md) them with the button beside **Export**, or with <kbd>F5</kbd>.
 
 ## Look around
 
-Pan and zoom as on the diagram. **Fit to window** (<kbd>F</kbd>) shows all of the floor. **The next floor** and **The floor before** are <kbd>Page Down</kbd> and <kbd>Page Up</kbd>. Drag the floors in the list to put them in order.
+Pan and zoom as on the diagram. **Fit to window** (<kbd>F</kbd>) shows all of the floor. **The next floor** and **The floor before** are <kbd>Page Down</kbd> and <kbd>Page Up</kbd>.
+
+Double-click a floor in the list to give it another name, or use **Rename the floor**. With nothing chosen, <kbd>F2</kbd> does it too. Drag the floors to put them in order, or use **Move the floor up in the list** (<kbd>Alt</kbd>+<kbd>Up</kbd>) and **Move the floor down in the list** (<kbd>Alt</kbd>+<kbd>Down</kbd>). The menu of a right click has all of this, and **Delete the plan of the floor**. That says how many places go with the plan. The devices and racks stay in your project.
 
 Racks are as large as they really are. Devices keep a size you can read, become dots where they are close together, and are counted when you are far out. Come closer to see them one by one.
 
