@@ -12,7 +12,7 @@ use crate::{
     gear::{belongs_on_diagram, home_layer, is_parked},
     patching::plan_patches,
     schedules::Scope,
-    trace::{Carries, Circuit, Comparison, Missing, compare_with_diagram},
+    trace::{Carries, Circuit, Comparison, Missing, Wiring, compare_with_diagram},
 };
 
 /// How the drawing and the cabling stand to each other on one line.
@@ -27,6 +27,8 @@ pub enum State {
     /// A cable that does not reach a device at both ends.
     Loose,
     Agrees,
+    /// A run to a wall outlet that nothing is plugged into.
+    Unplugged,
     /// Drawn, with an end that is not in a rack. There is no cabling to compare.
     NotRacked,
     /// A power run. A network diagram never shows those.
@@ -43,6 +45,7 @@ impl State {
             Self::NotDrawn => "Not drawn",
             Self::Loose => "Goes nowhere",
             Self::Agrees => "Agrees",
+            Self::Unplugged => "Nothing plugged in",
             Self::NotRacked => "Not in a rack",
             Self::Power => "Power",
             Self::Console => "Console or USB",
@@ -197,12 +200,21 @@ pub fn lines(document: &Document, scope: Scope) -> Vec<Line> {
     let through = |run: &Circuit| match run.cables.len() {
         1 => "1 cable".to_owned(),
         n => {
-            format!("{n} cables, through {}", crate::gear::plural((run.hops.saturating_sub(2)) / 2, "panel"))
+            let ends = run.cables.iter().filter_map(|id| document.rack_cables.get(id.as_str()));
+            let is_outlet = |at: &&PortRef| {
+                document.devices.get(at.device_id.as_str()).is_some_and(|d| d.device_type.is_wall_outlet())
+            };
+            // A run comes to each of them by one cable and leaves it by another.
+            let outlets = ends.flat_map(|c| [&c.a_end, &c.b_end]).filter(is_outlet).count() / 2;
+            let panels = (run.hops.saturating_sub(2) / 2).saturating_sub(outlets);
+            let passed = [(panels, "panel"), (outlets, "outlet")].into_iter().filter(|(n, _)| *n > 0);
+            let passed: Vec<_> = passed.map(|(n, what)| crate::gear::plural(n, what)).collect();
+            format!("{n} cables, through {}", passed.join(" and "))
         }
     };
 
     let mut out = Vec::new();
-    let Comparison { cabled, not_cabled, not_drawn, power, .. } = &found;
+    let Comparison { cabled, not_cabled, not_drawn, power, unplugged, .. } = &found;
     let pair = |a: &'_ Id, b: &'_ Id| if a <= b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) };
     let mut by_pair: HashMap<(Id, Id), Vec<usize>> = HashMap::new();
     for (i, run) in not_drawn.iter().enumerate().rev() {
@@ -301,8 +313,9 @@ pub fn lines(document: &Document, scope: Scope) -> Vec<Line> {
         });
     }
 
-    let in_a_run: HashSet<&Id> =
-        cabled.iter().map(|(_, run)| run).chain(not_drawn).chain(power).flat_map(|run| &run.cables).collect();
+    let runs = cabled.iter().map(|(_, run)| run).chain(not_drawn).chain(power).chain(unplugged);
+    let in_a_run: HashSet<&Id> = runs.flat_map(|run| &run.cables).collect();
+    let wiring = Wiring::new(document);
     for cable in document.rack_cables.iter().filter(|c| !in_a_run.contains(&c.id)) {
         if in_scope(&[&cable.a_end.device_id, &cable.b_end.device_id]) {
             out.push(Line {
@@ -312,9 +325,24 @@ pub fn lines(document: &Document, scope: Scope) -> Vec<Line> {
                 detail: "The run stops before it reaches a device at both ends.".into(),
                 link: None,
                 cables: vec![cable.id.clone()],
-                ways: vec![Settle::RemoveCable(cable.id.clone())],
+                // What goes to an outlet is in the wall, and nobody means to take it out.
+                ways: match wiring.has_outlet(cable) {
+                    true => Vec::new(),
+                    false => vec![Settle::RemoveCable(cable.id.clone())],
+                },
             });
         }
+    }
+    for run in unplugged.iter().filter(|r| in_scope(&[&r.a.device_id, &r.b.device_id])) {
+        out.push(Line {
+            state: State::Unplugged,
+            from: port(&run.a),
+            to: port(&run.b),
+            detail: format!("Ends at outlet {}, nothing plugged in.", name(&run.b.device_id)),
+            link: None,
+            cables: run.cables.clone(),
+            ways: Vec::new(),
+        });
     }
 
     for (id, run) in cabled {

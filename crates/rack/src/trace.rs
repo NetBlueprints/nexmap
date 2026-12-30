@@ -270,6 +270,46 @@ impl<'a> Wiring<'a> {
         }
         out
     }
+
+    fn is_outlet(&self, port: &PortRef) -> bool {
+        self.port(port).is_some_and(|(d, _)| d.device_type.is_wall_outlet())
+    }
+
+    /// The runs that end at a wall outlet with nothing plugged in, which is how most outlets
+    /// are. `b` is the outlet, `a` a device or a panel port that is not patched yet.
+    pub fn unplugged(&self) -> Vec<Circuit> {
+        let mut out: Vec<Circuit> = Vec::new();
+        for at in self.document.rack_cables.iter().flat_map(|c| [&c.a_end, &c.b_end]) {
+            let is_free = |(device, port): (&'a Device, &'a Interface)| {
+                wired_through(device, port).is_some_and(|p| {
+                    let room = PortRef { device_id: device.id.clone(), iface_id: p.id.clone() };
+                    self.cables_on(&room).is_empty()
+                })
+            };
+            if !self.is_outlet(at) || !self.port(at).is_some_and(is_free) {
+                continue;
+            }
+            let trace = self.trace(at);
+            let Some(last) = trace.hops.last() else { continue };
+            // Anything else is a fault in the wiring.
+            let is_whole =
+                trace.end == TraceEnd::Reached || trace.end == TraceEnd::Open && last.via == Via::Panel;
+            let cables: Vec<Id> = trace.cables().cloned().collect();
+            // A cable from outlet to outlet is come across from both.
+            if is_whole && !out.iter().any(|run| run.cables.first() == cables.last()) {
+                let (a, hops) = (last.port.clone(), trace.hops.len());
+                out.push(Circuit { a, b: at.clone(), cables, hops, carries: Carries::Frames });
+            }
+        }
+        out
+    }
+
+    /// Whether the run a cable is part of has a wall outlet in it.
+    pub fn has_outlet(&self, cable: &RackCable) -> bool {
+        [&cable.a_end, &cable.b_end]
+            .into_iter()
+            .any(|end| self.trace(end).hops.iter().any(|h| self.is_outlet(&h.port)))
+    }
 }
 
 /// Follows one run. Build a [`Wiring`] to follow many.
@@ -331,7 +371,9 @@ pub struct Comparison {
     pub power: Vec<Circuit>,
     /// Links with an end that is not in a rack, and no cable that could be theirs.
     pub not_racked: usize,
-    /// Cables that are part of no complete run.
+    /// Runs to a wall outlet with nothing plugged in.
+    pub unplugged: Vec<Circuit>,
+    /// Cables that are part of no complete run, nor of one to such an outlet.
     pub loose_cables: usize,
 }
 
@@ -431,7 +473,8 @@ pub(crate) fn compare(fleet: &Fleet, circuits: Vec<Circuit>) -> Comparison {
             None => out.not_cabled.push((link.id.clone(), Missing::NoCable)),
         }
     }
-    let in_a_run: HashSet<&Id> = circuits.iter().flat_map(|c| &c.cables).collect();
+    out.unplugged = wiring.unplugged();
+    let in_a_run: HashSet<&Id> = circuits.iter().chain(&out.unplugged).flat_map(|c| &c.cables).collect();
     out.loose_cables = document.rack_cables.iter().filter(|c| !in_a_run.contains(&c.id)).count();
     for (circuit, used) in circuits.into_iter().zip(used) {
         // Drawn from panel to panel, all of the run is on the diagram too.
