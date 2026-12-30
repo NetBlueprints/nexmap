@@ -195,7 +195,7 @@ fn every_step_points_at_something_that_is_there(cx: &mut TestAppContext) {
 fn a_tour_leaves_out_lifelines_where_it_is_off(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, |_| {});
     cx.update(|_, cx| nexmap_app::settings::change(cx, |s| s.services = false));
-    bench.take(tour::LATEST, cx);
+    bench.take(&tour::MOTION, cx);
     let mut steps = 0;
     while let Some(card) = bench.card(cx) {
         let of_lifelines = card.read_with(cx, |card, _| card.step().unwrap().is_of_lifelines());
@@ -204,7 +204,7 @@ fn a_tour_leaves_out_lifelines_where_it_is_off(cx: &mut TestAppContext) {
         click(cx, "tour-next");
         steps += 1;
     }
-    assert_eq!(steps, tour::LATEST.steps.len() - 2);
+    assert_eq!(steps, tour::MOTION.steps.len() - 2);
     bench.take(&tour::SERVICES, cx);
     assert!(bench.card(cx).is_some());
 }
@@ -405,7 +405,7 @@ fn the_card_stays_with_the_designer_it_is_about(cx: &mut TestAppContext) {
     for tour in tour::all() {
         bench.take(tour, cx);
         assert!(shown(cx, "tour-card"), "{}", tour.key);
-        for side in [Side::Diagram, Side::Racks, Side::Services, tour.side] {
+        for side in [Side::Diagram, Side::Racks, Side::Services, Side::Floors, tour.side] {
             bench.shell.update_in(cx, |shell, window, cx| shell.turn_to(side, window, cx));
             settle(cx);
             assert_eq!(shown(cx, "tour-card"), side == tour.side, "{} in {side:?}", tour.key);
@@ -427,6 +427,7 @@ fn the_sample_has_ports_that_do_not_go_together_and_several_kinds_of_cable() {
     assert_eq!(tour::for_version("0.7.1").unwrap().key, "news-0.7.0");
     assert!(tour::for_version("0.7.2").is_none(), "it would show nothing of 0.7.2");
     assert!(tour::for_version("0.7.3").is_none(), "it would show nothing of 0.7.3");
+    assert_eq!(tour::for_version("0.8.0").unwrap().key, "news-0.8.0");
 }
 
 #[gpui_kit::test]
@@ -475,6 +476,34 @@ fn gear_that_waited_for_a_place_counts_and_a_full_rack_is_no_dead_end(cx: &mut T
     click(cx, "tour-act");
     assert!(done(cx));
     session.read_with(cx, |s, _| assert_eq!(s.document().racks.len(), 2));
+}
+
+/// The office that one can begin with has a floor. Its tour comes the first time that is opened.
+#[gpui_kit::test]
+fn the_tour_of_the_floors_comes_with_the_first_floor(cx: &mut TestAppContext) {
+    let (bench, cx) = open_as(cx, true, |_| {});
+    press(cx, "enter enter enter");
+    let office = shell::starter(nexmap_app::intro::Place::Office);
+    cx.update(|window, cx| {
+        bench.shell.update(cx, |s, cx| {
+            s.create_as(office, Some(nexmap_app::start::Making::Floors), window, cx);
+        })
+    });
+    settle(cx);
+    wait(cx, 1_000);
+    assert_eq!(bench.card(cx).unwrap().read_with(cx, |c, _| c.tour().key), tour::FLOORS.key);
+    // All of it can be done there too, by whoever would rather watch.
+    for step in 0..4 {
+        assert_eq!(bench.at(cx), Some(step));
+        assert!(pointed_at(&bench, cx).is_some(), "step {step}");
+        click(cx, "tour-act");
+        assert!(bench.card(cx).unwrap().read_with(cx, |c, _| c.is_done()), "step {step}");
+        press(cx, "alt-enter");
+    }
+    press(cx, "escape");
+    // What came with this version is the same, and so is not news to them.
+    let seen = cx.update(|_, cx| settings::get(cx).tours.contains(tour::NEWS.key));
+    assert!(bench.card(cx).is_none() && seen);
 }
 
 /// It comes as the racks open or not at all, and the list of what waits stays in sight.

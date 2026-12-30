@@ -24,9 +24,9 @@ A tour points at the real thing, one step at a time. Each step is a sentence, an
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/tour-dark.webp"><img src="images/tour-light.webp" alt="A card beside the switch in the library, with a line to try, Drag a switch onto the drawing, and the buttons Show me, Skip the tour, Back and Next"></picture>
 
-- In your first design a tour comes by itself, and another when racks with something in them open for the first time, and a third when [what runs](services.md) on your machines does. Each comes once, and only right after opening: once you have done anything, none comes by itself.
-- **Take the tour** shows it again, for the diagram, the racks or what runs, whichever you are in. It is in the menu with three dots, in the **Help** menu on a Mac, and in **Search and commands**.
-- **Tour of what's new** goes through what the newest version brought: the one change that would help your network most, what to do next, your whole network on one page, a list to type it in, and how much moves. After an update that has a tour, **Show me** in the window **What's new** does the same.
+- In your first design a tour comes by itself, and another when racks with something in them open for the first time, a third when [what runs](services.md) on your machines does, and a fourth when a [floor](whereabouts.md) with something on it does. Each comes once, and only right after opening: once you have done anything, none comes by itself.
+- **Take the tour** shows it again, for the diagram, the racks, what runs or the floors, whichever you are in. It is in the menu with three dots, in the **Help** menu on a Mac, and in **Search and commands**.
+- **Tour of what's new** goes through what the newest version brought: where everything stands. You put a device on a floor, draw a room, find a printer, follow a cable, and see how your own floor plan gets in. After an update that has a tour, **Show me** in the window **What's new** does the same.
 
 These two use a small sample that is thrown away afterwards. **Back to my work** brings you back to where you were, with everything as you left it. A design you open from a file never starts a tour.
 

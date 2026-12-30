@@ -19,7 +19,8 @@ pub(crate) use run::Touring;
 #[cfg(feature = "frames")]
 pub use shots::shots;
 pub use steps::{
-    DIAGRAM, LATEST, MOTION, PORTS, RACKS, SERVICES, TASKS, all, for_version, news_sample, unlike_ports,
+    DIAGRAM, FLOORS, LATEST, MOTION, NEWS, PORTS, RACKS, SERVICES, TASKS, all, for_version, news_sample,
+    unlike_ports,
 };
 
 use gpui_kit::{Context, Window};
@@ -71,6 +72,12 @@ pub struct Facts {
     pub typed: bool,
     /// It is shown as a sheet.
     pub on_sheet: bool,
+    /// On the floors: what stands somewhere, the rooms that are drawn, what is chosen, and
+    /// whether that was looked for.
+    pub placed: usize,
+    pub drawn: usize,
+    pub spot: Option<u64>,
+    pub found: bool,
 }
 
 /// Where the card stands.

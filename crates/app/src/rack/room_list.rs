@@ -14,7 +14,7 @@ use nexmap_art::Icon;
 use nexmap_model::{Id, Location, LocationKind};
 use nexmap_plan::places;
 use nexmap_rack::{
-    areas::{self, AreaRow, only_on_the_diagram},
+    areas::{self, AreaRow, without_racks_elsewhere},
     power::kilowatts,
 };
 
@@ -331,7 +331,7 @@ impl RackDesigner {
             text.is_empty() || format!("{} {} {}", r.within, r.name, r.note).to_lowercase().contains(&text)
         };
         let rows = areas::area_rows(d).into_iter().filter(has).collect();
-        let drawn = only_on_the_diagram(d).into_iter().map(|id| AreaRow {
+        let drawn = without_racks_elsewhere(d).into_iter().map(|id| AreaRow {
             name: areas::name(d, Some(&id)),
             within: areas::within(d, Some(&id)),
             place: Some(id),
@@ -443,7 +443,7 @@ impl RackDesigner {
                         .flex_col()
                         .gap_1()
                         .pt_2()
-                        .child(eyebrow("Only on the diagram", cx))
+                        .child(eyebrow("Without racks, on the diagram or a floor plan", cx))
                         .child(div().text_xs().text_color(muted).child(
                             "Devices stand in these, and no rack. They show in the rack design once they have one.",
                         ))

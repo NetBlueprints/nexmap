@@ -28,6 +28,7 @@ use crate::{
     home::pieces::{dot, icon_button, quiet, tip},
     keys, overlay,
     running::plan::afloat,
+    tour::marked,
     transfer::{SafeCopy, SetPassword},
     ui::Tone,
 };
@@ -128,7 +129,8 @@ impl Floors {
                         more(menu.action_context(focus.clone()))
                     }),
             )
-            .child(
+            .child(marked(
+                "tour-export",
                 Button::new("floors-export")
                     .outline()
                     .small()
@@ -136,7 +138,7 @@ impl Floors {
                     .accessibility_label("Export")
                     .when(roomy, |b| b.label("Export"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(FloorsEvent::Export))),
-            )
+            ))
             .child(
                 Button::new("floors-save")
                     .primary()
@@ -227,7 +229,10 @@ impl Floors {
                 Tool::Select,
                 cx,
             ))
-            .child(tool("floor-room", Icon::Shape, "Room", "Draw a room (R)", Tool::Room, cx))
+            .child(marked(
+                "tour-room-tool",
+                tool("floor-room", Icon::Shape, "Room", "Draw a room (R)", Tool::Room, cx),
+            ))
             .child(
                 tool(
                     "floor-measure",

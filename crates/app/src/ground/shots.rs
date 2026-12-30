@@ -77,6 +77,15 @@ fn all_ways() -> Document {
     doc
 }
 
+/// The office with its plan, its cables and every room, for the guide.
+fn whole() -> Document {
+    let mut doc = samples::to_try();
+    doc.project.name = "Harbour office".into();
+    let corners = [(1470., 810.), (1990., 810.), (1990., 1290.), (1470., 1290.)].map(|(x, y)| Place { x, y });
+    let _ = nexmap_ground::outlines::draw(&mut doc, &"plan".into(), &corners, Some(&"kitchen".into()));
+    doc
+}
+
 fn office() -> Document {
     samples::office()
 }
@@ -185,6 +194,7 @@ type Pictured = (&'static str, fn() -> Document, (f32, f32), Then);
 pub fn shots() -> Vec<Shot> {
     const WIDE: (f32, f32) = (1440., 900.);
     const SMALL: (f32, f32) = (880., 600.);
+    const GUIDE: (f32, f32) = (1280., 800.);
     const HUGE: (f32, f32) = (2560., 1440.);
     let large = samples::large as fn() -> Document;
     let all: Vec<Pictured> = vec![
@@ -248,7 +258,7 @@ pub fn shots() -> Vec<Shot> {
         ("32-length", traced, WIDE, |f, w, cx| {
             f.use_tool(Tool::Scale, cx);
             f.measured = vec![Place { x: 110., y: 110. }, Place { x: 1470., y: 110. }];
-            f.long.update(cx, |input, cx| input.set_value("13.6", w, cx));
+            f.long.update(cx, |input, cx| input.set_value("13.6 m", w, cx));
         }),
         ("33-crop", traced, WIDE, |f, _, cx| {
             f.use_tool(Tool::Crop, cx);
@@ -292,6 +302,18 @@ pub fn shots() -> Vec<Shot> {
         }),
         ("48-several-racks", office, WIDE, |f, _, cx| several(f, &["rack-1", "rack-2", "printer"], cx)),
         ("49-names", drawn, WIDE, |f, _, cx| several(f, &["ap"], cx)),
+        ("guide-whole", whole, GUIDE, |f, _, cx| choose(f, "camera", cx)),
+        ("guide-scale", traced, GUIDE, |f, w, cx| {
+            f.use_tool(Tool::Scale, cx);
+            f.measured = vec![Place { x: 110., y: 110. }, Place { x: 1470., y: 110. }];
+            f.long.update(cx, |input, cx| input.set_value("13.6 m", w, cx));
+        }),
+        ("guide-room", samples::to_try, GUIDE, |f, _, cx| {
+            draw(f, &[(1470., 810.), (1990., 810.), (1990., 1290.)], Some((1470., 1290.)), cx);
+        }),
+        ("guide-search", whole, GUIDE, |f, w, cx| search(f, "desk", w, cx)),
+        ("guide-several", whole, GUIDE, |f, _, cx| several(f, &["desk-1", "desk-2", "ap"], cx)),
+        ("readme", whole, WIDE, |f, _, cx| choose(f, "desk-1", cx)),
         ("21-measured", office, WIDE, |f, _, cx| {
             f.use_tool(Tool::Measure, cx);
             f.measured = vec![Place { x: 640., y: 1000. }, Place { x: 1420., y: 1000. }];

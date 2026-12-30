@@ -532,12 +532,111 @@ pub static MOTION: Tour = Tour {
     ],
 };
 
+/// Where everything stands.
+const ON_FLOORS: &[Step] = &[
+    Step {
+        at: &["tour-waiting"],
+        stands: Stands::Away,
+        title: "Put things where they are",
+        text: "The floor is in the middle. At the left is what has no place on it yet.",
+        try_it: Some(Try {
+            words: "Drag one of these onto the plan.",
+            if_full: None,
+            done: |was, now| now.placed > was.placed,
+            act: run::place_first,
+            reply: "It stands there now. Drag it on, or turn it with T.",
+        }),
+        ready: Some(run::show_waiting),
+        in_parts: false,
+    },
+    Step {
+        at: &["tour-room-tool"],
+        stands: Stands::Away,
+        title: "Draw a room",
+        text: "Its corners keep to those of other rooms, and its walls say how long they are.",
+        try_it: Some(Try {
+            words: "Choose Room, drag from one corner of a room to the other, and say which one it is.",
+            if_full: None,
+            done: |was, now| now.drawn > was.drawn,
+            act: run::draw_room,
+            reply: "Whatever belongs to it can be put there at once now, with P.",
+        }),
+        ready: Some(run::show_waiting),
+        in_parts: false,
+    },
+    Step {
+        at: &["tour-find"],
+        stands: Stands::Left,
+        title: "Find anything, on any floor",
+        text: "By its name, its address, its serial number, or who works there.",
+        try_it: Some(Try {
+            words: "Click here, type pri for the printer, and press Enter.",
+            if_full: None,
+            done: |was, now| now.found && !was.found,
+            act: run::find_printer,
+            reply: "There it is. What is not placed yet is found too.",
+        }),
+        ready: Some(run::show_waiting),
+        in_parts: false,
+    },
+    Step {
+        at: &["tour-joined"],
+        stands: Stands::Left,
+        title: "See where a cable goes",
+        text: "What you choose says what it is joined to, through every patch panel on the way.",
+        try_it: Some(Try {
+            words: "Click a line here to go to the other end.",
+            if_full: None,
+            done: |was, now| now.spot.is_some() && now.spot != was.spot && was.spot.is_some(),
+            act: run::follow_cable,
+            reply: "Here is the other end. If it is in a rack, it says at which unit.",
+        }),
+        ready: Some(run::show_joined),
+        in_parts: false,
+    },
+    Step {
+        at: &["tour-export"],
+        stands: Stands::Beside,
+        title: "Take it with you",
+        text: "Export makes a page for each floor, with a scale bar and a count of what is there.",
+        try_it: None,
+        ready: Some(run::show_waiting),
+        in_parts: false,
+    },
+    Step {
+        at: &["tour-add"],
+        stands: Stands::Left,
+        title: "Now with your own building",
+        text: "A PDF, a scan or a photo of a floor will do. Click two points, say how far they are apart, and everything has its size.",
+        try_it: None,
+        ready: Some(run::show_waiting),
+        in_parts: false,
+    },
+];
+
+/// For the first time on a floor.
+pub static FLOORS: Tour = Tour {
+    key: "floors",
+    name: "Where everything stands",
+    side: Side::Floors,
+    sample: to_place,
+    steps: ON_FLOORS,
+};
+
+/// What came with 0.8.0.
+pub static NEWS: Tour =
+    Tour { key: "news-0.8.0", name: "New in 0.8.0", side: Side::Floors, sample: to_place, steps: ON_FLOORS };
+
+fn to_place() -> Document {
+    sample(Some(nexmap_ground::samples::to_try()))
+}
+
 /// The tour of what the newest version brought.
-pub static LATEST: &Tour = &MOTION;
+pub static LATEST: &Tour = &NEWS;
 
 /// Every tour there is.
-pub fn all() -> [&'static Tour; 6] {
-    [&DIAGRAM, &RACKS, &SERVICES, &PORTS, &TASKS, &MOTION]
+pub fn all() -> [&'static Tour; 8] {
+    [&DIAGRAM, &RACKS, &SERVICES, &FLOORS, &PORTS, &TASKS, &MOTION, &NEWS]
 }
 
 /// The tour of what a version brought, if it has one. Fixes in between change nothing, unless a
@@ -546,7 +645,7 @@ pub fn for_version(version: &str) -> Option<&'static Tour> {
     if ["0.7.2", "0.7.3"].contains(&version) {
         return None;
     }
-    [("0.5.", &PORTS), ("0.6.", &TASKS), ("0.7.", &MOTION)]
+    [("0.5.", &PORTS), ("0.6.", &TASKS), ("0.7.", &MOTION), ("0.8.", &NEWS)]
         .into_iter()
         .find(|(its, _)| version.starts_with(its))
         .map(|(_, t)| t)

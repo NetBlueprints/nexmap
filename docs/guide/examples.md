@@ -37,7 +37,7 @@ It lands beside what you have drawn, and is one step to undo. NexMap also keeps 
 | Home network | One router with wired and Wi-Fi devices. |
 | Small shop | A router with a till, two computers, a printer, a camera and Wi-Fi. No addresses, no VLANs. |
 | Home lab | Firewall, managed switch and a virtual machine host, with home and lab kept apart. |
-| Small office | One switch carrying staff, voice and guest VLANs behind a firewall. |
+| Small office | One switch carrying staff, voice and guest VLANs behind a firewall. A project that begins with it has a [floor](whereabouts.md) too, with a plan and most things where they stand. |
 | Redundant office | Two providers, firewalls and core switches, so any one of them can fail. |
 | Three-tier campus | Core, distribution and access switches for two buildings. |
 | Head office and branches | Three branch sites reaching head office over a carrier network. |

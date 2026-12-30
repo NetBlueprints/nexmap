@@ -140,7 +140,8 @@ pub(crate) fn arranged<'a>(document: &Document, racks: Vec<&'a Rack>) -> (Vec<&'
 }
 
 /// The rooms without a rack that belong in the rack design: all but those in which only
-/// devices of the diagram stand, and those that are only round other rooms.
+/// devices of the diagram stand, those that are drawn on a floor plan, where every room of a
+/// building is, and those that are only round other rooms.
 fn waiting<'a>(document: &'a Document, held: &HashSet<&Id>) -> HashSet<&'a Id> {
     let rooms = document.locations.iter().filter(|l| l.kind == LocationKind::Room && !held.contains(&l.id));
     let mut rooms: HashSet<&Id> = rooms.map(|l| &l.id).collect();
@@ -154,6 +155,9 @@ fn waiting<'a>(document: &'a Document, held: &HashSet<&Id>) -> HashSet<&'a Id> {
             rooms.remove(&round.id);
         }
     }
+    for room in document.room_outlines.iter().filter_map(|o| o.location_id.as_ref()) {
+        rooms.remove(room);
+    }
     let mut known: HashSet<&Id> = HashSet::new();
     for device in document.devices.iter().filter(|d| d.rack_id.is_none() && !is_parked(d)) {
         if let Some(place) = device.location_id.as_ref().filter(|id| known.insert(id))
@@ -165,9 +169,9 @@ fn waiting<'a>(document: &'a Document, held: &HashSet<&Id>) -> HashSet<&'a Id> {
     rooms
 }
 
-/// The rooms that only the diagram uses, in the order of the places. The rack design does
-/// not show them until one gets a rack.
-pub fn only_on_the_diagram(document: &Document) -> Vec<Id> {
+/// The rooms that only the diagram and the floor plans use, in the order of the places. The
+/// rack design does not show them until one gets a rack.
+pub fn without_racks_elsewhere(document: &Document) -> Vec<Id> {
     let fleet = Fleet::new(document);
     let shown: HashSet<&Id> = fleet.areas().iter().filter_map(|a| a.place.as_ref()).collect();
     let rooms = document.locations.iter().filter(|l| l.kind == LocationKind::Room);
@@ -904,7 +908,17 @@ mod tests {
         doc.devices.insert(nexmap_model::Device { x: -9999., y: -9999., ..ap("waits", "spare") });
         let all = ["server: a d c", "reception: b", "spare:", "cage:", "No room yet: e"];
         assert_eq!(shown(&doc), all);
-        assert_eq!(only_on_the_diagram(&doc), ["canteen".into(), "suite".into()] as [Id; 2]);
+        assert_eq!(without_racks_elsewhere(&doc), ["canteen".into(), "suite".into()] as [Id; 2]);
+        // Nor does one wait that is drawn on a floor plan, as every kitchen there is.
+        let corners = [(0., 0.), (9., 0.), (9., 9.)].map(|(x, y)| nexmap_model::Point { x, y });
+        let mut drawn = doc.clone();
+        drawn.room_outlines.insert(nexmap_model::RoomOutline::new(
+            "plan".into(),
+            Some("cage".into()),
+            corners.to_vec(),
+        ));
+        assert_eq!(shown(&drawn), ["server: a d c", "reception: b", "spare:", "No room yet: e"]);
+        assert_eq!(without_racks_elsewhere(&drawn).len(), 3);
         // It shows once it has a rack, and goes on showing while something else is on none.
         put(&mut doc, &["e".into()], Some(&"canteen".into()), None);
         assert_eq!(shown(&doc).last().unwrap(), "canteen: e");

@@ -28,6 +28,7 @@ This guide is for version 0.7.3 of the desktop app. The [web app](https://nexmap
 | Hold a design to a standard | [Rules in plain words](rules.md) |
 | See what a failure would do | [Failures and paths](health-and-tests.md) |
 | Plan a rack | [Put a rack together](rack-designer.md), [Rooms, and racks on a wall](rack-areas.md), [Cable a rack](rack-cabling.md), [Power](rack-power.md) |
+| Show where everything stands in the building | [Whereabouts](whereabouts.md) |
 | Keep many projects in order | [The project library](library.md), [Tasks](tasks.md) |
 | Go back to how it was | [Versions](versions.md), [Saving and recovery](saving.md) |
 | Bring something in | [Import](import.md) |

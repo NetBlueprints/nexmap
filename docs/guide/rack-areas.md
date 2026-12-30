@@ -91,9 +91,9 @@ It also names whatever else is in the room, such as devices on the diagram. Thos
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/areasoverview-dark.webp"><img src="images/areasoverview-light.webp" alt="An overview with a card for each of ten rooms: its name, its building, small racks and how full it is"></picture>
 
-### Rooms that only the diagram uses
+### Rooms without racks
 
-A room with devices of the network diagram in it and no rack does not show among the racks. You find it in **All rooms**, under **Only on the diagram**. It shows as soon as it has a rack. A room with nothing at all in it does show, as it waits for one.
+A room with devices of the network diagram in it and no rack does not show among the racks. Nor does a room that is drawn on a floor plan. You find them in **All rooms**, under **Without racks, on the diagram or a floor plan**. Such a room shows as soon as it has a rack. A room that is nowhere else does show, as it waits for one.
 
 In 3D, rooms stand side by side with their names on the floor. Click the floor for the room's details.
 

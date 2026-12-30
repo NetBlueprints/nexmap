@@ -3046,7 +3046,9 @@ pub fn starter(place: Place) -> Document {
         Place::DataCentre => "leaf-spine",
         Place::Learning => "home",
     };
-    templates::build(key).unwrap_or_else(|| Document::new("My first network"))
+    let mut document = templates::build(key).unwrap_or_else(|| Document::new("My first network"));
+    nexmap_ground::ready::add_floor(key, &mut document);
+    document
 }
 
 /// Pictures of the dialogs the shell owns.

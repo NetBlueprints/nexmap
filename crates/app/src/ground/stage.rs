@@ -688,6 +688,7 @@ impl Floors {
             .min_w_0()
             .h_full()
             .overflow_hidden()
+            .child(crate::tour::mark("tour-stage"))
             .child(
                 div()
                     .id("floor-stage")

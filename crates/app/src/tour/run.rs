@@ -10,9 +10,10 @@ use nexmap_rack::{
     placement::{Slot, mount_new},
 };
 
-use super::{DIAGRAM, Facts, MOTION, RACKS, SERVICES, Tour, TourCard, TourEvent, unlike_ports};
+use super::{DIAGRAM, FLOORS, Facts, MOTION, NEWS, RACKS, SERVICES, Tour, TourCard, TourEvent, unlike_ports};
 use crate::{
     editor::Tab,
+    ground::Floors,
     motion,
     rack::{PartsEditor, RackDesigner},
     running::{HINT, TypeIn, TypedView, plan::Plan},
@@ -90,11 +91,13 @@ impl Shell {
         let elsewhere = step.is_some_and(|step| step.side(card.read(cx).tour()) != design.showing);
         let about_parts = step.is_some_and(|step| step.in_parts);
         let covered = if facts.parts_open { !about_parts } else { self.is_covered() };
-        elsewhere
-            || covered
-            || hands_full(design, cx)
-            || self.presentation().is_some()
-            || self.is_busy(window, cx)
+        // What was put down on a floor has the next one in the hand at once. The card waits for no
+        // more than what is being drawn or dragged.
+        let carrying = match (design.showing, &design.floors) {
+            (Side::Floors, Some(floors)) => cx.has_active_drag() || floors.read(cx).is_drawing(),
+            _ => hands_full(design, cx),
+        };
+        elsewhere || covered || carrying || self.presentation().is_some() || self.is_busy(window, cx)
     }
 
     fn facts(&self, cx: &App) -> Facts {
@@ -104,6 +107,7 @@ impl Shell {
         let diagram = design.diagram.read(cx);
         let racks = design.racks.as_ref().map(|racks| racks.read(cx));
         let plan = design.running.as_ref().map(|r| r.read(cx).plan().read(cx));
+        let floors = design.floors.as_ref().map(|floors| floors.read(cx));
         Facts {
             selected: session.selection().len(),
             devices: document.devices.len(),
@@ -133,6 +137,10 @@ impl Shell {
             typing_open: self.front.over().is_some_and(|view| view.downcast::<TypedView>().is_ok()),
             typed: false,
             on_sheet: design.running.as_ref().is_some_and(|r| r.read(cx).sheet().is_some()),
+            placed: document.spots.len(),
+            drawn: document.room_outlines.len(),
+            spot: floors.and_then(|f| f.tour_chosen()),
+            found: floors.is_some_and(|f| f.tour_found(cx)),
             in_rooms: design.running.as_ref().is_some_and(|r| r.read(cx).rooms().is_some()),
         }
     }
@@ -145,8 +153,7 @@ impl Shell {
             Side::Diagram => &DIAGRAM,
             Side::Racks => &RACKS,
             Side::Services => &SERVICES,
-            // It has none yet.
-            Side::Floors => return None,
+            Side::Floors => &FLOORS,
         };
         let document = design.session.read(cx).document();
         let empty = match design.showing {
@@ -154,7 +161,8 @@ impl Shell {
             Side::Racks => !document.devices.iter().any(|d| d.rack_id.is_some()),
             // Whoever has written down a few by hand is in the middle of it, and knows how.
             Side::Services => document.services.len() < 8,
-            Side::Floors => document.floor_plans.is_empty(),
+            // It is about what stands there.
+            Side::Floors => document.spots.is_empty(),
         };
         let unwanted = !design.begun_here
             || design.worked_in
@@ -205,6 +213,12 @@ impl Shell {
             // Both say themselves that a sheet can be clicked.
             settings::change(cx, |s| {
                 s.tours.insert(HINT.to_owned());
+            });
+        }
+        if [FLOORS.key, NEWS.key].contains(&tour.key) {
+            // They are the same.
+            settings::change(cx, |s| {
+                s.tours.extend([FLOORS.key, NEWS.key].map(str::to_owned));
             });
         }
         let card = cx.new(|cx| TourCard::new(tour, sample, cx));
@@ -284,6 +298,7 @@ impl Shell {
         let tour = tour.unwrap_or(match self.showing() {
             Some(Side::Racks) => &RACKS,
             Some(Side::Services) => &SERVICES,
+            Some(Side::Floors) => &FLOORS,
             _ => &DIAGRAM,
         });
         self.show_sample((tour.sample)(), tour.side, window, cx);
@@ -323,6 +338,37 @@ fn on_plan(shell: &Shell, cx: Cx, act: impl FnOnce(&mut Plan, &mut Context<Plan>
         let plan = running.read(cx).plan().clone();
         plan.update(cx, act);
     }
+}
+
+/// Does something to the floors.
+fn on_floors(shell: &Shell, cx: Cx, act: impl FnOnce(&mut Floors, &mut Context<Floors>)) {
+    if let Some(floors) = shell.floors() {
+        floors.update(cx, act);
+    }
+}
+
+pub(super) fn show_waiting(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    on_floors(shell, cx, |floors, cx| floors.tour_list(window, cx));
+}
+
+pub(super) fn place_first(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    on_floors(shell, cx, |floors, cx| floors.tour_place(cx));
+}
+
+pub(super) fn draw_room(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    on_floors(shell, cx, |floors, cx| floors.tour_draw(cx));
+}
+
+pub(super) fn find_printer(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    on_floors(shell, cx, |floors, cx| floors.tour_find("pri", window, cx));
+}
+
+pub(super) fn show_joined(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    on_floors(shell, cx, |floors, cx| floors.tour_joined(window, cx));
+}
+
+pub(super) fn follow_cable(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    on_floors(shell, cx, |floors, cx| floors.tour_follow(window, cx));
 }
 
 pub(super) fn choose_nothing_here(shell: &mut Shell, _: &mut Window, cx: Cx) {

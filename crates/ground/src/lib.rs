@@ -14,6 +14,7 @@
 //! * [`sheet`]: what is under the pointer, and what it snaps to
 //! * [`lay`]: how it is shown at a size, with a free place for every name
 //! * [`find`]: where something is
+//! * [`ready`]: the floor of an example that one can begin with
 //! * [`units`]: lengths as people write them
 
 pub mod find;
@@ -25,6 +26,7 @@ pub mod part;
 pub mod picture;
 pub mod placing;
 pub mod plans;
+pub mod ready;
 pub mod samples;
 pub mod shape;
 pub mod sheet;

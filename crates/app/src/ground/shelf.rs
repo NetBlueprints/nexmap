@@ -21,6 +21,7 @@ use crate::{
     assets::icon,
     home::pieces::{icon_button, quiet, scrolls, tip},
     theme::Signal,
+    tour::{mark, marked},
     ui::eyebrow,
 };
 
@@ -72,7 +73,8 @@ impl Floors {
                     .pb_1()
                     .child(eyebrow("Floors", cx))
                     .child(div().flex_1())
-                    .child(
+                    .child(marked(
+                        "tour-add",
                         icon_button("floor-add", Icon::Plus, "Add a floor")
                             .debug_selector(|| "floor-add".into())
                             .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
@@ -96,7 +98,7 @@ impl Floors {
                                     Box::new(act::AddFloor),
                                 )
                             }),
-                    ),
+                    )),
             )
             .child(
                 div()
@@ -124,11 +126,13 @@ impl Floors {
                     .pb_2()
                     .when(anything, |el| {
                         el.child(
-                            Input::new(&self.find)
-                                .small()
-                                .cleanable(true)
-                                .aria_label("Search all floors")
-                                .prefix(icon(Icon::Search).small().text_color(muted)),
+                            div().relative().child(mark("tour-find")).child(
+                                Input::new(&self.find)
+                                    .small()
+                                    .cleanable(true)
+                                    .aria_label("Search all floors")
+                                    .prefix(icon(Icon::Search).small().text_color(muted)),
+                            ),
                         )
                     })
                     .map(|el| {
@@ -163,9 +167,11 @@ impl Floors {
             )
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .pl_1p5()
+                    .child(mark("tour-waiting"))
                     .when(lines > 0, |el| el.child(scrolls(list, &self.list_scroll)))
                     .children(words.map(|words| quiet(words, cx).px_2())),
             )

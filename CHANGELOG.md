@@ -23,6 +23,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   only the part that a floor shows goes along, cut out and not just hidden. **Throw the rest away** does the same in
   your own project.
 - **Draw, measure and set a scale without a mouse**: on a floor, the arrow keys move a cross and Enter sets a point.
+- **Take the tour** has one for the floors, on a small sample, and **Small office** among the ready-made designs has a floor
+  with its plan.
 - **A file dropped right after a key was pressed** is taken now. Before, nothing happened until the pointer had moved.
 - After a click on the tab of a rack or a room, Ctrl+V and all other keys work at once. Before, one had to click the
   drawing first.

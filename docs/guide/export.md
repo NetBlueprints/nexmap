@@ -55,6 +55,8 @@ What runs on your machines, once you have [written it down](services.md). It is 
 
 [Where things stand](whereabouts.md), floor by floor, with the name of the floor, the day, a scale bar and a legend that counts each kind of thing. It is offered once the project has a floor.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/exportfloor-dark.webp"><img src="images/exportfloor-light.webp" alt="The export window with a floor on paper: its name and the day at the top, and a scale bar and a legend under it"></picture>
+
 | Choice | Values |
 | --- | --- |
 | **File type** | PDF, PNG or SVG. A PDF has a page for each floor, turned whichever way makes it larger. A picture has one floor. |

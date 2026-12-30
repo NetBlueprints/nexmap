@@ -1766,7 +1766,7 @@ impl RackDesigner {
         self.say_done(text, cx);
     }
 
-    /// Rooms that lost their last rack just now and that only the diagram has a use for.
+    /// Rooms that lost their last rack just now and that only the diagram or a floor plan has a use for.
     /// They go on showing until the project is closed.
     pub(super) fn keep_shown(&self, before: &[Option<Id>], document: &Document) -> Shown {
         let mut shown = self.shown.clone();

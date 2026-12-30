@@ -71,9 +71,11 @@ impl Floors {
             all.iter().take(shown).enumerate().map(|(i, one)| self.joined_row(i, one, cx)).collect();
         let spark = cx.theme().link;
         div()
+            .relative()
             .flex()
             .flex_col()
             .gap_1()
+            .child(crate::tour::mark("tour-joined"))
             .child(eyebrow("Joined to", cx))
             .when(!sure, |el| el.child(quiet("No cable known yet", cx).debug_selector(|| "no-cable".into())))
             .child(

@@ -98,6 +98,15 @@ impl Choice {
     }
 }
 
+/// A ready-made network. One has a floor too, for whoever wants to see where things stand.
+pub fn template(key: &str, cx: &App) -> Option<Document> {
+    let mut document = templates::build(key)?;
+    if settings::with(cx, |s| s.floors) {
+        nexmap_ground::ready::add_floor(key, &mut document);
+    }
+    Some(document)
+}
+
 struct Group {
     title: Option<&'static str>,
     choices: Vec<Choice>,
@@ -231,7 +240,7 @@ impl Starts {
             }
             Choice::Blank => Document::new("Untitled"),
             Choice::Guided => practice::design(),
-            Choice::Template(t) => templates::build(t.key).unwrap_or_else(|| Document::new("Untitled")),
+            Choice::Template(t) => template(t.key, cx).unwrap_or_else(|| Document::new("Untitled")),
             Choice::Ready(ready) if both => both_sides(ready, unit).unwrap_or_else(|| ready.document(unit)),
             Choice::Ready(ready) => ready.document(unit),
             Choice::Empty(kind) => rooms::empty_rack(kind),

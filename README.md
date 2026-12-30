@@ -36,6 +36,7 @@ office or a data centre, and it works without an account or a connection.
 | Draw | Check | Hand over |
 | --- | --- | --- |
 | Network diagrams, flat, in 3D or as a blueprint | Clashing addresses, subnets and VLANs | PDF, PNG, SVG and interactive HTML |
+| Floor plans with every device at its place | What a device is joined to, through each patch panel | A page for each floor, with a scale bar |
 | Server racks with real ports, cables and power | Single points of failure, and what a failure takes down | Cable labels, parts lists and full documentation |
 | From Visio, draw.io, spreadsheets, NetBox or the output of your switches | Rules you write in plain words | Starter configurations for your devices |
 
@@ -86,6 +87,12 @@ goes dark if a power feed fails.
 **Walk round them.** See the same racks in 3D, open them up and follow each cable.
 
 ![A rack in 3D, seen from the front, with coloured cables running through its managers](docs/images/racks-3d.png)
+
+**Know where everything stands.** Put the plan of a floor under it, from a PDF, a scan or a
+photo. Draw the rooms, drag every device to its place, and find each one again by its name,
+its address or its serial number.
+
+![A floor of an office with its plan: rooms, desks, a camera and two racks where they stand](docs/images/whereabouts.png)
 
 **Keep every project in order.** Folders, tags, tasks, milestones and versions, and
 one search across every device in every design. If the app or the computer stops,

@@ -10,11 +10,11 @@ use nexmap_model::{
 
 use crate::{picture, plans};
 
-fn points(all: &[(f64, f64)]) -> Vec<Point> {
+pub(crate) fn points(all: &[(f64, f64)]) -> Vec<Point> {
     all.iter().map(|(x, y)| Point { x: *x, y: *y }).collect()
 }
 
-fn place(doc: &mut Document, id: &str, name: &str, kind: LocationKind, parent: Option<&str>) {
+pub(crate) fn place(doc: &mut Document, id: &str, name: &str, kind: LocationKind, parent: Option<&str>) {
     let place = Location::new(name, kind);
     doc.locations.insert(Location { id: id.into(), parent_id: parent.map(Into::into), ..place });
 }
@@ -215,6 +215,28 @@ const PAPER: (f64, f64) = (42000., 29700.);
 /// The drawing of a floor as it would be on paper, 1:50, as an SVG. Walls, doors, windows,
 /// lengths, a grid and a box with what it is, all drawn by us.
 pub fn page(doc: &Document, plan: &str, title: &str) -> String {
+    let mut inside = String::new();
+    // Two rows of tables and a kitchen.
+    for (x, y) in
+        (0..5).flat_map(|n| [(150. + 160. * f64::from(n), 190.), (150. + 160. * f64::from(n), 325.)])
+    {
+        inside += &table(x, y);
+    }
+    inside +=
+        r##"<path d="M1500 1210h440v-60h-440zM1560 1210v-60M1640 1210v-60M1720 1210v-60" stroke="#777"/>"##;
+    page_with(doc, plan, title, &inside)
+}
+
+/// A table with a chair, seen from above.
+pub(crate) fn table(x: f64, y: f64) -> String {
+    let (cx, cy) = (x + 70., y + 92.);
+    format!(
+        r##"<rect x="{x}" y="{y}" width="140" height="70" stroke="#777"/><circle cx="{cx}" cy="{cy}" r="20" stroke="#777"/>"##
+    )
+}
+
+/// The same with other things in its rooms.
+pub(crate) fn page_with(doc: &Document, plan: &str, title: &str, inside: &str) -> String {
     // A centimetre of the building is a fifth of a millimetre of paper.
     let mut out =
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="420mm" height="297mm" viewBox="0 0 2100 1485"><rect width="2100" height="1485" fill="#fff"/><defs><pattern id="h" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V9" stroke="#999" stroke-width="1"/></pattern></defs><g font-family="sans-serif" fill="none" stroke="#111" stroke-width="1.5"><rect x="15" y="15" width="2070" height="1455" stroke-width="3"/>"##.to_owned();
@@ -272,17 +294,8 @@ pub fn page(doc: &Document, plan: &str, title: &str) -> String {
             wide / 100.
         ));
     }
-    // Something in the rooms: two rows of tables and a kitchen.
-    for (x, y) in
-        (0..5).flat_map(|n| [(150. + 160. * f64::from(n), 190.), (150. + 160. * f64::from(n), 325.)])
-    {
-        add(format!(
-            r##"<rect x="{x}" y="{y}" width="140" height="70" stroke="#777"/><circle cx="{}" cy="{}" r="20" stroke="#777"/>"##,
-            x + 70.,
-            y + 92.
-        ));
-    }
-    add(r##"<path d="M1500 1210h440v-60h-440zM1560 1210v-60M1640 1210v-60M1720 1210v-60" stroke="#777"/><path d="M1500 1345h585v125h-585zM1500 1385h585M1800 1385v85" stroke-width="2"/>"##.into());
+    add(inside.into());
+    add(r##"<path d="M1500 1345h585v125h-585zM1500 1385h585M1800 1385v85" stroke-width="2"/>"##.into());
     add(format!(
         r##"<g stroke="none" fill="#111"><text x="1515" y="1373" font-size="22">{title}</text><text x="1515" y="1430" font-size="17">Scale 1:50</text><text x="1815" y="1430" font-size="17">A3</text></g></g></svg>"##
     ));
@@ -292,12 +305,27 @@ pub fn page(doc: &Document, plan: &str, title: &str) -> String {
 /// The office with the drawing of its ground floor under it, exactly where the rooms are.
 pub fn drawn() -> Document {
     let mut doc = office();
-    let href = format!("data:image/svg+xml;base64,{}", STANDARD.encode(page(&doc, "plan", "Ground floor")));
+    let page = page(&doc, "plan", "Ground floor");
+    lay_under(&mut doc, &page);
+    doc
+}
+
+/// Puts the page under the floor `plan`, exactly where its rooms are.
+pub(crate) fn lay_under(doc: &mut Document, svg: &str) {
+    let href = format!("data:image/svg+xml;base64,{}", STANDARD.encode(svg));
     if let Some(page) = picture::keep(&href, PAPER.0, PAPER.1) {
         doc.add_picture(&page);
         let lies = PlanPicture { x: -50., y: -50., scale: 0.05, ..PlanPicture::new(page.id) };
         doc.floor_plans.update("plan", |p| p.picture = Some(lies));
-        let _ = plans::crop(&mut doc, &"plan".into(), Rect { x: -50., y: -50., width: 2100., height: 1485. });
+        let _ = plans::crop(doc, &"plan".into(), Rect { x: -50., y: -50., width: 2100., height: 1485. });
     }
+}
+
+/// The office to try things in: with its plan and its cables, and a kitchen nobody has drawn yet.
+pub fn to_try() -> Document {
+    let mut doc = cabled();
+    let page = page(&doc, "plan", "Ground floor");
+    lay_under(&mut doc, &page);
+    doc.room_outlines.remove("outline-kitchen");
     doc
 }

@@ -2,6 +2,10 @@
 
 The diagram shows how things are joined, and the racks show what is in them. **Whereabouts** is the fourth side of a project, and shows where everything is in the building: the floors, their rooms, and each device and rack at its place. On a Mac, press <kbd>Cmd</kbd> where this page says <kbd>Ctrl</kbd>.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/whereabouts-dark.webp"><img src="images/whereabouts-light.webp" alt="The ground floor of an office with its floor plan under it: rooms with names and sizes, desks, a camera and two racks where they stand, and at the left what is not placed yet"></picture>
+
+> Want to try it first? **Take the tour** in the menu with three dots shows it on a small sample. **Small office** among the [ready-made designs](examples.md) has a floor of its own to play with.
+
 ## Begin
 
 In an open project, choose **Whereabouts** in the bar at the very top. The command is **Go to the floors** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>). Your design has devices already, so NexMap says how many there are to place.
@@ -24,6 +28,8 @@ You have no project yet? Choose **Start from a floor plan** under **New project*
 1. Choose **Add a floor plan**, or drop the file on the drawing. NexMap takes PDF, PNG, JPG, WebP, GIF and SVG. If you have a DWG or another drawing file, save it as a PDF in the program it was drawn with.
 2. If a PDF has several pages, choose the one with the floor. The others are there later: choose **Add another page of the same file**, or the plus above the list.
 3. Say how large it is. Click the two ends of something whose length you know, such as a wall, and type how long it is. Something long is more exact than a door.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/whereaboutsscale-dark.webp"><img src="images/whereaboutsscale-light.webp" alt="Setting the scale: a line between the two ends of a wall on a floor plan, and a field for how long it is"></picture>
 
 If the page itself says what scale it has, such as 1:50, NexMap offers that, and says how large the sheet would be. It is only taken when you choose it, as pages are often printed at another size.
 
@@ -68,6 +74,8 @@ If the picture is missing or cannot be read, the floor goes on without it, with 
 3. Click the first corner again, or press <kbd>Enter</kbd>. <kbd>Backspace</kbd> takes the last corner back, and <kbd>Esc</kbd> leaves it.
 4. Say which room it is. All rooms of your project are in the list, and the one that fits best is on top. Type a name that is not there, and it is a new room.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/whereaboutsroom-dark.webp"><img src="images/whereaboutsroom-light.webp" alt="Drawing a room: three walls with their lengths beside them, and the fourth on its way to the pointer"></picture>
+
 To change a room, choose it. Drag a corner or a wall, click a wall twice for one more corner, and press <kbd>Backspace</kbd> with the pointer on a corner to take that away. **Say which room it is** (<kbd>F2</kbd>) opens the list again. **Delete the drawn walls** leaves the room and all that is in it in your project.
 
 A room may be drawn in two parts, also on two floors. They belong together.
@@ -92,6 +100,8 @@ What is mounted in a rack is not in the list, as it stands where its rack does.
 **Search all floors** (<kbd>Ctrl</kbd>+<kbd>F</kbd>) looks for devices, racks, rooms, floors and people on every floor. Besides a name, type an address, a serial number, an asset tag, an owner, or several words such as `camera reception`.
 
 What stands on a floor comes first, each with its floor and room. What is not placed yet comes after it. The arrow keys choose one, and <kbd>Enter</kbd> goes there, also to another floor. The field keeps the keyboard, so <kbd>Down</kbd> and <kbd>Enter</kbd> go on to the next. <kbd>Enter</kbd> on something that is not placed puts it in your hand.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/whereaboutssearch-dark.webp"><img src="images/whereaboutssearch-light.webp" alt="The search over all floors: desks that stand on a floor, each with its floor and room, and Enter goes to the first"></picture>
 
 - A device in a rack is where its rack is, and NexMap says at which unit.
 - Somebody is found at the devices they use, or in their room.
@@ -129,6 +139,8 @@ With several chosen, the details at the right say how many there are and offer:
 - **Take them off the plan**.
 
 Each of these is one step, so one undo takes it back.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/whereaboutsseveral-dark.webp"><img src="images/whereaboutsseveral-light.webp" alt="Three things chosen on a floor, with buttons to align, space and turn them, and the fields that are changed for all of them"></picture>
 
 **Take off the plan** (<kbd>Delete</kbd>) puts a thing back under **Not placed yet**. It stays in your project.
 

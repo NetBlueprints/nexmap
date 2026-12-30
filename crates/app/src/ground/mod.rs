@@ -4,7 +4,7 @@
 //! [`view`] knows what is chosen and does what is asked, [`stage`] hears the pointer, `paint`
 //! draws, and `shelf`, `panel` and `naming` are what stands beside the drawing. The picture under
 //! a floor is brought in by `adding`, laid right by `lying`, cut for others by
-//! `part`, and made for the screen by `below`.
+//! `part`, and made for the screen by `below`. What a tour does here is in `touring`.
 
 mod adding;
 mod below;
@@ -21,6 +21,7 @@ mod shelf;
 #[cfg(feature = "frames")]
 mod shots;
 mod stage;
+mod touring;
 mod view;
 
 pub use adding::Goal;
