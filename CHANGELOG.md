@@ -100,6 +100,19 @@ Some answers to "What stops?" were wrong. Look at yours again if you rely on the
   stack has its uplinks after its copper. Cables and links were always at the right port by name, only the place drawn
   was wrong, and with it the estimated length. For a switch that you have already, paste its output again: **Order of the
   ports** puts them right if you tick it, and no cable changes its port. Then estimate the lengths anew.
+- **The parts list has everything that has to be bought.** Power cords that are planned and not drawn yet have lines of
+  their own. Gear has a name that can be ordered, such as "Cable manager (1U)" and "48-port PoE switch, 4 uplinks", where
+  it said "Node" and "Switch", and two different things are never in one line. The provider is no part any more. Links on
+  the diagram without a cable are not counted, and the list says how many there are. A project without racks has the list too.
+- **A list of one rack or room says how much is not in it**, and **Include everything** takes all of the project. The file
+  name of the devices, ports and links says which rack it is, and "Parts" in the install packet says it as well.
+- **A direct-attach cable that gets too long for one says that it is an active optical cable now**, when it happens and in
+  the lists. A kind that you import stays what the list said.
+- **The install packet has each power cord in one list**, so it is ticked once, with its label and length there. "Cables"
+  tells those between gear in racks from those to things outside the racks.
+- **Small things that were not so**: things on a wall take 0U in a rack, the documentation is called as-built only when no
+  device is planned any more, a UPS without a feed or a rating is among the power strips and says what is missing, and a
+  weight is rounded in the same way everywhere.
 - **A switch that is on means the same everywhere in the export window**: it is in the file. For lines that look like
   passwords it was the other way round, and says **Keep them in this export** now.
 - **A cable can go from a rack to something outside it**, such as a phone or a camera: the cable tool finds it by name,

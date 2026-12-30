@@ -114,7 +114,7 @@ The page also has the [sheet](sheet.md) in one column, and shows it first on a p
 
 ### Documentation
 
-The design as built: the [sheet](#sheet) as a drawing, inventory, what runs here and in which order to start it after a power cut, addresses, ports, racks, rules and findings. As a web page, which also prints well, or as Markdown for a wiki.
+The design in writing: the [sheet](#sheet) as a drawing, inventory, what runs here and in which order to start it after a power cut, addresses, ports, racks, rules and findings. It is called as-built once no device is planned any more. As a web page, which also prints well, or as Markdown for a wiki.
 
 ### Install packet
 
@@ -140,7 +140,9 @@ These are CSV files. They open in any spreadsheet. The preview shows only the fi
 | **Power cords** | Which device plugs into which outlet, and whether that cord is drawn or planned |
 | **Power strips** | The load on every strip and UPS |
 | **Services** | Every service with its machine, address, ports, needs, backup and all else that is [written down](services.md#what-the-next-person-has-to-know) |
-| **Parts list** | What to order: one row for each make and model, each kind of module, and each kind and length of cable |
+| **Parts list** | [What to order](rack-handoff.md#what-to-order): gear, modules and cables |
+
+A list of one rack or room has its name in the file name.
 
 ### Typed list
 

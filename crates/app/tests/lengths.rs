@@ -128,6 +128,35 @@ fn an_estimate_goes_whichever_way_its_rack_comes_to_another_room(cx: &mut TestAp
     }
 }
 
+/// A DAC that was planned within a rack is too short for the next row. It becomes another cable,
+/// which somebody has to buy, so that is said where it happens.
+#[gpui_kit::test]
+fn a_cable_that_its_length_makes_another_says_so(cx: &mut TestAppContext) {
+    let mut d = hall();
+    let mut ends = Vec::new();
+    for rack in ["a", "b"] {
+        let id = placement::mount_new(&mut d, gear("sw-24-sfp").unwrap(), rack, &Slot::new(20, 1)).unwrap();
+        ends.push(PortRef {
+            iface_id: d.devices.get(id.as_str()).unwrap().interfaces[0].id.clone(),
+            device_id: id,
+        });
+    }
+    let [a, b] = ends.try_into().unwrap();
+    let id = cabling::connect(&mut d, a, b, "#2563eb", LengthUnit::Metres).unwrap();
+    d.rack_cables.update(id.as_str(), |c| c.length_ft = Some(LengthUnit::Metres.to_feet(3.)));
+    let session = cx.new(|_| Session::new(d));
+    let long = |d: &mut Document, metres: f64| {
+        d.rack_cables.update(id.as_str(), |c| c.length_ft = Some(LengthUnit::Metres.to_feet(metres)));
+    };
+    session.update(cx, |s, cx| s.edit("Length", cx, |d| long(d, 7.5)));
+    session.read_with(cx, |s, _| {
+        assert_eq!(s.aside().as_deref(), Some("1 cable is now an AOC, as it is too long for a DAC."));
+    });
+    // It is one already, so there is no news in it.
+    session.update(cx, |s, cx| s.edit("Length", cx, |d| long(d, 10.)));
+    session.read_with(cx, |s, _| assert_eq!(s.aside(), None));
+}
+
 #[gpui_kit::test]
 fn other_edits_leave_lengths_alone(cx: &mut TestAppContext) {
     let session = cx.new(|_| Session::new(hall()));

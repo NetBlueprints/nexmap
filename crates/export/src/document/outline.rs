@@ -8,13 +8,13 @@ use std::{
 
 use nexmap_engine::{
     LengthUnit, Severity, analyze_health,
-    fit::Module,
+    fit::{Module, cable::Family},
     health::single_points,
     ip::{Cidr, CidrIndex, parse_host, strip_prefix},
     topology::display_name,
     validate,
 };
-use nexmap_model::{Device, DeviceType, Document, Id, PortRef, Rack, Subnet};
+use nexmap_model::{Device, DeviceType, Document, Id, Lifecycle, PortRef, Rack, Subnet};
 use nexmap_plan::{
     colour::parse_vlan_list,
     sites::{self, Level},
@@ -23,8 +23,9 @@ use nexmap_rack::{
     Fleet, areas,
     budget::{power_words, rack_budget},
     gear::kind_label,
+    joining::facts,
     mounting,
-    power::kilowatts,
+    power::{kilos, kilowatts},
     schedules::Scope,
     trace::Wiring,
 };
@@ -145,7 +146,14 @@ pub fn outline(document: &Document, stamp: impl Into<Stamp>) -> Outline {
     let name = if name.is_empty() { "Untitled project".to_owned() } else { name };
     let Stamp { date, author } = stamp.into();
     let racks_only = super::is_only_racks(document);
-    let kind = if racks_only { "As-built rack document" } else { "As-built network document" };
+    let what = if racks_only { "rack" } else { "network" };
+    // Built is what stands there. Where something is still to come, it says so.
+    let planned = document.devices.iter().filter(|d| d.status == Some(Lifecycle::Planned)).count();
+    let kind = match planned {
+        0 => format!("As-built {what} document"),
+        n if n == document.devices.len() => format!("Document of a planned {what}"),
+        n => format!("Document of a {what} with {} still planned", plural(n, "device")),
+    };
     let mut subtitle = format!("{kind}, {}", short(&date, 10));
     let author = short(&author, 80);
     if !author.is_empty() {
@@ -778,9 +786,10 @@ fn port_maps(document: &Document) -> Option<Section> {
         }
     }
     for c in document.rack_cables.iter() {
+        let is_power = facts(document, c).is_some_and(|f| f.family() == Family::Power);
+        let what = if is_power { " (power cord)" } else { " (cable)" };
         for (near, other) in [(&c.a_end, &c.b_end), (&c.b_end, &c.a_end)] {
-            let text =
-                describe(end(document, &other.device_id, Some(&other.iface_id), &None), " (patch cable)");
+            let text = describe(end(document, &other.device_id, Some(&other.iface_id), &None), what);
             far.entry((near.device_id.as_str(), format!("id:{}", near.iface_id))).or_default().push(text);
         }
     }
@@ -873,11 +882,10 @@ fn racks(document: &Document) -> Option<Section> {
             ));
         }
         if budget.weight_kg > 0. {
-            let kg = |n: f64| format!("{} kg", (n * 10.).round() / 10.);
             section.bullets.push(format!(
                 "Weight: {}{}",
-                kg(budget.weight_kg),
-                limit(budget.max_weight_kg, kg)
+                kilos(budget.weight_kg),
+                limit(budget.max_weight_kg, kilos)
             ));
         }
         if gear.is_empty() {
@@ -911,7 +919,7 @@ fn racks(document: &Document) -> Option<Section> {
         return Some(Section { intro, sections, ..Section::new("Racks") });
     }
     let rows = areas::area_rows(document);
-    let kg = |n: f64| if n > 0. { format!("{} kg", n.round()) } else { String::new() };
+    let kg = |n: f64| if n > 0. { kilos(n) } else { String::new() };
     let table = rows
         .iter()
         .map(|r| {
@@ -1079,8 +1087,26 @@ mod tests {
         assert_eq!(plan.rows[3][..3], ["Servers", "10.20.40.0/26", "10.20.40.1"]);
         assert_eq!(plan.rows[3][4..], ["62", "4", "58", "6%"]);
         let ports = find(&o, "acc-01").table.as_ref().unwrap();
-        assert_eq!(ports.rows[24][4], "core-01 Twe1/0/2; core-01 Twe1/0/2 (patch cable)");
+        assert_eq!(ports.rows[24][4], "core-01 Twe1/0/2; core-01 Twe1/0/2 (cable)");
         assert_eq!(find(&o, "cr1-a").table.as_ref().unwrap().rows[0][..2], ["U22", "pp-a"]);
+    }
+
+    #[test]
+    fn only_what_stands_there_is_called_built() {
+        let mut d = office();
+        let ids: Vec<Id> = d.devices.ids().cloned().collect();
+        let all = |d: &mut Document, status: Lifecycle| {
+            ids.iter().for_each(|id| {
+                d.devices.update(id.as_str(), |x| x.status = Some(status.clone()));
+            });
+        };
+        all(&mut d, Lifecycle::Active);
+        let subtitle = |d: &Document| outline(d, "2026-03-14").subtitle;
+        assert!(subtitle(&d).starts_with("As-built network document, "));
+        d.devices.update(ids[0].as_str(), |x| x.status = Some(Lifecycle::Planned));
+        assert!(subtitle(&d).starts_with("Document of a network with 1 device still planned, "));
+        all(&mut d, Lifecycle::Planned);
+        assert!(subtitle(&d).starts_with("Document of a planned network, "));
     }
 
     #[test]

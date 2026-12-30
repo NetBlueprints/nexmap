@@ -26,6 +26,11 @@ pub fn kilowatts(watts: f64) -> String {
     format!("{:.2} kW", watts / 1000.)
 }
 
+/// "64.5 kg", and "64 kg" where that is all: rounded the same way wherever a weight is said.
+pub fn kilos(kg: f64) -> String {
+    format!("{} kg", (kg * 10.).round() / 10.)
+}
+
 /// "58%", with halves rounded up.
 pub(crate) fn percent(part: f64, whole: f64) -> String {
     format!("{}%", (part / whole * 100.).round())

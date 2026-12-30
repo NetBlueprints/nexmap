@@ -195,6 +195,12 @@ pub(super) fn count_up(first: &str, by: usize) -> String {
     }
 }
 
+/// The units that these take in racks. What hangs on a wall takes none.
+fn units_taken(devices: &[Device]) -> i64 {
+    let slots = devices.iter().filter(|d| nexmap_rack::gear::has_slot(d)).map(Slot::of);
+    slots.filter(|s| s.fixing == Fixing::Rack).map(|s| i64::from(s.span)).sum()
+}
+
 /// "1U · 350 W · 5 kg · 449 mm"
 fn figures(model: &Model) -> String {
     let mut parts = vec![format!("{}U", model.span)];
@@ -1716,12 +1722,7 @@ impl RackDesigner {
         let devices: Vec<Device> = ids.iter().filter_map(|id| self.floor.device(id)).cloned().collect();
         let watts = devices.iter().filter_map(|d| d.watts).filter(|w| w.is_finite()).sum::<f64>() + 0.;
         let weight = devices.iter().filter_map(|d| d.weight_kg).filter(|w| w.is_finite()).sum::<f64>() + 0.;
-        let units: i64 = devices
-            .iter()
-            .map(Slot::of)
-            .filter(|s| s.fixing == Fixing::Rack)
-            .map(|s| i64::from(s.span))
-            .sum();
+        let units = units_taken(&devices);
         let first = devices.first().and_then(|d| d.power_feed.clone()).unwrap_or(PowerFeed::A);
         let feed =
             devices.iter().all(|d| d.power_feed.clone().unwrap_or(PowerFeed::A) == first).then_some(first);
@@ -1735,7 +1736,7 @@ impl RackDesigner {
                     .child(fact("Power", power_words(watts, devices.len(), None), cx))
                     .child(fact(
                         "Weight",
-                        if weight > 0. { format!("{weight:.1} kg") } else { "not known".into() },
+                        if weight > 0. { nexmap_rack::power::kilos(weight) } else { "not known".into() },
                         cx,
                     )),
             )
@@ -1881,7 +1882,15 @@ impl RackDesigner {
 
 #[cfg(test)]
 mod tests {
-    use super::{LengthUnit, count_up, figure, length};
+    use super::{Device, LengthUnit, count_up, figure, length, units_taken};
+
+    #[test]
+    fn what_hangs_on_a_wall_takes_no_units() {
+        let unit = |key: &str| nexmap_rack::catalogue::gear(key).unwrap().device("x", "l".into());
+        let in_rack = |key: &str| Device { rack_id: Some("r".into()), ru: Some(1), ..unit(key) };
+        assert_eq!(units_taken(&[unit("sw-24"), unit("server-2u")]), 0);
+        assert_eq!(units_taken(&[in_rack("sw-24"), in_rack("server-2u"), unit("sw-24")]), 3);
+    }
 
     #[test]
     fn tags_count_up_and_keep_their_width() {

@@ -141,7 +141,7 @@ impl Kind {
             Self::RackDrawing => "Every rack from the front and the back.",
             Self::Pdf => "For printing or sending. A large design spreads over readable sheets.",
             Self::Viewer => "One web page anyone can open, pan and zoom. It works offline.",
-            Self::Documentation => "The design as built: inventory, addresses, ports, racks and findings.",
+            Self::Documentation => "The design in writing: inventory, addresses, ports, racks and findings.",
             Self::InstallPacket => "The rack drawing with every cable, power cord and outlet.",
             Self::Inventory => "Every device, for a spreadsheet.",
             Self::Links => "Every connection, for a spreadsheet.",
@@ -795,6 +795,25 @@ impl Choices {
         layers::left_out(design, &self.drawn_scope(design))
     }
 
+    /// How many devices of the project a list of one rack or room leaves out.
+    pub fn outside(&self, design: &Document) -> usize {
+        let is_list = matches!(
+            self.kind,
+            Kind::InstallPacket | Kind::PartsList | Kind::Inventory | Kind::Ports | Kind::Documentation
+        );
+        if !is_list || matches!(self.covers(), Reach::All | Reach::Selection) {
+            return 0;
+        }
+        match self.scope(design) {
+            Scope::Whole => 0,
+            Scope::Only(ids) => design
+                .devices
+                .iter()
+                .filter(|d| !ids.contains(&d.id) && nexmap_rack::ordering::is_a_part(d))
+                .count(),
+        }
+    }
+
     /// Whether something of the diagram is in what is chosen, and not on a layer that is left out.
     pub fn draws(&self, design: &Document, id: &Id, layer: &Id) -> bool {
         let is_chosen = match self.covers() {
@@ -831,7 +850,11 @@ impl Choices {
         if self.covers() == Reach::Selection && self.selection.is_empty() {
             return Some(("Nothing is selected", "Select devices first, or include the whole design."));
         }
-        if self.kind.needs_racks() && design.racks.is_empty() && self.covers() != Reach::Selection {
+        // What is to be bought is known without a rack too.
+        let needs_racks = self.kind.needs_racks()
+            && !(self.kind == Kind::PartsList && !design.devices.is_empty())
+            && !(self.kind == Kind::Cables && !design.rack_cables.is_empty());
+        if needs_racks && design.racks.is_empty() && self.covers() != Reach::Selection {
             return Some(("There are no racks yet", "Add a rack in the rack designer. It will show here."));
         }
         let covers = self.covers();
@@ -878,6 +901,13 @@ impl Choices {
             _ => None,
         }
     }
+}
+
+/// A list of one rack or room says so in its name, as nobody can tell it from the rows.
+fn named(mut made: Export, design: &Document, scope: RackScope, what: &str) -> Export {
+    let name = format!("{} {}", design.project.name, csv::suffix(design, scope, what));
+    made.file_name = file_name(&name, "csv");
+    made
 }
 
 /// The rack part of a reach, as the engine wants it.
@@ -972,9 +1002,9 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
         Kind::InstallPacket => {
             racks::install_packet(design, scope, choices.paper, choices.stamp(), choices.unit)
         }
-        Kind::Inventory => csv::inventory(design, &choices.scope(design)),
-        Kind::Ports => csv::ports(design, &choices.scope(design)),
-        Kind::Links => csv::links(design, &choices.scope(design)),
+        Kind::Inventory => named(csv::inventory(design, &choices.scope(design)), design, scope, "inventory"),
+        Kind::Ports => named(csv::ports(design, &choices.scope(design)), design, scope, "ports"),
+        Kind::Links => named(csv::links(design, &choices.scope(design)), design, scope, "links"),
         Kind::Rules => csv::rules(design),
         Kind::Cables => csv::cable_schedule(design, scope, choices.unit),
         Kind::PowerCords => csv::power_cords(design, scope),
@@ -1504,7 +1534,7 @@ fn says(name: &str, design: &Document, choices: &Choices) -> String {
         "project" if matches!(choices.sealed, Sealed::Plain) => "The editable project".into(),
         "project" => "The editable project, still protected by its password".into(),
         "diagram" => "The diagram, as you set it here".into(),
-        "documentation" => "The design as built".into(),
+        "documentation" => "The design in writing".into(),
         "inventory" => count(design.devices.len(), "device", "devices"),
         "ports" => {
             let ports = design.devices.iter().map(|d| d.interfaces.len()).sum();
@@ -1782,7 +1812,7 @@ mod tests {
     #[test]
     fn every_column_that_can_go_has_a_switch() {
         let mut design = nexmap_running::examples::office();
-        let id = design.devices.at(0).unwrap().id.clone();
+        let id = design.devices.iter().find(|d| nexmap_rack::ordering::is_a_part(d)).unwrap().id.clone();
         design.racks.insert(nexmap_model::Rack::new("Rack 1", 12));
         let rack = design.racks.at(0).unwrap().id.clone();
         design.devices.update(id.as_str(), |d| {
