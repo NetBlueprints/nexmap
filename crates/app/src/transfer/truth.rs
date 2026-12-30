@@ -87,7 +87,19 @@ fn full() -> Full {
     let light = Some(crate::pictures::take(Source::Bytes(logo), &Default::default()).unwrap().0);
     design.set_logos(&Logos { light, dark: None, organisation: "qorganisation0x".into() });
     more(&mut design);
-    let own = ["description", "organisation", "view", "floor", "block", "pattern", "zone", "author"];
+    let own = [
+        "description",
+        "organisation",
+        "view",
+        "floor",
+        "site",
+        "room",
+        "between",
+        "block",
+        "pattern",
+        "zone",
+        "author",
+    ];
     said.extend(own.map(|w| (format!("q{w}0x"), w.to_owned())));
     said.insert("qwritten0x".into(), "objects".into());
     Full { design, said }
@@ -118,6 +130,24 @@ fn more(d: &mut Document) {
         r.location_id = Some(floor.id.clone());
         r.notes = Some("password: hunter2hunter".into());
     });
+    // Two rooms in two places, and a cable from one to the other.
+    let (site, first) = (Location::new("qsite0x", LocationKind::Site), d.racks.at(0).unwrap().id.clone());
+    let mut room = Location::new("qroom0x", LocationKind::Room);
+    room.parent_id = Some(site.id.clone());
+    d.racks.update(first.as_str(), |r| r.location_id = Some(room.id.clone()));
+    d.locations.extend([site, room]);
+    let free = |rack: &Id| {
+        let mounted = d.devices.iter().filter(|x| x.rack_id.as_ref() == Some(rack));
+        let mut ports = mounted.flat_map(|x| x.interfaces.iter().map(|p| (x.id.clone(), p.id.clone())));
+        let used = |(_, port): &(Id, Id)| {
+            d.rack_cables.iter().any(|c| [&c.a_end, &c.b_end].iter().any(|e| e.iface_id == *port))
+        };
+        let (device_id, iface_id) = ports.find(|at| !used(at)).unwrap();
+        PortRef { device_id, iface_id }
+    };
+    let mut between = RackCable::new(free(&first), free(&second), CABLE);
+    between.label = Some("qbetween0x".into());
+    d.rack_cables.insert(between);
     // A sheet shows the first line of these.
     let services: Vec<Id> = d.services.ids().cloned().collect();
     for id in &services {
@@ -425,8 +455,68 @@ enum Switch {
     Secrets,
 }
 
-/// Lists are what these are for, and the window says that the switch is about the drawing.
-const LISTS: &str = "its lists have everything, and the window says so";
+/// Whether a file of a package has everything whatever is switched off, as the window says of the
+/// lists and of the project file, and of all gear also in the Sheet and the racks. Anything else
+/// in it is a drawing, and looked at.
+fn has_all(file: &str, switch: Switch) -> bool {
+    let not_of_network = ["sheet.pdf", "services.svg", "services.pdf", "racks/elevation.svg"];
+    if switch == Switch::RackGear && not_of_network.contains(&file) {
+        return true;
+    }
+    let lists = ["project.nexmap", "documentation.md", "validation-report.txt", "racks/install-packet.pdf"];
+    lists.contains(&file) || file.ends_with(".csv") || file.starts_with("configs/")
+}
+
+/// What a file has nothing of at any time, so that nobody can look for it there.
+fn never_has(file: &str, switch: Switch) -> bool {
+    match switch {
+        _ if file.ends_with(".png") => true,
+        Switch::Addresses => ["floor-plans.pdf", "racks/elevation.svg"].contains(&file),
+        Switch::Risks | Switch::RackGear => !file.starts_with("diagram") && file != "documentation.html",
+        _ => false,
+    }
+}
+
+/// The parts of what is saved that a switch is about, by name.
+fn about(kind: Kind, switch: Switch, text: String) -> Vec<(String, String)> {
+    let drawings = matches!(switch, Switch::Names | Switch::Addresses | Switch::Risks | Switch::RackGear);
+    // Of a page with lists only the drawings in it.
+    let diagram = matches!(switch, Switch::Risks | Switch::RackGear);
+    let of_page = |text: &str| -> String {
+        // The Sheet beside the diagram has all gear.
+        let from = if diagram { text.find("aria-label=\"Network diagram\"").unwrap_or(0) } else { 0 };
+        text[from..]
+            .split("<svg")
+            .skip(1)
+            .filter_map(|s| s.split("</svg>").next())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    match kind {
+        Kind::Documentation if drawings => vec![("documentation.html".into(), of_page(&text))],
+        Kind::Package if drawings => {
+            let files = text.split("\n=== ").skip(1).filter_map(|f| f.split_once('\n'));
+            files
+                .filter(|(name, _)| !has_all(name, switch))
+                .map(|(name, own)| {
+                    let own = if name.ends_with(".html") { of_page(own) } else { own.to_owned() };
+                    (name.to_owned(), own)
+                })
+                .collect()
+        }
+        _ => vec![(String::new(), text)],
+    }
+}
+
+/// What the samples have to bring into a file, or a switch would be tried on too little.
+const SHOWN: [(Kind, &str); 5] = [
+    (Kind::RackDrawing, "Between rooms"),
+    (Kind::InstallPacket, "Between rooms"),
+    (Kind::Plan, "What is written down"),
+    (Kind::Documentation, "Network diagram"),
+    (Kind::Sheet, "Find an address"),
+];
+
 /// What a list is of is chosen by picking the list.
 const NO_SWITCH: &str = "has no such switch";
 
@@ -435,8 +525,10 @@ const NO_SWITCH: &str = "has no such switch";
 fn decided(kind: Kind, switch: Switch) -> Result<(), &'static str> {
     use Kind::*;
     let checked: &[Kind] = match switch {
-        Switch::Names => &[Diagram, Pdf, Viewer, RackDrawing, Plan, Floor],
-        Switch::Addresses | Switch::Risks | Switch::RackGear => &[Diagram, Pdf, Viewer],
+        Switch::Names => &[Diagram, Pdf, Viewer, RackDrawing, Plan, Floor, Documentation, Package],
+        Switch::Addresses | Switch::Risks | Switch::RackGear => {
+            &[Diagram, Pdf, Viewer, Documentation, Package]
+        }
         Switch::Selection => &[Diagram, Pdf, Viewer, Inventory, Links, Ports],
         Switch::OneRack | Switch::OneArea => &[
             Diagram,
@@ -478,8 +570,6 @@ fn decided(kind: Kind, switch: Switch) -> Result<(), &'static str> {
         return Ok(());
     }
     Err(match (switch, kind) {
-        (Switch::Names | Switch::Addresses | Switch::RackGear, Documentation | Package) => LISTS,
-        (Switch::Risks, Documentation | Package) => "findings are one of its lists",
         (Switch::Logo, Package) => "the project file keeps it, and the window says so",
         (Switch::Secrets, SafeCopy) => "it has no notes at all",
         (Switch::Secrets, Configs) => "it has the names of things only, and says what is to be filled in",
@@ -645,6 +735,21 @@ fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
             // Where the racks inside are is said of others that stand there.
             for own in d.racks.iter().filter(|r| inside(r)).map(|r| full.of(r)) {
                 gone.retain(|w| !own.contains(w));
+            }
+            // A cable that leaves says where it goes.
+            for cable in d.rack_cables.iter() {
+                let ends = [&cable.a_end, &cable.b_end].map(|e| d.devices.get(e.device_id.as_str()).unwrap());
+                let racks = ends.map(|x| x.rack_id.as_ref().and_then(|r| d.racks.get(r.as_str())));
+                if racks.iter().flatten().any(|r| inside(r)) {
+                    for (end, own) in [&cable.a_end, &cable.b_end].into_iter().zip(ends) {
+                        let port = own.interfaces.iter().find(|p| p.id == end.iface_id).unwrap();
+                        gone.retain(|w| !full.of(&(&own.name, &port.name)).contains(w));
+                    }
+                    // It may go past the cable managers there.
+                    let past = d.devices.iter().filter(|x| nexmap_rack::gear::is_cable_manager(x));
+                    past.for_each(|x| gone.retain(|w| !full.of(&x.name).contains(w)));
+                    racks.iter().flatten().for_each(|r| gone.retain(|w| !full.of(&r.name).contains(w)));
+                }
             }
             c.reach = if area { Reach::Area(place) } else { Reach::Rack(rack) };
             gone
@@ -812,23 +917,48 @@ fn wrong_in(full: &Full, kind: Kind) -> Vec<String> {
         |c: &Choices| make(&full.design, c).map(|made| format!("{}\n{}", words(&made.bytes), made.file_name));
     // What a switch leaves out has to be in some file of the kind while it is on, or this would
     // prove nothing.
-    let mut seen: Vec<Switch> = Vec::new();
-    for on in files(kind) {
+    let mut seen: BTreeSet<(usize, String)> = BTreeSet::new();
+    let mut asked = seen.clone();
+    let whole: Vec<(Choices, String)> = files(kind)
+        .into_iter()
+        .map(|on| {
+            let text = made(&on).unwrap_or_default();
+            (on, text)
+        })
+        .collect();
+    let all: String = whole.iter().map(|(_, text)| text.to_lowercase()).collect();
+    let missing = SHOWN.iter().filter(|(k, says)| *k == kind && !all.contains(&says.to_lowercase()));
+    wrong.extend(missing.map(|(_, says)| format!("{kind:?} never says {says:?}")));
+    for (on, whole) in whole {
         for switch in SWITCHES.into_iter().filter(|s| decided(kind, *s).is_ok()) {
             let mut off = on.clone();
             let gone = turn(full, switch, &mut off);
             assert!(!gone.is_empty(), "{kind:?} {switch:?}");
             // Labels of one kind may have nothing to say of a part.
             let Ok(text) = made(&off) else { continue };
-            if !seen.contains(&switch) && !still_in(&made(&before(switch, &on)).unwrap(), &gone).is_empty() {
-                seen.push(switch);
+            let had = match switch {
+                Switch::Secrets | Switch::Floors | Switch::FloorPictures => {
+                    made(&before(switch, &on)).unwrap()
+                }
+                _ => whole.clone(),
+            };
+            for (file, had) in about(kind, switch, had) {
+                if !never_has(&file, switch) {
+                    asked.insert((switch as usize, file.clone()));
+                }
+                if !still_in(&had, &gone).is_empty() {
+                    seen.insert((switch as usize, file));
+                }
             }
-            let left = still_in(&text, &gone);
-            if !left.is_empty() {
+            for (file, text) in about(kind, switch, text) {
+                let left = still_in(&text, &gone);
+                if left.is_empty() {
+                    continue;
+                }
                 let what = |w: &&String| full.said.get(*w).map_or(w.as_str(), String::as_str).to_owned();
                 let kinds: BTreeSet<String> = left.iter().map(what).collect();
                 wrong.push(format!(
-                    "{kind:?} {:?} {:?} {:?} without {switch:?}: {} such as {} of {kinds:?}",
+                    "{kind:?} {file} {:?} {:?} {:?} without {switch:?}: {} such as {} of {kinds:?}",
                     on.projection,
                     on.colour_by,
                     on.pages,
@@ -838,9 +968,40 @@ fn wrong_in(full: &Full, kind: Kind) -> Vec<String> {
             }
         }
     }
-    let blind = SWITCHES.into_iter().filter(|s| decided(kind, *s).is_ok() && !seen.contains(s));
-    wrong.extend(blind.map(|switch| format!("{kind:?} never had what {switch:?} leaves out")));
+    let blind = asked.difference(&seen);
+    wrong.extend(blind.map(|(switch, file)| {
+        format!(
+            "{kind:?} {file} never had what {:?} leaves out",
+            SWITCHES.iter().find(|s| **s as usize == *switch)
+        )
+    }));
     wrong
+}
+
+/// Racks alone have other files: there is no diagram, and the page with the lists has the racks.
+#[test]
+fn racks_alone_say_no_names_either() {
+    let mut full = full();
+    let d = &mut full.design;
+    d.devices.retain(|x| x.rack_id.is_some());
+    for id in d.devices.ids().cloned().collect::<Vec<Id>>() {
+        d.devices.update(id.as_str(), |x| (x.x, x.y) = (-9999., -9999.));
+    }
+    d.links.retain(|_| false);
+    d.subnets.retain(|_| false);
+    d.objects.retain(|_| false);
+    assert!(nexmap_export::document::is_only_racks(d));
+    for kind in [Kind::Documentation, Kind::Package, Kind::RackDrawing] {
+        for on in files(kind).into_iter().filter(|c| !c.markdown) {
+            let mut off = on.clone();
+            let gone = turn(&full, Switch::Names, &mut off);
+            let text = |c| about(kind, Switch::Names, words(&make(&full.design, c).unwrap().bytes));
+            assert!(text(&on).iter().any(|(_, text)| !still_in(text, &gone).is_empty()), "{kind:?}");
+            for (file, text) in text(&off) {
+                assert_eq!(still_in(&text, &gone), Vec::<&String>::new(), "{kind:?} {file}");
+            }
+        }
+    }
 }
 
 /// No text can be looked for in the dots of a PNG, so it is compared: a floor without something is

@@ -93,9 +93,8 @@ pub fn offer(doc: &Document, what: &SpotThing, plan: &Id, at: Point) -> Offer {
 }
 
 /// Does what was offered: writes down that a thing is in a room. A rack takes its turn there
-/// as in the rack designer. Returns how many cables between racks lost a length that was only
-/// worked out.
-pub fn accept(doc: &mut Document, what: &SpotThing, room: &Id) -> Result<usize, Refusal> {
+/// as in the rack designer.
+pub fn accept(doc: &mut Document, what: &SpotThing, room: &Id) -> Result<(), Refusal> {
     if !doc.locations.contains(room.as_str()) {
         return Err(Refusal::NoPlace);
     }
@@ -103,10 +102,11 @@ pub fn accept(doc: &mut Document, what: &SpotThing, room: &Id) -> Result<usize, 
         return Err(Refusal::NoThing);
     }
     if what.kind == SpotKind::Rack {
-        return Ok(nexmap_rack::areas::put(doc, std::slice::from_ref(&what.id), Some(room), None));
+        nexmap_rack::areas::put(doc, std::slice::from_ref(&what.id), Some(room), None);
+    } else {
+        doc.devices.update(what.id.as_str(), |d| d.location_id = Some(room.clone()));
     }
-    doc.devices.update(what.id.as_str(), |d| d.location_id = Some(room.clone()));
-    Ok(0)
+    Ok(())
 }
 
 fn may_stand(doc: &Document, what: &SpotThing) -> Result<(), Refusal> {

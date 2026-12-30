@@ -9,16 +9,16 @@ use nexmap_plan::nameless::Nameless;
 use nexmap_rack::{
     Fleet, Side, areas,
     budget::rack_budget,
-    cabling::{CablePath, cable_paths},
-    faceplate::{Detail, Faceplate, Light, Material, face_seen},
-    joining::{Colours, Mark, marks},
+    cabling::CablePath,
+    faceplate::{Detail, Faceplate, Light, Material},
+    joining::{Colours, Mark},
     layout::{
         CABINET_END_MM, OFF_WALL_MM, Row, UNIT_MM, arms, cabinet_size, device_rect, frame_height, hanging,
-        hung, unit_top,
+        unit_top,
     },
     mounting::{self, bracket, lift, millimetres, on_wall},
     notes as rack_notes,
-    placement::{Fixing, Slot, is_covered},
+    placement::{Fixing, Slot},
     power::kilowatts,
     schedules::{self, Scope},
     solid::Seat,
@@ -31,6 +31,7 @@ use crate::{
     diagram::notes,
     draw::{Affine, Anchor, Drawing, Item, Paint, Text},
     fonts::Font,
+    fronts::Fronts,
     logo,
     names::{self, filled, line, short},
     pdf, progress, raster,
@@ -173,10 +174,9 @@ struct Cables {
 }
 
 impl Cables {
-    fn new(fleet: &Fleet, by_kind: Option<&Colours>) -> Self {
-        let row = Row::new(fleet);
-        let paths = cable_paths(fleet, &row);
-        Self { row, paths, marks: marks(fleet.document), by_kind: by_kind.cloned() }
+    fn new(fronts: &Fronts, by_kind: Option<&Colours>) -> Self {
+        let (row, paths, marks) = fronts.runs();
+        Self { row, paths, marks, by_kind: by_kind.cloned() }
     }
 
     /// The cables that stay in a rack, as far as they are seen from one side. Of a run to
@@ -275,14 +275,21 @@ fn others(to: &[(String, usize)]) -> String {
 }
 
 /// One face of a cabinet: its frame, unit numbers, gear and cables.
-fn cabinet(fleet: &Fleet, rack: &Rack, view: Side, cables: &Cables, full: bool) -> Vec<Item> {
+fn cabinet(
+    fleet: &Fleet,
+    fronts: &Fronts,
+    rack: &Rack,
+    view: Side,
+    cables: &Cables,
+    full: bool,
+) -> Vec<Item> {
     let (width, height) = (cabinet_size(rack).0, frame_height(rack));
     let inside =
         Item::rect(58.7, 60., width - 117.4, height - 120., 0., Paint::fill([0xe4; 3]).edge([0xb4; 3], 1.2));
     let mut items = Vec::new();
     if bracket(rack).is_some() {
         items.push(inside);
-        items.extend(bracketed(fleet, rack));
+        items.extend(bracketed(fronts, rack));
     } else if mounting::is_open(rack) {
         // Bare posts with a bar at each end, and nothing round them.
         let metal = || Paint::fill([0xf1; 3]).edge([0x5a; 3], 2.);
@@ -309,29 +316,11 @@ fn cabinet(fleet: &Fleet, rack: &Rack, view: Side, cables: &Cables, full: bool) 
             .anchor(Anchor::End);
         items.push(Item::Text(text));
     }
-    let gear = fleet.gear_in(rack.id.as_str());
     let detail = if full { Detail::Full } else { Detail::Low };
-    // Gear seen from behind lies under what is mounted on this side.
-    let mut order: Vec<&&Device> = gear.iter().collect();
-    order.sort_by_key(|d| Slot::of(d).side == view);
-    for device in order {
-        let Some(face) = face_seen(device, view, detail) else { continue };
-        let slot = Slot::of(device);
-        if slot.side != view && is_covered(device, gear.iter().copied()) {
-            continue;
-        }
-        let mut at = device_rect(rack, device);
-        if slot.side != view {
-            // Walking round the rack swaps left and right.
-            at.x = width - at.x - at.width;
-        }
-        // Gear placed outside its rack is reported by validation, not drawn over.
-        if at.y < -1. || at.y + at.height > height + 1. {
-            continue;
-        }
+    for (id, at, face) in fronts.seen(rack, view, detail) {
         let mut own = Vec::new();
         faceplate(&face, at, &mut own);
-        items.push(Item::group(Some(device.id.as_str().to_owned()), own));
+        items.push(Item::group(Some(id.as_str().to_owned()), own));
     }
     items.extend(cables.lines(fleet, rack, view));
     items
@@ -339,7 +328,7 @@ fn cabinet(fleet: &Fleet, rack: &Rack, view: Side, cables: &Cables, full: bool) 
 
 /// A vertical bracket: the rails its units are on, the wall they stand on, and under them
 /// the gear as it hangs. As the app draws it.
-fn bracketed(fleet: &Fleet, rack: &Rack) -> Vec<Item> {
+fn bracketed(fronts: &Fronts, rack: &Rack) -> Vec<Item> {
     let (Some(area), Some(facing), Some(arms)) = (hanging(rack), bracket(rack), arms(rack)) else {
         return Vec::new();
     };
@@ -366,7 +355,7 @@ fn bracketed(fleet: &Fleet, rack: &Rack) -> Vec<Item> {
     for arm in arms {
         items.push(Item::rect(arm.x, arm.y, arm.width, arm.height, 1., metal()));
     }
-    let units = hung(rack, fleet.gear_in(rack.id.as_str()));
+    let units = fronts.hung(rack);
     // The words go on the largest unit when they fit there.
     let size = |r: &Rect| r.width * r.height;
     let large = units.iter().map(|u| u.rect).max_by(|a, b| size(a).total_cmp(&size(b)));
@@ -702,37 +691,26 @@ fn runs_from(document: &Document, place: Option<&Id>) -> Vec<String> {
 /// Draws one rack or all of them, front and rear. A unit of the drawing is a
 /// millimetre of the rack. The project's logo is under them.
 pub fn elevation(document: &Document, scope: Scope, options: &ElevationOptions) -> Drawing {
-    taken(document, scope, options, |document, scope, options| {
-        let mut drawing = plain_elevation(document, scope, options);
+    taken(document, scope, options, |document, fronts, scope, options| {
+        let mut drawing = whole_row(document, fronts, scope, options);
         logo::sign(&mut drawing, document);
         drawing
     })
 }
 
-/// Makes something from the design, or without names from a copy that has none.
+/// Makes something from the design, or without names from a copy that has none. What the fronts
+/// look like comes beside it, as shapes.
 fn taken<T>(
     document: &Document,
     scope: Scope,
     options: &ElevationOptions,
-    make: impl FnOnce(&Document, Scope, &ElevationOptions) -> T,
+    make: impl FnOnce(&Document, &Fronts, Scope, &ElevationOptions) -> T,
 ) -> T {
     if options.names {
-        return make(document, scope, options);
+        return make(document, &Fronts::of(document), scope, options);
     }
     let bare = Nameless::of(document);
     let new = |id: &str| bare.id(&Id::from(id)).unwrap_or_default();
-    let mut own = bare.document.clone();
-    // What a front looks like goes by its make, or by its name where nothing else says what it
-    // is. Neither is written.
-    own.port_layouts = document.port_layouts.clone();
-    for d in document.devices.iter() {
-        own.devices.update(new(d.id.as_str()).as_str(), |x| {
-            (x.name, x.vendor, x.model) = (d.name.clone(), d.vendor.clone(), d.model.clone());
-            for (port, was) in x.interfaces.iter_mut().zip(&d.interfaces) {
-                port.name.clone_from(&was.name);
-            }
-        });
-    }
     let id = match scope {
         Scope::Rack(id) | Scope::Area(Some(id)) => new(id),
         _ => Id::default(),
@@ -742,13 +720,18 @@ fn taken<T>(
         Scope::Area(Some(_)) => Scope::Area(Some(id.as_str())),
         other => other,
     };
-    make(&own, scope, &ElevationOptions { author: String::new(), ..options.clone() })
+    let fronts = Fronts::without_names(document, &bare);
+    make(&bare.document, &fronts, scope, &ElevationOptions { author: String::new(), ..options.clone() })
 }
 
 /// The same for a page that has the logo already.
 pub(crate) fn plain_elevation(document: &Document, scope: Scope, options: &ElevationOptions) -> Drawing {
+    taken(document, scope, options, whole_row)
+}
+
+fn whole_row(document: &Document, fronts: &Fronts, scope: Scope, options: &ElevationOptions) -> Drawing {
     let fleet = Fleet::new(document);
-    draw_racks(&fleet, &scope.racks(&fleet), options, Frame::Areas)
+    draw_racks(&fleet, fronts, &scope.racks(&fleet), options, Frame::Areas)
 }
 
 /// How racks are set out.
@@ -763,7 +746,13 @@ enum Frame {
     Sheet,
 }
 
-fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions, frame: Frame) -> Drawing {
+fn draw_racks(
+    fleet: &Fleet,
+    fronts: &Fronts,
+    racks: &[&Rack],
+    options: &ElevationOptions,
+    frame: Frame,
+) -> Drawing {
     // Alone it has nothing to be higher than, so the wall under it only takes room.
     let cut = frame == Frame::Sheet || racks.len() == 1;
     let gap = |rack: &Rack| if cut { lift(rack).min(CUT_LIFT) } else { lift(rack) };
@@ -779,8 +768,11 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions, frame:
         Frame::Room => 56.,
     };
     let full = racks.len() <= MOST_RACKS_IN_FULL;
-    let cables =
-        if options.cables && full { Cables::new(fleet, options.by_kind.as_ref()) } else { Cables::default() };
+    let cables = if options.cables && full {
+        Cables::new(fronts, options.by_kind.as_ref())
+    } else {
+        Cables::default()
+    };
     let tallest = racks.iter().map(|r| cabinet_size(r).1 + gap(r)).fold(0., f64::max);
     let mut notes: Vec<Vec<Note>> = racks.iter().map(|r| notes_on(fleet.document, r)).collect();
     let reaches: Vec<[f64; 4]> = racks.iter().zip(&notes).map(|(r, n)| reach(n, cabinet_size(r))).collect();
@@ -823,7 +815,7 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions, frame:
             let mut face =
                 if on_wall(rack) { wall(rack, hang, side == Side::Front, letters) } else { Vec::new() };
             face.push(Item::Text(word));
-            face.extend(cabinet(fleet, rack, side, &cables, full));
+            face.extend(cabinet(fleet, fronts, rack, side, &cables, full));
             items.push(Item::placed(Affine::shift(left, top), None, face));
         }
         let mut heights = HashMap::new();
@@ -872,7 +864,13 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions, frame:
     // The areas go under everything, once it is known how far down it reaches.
     let runs: Vec<Vec<String>> = frames
         .iter()
-        .map(|(area, ..)| runs_from(fleet.document, fleet.areas().get(*area).and_then(|a| a.place.as_ref())))
+        .map(|(area, ..)| {
+            if !options.cables {
+                Vec::new()
+            } else {
+                runs_from(fleet.document, fleet.areas().get(*area).and_then(|a| a.place.as_ref()))
+            }
+        })
         .collect();
     let lines = runs.iter().map(Vec::len).max().unwrap_or(0);
     let under = foot;
@@ -990,8 +988,9 @@ pub fn elevation_png(
 /// A page for each rack, turned whichever way shows it larger. Racks in areas come area by
 /// area, each after a page about it, and a list of contents when there are several.
 pub fn elevation_pdf(document: &Document, scope: Scope, options: &ElevationOptions, paper: Paper) -> Export {
-    let pages =
-        taken(document, scope, options, |d, scope, options| elevation_pages(d, scope, options, paper));
+    let pages = taken(document, scope, options, |d, fronts, scope, options| {
+        elevation_pages(d, fronts, scope, options, paper)
+    });
     let title = if options.names { &document.project.name } else { "Racks" };
     Export {
         file_name: called(document, scope, options, "pdf"),
@@ -1003,14 +1002,15 @@ pub fn elevation_pdf(document: &Document, scope: Scope, options: &ElevationOptio
 
 fn elevation_pages(
     document: &Document,
+    fronts: &Fronts,
     scope: Scope,
     options: &ElevationOptions,
     paper: Paper,
 ) -> Vec<Drawing> {
     let fleet = Fleet::new(document);
     let head = Head::of(document);
-    let one = |rack: &Rack| vec![elevation_page(&fleet, rack, options, paper, &head)];
-    let mut pages = by_area(&fleet, scope, options, paper, &head, one);
+    let one = |rack: &Rack| vec![elevation_page(&fleet, fronts, rack, options, paper, &head)];
+    let mut pages = by_area(&fleet, fronts, scope, options, paper, &head, one);
     if pages.is_empty() {
         pages.push(nothing(paper, &head));
     }
@@ -1028,10 +1028,10 @@ pub fn elevation_preview(
     paper: Paper,
     pixels: f64,
 ) -> Result<Option<(Vec<u8>, bool)>, ExportError> {
-    let page = taken(document, scope, options, |document, scope, options| {
+    let page = taken(document, scope, options, |document, fronts, scope, options| {
         let fleet = Fleet::new(document);
         let rack = scope.racks(&fleet).first().copied()?;
-        Some(elevation_page(&fleet, rack, options, paper, &Head::of(document)))
+        Some(elevation_page(&fleet, fronts, rack, options, paper, &Head::of(document)))
     });
     let Some(page) = page else { return Ok(None) };
     let (width, height) = (page.view.width, page.view.height);
@@ -1053,6 +1053,7 @@ fn in_rooms(fleet: &Fleet) -> bool {
 /// The pages of every rack, area by area, with one about each area first.
 fn by_area(
     fleet: &Fleet,
+    fronts: &Fronts,
     scope: Scope,
     options: &ElevationOptions,
     paper: Paper,
@@ -1075,7 +1076,7 @@ fn by_area(
             continue;
         }
         progress::check();
-        let mut pages = area_pages(fleet, area.place.as_ref(), &row, &own, options, (paper, head));
+        let mut pages = area_pages(fleet, fronts, area.place.as_ref(), &row, &own, options, (paper, head));
         pages.extend(own.into_iter().flat_map(&mut one));
         sections.push((row, pages));
     }
@@ -1124,7 +1125,9 @@ fn contents(
     let mut columns = area_columns();
     columns.push(Column::mono("Page"));
     flow.table(&columns, &rows);
-    between(&mut flow, fleet.document, Scope::All, options.unit, false);
+    if options.cables {
+        between(&mut flow, fleet.document, Scope::All, options, false);
+    }
     flow.pages
 }
 
@@ -1156,8 +1159,10 @@ fn area_cells(row: &areas::AreaRow) -> Vec<Cell> {
     ]
 }
 
-/// Lists the cables between areas, if there are any. `tick` adds a box to each.
-fn between(flow: &mut Flow, document: &Document, scope: Scope, unit: LengthUnit, tick: bool) {
+/// Lists the cables between areas, if there are any. `tick` adds a box to each. Without names it
+/// says from which rack to which, as the drawing does.
+fn between(flow: &mut Flow, document: &Document, scope: Scope, options: &ElevationOptions, tick: bool) {
+    let unit = options.unit;
     let cables = areas::cables_between(document, scope, unit);
     if cables.is_empty() {
         return;
@@ -1181,35 +1186,36 @@ fn between(flow: &mut Flow, document: &Document, scope: Scope, unit: LengthUnit,
                 "" => "not known".to_owned(),
                 number => format!("{number} {}", unit.short()),
             };
+            let named = |text: String| options.names.then(|| Cell::from(text));
             let own = [
-                Cell { text: colour::name(hue).to_owned(), swatch: Some(hue) },
-                r.label.into(),
-                r.from_area.into(),
-                place(r.from_rack, r.from_units).into(),
-                r.from.into(),
-                r.to_area.into(),
-                place(r.to_rack, r.to_units).into(),
-                r.to.into(),
-                length.into(),
+                Some(Cell { text: colour::name(hue).to_owned(), swatch: Some(hue) }),
+                named(r.label),
+                Some(r.from_area.into()),
+                Some(place(r.from_rack, r.from_units).into()),
+                named(r.from),
+                Some(r.to_area.into()),
+                Some(place(r.to_rack, r.to_units).into()),
+                named(r.to),
+                Some(length.into()),
             ];
             let mark = tick.then(|| Cell { text: String::new(), swatch: Some(WHITE) });
-            mark.into_iter().chain(own).collect()
+            mark.into_iter().chain(own.into_iter().flatten()).collect()
         })
         .collect();
-    let mut columns = vec![
-        Column::text("Colour"),
-        Column::mono("Label"),
-        Column::text("Room"),
-        Column::mono("Rack"),
-        Column::mono("From"),
-        Column::text("Room"),
-        Column::mono("Rack"),
-        Column::mono("To"),
-        Column::mono("Length"),
+    let named = |title: &'static str| options.names.then(|| Column::mono(title));
+    let own = [
+        tick.then(|| Column::mono("Done")),
+        Some(Column::text("Colour")),
+        named("Label"),
+        Some(Column::text("Room")),
+        Some(Column::mono("Rack")),
+        named("From"),
+        Some(Column::text("Room")),
+        Some(Column::mono("Rack")),
+        named("To"),
+        Some(Column::mono("Length")),
     ];
-    if tick {
-        columns.insert(0, Column::mono("Done"));
-    }
+    let columns: Vec<Column> = own.into_iter().flatten().collect();
     flow.table(&columns, &rows);
 }
 
@@ -1217,6 +1223,7 @@ fn between(flow: &mut Flow, document: &Document, scope: Scope, unit: LengthUnit,
 /// other areas.
 fn area_pages(
     fleet: &Fleet,
+    fronts: &Fronts,
     place: Option<&Id>,
     row: &areas::AreaRow,
     racks: &[&Rack],
@@ -1237,7 +1244,7 @@ fn area_pages(
     }
     flow.space(6.);
     let plain = ElevationOptions { rear: false, names: false, ground: None, ..options.clone() };
-    flow.drawing(draw_racks(fleet, racks, &plain, Frame::Room), page.body().height * 0.44);
+    flow.drawing(draw_racks(fleet, fronts, racks, &plain, Frame::Room), page.body().height * 0.44);
     if options.cables && !to_others(fleet, racks).is_empty() {
         flow.paragraph(
             "Cables from one rack to another are not drawn. The page of each rack counts them.",
@@ -1276,12 +1283,15 @@ fn area_pages(
     ];
     flow.section("Racks", "");
     flow.table(&columns, &rows);
-    between(&mut flow, fleet.document, Scope::Area(place.map(Id::as_str)), options.unit, false);
+    if options.cables {
+        between(&mut flow, fleet.document, Scope::Area(place.map(Id::as_str)), options, false);
+    }
     flow.pages
 }
 
 fn elevation_page(
     fleet: &Fleet,
+    fronts: &Fronts,
     rack: &Rack,
     options: &ElevationOptions,
     paper: Paper,
@@ -1289,6 +1299,7 @@ fn elevation_page(
 ) -> Drawing {
     let drawing = draw_racks(
         fleet,
+        fronts,
         &[rack],
         &ElevationOptions { ground: Some(WHITE), ..options.clone() },
         Frame::Sheet,
@@ -1386,7 +1397,7 @@ fn packet_pages(
     stamp: &Stamp,
     unit: LengthUnit,
 ) -> Vec<Drawing> {
-    let fleet = Fleet::new(document);
+    let (fleet, fronts) = (Fleet::new(document), Fronts::of(document));
     let racks = scope.racks(&fleet);
     let mut pages = Vec::new();
     let page = Page { paper, landscape: true };
@@ -1400,7 +1411,7 @@ fn packet_pages(
     let options = ElevationOptions { unit, ..ElevationOptions::default() };
     let mut one = |rack: &Rack| {
         progress::check();
-        let mut pages = vec![elevation_page(&fleet, rack, &options, paper, &head)];
+        let mut pages = vec![elevation_page(&fleet, &fronts, rack, &options, paper, &head)];
         let mut notes: Vec<String> =
             filled(rack.notes.as_deref()).into_iter().flat_map(str::lines).map(str::to_owned).collect();
         notes.extend(by_rack.remove(rack.id.as_str()).unwrap_or_default());
@@ -1414,7 +1425,7 @@ fn packet_pages(
         }
         pages
     };
-    pages.extend(by_area(&fleet, scope, &options, paper, &head, &mut one));
+    pages.extend(by_area(&fleet, &fronts, scope, &options, paper, &head, &mut one));
 
     let tick = || Cell { text: String::new(), swatch: Some(WHITE) };
     let cables = schedules::cable_rows(document, scope, unit);
@@ -1427,7 +1438,7 @@ fn packet_pages(
     };
     let mut flow = Flow::new(page, &title, &head);
     let missing = |flow: &mut Flow, text: &str| flow.paragraph(text, 9., Font::Sans, MUTED, 0.);
-    between(&mut flow, document, scope, unit, true);
+    between(&mut flow, document, scope, &options, true);
     flow.section(
         "Patch cables",
         &format!(
@@ -1603,7 +1614,7 @@ mod tests {
     fn a_rack_shows_only_the_cables_that_stay_in_it() {
         let d = office();
         let fleet = Fleet::new(&d);
-        let cables = Cables::new(&fleet, None);
+        let cables = Cables::new(&Fronts::of(&d), None);
         let seen = |rack: &str| {
             let rack = d.racks.get(rack).unwrap();
             let drawn = cables.on(&fleet, rack, Side::Front);
@@ -1618,7 +1629,7 @@ mod tests {
     fn a_rack_says_which_cables_leave_it() {
         let d = office();
         let fleet = Fleet::new(&d);
-        let cables = Cables::new(&fleet, None);
+        let cables = Cables::new(&Fronts::of(&d), None);
         let plugs = |rack: &str| {
             let rack = d.racks.get(rack).unwrap();
             [Side::Front, Side::Rear]
@@ -1670,7 +1681,7 @@ mod tests {
             ));
         }
         let fleet = Fleet::new(&d);
-        let cables = Cables::new(&fleet, None);
+        let cables = Cables::new(&Fronts::of(&d), None);
         let items = cables.lines(&fleet, d.racks.get("ra").unwrap(), Side::Rear);
         let letters: Vec<&str> = items
             .iter()
@@ -1697,7 +1708,7 @@ mod tests {
             }
         });
         let fleet = Fleet::new(&d);
-        let cables = Cables::new(&fleet, None);
+        let cables = Cables::new(&Fronts::of(&d), None);
         let rack = d.racks.get("rb").unwrap();
         let ends = |side| -> Vec<[End; 2]> {
             cables.on(&fleet, rack, side).iter().map(|r| r.ends).filter(|e| e[0] != e[1]).collect()
@@ -1790,7 +1801,14 @@ mod tests {
         assert!(!words(&drawing).iter().any(|w| w.contains('#')));
         let page = |d: &Document| {
             let fleet = Fleet::new(d);
-            elevation_page(&fleet, d.racks.get("ra").unwrap(), &all, Paper::A4, &Head::default())
+            elevation_page(
+                &fleet,
+                &Fronts::of(d),
+                d.racks.get("ra").unwrap(),
+                &all,
+                Paper::A4,
+                &Head::default(),
+            )
         };
         assert!(words(&page(&d)).contains(&"Core switch"));
         assert!(!words(&page(&office())).contains(&"Core switch"));
@@ -1818,8 +1836,10 @@ mod tests {
     fn all_pages(d: &Document, scope: Scope) -> Vec<Vec<String>> {
         let fleet = Fleet::new(d);
         let options = ElevationOptions { unit: LengthUnit::Metres, ..Default::default() };
-        let one = |rack: &Rack| vec![elevation_page(&fleet, rack, &options, Paper::A4, &Head::default())];
-        let pages = by_area(&fleet, scope, &options, Paper::A4, &Head::default(), one);
+        let one = |rack: &Rack| {
+            vec![elevation_page(&fleet, &Fronts::of(d), rack, &options, Paper::A4, &Head::default())]
+        };
+        let pages = by_area(&fleet, &Fronts::of(d), scope, &options, Paper::A4, &Head::default(), one);
         pages.iter().map(|p| words(p).into_iter().map(str::to_owned).collect()).collect()
     }
 

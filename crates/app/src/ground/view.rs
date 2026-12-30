@@ -339,10 +339,17 @@ impl Floors {
                 _ => {}
             }),
             cx.subscribe(&session, |this, _, event: &Event, cx| match event {
-                Event::Edited => this.refresh(cx),
+                Event::Edited => {
+                    this.refresh(cx);
+                    this.say_aside(cx);
+                }
                 Event::Notice(notice) => {
-                    let tone = if notice.refused { Tone::Warning } else { Tone::Good };
-                    this.say(notice.text.clone(), tone, cx);
+                    if notice.refused {
+                        this.say(notice.text.clone(), Tone::Warning, cx);
+                    } else {
+                        let text = this.session.read(cx).with_aside(notice.text.clone());
+                        this.say(text, Tone::Good, cx);
+                    }
                 }
                 _ => {}
             }),
@@ -816,8 +823,18 @@ impl Floors {
         cx.notify();
     }
 
+    /// Says what an edit did beside what it was for, unless that has been said with it.
+    fn say_aside(&mut self, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let now = session.editor().revision();
+        if session.aside().is_some() && self.said.as_ref().is_none_or(|s| s.undo != Some(now)) {
+            self.say_done("", cx);
+        }
+    }
+
     /// Says what was done, with a way to undo it.
     pub(super) fn say_done(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let text = self.session.read(cx).with_aside(text);
         self.say(text, Tone::Good, cx);
         let now = self.session.read(cx).editor().revision();
         if let Some(said) = &mut self.said {

@@ -119,7 +119,7 @@ fn work(d: &mut Document, dice: &mut Dice) {
         29 if d.locations.len() < 20 => drop(areas::duplicate(d, &place)),
         30 if d.locations.len() > 6 => {
             let to = d.locations.at(0).unwrap().id.clone();
-            let _ = areas::merge(d, &place, &to);
+            areas::merge(d, &place, &to);
         }
         31 => {
             d.devices.update(device.as_str(), |d| d.rack_id = d.rack_id.is_none().then_some(rack));

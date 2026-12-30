@@ -35,7 +35,7 @@ use super::{
     palette::hex,
     picture::RackRow,
     room_list::Home,
-    rooms::{Later, Named, fill, lengths},
+    rooms::{Later, Named, fill},
     view::{Gesture, RackDesigner, Schedule},
     zones,
 };
@@ -334,9 +334,8 @@ impl RackDesigner {
         moved: bool,
         cx: &mut Context<Self>,
     ) {
-        let mut lost = 0;
-        if self.edit("Move rack", cx, |d| lost = areas::put(d, &racks, place.as_ref(), before.as_ref())) {
-            self.say_moved(&racks, place, lost, moved, cx);
+        if self.edit("Move rack", cx, |d| areas::put(d, &racks, place.as_ref(), before.as_ref())) {
+            self.say_moved(&racks, place, moved, cx);
         }
     }
 
@@ -350,20 +349,12 @@ impl RackDesigner {
         moved: bool,
         cx: &mut Context<Self>,
     ) {
-        let mut lost = 0;
-        if self.edit("Move rack", cx, |d| lost = areas::stand(d, &racks, exact.as_ref(), before.as_ref())) {
-            self.say_moved(&racks, place, lost, moved, cx);
+        if self.edit("Move rack", cx, |d| areas::stand(d, &racks, exact.as_ref(), before.as_ref())) {
+            self.say_moved(&racks, place, moved, cx);
         }
     }
 
-    fn say_moved(
-        &mut self,
-        racks: &[Id],
-        place: Option<Id>,
-        lost: usize,
-        moved: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn say_moved(&mut self, racks: &[Id], place: Option<Id>, moved: bool, cx: &mut Context<Self>) {
         // The room they came from still shows, and the one they are in now has to.
         if self.zone.as_ref().is_some_and(|zone| *zone != place) {
             self.zone = None;
@@ -382,7 +373,7 @@ impl RackDesigner {
             None if racks.len() == 1 => format!("{what} is in no room now."),
             None => format!("{what} are in no room now."),
         };
-        self.say_done(format!("{to}{}", lengths(lost)), cx);
+        self.say_done(to, cx);
     }
 
     /// Shows what is known about an area.
@@ -749,7 +740,6 @@ impl RackDesigner {
         let (inside, home) = (form.home.inside.clone(), form.home.made(cx));
         let colour = form.colour.map(str::to_owned);
         let mut made = None;
-        let mut lost = 0;
         let done = self.edit("New room", cx, |d| {
             let home = home.map(|place| {
                 let id = place.id.clone();
@@ -758,7 +748,7 @@ impl RackDesigner {
             });
             let place = areas::make(d, &name, home.or(inside), colour);
             if !racks.is_empty() {
-                lost = areas::put(d, &racks, Some(&place), None);
+                areas::put(d, &racks, Some(&place), None);
             }
             made = Some(place);
         });
@@ -774,8 +764,7 @@ impl RackDesigner {
             self.choose_area(Some(place), cx);
         }
         let hint = if racks.is_empty() { " Now add a rack to it, or drag one in." } else { "" };
-        let lengths = if lost > 0 { " Cables that now run between rooms have no length." } else { "" };
-        self.say_done(format!("Made {name}.{hint}{lengths}"), cx);
+        self.say_done(format!("Made {name}.{hint}"), cx);
     }
 
     pub(super) fn render_area_form(&self, form: &AreaForm, cx: &mut Context<Self>) -> Div {

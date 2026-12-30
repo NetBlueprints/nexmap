@@ -561,6 +561,7 @@ impl Choices {
         PlanOptions {
             arranged: self.arranged,
             names: self.labels,
+            addresses: true,
             ground: match self.ground {
                 Ground::White => Some([255; 3]),
                 Ground::Dark => Some(DARK),

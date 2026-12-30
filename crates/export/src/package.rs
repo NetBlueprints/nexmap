@@ -15,15 +15,16 @@ use crate::{
     names::{self, line, plural},
     onesheet::{self, SheetOptions},
     pages::{self, Pages, PdfOptions},
-    progress, racks,
+    progress,
+    racks::{self, ElevationOptions},
     services::{self, PlanOptions},
     sheet::{Page, Paper},
 };
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PackageOptions {
-    /// How the diagram is drawn. Its scope is ignored: a package is always the
-    /// whole project.
+    /// How the diagram is drawn, and whether any drawing says names or addresses. What its scope
+    /// leaves out is in the lists all the same.
     pub diagram: DiagramOptions,
     /// Pixels to a unit of the drawing in the PNG.
     pub scale: f64,
@@ -109,7 +110,7 @@ pub fn has_diagram(document: &Document) -> bool {
 /// The whole project: the editable file, the diagram as SVG, PNG and PDF, the lists,
 /// the documentation, and for racks their drawings and install packet.
 pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, ExportError> {
-    let diagram = DiagramOptions { scope: Scope::Whole, ..options.diagram.clone() };
+    let diagram = options.diagram.clone();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut notes = Vec::new();
     let project = match &options.project {
@@ -168,6 +169,8 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
     }
     if !document.services.is_empty() {
         let plan = PlanOptions {
+            names: diagram.labels,
+            addresses: diagram.addresses,
             paper: options.paper,
             date: diagram.date.clone(),
             author: diagram.author.clone(),
@@ -198,7 +201,13 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
             "racks/install-packet.pdf",
             racks::install_packet(document, all, options.paper, diagram.stamp(), options.unit),
         );
-        add("racks/elevation.svg", racks::elevation_svg(document, all, &racks::ElevationOptions::default()));
+        let racks = ElevationOptions {
+            names: diagram.labels,
+            unit: options.unit,
+            author: diagram.author.clone(),
+            ..Default::default()
+        };
+        add("racks/elevation.svg", racks::elevation_svg(document, all, &racks));
         add("racks/cables.csv", csv::cable_schedule(document, all, options.unit));
         if document.racks.iter().any(|r| r.location_id.is_some()) {
             add("racks/rooms.csv", csv::areas(document));
@@ -282,7 +291,7 @@ mod tests {
     }
 
     #[test]
-    fn a_package_is_the_whole_project_whatever_is_selected() {
+    fn the_lists_of_a_package_have_all_whatever_the_diagram_leaves_out() {
         let d = office();
         let mut options = PackageOptions { scale: 0.25, ..Default::default() };
         options.diagram.scope = Scope::Only(HashSet::from(["fw-01".into()]));
@@ -291,7 +300,9 @@ mod tests {
             |name: &str| files.iter().find(|f| f.0 == name).unwrap_or_else(|| panic!("{name}")).1.clone();
         let loaded = nexmap_model::load(&get("project.nexmap"));
         assert_eq!(loaded.map(|l| l.document).ok().as_ref(), Some(&d));
-        for name in ["diagram.svg", "documentation.html", "documentation.md", "inventory.csv"] {
+        let diagram = String::from_utf8(get("diagram.svg")).unwrap();
+        assert!(diagram.contains("fw-01") && !diagram.contains("core-02"));
+        for name in ["documentation.html", "documentation.md", "inventory.csv"] {
             let text = String::from_utf8(get(name)).unwrap();
             assert!(text.contains("wh-sw") && text.contains("core-02"), "{name}");
         }

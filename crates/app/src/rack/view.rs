@@ -382,7 +382,10 @@ impl RackDesigner {
                 cx.notify();
             }),
             cx.subscribe_in(&session, window, |this, _, event: &Event, window, cx| match event {
-                Event::Edited => this.edited(cx),
+                Event::Edited => {
+                    this.edited(cx);
+                    this.say_aside(cx);
+                }
                 Event::SelectionChanged => this.selection_changed(window, cx),
                 Event::Notice(notice) if notice.refused => this.refuse(notice.text.clone(), cx),
                 Event::Notice(notice) if notice.remark => this.say(notice.text.clone(), Tone::Info, cx),
@@ -724,7 +727,17 @@ impl RackDesigner {
         self.notice.as_ref().map(|n| n.text.clone())
     }
 
+    /// Says what an edit did beside what it was for, unless that has been said with it.
+    fn say_aside(&mut self, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let now = session.editor().revision();
+        if session.aside().is_some() && self.notice.as_ref().is_none_or(|s| s.undo != Some(now)) {
+            self.say_done("", cx);
+        }
+    }
+
     pub(super) fn say_done(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let text = self.session.read(cx).with_aside(text);
         self.say(text, Tone::Good, cx);
         let now = self.session.read(cx).editor().revision();
         if let Some(notice) = &mut self.notice {

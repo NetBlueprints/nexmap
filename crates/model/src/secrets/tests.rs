@@ -221,6 +221,8 @@ fn a_design_says_where_they_are_and_gives_a_copy_without() {
     );
     let clean = document.without_secrets(Care::Plain);
     let text = crate::to_json(&clean).unwrap();
+    // Only the word that is in it: a day or an id may well have the digits of the others.
+    let holds = |text: &str| text.contains("Zq7mark");
     assert!(!holds(&text) && text.contains("Upstairs") && text.contains("Hello"));
     assert!(holds(&crate::to_json(&document).unwrap()), "the design stays as it is");
     let ordinary = with("Password: ask Robin");

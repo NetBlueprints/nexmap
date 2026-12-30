@@ -63,6 +63,11 @@ Where everything stands: your floor plans, with your devices and racks on them.
   port, as the cable is drawn in 3D, plus slack, so the length of a new cable can differ from that of one like it that you
   drew before. Lengths that a design has already stay as they are, those that were estimated too: empty the ones you want
   estimated anew. Moving an end estimates it again, unless you typed the length.
+- **A rack that moves to another room takes no wrong lengths along.** Estimated lengths go when their cables come to run
+  between rooms. Where the racks had been put in another order since, some stayed, such as 3 m to a rack that is now in
+  another room. Now all of them go, on whatever way: in Racks, on the floor, in the list of places, or with a whole row.
+  One line says how many, and undo brings them back. Lengths you typed stay, unless one is just what NexMap would have
+  estimated in that room. If you moved racks to other rooms before, look at the cables **Between rooms** once.
 - **What you switch off in the export window is not in the file.** An interactive page without **Addresses** still told them
   when you clicked a device, as the guide said and the window did not. Now none is in the file. Without **Names and
   labels** no name is in it either: not in the details, the title, the key to the colours, the search or the suggested
@@ -70,6 +75,11 @@ Where everything stands: your floor plans, with your devices and racks on them.
   goes for pictures, PDFs and rack drawings. If you export only a part, links and rules no longer name things outside it.
   In the documentation and the handoff package the switches are about the drawings, as their lists are what they are
   for, and the window says so. If you sent somebody an interactive page without addresses before, they are in that file.
+- **The handoff package and the PDF of the racks did not leave out all names either.** In the package, the drawings of the
+  racks and of the services had them, and the latter had the addresses too. In the PDF, the cables between two rooms
+  named the devices and ports at both ends. The Sheet in a package without addresses could still show one that somebody
+  had written in a role. If you sent somebody such a file from an older version, they are in it. **Rack-only gear**
+  leaves such gear off the diagram of a package now, as it says.
 - **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
   cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
   before, and lists the notes that it leaves out.

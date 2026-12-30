@@ -7,7 +7,7 @@ use std::{
 };
 
 use nexmap_engine::LengthUnit;
-use nexmap_model::{Device, Document, Id, Location, LocationKind, Rack, RackCable};
+use nexmap_model::{Device, Document, Id, Location, LocationKind, PortRef, Rack, RackCable};
 
 use crate::{
     Fleet,
@@ -389,10 +389,7 @@ fn relocate(document: &mut Document, rack: &Id, place: Option<Id>) {
 
 /// Puts racks in an area, or in none, before another rack or after the last one there. A
 /// rack that is in the area already keeps its own place, such as a row.
-///
-/// Returns how many cables lost their length, as [`set_place`] does.
-pub fn put(document: &mut Document, racks: &[Id], place: Option<&Id>, before: Option<&Id>) -> usize {
-    let estimated = estimates(document);
+pub fn put(document: &mut Document, racks: &[Id], place: Option<&Id>, before: Option<&Id>) {
     keeping_order(document, |document| {
         for id in racks {
             let Some(rack) = document.racks.get(id.as_str()) else { continue };
@@ -402,20 +399,17 @@ pub fn put(document: &mut Document, racks: &[Id], place: Option<&Id>, before: Op
         }
         line_up(document, racks, place, before);
     });
-    let_go(document, estimated)
 }
 
 /// Puts racks exactly in one place, such as a row of a room, before another rack or after
-/// the last one there. Returns how many cables lost their length.
-pub fn stand(document: &mut Document, racks: &[Id], place: Option<&Id>, before: Option<&Id>) -> usize {
-    let estimated = estimates(document);
+/// the last one there.
+pub fn stand(document: &mut Document, racks: &[Id], place: Option<&Id>, before: Option<&Id>) {
     keeping_order(document, |document| {
         for id in racks {
             relocate(document, id, place.cloned());
         }
         line_up(document, racks, place, before);
     });
-    let_go(document, estimated)
 }
 
 /// Gives racks their turn: before another, or after the last in `place`, a room or a row.
@@ -437,31 +431,36 @@ fn line_up(document: &mut Document, racks: &[Id], place: Option<&Id>, before: Op
     number(document, &row);
 }
 
-/// Says exactly where a rack is, such as the row of a room. A length that was estimated
-/// says nothing once its cable runs between areas, so it goes. Returns how many did.
-pub fn set_place(document: &mut Document, rack: &str, place: Option<&Id>) -> usize {
-    let estimated = estimates(document);
+/// Says exactly where a rack is, such as the row of a room.
+pub fn set_place(document: &mut Document, rack: &str, place: Option<&Id>) {
     keeping_order(document, |d| relocate(d, &rack.into(), place.cloned()));
-    let_go(document, estimated)
 }
 
-/// The cables whose length is the one that would be estimated.
-fn estimates(document: &Document) -> Vec<Id> {
-    let fleet = Fleet::new(document);
-    let lengths = Lengths::new(&fleet, LengthUnit::default());
-    let cables = document
-        .rack_cables
-        .iter()
-        .filter(|c| c.length_ft.is_some_and(|feet| lengths.is_estimate(feet, &c.a_end, &c.b_end)));
-    cables.map(|c| c.id.clone()).collect()
-}
-
-fn let_go(document: &mut Document, estimated: Vec<Id>) -> usize {
-    let fleet = Fleet::new(document);
-    let apart = |id: &Id| document.rack_cables.get(id.as_str()).is_some_and(|c| is_between(&fleet, c));
-    let gone: Vec<Id> = estimated.into_iter().filter(apart).collect();
+/// After an edit, whatever it was: a length that was estimated says nothing once its cable has
+/// come to run between areas, so it goes. One that somebody typed stays. Returns how many went.
+pub fn let_lengths_go(before: &Document, after: &mut Document) -> usize {
+    let rack = |d: &Document, end: &PortRef| d.devices.get(end.device_id.as_str())?.rack_id.clone();
+    let went = |end: &PortRef| rack(before, end) != rack(after, end);
+    // This is asked after every edit, and nearly none of them moves a rack.
+    if before.racks == after.racks
+        && before.locations == after.locations
+        && !after.rack_cables.iter().any(|c| went(&c.a_end) || went(&c.b_end))
+    {
+        return 0;
+    }
+    let (was, now) = (Fleet::new(before), Fleet::new(after));
+    let lengths = Lengths::new(&was, LengthUnit::default());
+    let gone = after.rack_cables.iter().filter(|c| {
+        let old = before.rack_cables.get(c.id.as_str());
+        is_between(&now, c)
+            && old.is_some_and(|old| {
+                old.length_ft == c.length_ft
+                    && old.length_ft.is_some_and(|feet| lengths.may_be_estimate(feet, &old.a_end, &old.b_end))
+            })
+    });
+    let gone: Vec<Id> = gone.map(|c| c.id.clone()).collect();
     for id in &gone {
-        document.rack_cables.update(id.as_str(), |c| c.length_ft = None);
+        after.rack_cables.update(id.as_str(), |c| c.length_ft = None);
     }
     gone.len()
 }
@@ -621,36 +620,33 @@ pub fn holds(document: &Document, place: &Id) -> Holds {
 
 /// Deletes a room. Its rows go with it. Other places in it, and devices that stand there
 /// without being in one of its racks, move out to the place round it, or to the room the
-/// racks go to. Returns how many cables lost their length, as [`put`] does.
-pub fn remove(document: &mut Document, place: &Id, fate: &Fate) -> usize {
-    keeping_order(document, |document| take_away(document, place, fate))
+/// racks go to.
+pub fn remove(document: &mut Document, place: &Id, fate: &Fate) {
+    keeping_order(document, |document| take_away(document, place, fate));
 }
 
-fn take_away(document: &mut Document, place: &Id, fate: &Fate) -> usize {
+fn take_away(document: &mut Document, place: &Id, fate: &Fate) {
     if !document.locations.contains(place.as_str()) {
-        return 0;
+        return;
     }
     let racks = racks_of(document, place);
     let (rows, places) = inside(document, place);
     let up = document.locations.get(place.as_str()).and_then(|l| l.parent_id.clone());
     let up = up.filter(|id| document.locations.contains(id.as_str()) && !rows.contains(id) && id != place);
-    let mut lost = 0;
     let mut out = up.clone();
     match fate {
-        Fate::Stay => lost = put(document, &racks, None, None),
+        Fate::Stay => put(document, &racks, None, None),
         Fate::Move(to) if to != place && document.locations.contains(to.as_str()) => {
-            let estimated = estimates(document);
             for id in &racks {
                 let row = document.racks.get(id.as_str()).and_then(|r| row_of(document, r)).cloned();
                 let to = row.map_or(to.clone(), |row| row_in(document, to, &row));
                 relocate(document, id, Some(to));
             }
             line_up(document, &racks, Some(to), None);
-            lost = let_go(document, estimated);
             out = Some(to.clone());
         }
         // The room they were to go to is not there.
-        Fate::Move(_) => lost = put(document, &racks, None, None),
+        Fate::Move(_) => put(document, &racks, None, None),
         Fate::Delete => {
             let own: HashSet<&Id> = racks.iter().collect();
             let gear =
@@ -673,7 +669,6 @@ fn take_away(document: &mut Document, place: &Id, fate: &Fate) -> usize {
     }
     document.locations.retain(|l| !gone.contains(&l.id));
     document.forget_places(&gone.into_iter().cloned().collect());
-    lost
 }
 
 /// The row of a room with the name of another, made if it is not there.
@@ -693,16 +688,15 @@ pub fn row_in(document: &mut Document, room: &Id, like: &Location) -> Id {
     id
 }
 
-/// Puts everything of one room in another, its note too, and deletes the first. Returns how
-/// many cables lost their length.
-pub fn merge(document: &mut Document, from: &Id, into: &Id) -> usize {
+/// Puts everything of one room in another, its note too, and deletes the first.
+pub fn merge(document: &mut Document, from: &Id, into: &Id) {
     if from == into || !document.locations.contains(into.as_str()) {
-        return 0;
+        return;
     }
     let note = document.locations.get(from.as_str()).and_then(|l| l.notes.clone()).unwrap_or_default();
     // Where the one was, the other is now as well.
     document.move_outlines(from, into);
-    let lost = remove(document, from, &Fate::Move(into.clone()));
+    remove(document, from, &Fate::Move(into.clone()));
     let note = note.trim();
     document.locations.update(into.as_str(), |l| {
         let own = l.notes.clone().unwrap_or_default();
@@ -710,7 +704,6 @@ pub fn merge(document: &mut Document, from: &Id, into: &Id) -> usize {
             l.notes = Some(if own.trim().is_empty() { note.to_owned() } else { format!("{own}\n{note}") });
         }
     });
-    lost
 }
 
 /// Makes another room like one, beside it: its rows, its racks with their gear, and the
@@ -853,8 +846,11 @@ mod tests {
         doc.rack_cables.update("same", |c| c.length_ft = estimate);
         doc.rack_cables.insert(cable("measured", ("sa", "sa-2"), ("sc", "sc-2")));
         doc.rack_cables.update("measured", |c| c.length_ft = Some(33.3));
-        assert_eq!(put(&mut doc, &["d".into()], Some(&"server".into()), None), 0, "it is there already");
-        assert_eq!(put(&mut doc, &["c".into()], Some(&"reception".into()), None), 1);
+        let was = doc.clone();
+        put(&mut doc, &["d".into()], Some(&"server".into()), None);
+        assert_eq!(let_lengths_go(&was, &mut doc), 0, "it is there already");
+        put(&mut doc, &["c".into()], Some(&"reception".into()), None);
+        assert_eq!(let_lengths_go(&was, &mut doc), 1);
         let length = |id: &str| doc.rack_cables.get(id).unwrap().length_ft;
         assert_eq!((length("same"), length("measured")), (None, Some(33.3)));
         // And no new one is made up.
