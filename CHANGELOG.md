@@ -56,6 +56,8 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - A phone or a camera with a cable was listed as a fault for being in no rack, and lowered the score. Now it does neither.
 - The next power cord goes to the nearest free outlet that fits, for the second input of a transfer switch too, and it is
   the one that the plan and the lists name. The list of power cords names it as well, as "not plugged in".
+- **Import a spreadsheet** takes a column such as "Used by", "User", "Assigned to" or "Person" for the owner. It says at
+  the top and at the bottom which columns are not used, and before the import how many zones it will draw round sites.
 - **Import a spreadsheet** knows the words that **Paste a parts list** knows, such as "Core switch".
 - A "Tablet" in an import, in NexText or in the list of Lifelines is a tablet, so "every tablet" finds it, and
   "every smartphone" does not.

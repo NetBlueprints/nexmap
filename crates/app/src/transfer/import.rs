@@ -25,7 +25,7 @@ use nexmap_rack::joining::{link_questions, settle_new_cables, settle_new_links};
 use super::{
     Close, Go, PasteHere,
     bits::{Frame, key, menu, mono, notes, nothing, quiet, scene, scrolls, segments, toggle, working},
-    review::{Controls, Found, Input, Map, Read, Review, Trouble, landed, look, summary},
+    review::{Controls, Found, Input, Map, Read, Review, Trouble, landed, look, summary, zones},
     save::{count, guard, no_dialog},
 };
 use crate::{
@@ -470,6 +470,7 @@ impl ImportWindow {
             Some(preview) => {
                 change(preview);
                 review.totals = preview.totals();
+                review.zones = zones(preview, &self.design);
             }
             None => self.waiting.push(Box::new(change)),
         }
@@ -627,7 +628,7 @@ impl ImportWindow {
                     }
                     Ok((preview, changed, applied, _, answers)) => {
                         let same = this.session.read(cx).editor().revision() == this.revision;
-                        let (mut shown, mut came) = (Vec::new(), Totals::default());
+                        let (mut shown, mut came) = (Vec::new(), Default::default());
                         let done = this.session.update(cx, |session, cx| {
                             session.edit_large(VersionReason::BeforeImport, "Import", cx, |design| {
                                 let before = design.clone();
@@ -648,7 +649,7 @@ impl ImportWindow {
                             })
                         });
                         if done {
-                            let words = summary(&came).into();
+                            let words = summary(&came.0, came.1).into();
                             cx.emit(ImportEvent::Imported { shown, words });
                         } else {
                             this.problem.get_or_insert("The design already holds all of this.".into());
@@ -952,13 +953,25 @@ impl ImportWindow {
                         .child(quiet(review.format.label(), cx)),
                 ),
         );
+        // Said at the top, as whoever misses a column has to match it before the import.
+        if let Controls::Table { unused, .. } = &review.controls
+            && !unused.is_empty()
+        {
+            let named: Vec<&str> = unused.iter().take(12).map(String::as_str).collect();
+            let words = format!("{}: {}", not_used(unused.len()), named.join(", "));
+            out = out.child(div().debug_selector(|| "import-unused".into()).child(notes(
+                Tone::Warning,
+                [SharedString::from(words)],
+                cx,
+            )));
+        }
         // A row that brings another number than it asks for is said before anything else.
         if review.amounts > 0 {
             out = out.child(self.render_notes(review, cx));
         }
         out = match &review.controls {
             Controls::None => out,
-            Controls::Table { kind, first, heading_row, headings, columns, unused } => {
+            Controls::Table { kind, first, heading_row, headings, columns, .. } => {
                 let kinds = [
                     (TableKind::Devices, "Devices"),
                     (TableKind::Links, "Links"),
@@ -978,17 +991,6 @@ impl ImportWindow {
                 )
                 .child(self.render_heading_row(first, *heading_row, cx))
                 .child(self.render_columns(headings, columns, cx))
-                .when(!unused.is_empty(), |el| {
-                    let named: Vec<&str> = unused.iter().take(12).map(String::as_str).collect();
-                    el.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(eyebrow("Columns not used", cx))
-                            .child(quiet(named.join(", "), cx)),
-                    )
-                })
             }
             Controls::Drawing { pages, stencils, with_notes } => {
                 let this = cx.entity().downgrade();
@@ -1793,7 +1795,12 @@ impl ImportWindow {
             }
             (_, Some(review)) if review.rows.is_empty() => quiet("There is nothing to import.", cx),
             (_, Some(review)) => {
-                let sum = summary(&review.totals);
+                let mut sum = summary(&review.totals, review.zones);
+                if let Controls::Table { unused, .. } = &review.controls
+                    && !unused.is_empty()
+                {
+                    sum += &format!(" {}.", not_used(unused.len()));
+                }
                 let words = review.doubles().map_or(sum.clone(), |doubles| format!("{sum} {doubles}"));
                 quiet(words, cx).text_color(cx.theme().foreground)
             }
@@ -1843,6 +1850,10 @@ impl ImportWindow {
             )
         })
     }
+}
+
+fn not_used(columns: usize) -> String {
+    format!("{} not used", super::save::count(columns, "column is", "columns are"))
 }
 
 /// What is on the clipboard that could be imported.

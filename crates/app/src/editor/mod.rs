@@ -63,7 +63,7 @@ pub use scene::Plane;
 pub use session::{Event, Notice, Outcome, Session, Tool, is_blank};
 #[cfg(feature = "frames")]
 pub use shots::shots;
-pub(crate) use sites::in_order;
+pub(crate) use sites::{in_order, zones_to_come};
 pub use viewport::{MIN_SCALE, Viewport};
 pub use workbench::{Workbench, WorkbenchEvent};
 pub use writer::{Bold, InlineCode, Italic, ProseField, Source, Underline};

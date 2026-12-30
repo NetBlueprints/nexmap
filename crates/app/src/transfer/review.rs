@@ -14,6 +14,7 @@ use nexmap_import::{
     TableKind, Target, Totals, is_picture, looks_like_compose, read, read_picture, read_text,
 };
 use nexmap_model::{DeviceType, Document, Id, hidden};
+use nexmap_plan::sites::is_site_zone;
 
 use super::save;
 use crate::editor::preview_picture;
@@ -150,6 +151,8 @@ pub struct Review {
     /// What looks like a password, and is left out unless it is ticked.
     pub withheld: Vec<crate::secrets::Row>,
     pub totals: Totals,
+    /// The zones that a list gets when it is put in order.
+    pub zones: usize,
     pub controls: Controls,
     /// Whether each row would be applied: ticked, with all it needs.
     pub used: Vec<bool>,
@@ -213,6 +216,7 @@ impl Review {
                 })
                 .collect(),
             totals: preview.totals(),
+            zones: zones(preview, design),
             controls: controls(preview, design),
             used: Vec::new(),
         };
@@ -542,21 +546,36 @@ fn map(preview: &Preview) -> Map {
     Map { dots, lines }
 }
 
+/// Counted on a copy, so that what is said before the import is what comes.
+pub fn zones(preview: &Preview, design: &Document) -> usize {
+    // A list of thousands is not put in order, and a design with something in it is left alone.
+    let few = (1..=3_000).contains(&preview.totals().devices);
+    if !few || !design.devices.is_empty() || !matches!(preview.source, Source::Table(_)) {
+        return 0;
+    }
+    let mut after = design.clone();
+    preview.apply(&mut after);
+    crate::editor::zones_to_come(design, &after)
+}
+
 /// What an import has brought, counted in the design itself and not in what was planned.
-pub fn landed(before: &Document, after: &Document, updates: usize) -> Totals {
-    Totals {
+pub fn landed(before: &Document, after: &Document, updates: usize) -> (Totals, usize) {
+    let objects = || after.objects.iter().filter(|o| !before.objects.contains(o.id.as_str()));
+    let zones = objects().filter(|o| is_site_zone(&o.id)).count();
+    let totals = Totals {
         devices: after.devices.iter().filter(|o| !before.devices.contains(o.id.as_str())).count(),
         links: after.links.iter().filter(|o| !before.links.contains(o.id.as_str())).count(),
         vlans: after.vlans.iter().filter(|o| !before.vlans.contains(o.id.as_str())).count(),
         subnets: after.subnets.iter().filter(|o| !before.subnets.contains(o.id.as_str())).count(),
         cables: after.rack_cables.iter().filter(|o| !before.rack_cables.contains(o.id.as_str())).count(),
-        objects: after.objects.iter().filter(|o| !before.objects.contains(o.id.as_str())).count(),
+        objects: objects().count() - zones,
         updates,
-    }
+    };
+    (totals, zones)
 }
 
-/// What an import adds and changes, in words.
-pub fn summary(totals: &Totals) -> String {
+/// What an import adds and changes, in words, with the zones that it draws round sites.
+pub fn summary(totals: &Totals, zones: usize) -> String {
     let parts: Vec<String> = [
         (totals.devices, "device", "devices"),
         (totals.links, "link", "links"),
@@ -578,12 +597,12 @@ pub fn summary(totals: &Totals) -> String {
         0 => String::new(),
         n => format!("Makes {} to what is there.", save::count(n, "change", "changes")),
     };
-    match (adds.is_empty(), changes.is_empty()) {
-        (true, true) => "Nothing is ticked.".into(),
-        (true, false) => changes,
-        (false, true) => adds,
-        _ => format!("{adds} {changes}"),
-    }
+    let drawn = match zones {
+        0 => String::new(),
+        n => format!("Draws a zone round each of the {n} sites."),
+    };
+    let said: Vec<String> = [adds, drawn, changes].into_iter().filter(|s| !s.is_empty()).collect();
+    if said.is_empty() { "Nothing is ticked.".into() } else { said.join(" ") }
 }
 
 #[cfg(test)]
@@ -616,10 +635,25 @@ mod tests {
     #[test]
     fn a_summary_reads_as_a_sentence() {
         let totals = Totals { devices: 1, links: 2, vlans: 3, ..Default::default() };
-        assert_eq!(summary(&totals), "Adds 1 device, 2 links and 3 VLANs.");
-        assert_eq!(summary(&Totals::default()), "Nothing is ticked.");
+        assert_eq!(summary(&totals, 0), "Adds 1 device, 2 links and 3 VLANs.");
+        assert_eq!(summary(&Totals::default(), 0), "Nothing is ticked.");
         let totals = Totals { updates: 1, ..Default::default() };
-        assert_eq!(summary(&totals), "Makes 1 change to what is there.");
+        assert_eq!(summary(&totals, 0), "Makes 1 change to what is there.");
+    }
+
+    #[test]
+    fn the_zones_that_a_list_gets_are_said_before_and_after() {
+        let rows = (0..14).map(|n| format!("sw-{n},switch,{}\n", ["North", "South"][n % 2]));
+        let csv = format!("Name,Type,Site\n{}", rows.collect::<String>());
+        let design = Document::new("Test");
+        let Ok(read) = digest(Input::Text(csv), &design, None) else { panic!("a list") };
+        let before = summary(&read.review.totals, read.review.zones);
+        assert_eq!(before, "Adds 14 devices. Draws a zone round each of the 2 sites.");
+        let mut after = design.clone();
+        let applied = read.preview.apply(&mut after);
+        let after = crate::editor::in_order(&design, &after, &applied.devices).expect("in order");
+        let (totals, zones) = landed(&design, &after, 0);
+        assert_eq!(summary(&totals, zones), before);
     }
 
     /// Whatever is read, nothing that the window shows has a password in it, also where that

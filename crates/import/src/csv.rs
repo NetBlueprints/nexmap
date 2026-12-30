@@ -177,7 +177,7 @@ const DEVICES: Headings = &[
     (Field::Status, &["status", "state", "lifecycle"]),
     (Field::Serial, &["serial", "serial_number", "serial_no", "serial_nr"]),
     (Field::AssetTag, &["asset_tag", "asset", "asset_number", "asset_no", "inventory_number"]),
-    (Field::Owner, &["owner", "owned_by"]),
+    (Field::Owner, &["owner", "owned_by", "used_by", "user", "assigned_to", "person"]),
     (Field::Warranty, &["warranty_expiry", "warranty_ends", "warranty"]),
 ];
 const LINKS: Headings = &[
@@ -404,6 +404,10 @@ fn guess_columns(kind: TableKind, headings: &[String]) -> HashMap<Field, usize> 
         if let Some((column, _)) = found {
             columns.insert(*field, column);
         }
+    }
+    // Beside a password, a user is a name to sign in with.
+    if headings.iter().any(|h| is_secret_name(h)) {
+        columns.retain(|field, column| *field != Field::Owner || keys[*column] != "user");
     }
     if kind == TableKind::Devices && !columns.contains_key(&Field::Name) {
         let known = if columns.contains_key(&Field::Quantity) { &ITEMS[..] } else { &ITEMS[..5] };
@@ -1738,6 +1742,18 @@ mod tests {
         assert_eq!(names("Item,Name,Qty\n7,sw-1,1\n8,sw-2,0\n"), ["sw-1 generic"]);
         let table = Table::read("Item,Notes\nServer,by the door\n").unwrap();
         assert_eq!((table.missing_column(), table.unused_columns()), (None, Vec::new()));
+    }
+
+    #[test]
+    fn whoever_uses_a_device_is_its_owner() {
+        let owner = |head: &str| {
+            let table = Table::read(&format!("Name,{head}\nsw-1,Kim,x\n")).unwrap();
+            table.column(Field::Owner).map(|c| table.headings()[c].clone())
+        };
+        for head in ["Used by,Ext", "User,Ext", "Assigned to,Ext", "Person,Ext", "Owner,User"] {
+            assert_eq!(owner(head).as_deref(), head.split(',').next(), "{head}");
+        }
+        assert_eq!(owner("User,Password"), None, "a name to sign in with");
     }
 
     #[test]

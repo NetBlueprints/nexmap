@@ -312,6 +312,22 @@ pub fn shots() -> Vec<Shot> {
     add("import-columns", WIDE, harbour, Nowhere, |t, w, cx| {
         t.import(Some(Input::Text(CSV.replace("Hostname", "Label on the box"))), w, cx);
     });
+    for (name, size) in [("import-unused", WIDE), ("import-unused-small", SMALL)] {
+        add(
+            name,
+            size,
+            || Document::new("Untitled"),
+            Nowhere,
+            |t, w, cx| {
+                let row = |n: usize| {
+                    let (kind, site) = (["Desktop", "Phone"][n % 2], ["North", "South"][n / 7]);
+                    format!("{kind} {n},{kind},{site},Person {n},10.0.{}.{n},Blue\n", n / 7)
+                };
+                let rows: String = (0..14).map(row).collect();
+                t.import(Some(Input::Text(format!("Name,Type,Site,Used by,IP,Colour\n{rows}"))), w, cx);
+            },
+        );
+    }
     add("import-output", WIDE, harbour, Nowhere, |t, w, cx| {
         t.import(Some(Input::Text(OUTPUT.into())), w, cx);
     });
