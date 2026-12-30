@@ -5,7 +5,6 @@
 //! into the script, so nothing in a design can run.
 
 use std::{
-    borrow::Cow,
     collections::{HashMap, HashSet},
     fmt::Write,
 };
@@ -159,11 +158,7 @@ fn of_page(options: &DiagramOptions) -> (DiagramOptions, bool) {
 fn drawn<'a>(taken: &'a Taken) -> diagram::Scene<'a> {
     let mut scene = taken.scene();
     if !taken.options.addresses {
-        scene.drawing.change_texts(&mut |t| {
-            if let Cow::Owned(text) = without_addresses(&t.text) {
-                t.text = text;
-            }
-        });
+        scene.drawing.hide_addresses();
     }
     scene
 }

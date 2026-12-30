@@ -222,6 +222,9 @@ impl Made {
                 };
                 made.items.extend(logo.draw(room, Anchor::End));
             }
+            if !self.options.addresses {
+                made.hide_addresses();
+            }
             made
         };
         self.sheet.pages.iter().enumerate().take(most).map(draw).collect()

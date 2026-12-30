@@ -1,12 +1,15 @@
 //! A drawing as plain shapes. Every picture is built once as a [`Drawing`], and
 //! SVG, PNG, JPG and PDF are all written from it, so they cannot disagree.
 
-use std::{collections::BTreeMap, rc::Rc};
+use std::{borrow::Cow, collections::BTreeMap, rc::Rc};
 
 use nexmap_art::Rgb;
 use nexmap_model::{Point, Rect};
 
-use crate::fonts::{self, Font};
+use crate::{
+    bare::without_addresses,
+    fonts::{self, Font},
+};
 
 /// Turns and moves points: `x' = a·x + c·y + e`, `y' = b·x + d·y + f`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -386,6 +389,15 @@ impl Drawing {
             }
         }
         walk(&mut self.items, change);
+    }
+
+    /// Leaves out the addresses in every text, also those that somebody wrote in a name or a role.
+    pub(crate) fn hide_addresses(&mut self) {
+        self.change_texts(&mut |t| {
+            if let Cow::Owned(text) = without_addresses(&t.text) {
+                t.text = text;
+            }
+        });
     }
 
     /// Calls `visit` with every text, those in groups and symbols included.

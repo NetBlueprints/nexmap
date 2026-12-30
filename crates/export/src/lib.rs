@@ -18,6 +18,7 @@ pub mod document;
 pub mod draw;
 pub mod floors;
 pub mod fonts;
+mod fronts;
 pub mod labels;
 pub mod logo;
 mod names;

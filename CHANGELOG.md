@@ -65,6 +65,11 @@ Where everything stands: your floor plans, with your devices and racks on them.
   goes for pictures, PDFs and rack drawings. If you export only a part, links and rules no longer name things outside it.
   In the documentation and the handoff package the switches are about the drawings, as their lists are what they are
   for, and the window says so. If you sent somebody an interactive page without addresses before, they are in that file.
+- **The handoff package and the PDF of the racks did not leave out all names either.** In the package, the drawings of the
+  racks and of the services had them, and the latter had the addresses too. In the PDF, the cables between two rooms
+  named the devices and ports at both ends. The Sheet in a package without addresses could still show one that somebody
+  had written in a role. If you sent somebody such a file from an older version, they are in it. **Rack-only gear**
+  leaves such gear off the diagram of a package now, as it says.
 - **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
   cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
   before, and lists the notes that it leaves out.

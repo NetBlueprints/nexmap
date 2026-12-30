@@ -165,7 +165,7 @@ pub(super) fn write(outline: &Outline, document: &Document, options: &DiagramOpt
     let mut drawn = String::new();
     let mut used = Used::default();
     let (drawing, label) = if only_racks {
-        let options = crate::racks::ElevationOptions::default();
+        let options = crate::racks::ElevationOptions { names: options.labels, ..Default::default() };
         (
             crate::racks::plain_elevation(document, nexmap_rack::schedules::Scope::All, &options),
             "Rack drawing",

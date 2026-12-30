@@ -2,6 +2,7 @@
 //! spreadsheet. Without names, nothing of it says whose it is.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
     f64::consts::PI,
     rc::Rc,
@@ -23,7 +24,9 @@ use crate::{
     csv,
     draw::{Affine, Anchor, Drawing, Item, Paint, Seg, Text},
     fonts::Font,
-    logo, names, pdf, raster,
+    logo, names,
+    onesheet::unaddressed,
+    pdf, raster,
     sheet::{self, Cell, Column, Flow, Head, Page, Paper},
     svg::{self, Fonts},
 };
@@ -33,6 +36,8 @@ pub struct PlanOptions {
     pub arranged: Arranged,
     /// Names, addresses, ports and places. Without them each thing says only what kind it is.
     pub names: bool,
+    /// With the addresses of everything, where there are names.
+    pub addresses: bool,
     /// `None` is transparent.
     pub ground: Option<Rgb>,
     pub paper: Paper,
@@ -47,6 +52,7 @@ impl Default for PlanOptions {
         Self {
             arranged: Arranged::ByMachine,
             names: true,
+            addresses: true,
             ground: Some(WHITE),
             paper: Paper::A4,
             date: names::today(),
@@ -548,22 +554,32 @@ fn on_sheet(
     // Names under the last machines may reach a little past the edge.
     let view = Rect { x: -PADDING, y: -PADDING, width: w + 2. * PADDING + 12., height: h + 2. * PADDING };
     let title = design.document.as_ref().map(|d| d.project.name.clone()).filter(|_| options.names);
-    Drawing {
+    let mut out = Drawing {
         title: title.unwrap_or_default(),
         view,
         ground: options.ground,
         symbols,
         items: pen.items,
         ..Drawing::default()
+    };
+    if !options.addresses {
+        out.hide_addresses();
     }
+    out
 }
 
 /// The plan as one drawing.
 pub fn draw(document: &Document, options: &PlanOptions) -> Drawing {
+    let document = &*addressed(document, options);
     let design = Design::new(document);
     let sheet = lay(&design, options.arranged, PAGE);
     let pictures = own_pictures(document, options.ground.unwrap_or(WHITE));
     on_sheet(&design, &sheet, options, &pictures)
+}
+
+/// The design without its addresses, where they are left out.
+fn addressed<'a>(document: &'a Document, options: &PlanOptions) -> Cow<'a, Document> {
+    if options.addresses { Cow::Borrowed(document) } else { Cow::Owned(unaddressed(document)) }
 }
 
 /// Without names nothing says whose it is, the name of the file neither.
@@ -618,6 +634,7 @@ fn fits(drawing: &Drawing, body: Rect) -> f64 {
 
 fn pages(document: &Document, options: &PlanOptions) -> Vec<Drawing> {
     let options = &PlanOptions { ground: Some(WHITE), ..options.clone() };
+    let document = &*addressed(document, options);
     let design = Design::new(document);
     let pictures = own_pictures(document, WHITE);
     let head = if options.names { Head::of(document) } else { Head::default() };
@@ -692,6 +709,9 @@ fn pages(document: &Document, options: &PlanOptions) -> Vec<Drawing> {
         author: if options.names { options.author.clone() } else { String::new() },
     };
     sheet::number(&mut out, &stamp, &head, 0);
+    if !options.addresses {
+        out.iter_mut().for_each(Drawing::hide_addresses);
+    }
     out
 }
 

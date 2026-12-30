@@ -543,9 +543,11 @@ impl ExportWindow {
     fn lists_have_all(&self) -> &'static str {
         match self.choices.kind {
             Kind::Package => {
-                "These are about the drawings. The lists and the project file have names, addresses and all gear either way."
+                "These are about the drawings. The lists and the project file have names, addresses and all gear either way. The Sheet, the racks and the services are drawn with all gear."
             }
-            _ => "These are about the drawing. The lists have names, addresses and all gear either way.",
+            _ => {
+                "These are about the drawing. The lists have names, addresses and all gear either way, and the Sheet has all gear."
+            }
         }
     }
 
