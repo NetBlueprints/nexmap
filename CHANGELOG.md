@@ -96,6 +96,11 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **The score of some racks falls, by up to 10 points.** Where a strip or a transfer switch trips, gear on one feed was
   hidden behind that, so a rack could score better because something in it trips. The score and the suggestions see such
   gear now.
+- **The score of a rack with cables to phones, cameras or access points in the rooms rises**, by up to 25 points. They count
+  neither as faults nor as weak points of the rack any more. In 36,000 made-up racks without such a cable, 398 scores
+  fell and none rose. With a few of these in each, 33,520 rose and 224 fell.
+- **A drawing without names** lists its places from A on, names several VLANs of one device by their letters alone, so
+  that these stay clear of what is beside them, and says "Without names" in the title block of a blueprint, not "Untitled".
 - Undoing **Add rack gear to the diagram** clears the selection and goes back to what you saw before.
 - The guide says how to start NexMap from the `.tar.gz`, and that a rule about workstations stands beside one about PCs.
 - **A file dropped right after a key was pressed** is taken now. Before, nothing happened until the pointer had moved.

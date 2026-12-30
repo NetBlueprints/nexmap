@@ -101,6 +101,10 @@ fn relabel(found: &mut Found, options: &DiagramOptions, bare: Option<&Nameless>)
         group.label = own.unwrap_or_else(|| format!("{word} {}", letters(i)));
         said.insert(group.key.clone(), group.label.clone());
     }
+    if !options.labels && matches!(view.by, ColourBy::Site | ColourBy::Location) {
+        // The letters go by the list of places, and the legend was in the order of the names.
+        view.groups.sort_by_cached_key(|g| (g.label.matches(',').count(), g.label.len(), g.label.clone()));
+    }
     let mut made: HashMap<*const Tag, Arc<Tag>> = HashMap::new();
     for tag in view.devices.values_mut().chain(view.links.values_mut()) {
         let new = made.entry(Arc::as_ptr(tag)).or_insert_with(|| {
@@ -109,6 +113,13 @@ fn relabel(found: &mut Found, options: &DiagramOptions, bare: Option<&Nameless>)
                 mark.text = said.get(&mark.key).cloned().unwrap_or_default();
             }
             new.names = new.marks.iter().map(|m| m.text.as_str()).collect::<Vec<_>>().join(", ");
+            if new.marks.len() > 1 {
+                // Several stand side by side, and only the letter fits, as only the number did.
+                for mark in &mut new.marks {
+                    let own = mark.text.strip_prefix(word).map(|own| own.trim_start().to_owned());
+                    mark.text = own.unwrap_or_else(|| std::mem::take(&mut mark.text));
+                }
+            }
             Arc::new(new)
         });
         *tag = Arc::clone(new);
@@ -192,6 +203,25 @@ fn found_in(run: &str, glued: (bool, bool)) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_stand_in_order_and_fit_beside_each_other() {
+        let view = |document: &Document, by| {
+            let options = DiagramOptions { labels: false, colour_by: Some(by), ..Default::default() };
+            Taken::new(document, &options).found.view.unwrap()
+        };
+        let sites = view(&nexmap_plan::sites::example::enterprise(), ColourBy::Location);
+        let said: Vec<&str> = sites.groups.iter().map(|g| g.label.as_str()).collect();
+        assert!(said.len() > 5 && said.is_sorted(), "{said:?}");
+        let vlans = view(&nexmap_plan::templates::build("redundant-office").unwrap(), ColourBy::Vlan);
+        for tag in vlans.devices.values() {
+            let want = if tag.marks.len() > 1 { 1 } else { "VLAN A".len() };
+            assert!(
+                tag.marks.iter().all(|m| m.text.len() == want) && tag.names.starts_with("VLAN "),
+                "{tag:?}"
+            );
+        }
+    }
 
     #[test]
     fn addresses_are_hidden_and_what_only_looks_like_one_stays() {
