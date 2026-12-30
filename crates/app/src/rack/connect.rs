@@ -16,8 +16,10 @@ use nexmap_art::Icon;
 use nexmap_engine::fit::{Connector, connector, fits};
 use nexmap_model::{Device, DeviceType, Document, Id, PortRef};
 use nexmap_rack::{
+    Side,
     cabling::{
-        COLOURS, ConnectError, Plug, check_move, first_free, following, left_without, move_end, used_ports,
+        COLOURS, ConnectError, Plug, first_free, first_free_behind, following, is_from_a_room, left_without,
+        move_end, settle_move, used_ports,
     },
     placement::{Slot, belongs_in_a_rack},
     power::nearest_outlet,
@@ -29,7 +31,7 @@ use super::{
     floor::Hit,
     inspector::count_up,
     palette::hex,
-    view::RackDesigner,
+    view::{Instead, RackDesigner, Waiting},
 };
 use crate::{
     assets::icon,
@@ -37,6 +39,14 @@ use crate::{
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
 };
+
+/// What the button says that wires the ports of a panel that are not.
+pub(super) fn wire_words(count: usize) -> String {
+    match count {
+        1 => "Wire it front to back".into(),
+        n => format!("Wire all {n} front to back"),
+    }
+}
 
 /// One end of a cable, out of its port.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,6 +111,14 @@ impl RackDesigner {
                     Some((unit, takes)) => nearest_outlet(&[device], unit, &self.floor.cabled, takes),
                     None => None,
                 }
+                // What comes from the room goes to the back of a panel.
+                .or_else(|| {
+                    unit.filter(|d| !belongs_in_a_rack(d)).and(first_free_behind(
+                        device,
+                        &self.floor.cabled,
+                        from,
+                    ))
+                })
                 .or_else(|| first_free(device, &self.floor.cabled, from))
             }
             _ => None,
@@ -208,8 +226,118 @@ impl RackDesigner {
         of(own).or_else(|| outfits.get(&at.device_id).and_then(of))
     }
 
+    /// Says why a cable did not go in. Where wiring a panel front to back is all it needs, or going to
+    /// the front, it offers that, and the cable goes in with it.
+    pub(super) fn refuse_cable(&mut self, why: ConnectError, then: Waiting, cx: &mut Context<Self>) {
+        self.refuse(why.to_string(), cx);
+        match why {
+            ConnectError::NotWired { panel, .. } => self.offer_wiring(panel, then),
+            ConnectError::Behind { front, .. } => {
+                let then = match then {
+                    Waiting::Join(a, b) if a.device_id == front.device_id => Waiting::Join(front, b),
+                    Waiting::Join(a, _) => Waiting::Join(a, front),
+                    Waiting::Move(moving, _) => Waiting::Move(moving, front),
+                    Waiting::Nothing => return,
+                };
+                self.offer_instead(Instead::InFront(then));
+            }
+            _ => {}
+        }
+    }
+
+    /// What is offered without anything done is there until something is.
+    fn offer_instead(&mut self, offer: Instead) {
+        let Some(notice) = &mut self.notice else { return };
+        notice.offer = Some(offer);
+        if notice.undo.is_none() {
+            self.notice_over = Task::ready(());
+        }
+    }
+
+    /// Offers the front of a panel port, after a cable from a room went to its back.
+    pub(super) fn offer_front(&mut self, moving: Moving, front: PortRef, far: &PortRef) {
+        let side = |at: &PortRef| {
+            Some(Side::of(self.floor.device(&at.device_id)?.interface(at.iface_id.as_str())?.side.as_ref()))
+        };
+        let is_free = !self.floor.cabled.contains(&front);
+        if is_free && side(&front) == Some(Side::Front) && is_from_a_room(self.document(), far) {
+            self.offer_instead(Instead::InFront(Waiting::Move(moving, front)));
+        }
+    }
+
+    fn offer_wiring(&mut self, panel: Id, then: Waiting) {
+        let count = self.floor.device(&panel).map_or(0, nexmap_rack::trace::unwired);
+        if count > 0 {
+            self.offer_instead(Instead::Wire(panel, count, then));
+        }
+    }
+
+    /// Does what the message offers, and puts the cable in that waited for it.
+    pub(super) fn take_offer(&mut self, cx: &mut Context<Self>) {
+        match self.notice.take().and_then(|n| n.offer) {
+            Some(Instead::Wire(panel, _, then)) => {
+                self.wire_faces(&panel, cx);
+                self.edited(cx);
+                match then {
+                    Waiting::Nothing => {}
+                    Waiting::Join(a, b) => {
+                        self.connect(a, b, cx);
+                    }
+                    Waiting::Move(moving, to) => {
+                        self.move_plug(&moving, to, cx);
+                    }
+                }
+            }
+            // Just there, whatever would be usual.
+            Some(Instead::InFront(Waiting::Join(a, b))) => {
+                (self.cable_from, self.moving) = (None, None);
+                let made = self.join_pairs(vec![(a, b)], String::new(), None, cx);
+                if let Some(cable) = made.and_then(|made| made.first().cloned()) {
+                    self.choose_cable(cable, cx);
+                }
+            }
+            Some(Instead::InFront(Waiting::Move(moving, to))) => {
+                (self.cable_from, self.moving) = (None, None);
+                self.move_to(&moving, to, None, cx);
+            }
+            Some(Instead::InFront(Waiting::Nothing)) | None => cx.notify(),
+        }
+    }
+
+    /// Says that a cable is on the other side of a panel port than the one that was pressed.
+    pub(super) fn other_side_words(&self, meant: &PortRef, end: &PortRef, far: &PortRef) -> String {
+        let ((device, front), (_, behind)) = (self.port_name(meant), self.port_name(end));
+        if is_from_a_room(self.document(), far) {
+            return format!("{device} port {front}: at the back, where cables from the rooms go.");
+        }
+        let outfits = self.outfits.borrow();
+        let own = self.floor.device(&end.device_id).map(|d| outfits.get(&d.id).unwrap_or(d));
+        let side = own.and_then(|d| d.interface(end.iface_id.as_str())).map(|p| Side::of(p.side.as_ref()));
+        let (own, other) = match side {
+            Some(Side::Front) => ("cable at the back", "in front"),
+            _ => ("patch in front", "at the back"),
+        };
+        format!("{device} port {front} has its {own}. This cable is {other}, in port {behind}.")
+    }
+
+    /// Says why a cable that was let go over gear went in no port.
+    pub(super) fn say_miss(&mut self, id: &Id, from: &PortRef, cx: &mut Context<Self>) {
+        self.refuse(self.miss(id, from), cx);
+        // The back of a panel that is not wired shows no ports to let go on.
+        let bare = |d: &Device| d.device_type == DeviceType::PatchPanel && nexmap_rack::trace::unwired(d) > 0;
+        if self.side == Side::Rear && self.floor.device(id).is_some_and(bare) {
+            let name = self.port_name(from).0;
+            let panel = self.floor.device(id).map_or(String::new(), |d| d.name.clone());
+            self.refuse(
+                format!("{panel} is not wired to the back, so there is no port here for {name}."),
+                cx,
+            );
+            self.offer_wiring(id.clone(), Waiting::Nothing);
+        }
+    }
+
     /// What to say when a cable was let go over gear and went in no port.
-    pub(super) fn miss(&self, id: &Id, from: &PortRef) -> String {
+    fn miss(&self, id: &Id, from: &PortRef) -> String {
         let device = self.floor.device(id);
         // Where all of them are in use there is none to let go on.
         let is_free = |d: &Device| first_free(d, &self.floor.cabled, self.takes(from)).is_some();
@@ -244,7 +372,7 @@ impl RackDesigner {
     /// Whether what is in the hand may end at a port.
     pub(super) fn may_end(&self, from: &PortRef, moving: Option<&Moving>, to: &PortRef) -> bool {
         match moving {
-            Some(m) => check_move(&self.fitted_out([to]), m.cable.as_str(), m.plug, to).is_ok(),
+            Some(m) => settle_move(&self.fitted_out([to]), m.cable.as_str(), m.plug, to.clone()).is_ok(),
             None => self.may_connect(from, to).is_ok(),
         }
     }
@@ -267,6 +395,36 @@ impl RackDesigner {
         if self.ask_to_move(moving, &to, cx) {
             return true;
         }
+        let meant = to;
+        let settled =
+            settle_move(&self.fitted_out([&meant]), moving.cable.as_str(), moving.plug, meant.clone());
+        let to = match settled {
+            Ok(to) => to,
+            Err(why) => {
+                self.refuse_cable(why, Waiting::Move(moving.clone(), meant), cx);
+                return false;
+            }
+        };
+        let far = self.document().rack_cables.get(moving.cable.as_str()).map(|c| moving.plug.of(c).1.clone());
+        let turned = far.filter(|_| to != meant);
+        let words = turned.as_ref().map(|far| self.other_side_words(&meant, &to, far));
+        if !self.move_to(moving, to.clone(), words, cx) {
+            return false;
+        }
+        if let Some(far) = turned {
+            self.offer_front(Moving { origin: to, ..moving.clone() }, meant, &far);
+        }
+        true
+    }
+
+    /// The same, to just this port. `words` say more than where it is now.
+    fn move_to(
+        &mut self,
+        moving: &Moving,
+        to: PortRef,
+        words: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let (device, port) = self.port_name(&to);
         let unit = self.unit;
         let outfits = self.outfits.borrow().clone();
@@ -282,7 +440,8 @@ impl RackDesigner {
         self.edited(cx);
         self.choose_cable(moving.cable.clone(), cx);
         let check = if estimated { "" } else { " Its length was measured, so check it." };
-        self.say_done(format!("Moved to {device} {port}.{check}"), cx);
+        let moved = words.unwrap_or_else(|| format!("Moved to {device} {port}."));
+        self.say_done(format!("{moved}{check}"), cx);
         true
     }
 
@@ -494,7 +653,13 @@ impl RackDesigner {
                     && other.is_none_or(|o| o.port != line.port && fits(o.takes, line.takes))
                     && words.iter().all(|w| line.text.contains(w))
             };
-            all.iter().enumerate().filter(|(_, l)| suits(l)).map(|(i, _)| i).collect::<Vec<_>>()
+            let mut found: Vec<usize> =
+                all.iter().enumerate().filter(|(_, l)| suits(l)).map(|(i, _)| i).collect();
+            // A cable from a room goes to the back of a panel, so that is what comes first.
+            if other.is_some_and(|o| o.outside) {
+                found.sort_by_key(|i| all[*i].patch);
+            }
+            found
         });
         let searching = cx.spawn(async move |this, cx| {
             let found = search.await;
@@ -848,6 +1013,10 @@ pub(super) struct PortLine {
     text: String,
     takes: Connector,
     used: bool,
+    /// Of something in a room.
+    outside: bool,
+    /// The front of a panel, where the patches go.
+    patch: bool,
 }
 
 struct End {
@@ -885,7 +1054,10 @@ fn list_ports(document: &Document, outfits: &HashMap<Id, Device>) -> Vec<PortLin
         let name: SharedString = device.name.clone().into();
         for port in &device.interfaces {
             let at = PortRef { device_id: device.id.clone(), iface_id: port.id.clone() };
+            let is_front = Side::of(port.side.as_ref()) == Side::Front;
             out.push(PortLine {
+                outside: !belongs_in_a_rack(device),
+                patch: is_front && device.device_type == DeviceType::PatchPanel,
                 text: format!("{} {} {place}", device.name, port.name).to_lowercase(),
                 device: name.clone(),
                 name: port.name.clone().into(),

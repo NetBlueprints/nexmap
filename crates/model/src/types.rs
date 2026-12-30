@@ -5,7 +5,10 @@
 //! changing a field, read docs/FORMAT.md: files of every released version must go on
 //! opening.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -699,6 +702,23 @@ impl Device {
         self.parts.iter().find(|p| p.id.as_str() == id)
     }
 
+    /// How many of its ports are in use, and how many there are, as people count them: the back
+    /// of a panel port is no port of its own.
+    pub fn count_ports(&self, is_used: impl Fn(&Interface) -> bool) -> (usize, usize) {
+        let by_id: HashMap<&Id, &Interface> = self.interfaces.iter().map(|p| (&p.id, p)).collect();
+        let partner = |p: &Interface| {
+            let other = by_id.get(p.through_to.as_ref()?)?;
+            (other.id != p.id && other.through_to.as_ref() == Some(&p.id)).then_some(*other)
+        };
+        let is_back = |p: &Interface| {
+            p.side == Some(Face::Rear) && partner(p).is_some_and(|front| front.side != Some(Face::Rear))
+        };
+        let own = self.interfaces.iter().filter(|p| !is_back(p));
+        own.fold((0, 0), |(used, all), p| {
+            (used + usize::from(is_used(p) || partner(p).is_some_and(&is_used)), all + 1)
+        })
+    }
+
     /// The ports of one part, in their order.
     pub fn ports_of<'a>(&'a self, part: &'a Id) -> impl Iterator<Item = &'a Interface> {
         self.interfaces.iter().filter(move |p| p.part_id.as_ref() == Some(part))
@@ -1209,6 +1229,13 @@ pub struct RackCable {
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length_ft: Option<f64>,
+    /// The length that NexMap estimated, or the one that somebody gave. Either counts only while
+    /// `length_ft` still says the same: an older version may change that and leaves these as they
+    /// are. A length with neither is from before, and nobody knows. Since format 14.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_ft: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_ft: Option<f64>,
     /// What it is, when somebody has said so. Otherwise its ends tell. Since format 10.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<CableKind>,

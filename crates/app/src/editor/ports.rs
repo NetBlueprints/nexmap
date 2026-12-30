@@ -145,18 +145,11 @@ struct Run {
 fn run(document: &Document, device: &Device, port: &Interface) -> Option<Run> {
     let wiring = Wiring::new(document);
     let at = |id: &Id| PortRef { device_id: device.id.clone(), iface_id: id.clone() };
-    let onward = wiring.trace(&at(&port.id));
-    // A panel port has more of the run behind it.
-    let behind = passes_through(&device.device_type)
-        .then(|| wired_through(device, port))
-        .flatten()
-        .map(|partner| wiring.trace(&at(&partner.id)));
+    let (behind, onward, broken) = wiring.whole(&at(&port.id));
     let cables = onward.cables().count() + behind.as_ref().map_or(0, |t| t.cables().count());
     if cables == 0 {
         return None;
     }
-    let ends = [Some(onward.end), behind.as_ref().map(|t| t.end)];
-    let broken = ends.into_iter().flatten().find(|e| *e != TraceEnd::Reached);
     let mut hops: Vec<Hop> = Vec::new();
     // Read backwards, a hop is reached the way the one before it was.
     if let Some(back) = behind {
@@ -248,7 +241,7 @@ impl Inspector {
                     Button::new("wire-panel")
                         .outline()
                         .xsmall()
-                        .label("Wire every port through to the rear")
+                        .label("Wire it front to back")
                         .tooltip(
                             "Joins each front port to a rear one, and adds the rear ports that are missing",
                         )

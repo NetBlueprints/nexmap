@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 
-use super::library::fit;
+use super::library::{fit, meant};
 use crate::{assets::icon, theme::MONO};
 
 pub struct Choice {
@@ -52,6 +52,28 @@ impl Focusable for Picker {
 }
 
 const ROW: Pixels = px(34.);
+
+/// Which choices fit what was typed, in small letters, the best first.
+pub(super) fn found(choices: &[Choice], typed: &str) -> Vec<usize> {
+    let words: Vec<&str> = typed.split_whitespace().collect();
+    let mut found: Vec<((usize, u8), usize)> = choices
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            let title = c.title.to_lowercase();
+            let detail = c.detail.to_lowercase();
+            let hit = |w: &&str| title.contains(*w) || detail.contains(*w) || c.also.contains(*w);
+            let offered = !(c.deep && words.is_empty());
+            // What is called just that comes first.
+            (offered && words.iter().all(hit)).then(|| {
+                let typed = typed.trim();
+                ((meant(&c.key, typed), fit(&c.title, &c.also, typed)), i)
+            })
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, i)| i).collect()
+}
 
 impl Picker {
     pub fn new(
@@ -98,22 +120,7 @@ impl Picker {
 
     fn search(&mut self, cx: &mut Context<Self>) {
         let typed = self.input.read(cx).value().to_lowercase();
-        let words: Vec<&str> = typed.split_whitespace().collect();
-        let mut found: Vec<(u8, usize)> = self
-            .choices
-            .iter()
-            .enumerate()
-            .filter_map(|(i, c)| {
-                let title = c.title.to_lowercase();
-                let detail = c.detail.to_lowercase();
-                let hit = |w: &&str| title.contains(*w) || detail.contains(*w) || c.also.contains(*w);
-                let offered = !(c.deep && words.is_empty());
-                // What is called just that comes first.
-                (offered && words.iter().all(hit)).then(|| (fit(&c.title, &c.also, typed.trim()), i))
-            })
-            .collect();
-        found.sort();
-        self.found = found.into_iter().map(|(_, i)| i).collect();
+        self.found = found(&self.choices, &typed);
         self.at = 0;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();

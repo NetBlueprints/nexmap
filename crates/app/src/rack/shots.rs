@@ -460,6 +460,27 @@ pub fn shots() -> Vec<Shot> {
         }
         this.plug_in_outside(&"phone".into(), cx);
     });
+    // A phone for a port that has its patch in front, at a panel that is not wired and at one that is.
+    for (name, wired) in [("panel-not-wired", false), ("panel-turned", true)] {
+        let design = if wired { patched::<true> } else { patched::<false> };
+        add(name, 1440., 900., design, |this, _, cx| {
+            this.show_single(true, cx);
+            let panel = named(this.document(), "patch-01");
+            this.reveal(&panel, cx);
+            let ends = [port(this.document(), "Phone room 3", 0), port(this.document(), "patch-01", 0)];
+            if let [Some(a), Some(b)] = ends {
+                this.connect(a, b, cx);
+            }
+            this.reveal(&panel, cx);
+        });
+    }
+    add("panel-to-the-back", 1440., 900., patched::<true>, |this, _, cx| {
+        this.show_single(true, cx);
+        let ends = [port(this.document(), "Phone room 3", 0), port(this.document(), "patch-01", 20)];
+        if let [Some(a), Some(b)] = ends {
+            this.connect(a, b, cx);
+        }
+    });
     add("panel-behind", 1440., 900., with_a_phone, |this, _, cx| {
         this.show_single(true, cx);
         this.show_side(Side::Rear, cx);
@@ -803,6 +824,23 @@ pub(super) fn with_a_phone() -> Document {
     let layer = d.layers.at(0).map(|l| l.id.clone()).unwrap_or_default();
     let phone = Device::new(DeviceType::IpPhone, 0., 0., layer);
     d.devices.insert(Device { id: "phone".into(), name: "Phone room 3".into(), ..phone });
+    d
+}
+
+/// The same, with the first port of a panel patched, and the panel wired or not.
+fn patched<const WIRED: bool>() -> Document {
+    let mut d = with_a_phone();
+    let lan = nexmap_model::Interface { id: "phone-lan".into(), ..nexmap_model::Interface::new("LAN") };
+    d.devices.update("phone", |p| p.interfaces.push(lan));
+    let panel = named(&d, "patch-01");
+    d.devices.update(panel.as_str(), |p| {
+        p.interfaces.retain(|p| p.side != Some(nexmap_model::Face::Rear));
+        p.interfaces.iter_mut().for_each(|p| p.through_to = None);
+        if WIRED {
+            nexmap_rack::trace::wire_panel(p);
+        }
+    });
+    join(&mut d, ("patch-01", 0), ("dist-02", 20), "#2563eb");
     d
 }
 

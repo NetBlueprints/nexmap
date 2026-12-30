@@ -10,6 +10,7 @@ mod kinds;
 mod options;
 mod password;
 mod review;
+mod rooms;
 #[cfg(test)]
 mod round_trip;
 pub(crate) mod save;

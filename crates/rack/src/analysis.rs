@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
+use nexmap_engine::LengthUnit;
 use nexmap_model::{Document, Id};
 
 use crate::{
     Fleet,
     budget::{FleetBudget, RackBudget, rack_budget},
-    cabling::Lanes,
+    cabling::{Lanes, Lengths},
     checks::{Finding, check_cabling},
     gear::Feed,
     health::{Cables, Health},
@@ -94,13 +95,17 @@ impl<'a> CableCounts<'a> {
         let rack_of = |device: &Id| {
             fleet.device(device).filter(|d| fleet.is_mounted(d)).and_then(|d| d.rack_id.as_ref())
         };
+        let lengths = Lengths::new(fleet, LengthUnit::default());
         for cable in fleet.document.rack_cables.iter() {
+            // To a phone in a room, or to another room, nobody can tell from the racks how long it is.
+            let is_missing =
+                cable.length_ft.is_none() && lengths.between(&cable.a_end, &cable.b_end).is_some();
             let racks: HashSet<&Id> =
                 [&cable.a_end, &cable.b_end].into_iter().filter_map(|e| rack_of(&e.device_id)).collect();
             for rack in racks {
                 let counts = out.entry(rack).or_default();
                 counts.cables += 1;
-                counts.unmeasured += usize::from(cable.length_ft.is_none());
+                counts.unmeasured += usize::from(is_missing);
             }
         }
         let cabled = comparison.cabled.iter().map(|(id, _)| (id, false));

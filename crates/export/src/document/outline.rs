@@ -15,7 +15,10 @@ use nexmap_engine::{
     validate,
 };
 use nexmap_model::{Device, DeviceType, Document, Id, PortRef, Rack, Subnet};
-use nexmap_plan::colour::parse_vlan_list;
+use nexmap_plan::{
+    colour::parse_vlan_list,
+    sites::{self, Level},
+};
 use nexmap_rack::{
     Fleet, areas,
     budget::{power_words, rack_budget},
@@ -251,12 +254,10 @@ fn summary(document: &Document, findings: &[nexmap_engine::Issue], points: usize
         count(document.vlans.len(), "VLANs"),
         count(document.racks.len(), "Racks"),
     ];
-    // "Head Office, First, Closet" is at the site "Head Office".
-    let written = document.devices.iter().filter_map(|d| filled(d.location.as_deref()));
-    let sites: HashSet<String> =
-        written.filter_map(|t| Some(t.split(',').next()?.trim().to_lowercase())).collect();
-    let across =
-        if sites.is_empty() { String::new() } else { format!(" across {}", plural(sites.len(), "site")) };
+    let across = match sites::split_where(document, Level::Site, |_| true).places() {
+        0 => String::new(),
+        n => format!(" across {}", plural(n, sites::word_for_places(document))),
+    };
     let risk = match points {
         0 => "No single points of failure found.".to_owned(),
         n => format!("{}.", plural_as(n, "single point of failure", "single points of failure")),
@@ -798,7 +799,7 @@ fn port_maps(document: &Document) -> Option<Section> {
                     .cloned()
                     .collect::<Vec<_>>()
             };
-            let mut used = 0;
+            let (used, all) = d.count_ports(|p| !in_use(p).is_empty());
             // Only where somebody has said: most designs do not go this far.
             let said = |text: &Option<String>| text.as_deref().is_some_and(|t| !t.trim().is_empty());
             let connectors = d.interfaces.iter().any(|p| said(&p.kind) || said(&p.module));
@@ -807,7 +808,6 @@ fn port_maps(document: &Document) -> Option<Section> {
                 .iter()
                 .map(|p| {
                     let far = in_use(p);
-                    used += usize::from(!far.is_empty());
                     let mut row = vec![
                         p.name.clone(),
                         own(&p.speed),
@@ -829,7 +829,7 @@ fn port_maps(document: &Document) -> Option<Section> {
             };
             Section {
                 table: Table::new(titles, rows),
-                intro: format!("{used} of {} connected.", plural(d.interfaces.len(), "port")),
+                intro: format!("{used} of {} connected.", plural(all, "port")),
                 ..Section::new(display_name(d))
             }
         })

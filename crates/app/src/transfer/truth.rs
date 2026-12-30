@@ -8,7 +8,7 @@ use std::{
 
 use base64::Engine as _;
 use nexmap_engine::rules::make_rule;
-use nexmap_export::{labels, pages::Pages};
+use nexmap_export::{csv::Group, labels, pages::Pages};
 use nexmap_images::Source;
 use nexmap_model::{to_json, *};
 use nexmap_plan::{colour::ColourBy, sites::Level};
@@ -60,6 +60,11 @@ fn full() -> Full {
                 for field in fields {
                     thing[field] = "x".into();
                 }
+            }
+        }
+        for device in one["devices"].as_array_mut().unwrap() {
+            if let Some(port) = device.get_mut("interfaces").and_then(|ports| ports.get_mut(0)) {
+                port["notes"] = "x".into();
             }
         }
         // The same thing has the same new id wherever it is spoken of.
@@ -177,7 +182,9 @@ fn more(d: &mut Document) {
     let subnet = d.subnets.at(0).unwrap().id.clone();
     d.subnets.update(subnet.as_str(), |s| s.name = Some("Guests 10.97.0.0/24".into()));
     let port = d.devices.iter().find(|x| !x.interfaces.is_empty()).unwrap().id.clone();
-    d.devices.update(port.as_str(), |x| x.interfaces[0].ip = Some("2001:db8:99::7/64".into()));
+    d.devices.update(port.as_str(), |x| {
+        x.interfaces[0].ip = Some("2001:db8:99::7/64".into());
+    });
 }
 
 fn name_ids(value: &Value, ids: &mut BTreeMap<String, String>, from: usize) {
@@ -453,6 +460,8 @@ enum Switch {
     FloorPictures,
     Configs,
     Secrets,
+    /// The columns of a list about people, about buying, and the notes.
+    Columns,
 }
 
 /// Whether a file of a package has everything whatever is switched off, as the window says of the
@@ -553,6 +562,7 @@ fn decided(kind: Kind, switch: Switch) -> Result<(), &'static str> {
         Switch::LeaveKinds => &[SafeCopy, Floor],
         Switch::Hardware | Switch::Floors | Switch::FloorPictures => &[SafeCopy],
         Switch::Configs => &[Package],
+        Switch::Columns => &[Inventory, Links, Ports, Services],
         Switch::Secrets => &[
             Diagram,
             Pdf,
@@ -579,7 +589,7 @@ fn decided(kind: Kind, switch: Switch) -> Result<(), &'static str> {
     })
 }
 
-const SWITCHES: [Switch; 19] = [
+const SWITCHES: [Switch; 20] = [
     Switch::Names,
     Switch::Addresses,
     Switch::Risks,
@@ -599,6 +609,7 @@ const SWITCHES: [Switch; 19] = [
     Switch::FloorPictures,
     Switch::Configs,
     Switch::Secrets,
+    Switch::Columns,
 ];
 
 /// Fails to compile when there is a new choice, so that it gets a switch above or a reason here.
@@ -608,6 +619,8 @@ fn nothing_new(choices: Choices) {
         addresses: _,
         risks: _,
         rack_gear: _,
+        // Tested by itself below, as the design has to have some.
+        hidden: _,
         reach: _,
         selection: _,
         cables: _,
@@ -629,6 +642,7 @@ fn nothing_new(choices: Choices) {
         label: _,
         // Puts names back that the drawing does not have. The window says so.
         names_on_click: _,
+        no_columns: _,
         // The same rack from another side. The list beside it says what is mounted at the back.
         rear: _,
         // These choose how it looks, and not what is in it.
@@ -818,6 +832,17 @@ fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
         Switch::Configs => {
             c.configs = false;
             words(&["=== configs/"])
+        }
+        Switch::Columns => {
+            c.no_columns = Group::ALL.to_vec();
+            let own: &[&str] = match c.kind {
+                Kind::Inventory => &["devices.owner", "devices.serial", "devices.assetTag", "devices.notes"],
+                Kind::Links => &["links.circuitId"],
+                Kind::Ports => &["interfaces.notes"],
+                _ => &["people.name", "services.notes"],
+            };
+            let is_own = |of: &str| own.contains(&of);
+            full.said.iter().filter(|(_, of)| is_own(of)).map(|(word, _)| word.clone()).collect()
         }
         Switch::Secrets => {
             c.leave_secrets = Some(true);
@@ -1050,6 +1075,98 @@ fn a_floor_without_something_is_the_same_as_one_that_never_had_it() {
             assert!(one.bytes != make(&full.design, &on).unwrap().bytes, "{:?} {switch:?}", on.rack_picture);
         }
     }
+}
+
+/// Pictures too: nothing of a name is in their dots. They are compared with those of the same design
+/// where every name is another one.
+#[test]
+fn a_picture_without_names_is_the_same_whatever_the_names_are() {
+    let full = &full();
+    let mut other = full.design.clone();
+    let mut text = to_json(&other).unwrap();
+    for word in full.said.iter().filter(|(_, of)| of.as_str() != "id" && of.as_str() != "objects") {
+        // As long as before, so that only what is said can differ.
+        text = text.replace(word.0.as_str(), &format!("z{}y", &word.0[1..word.0.len() - 1]));
+    }
+    other = nexmap_model::load(text.as_bytes()).unwrap().document;
+    for kind in [Kind::Diagram, Kind::RackDrawing, Kind::Plan] {
+        for picture in [(Picture::Png, RackPicture::Png), (Picture::Svg, RackPicture::Svg)] {
+            // Which colour a place or a maker has goes by its name, as on the screen.
+            let plain = |c: &Choices| {
+                c.rack_picture != RackPicture::Pdf
+                    && !matches!(c.colour_by, Some(ColourBy::Location | ColourBy::Vendor))
+            };
+            for on in files(kind).into_iter().filter(plain) {
+                let named = Choices { picture: picture.0, rack_picture: picture.1, ..on };
+                let bare = Choices { labels: false, names: false, ..named.clone() };
+                let of = |d: &Document, c: &Choices| make(d, c).unwrap().bytes;
+                assert!(of(&full.design, &bare) == of(&other, &bare), "{kind:?} {picture:?}");
+                assert!(of(&full.design, &named) != of(&other, &named), "{kind:?} {picture:?}");
+            }
+        }
+    }
+}
+
+/// What stands on a hidden layer is in no drawing, and not in the page around one.
+#[test]
+fn a_hidden_layer_is_in_the_file_only_when_it_is_asked_for() {
+    let full = &full();
+    let mut design = full.design.clone();
+    let layer = Layer { id: Id::from("away"), name: "Away".into(), ..design.layers.at(0).unwrap().clone() };
+    design.layers.insert(Layer { visible: false, ..layer.clone() });
+    let drawn: Vec<Id> = design.devices.iter().filter(|d| !d.is_parked()).map(|d| d.id.clone()).collect();
+    let gone = &drawn[0];
+    design.devices.update(gone.as_str(), |d| d.layer_id = layer.id.clone());
+    let link = design.links.iter().find(|l| !l.touches(gone)).unwrap().id.clone();
+    design.links.update(link.as_str(), |l| l.layer_id = layer.id.clone());
+    let link_said = full.of(design.links.get(link.as_str()).unwrap());
+    let ends = design.links.get(link.as_str()).unwrap().clone();
+    let mut never = design.clone();
+    never.links.remove(link.as_str());
+    never.remove_devices(&[gone.clone()].into());
+    let mut said = full.devices(|d| d.id == *gone);
+    said.extend(link_said);
+    for end in [&ends.source_id, &ends.target_id] {
+        let near = full.of(design.devices.get(end.as_str()).unwrap());
+        said.retain(|w| !near.contains(w));
+    }
+    let others: BTreeSet<String> = never.devices.iter().flat_map(|d| full.of(d)).collect();
+    said.retain(|w| !others.contains(w));
+    assert!(said.len() > 3);
+    for kind in [Kind::Diagram, Kind::Pdf, Kind::Viewer, Kind::Documentation, Kind::Package] {
+        // A saved view says by itself which layers it has.
+        for on in files(kind).into_iter().filter(|c| !c.markdown && c.pages != Pages::Views) {
+            assert_eq!(on.on_hidden_layers(&design), 2, "{kind:?}");
+            let text = |c: &Choices| {
+                let made = make(&design, c).unwrap();
+                let parts = about(kind, Switch::RackGear, words(&made.bytes)).into_iter();
+                parts.filter(|(name, _)| !has_all(name, Switch::RackGear)).map(|(_, t)| t).collect::<String>()
+            };
+            let left = still_in(&text(&on), &said);
+            assert!(
+                left.is_empty(),
+                "{kind:?} {:?} {left:?} {:?}",
+                on.pages,
+                left.iter().map(|w| &full.said[*w]).collect::<Vec<_>>()
+            );
+            let asked = Choices { hidden: true, ..on };
+            assert!(!still_in(&text(&asked), &said).is_empty(), "{kind:?}");
+        }
+    }
+    for picture in [Picture::Png, Picture::Svg] {
+        let choices = Choices { kind: Kind::Diagram, picture, scale: 1, ..Choices::default() };
+        let of = |d: &Document| make(d, &choices).unwrap().bytes;
+        assert!(of(&design) == of(&never), "{picture:?}");
+        assert!(of(&design) != of(&full.design), "{picture:?}");
+    }
+    // The project in a package keeps its layers as they are, also when all is drawn.
+    let choices = Choices { kind: Kind::Package, hidden: true, scale: 1, ..Choices::default() };
+    let made = make(&design, &choices).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&made.bytes[..])).unwrap();
+    let mut project = String::new();
+    zip.by_name("project.nexmap").unwrap().read_to_string(&mut project).unwrap();
+    let kept = nexmap_model::load(project.as_bytes()).unwrap().document;
+    assert!(!kept.layers.get("away").unwrap().visible);
 }
 
 /// Each thing that a label can say, left off.

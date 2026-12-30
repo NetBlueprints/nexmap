@@ -110,6 +110,24 @@ pub struct Split {
     of: HashMap<Id, usize>,
 }
 
+/// What the outermost places of a design are called: "site" where each is one, or else "place".
+pub fn word_for_places(document: &Document) -> &'static str {
+    let mut tops = document.locations.iter().filter(|l| l.parent_id.is_none()).peekable();
+    let all = tops.peek().is_some() && tops.all(|l| l.kind == LocationKind::Site);
+    if all { "site" } else { "place" }
+}
+
+/// A group's own name, and what it is in: "Room 4" and "HQ/Floor 1".
+pub fn name_and_way(document: &Document, group: &Group) -> (String, String) {
+    let place = group.key.strip_prefix("place:").and_then(|id| document.locations.get(id));
+    let own = match place {
+        Some(place) => group.name.strip_suffix(place.name.trim()).map(|way| (place.name.trim(), way)),
+        None => group.name.rsplit_once(',').map(|(way, own)| (own.trim(), way)),
+    };
+    let (own, way) = own.filter(|(own, _)| !own.is_empty()).unwrap_or((&group.name, ""));
+    (own.to_owned(), way.trim_end_matches('/').trim().to_owned())
+}
+
 /// The name for what is in no place.
 pub const NO_PLACE: &str = "Without a place";
 

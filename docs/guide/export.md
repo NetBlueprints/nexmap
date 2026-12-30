@@ -9,7 +9,7 @@ Take a design with you as a picture, document, list, or whole package. On a Mac,
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/export-dark.webp"><img src="images/export-light.webp" alt="The export window: the kinds of export on the left, a preview of a diagram, and its choices on the right"></picture>
 
-**Include** cuts it down to what you had selected, or to one rack. Nothing is exported anywhere but to the file you choose.
+**Include** cuts it down to what you had selected, or to one rack, room, floor or site with everything in it. Nothing is exported anywhere but to the file you choose.
 
 What a switch leaves out is [not in the file](what-a-file-holds.md) either.
 
@@ -30,7 +30,7 @@ A picture for a document, chat or slide.
 | **Weak points** | Marks single points of failure |
 | **Size** | 1 to 4 times, for PNG and JPG |
 
-Hidden layers are left out. A picture is at most 16,384 pixels on a side. If you ask for more, NexMap makes it smaller and says so.
+Things on hidden layers are left out of every drawing. If there are some, the window says how many, and **Things on hidden layers** puts them in. A picture is at most 16,384 pixels on a side. If you ask for more, NexMap makes it smaller and says so.
 
 #### Addresses on a drawing
 
@@ -92,7 +92,7 @@ The preview shows each page. Turn them with the arrows below it, or with <kbd>Le
 
 Names in Latin and Cyrillic letters are text in the file, so they can be searched and copied. Greek, Arabic, Hebrew, Chinese, Japanese, Korean and other scripts are drawn as shapes, and so are names with emoji in them. They look right, but most readers cannot find or copy them. That goes for every PDF that NexMap makes.
 
-If the diagram has gear that belongs only in a rack, **Rack-only gear** says whether it is drawn. It is, unless you turn that off here, and then it is not in the file. The lists of the documentation and the handoff package have it either way. Hiding it in the drawing makes no difference to a file.
+**Rack-only gear** says whether gear that belongs only in a rack is drawn. The lists of the documentation and the handoff package have it either way. Hiding it on the screen makes no difference to a file.
 
 #### A page for each site
 
@@ -128,7 +128,7 @@ If your design holds lines that look like passwords, the export window says how 
 
 ### Lists for a spreadsheet
 
-These are CSV files. They open in any spreadsheet.
+These are CSV files. They open in any spreadsheet. The preview shows only the first columns, so **Columns** names all that are in the file. There, leave out owners, serial numbers, prices or notes for somebody who should not have them. NexMap remembers it.
 
 | List | Rows |
 | --- | --- |
@@ -157,7 +157,7 @@ A cell that a spreadsheet would run as a formula gets a quote mark in front, so 
 
 ### Handoff package
 
-Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the [sheet](#sheet) as PDF, the documentation, the lists, and a report of the checks. If something runs on your machines, it adds the plan as SVG and PDF and the list of services. For racks it adds the drawing, the install packet, the rack lists and a list of the [rooms](rack-areas.md). If things stand on [floors](whereabouts.md), it adds a PDF of all floors, and the project file has only the part of each page that a floor shows. **Starter configs** can be left out.
+Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the [sheet](#sheet) as PDF, the documentation, the lists, and a report of the checks. If something runs on your machines, it adds the plan as SVG and PDF and the list of services. The window lists what comes. Without **Names and labels** the sheet is left out, as it is made of them. For racks it adds the drawing, the install packet, the rack lists and a list of the [rooms](rack-areas.md). If things stand on [floors](whereabouts.md), it adds a PDF of all floors, and the project file has only the part of each page that a floor shows. **Starter configs** can be left out.
 
 > [!WARNING]
 > Anyone with the package can open everything in it. If your project has a password, only the project file in it stays protected. That one goes along as it is, with the whole page under each floor, also what you cropped away. The window says so before you save, and **Make a safe copy instead** is beside it.

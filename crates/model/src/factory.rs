@@ -38,6 +38,19 @@ impl DeviceType {
         self.as_str() == "wall-outlet"
     }
 
+    /// The same for one in this look. Some looks are a thing of their own: nobody calls a card
+    /// terminal a till, and the real one would become "Till 2" beside it.
+    pub fn label_in(&self, look: Option<&str>) -> &str {
+        match (self, look) {
+            (Self::PointOfSale, Some("card")) => "Card terminal",
+            (Self::PointOfSale, Some("kiosk")) => "Kiosk",
+            (Self::DoorController, Some("reader")) => "Card reader",
+            (Self::DoorController, Some("keypad")) => "Keypad",
+            (Self::DoorController, Some("lock")) => "Smart lock",
+            _ => self.label(),
+        }
+    }
+
     /// The short name a new device of this type gets.
     pub fn label(&self) -> &str {
         match self {
@@ -496,10 +509,29 @@ impl RackCable {
             color: color.into(),
             label: None,
             length_ft: None,
+            estimated_ft: None,
+            given_ft: None,
             kind: None,
             as_is: None,
             other: Map::new(),
         }
+    }
+
+    /// Notes a length that NexMap worked out, or that there is none.
+    pub fn estimate(&mut self, feet: Option<f64>) {
+        (self.length_ft, self.estimated_ft, self.given_ft) = (feet, feet, None);
+    }
+
+    /// Notes a length that somebody measured or typed. It is never changed or cleared.
+    pub fn give_length(&mut self, feet: Option<f64>) {
+        (self.length_ft, self.estimated_ft, self.given_ft) = (feet, None, feet);
+    }
+
+    /// Whether its length is an estimate, when the file says so or says that it is not.
+    pub fn is_estimated(&self) -> Option<bool> {
+        let feet = self.length_ft?;
+        let is = |mark: Option<f64>| mark == Some(feet);
+        (is(self.estimated_ft) || is(self.given_ft)).then(|| !is(self.given_ft))
     }
 }
 

@@ -6,15 +6,17 @@ Every switch in the export window means the same: on is in the file. What is off
 
 | Export | Names off | Addresses off | A part of the design |
 | --- | --- | --- | --- |
-| **Diagram**, **PDF** | No name is in it. What a colour stands for says "VLAN A", "Subnet A", "Place A" or "Maker A". | No address is in it, except one that you wrote on the diagram yourself | Only that part, and only the rules about it |
+| **Diagram**, **PDF** | No name is in it. What a colour stands for says "VLAN A", "Subnet A", "Room A" or "Maker A". | No address is in it, except one that you wrote on the diagram yourself | Only that part, and only the rules about it |
 | **Interactive page** | The same, and a click says "Switch 3". **Names when clicked** puts the names back. | No address is in it, not in the details or in the search either | Only that part. A link that leaves it says "1 link to something that is not in this file". |
 | **Documentation**, **Handoff package** | About the drawings only | About the drawings only | Always the whole design |
-| **Rack drawing** | Racks are "Rack 1" and rooms "Place A" | Has none | Only those racks. A cable that leaves them says so. |
+| **Rack drawing** | Racks are "Rack 1" and rooms "Room A" | Has none | Only those racks. A cable that leaves them says so. |
 | **Lifelines** | Each thing says what kind it is, and the list is left out | Go with the names | Always all of it |
 | **Floor plan** | Each thing says what kind it is. What is written on the plan under it stays. | Has none | Only that floor. Each [kind of thing](floor-plans.md#give-a-floor-to-somebody) has a switch, and so have racks. What is off is not drawn, not named and not counted. |
 | **Safe copy** | Always without names | Always with other ones | [Kinds of things](passwords.md#save-a-safe-copy) can be switched off |
 
-The sheet, the install packet and the lists are there for their names, so they have no such switch. For someone who must not see them, use a [safe copy](passwords.md#save-a-safe-copy).
+What is on a hidden layer is in none of the drawings, unless you switch **Things on hidden layers** on. The lists have it.
+
+The sheet, the install packet and the lists are there for their names, so they have no such switch. In a list, **Columns** says what is in it, and can leave out owners, serial numbers, prices and notes. For someone who must not see them, use a [safe copy](passwords.md#save-a-safe-copy).
 
 ## What stays
 

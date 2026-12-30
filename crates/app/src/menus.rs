@@ -33,6 +33,11 @@ pub fn show(scope: Scope, alone: bool, offered: Offered, cx: &mut App) {
     }
 }
 
+/// What was offered when the menus were last made.
+pub(crate) fn offered(cx: &App) -> Option<Offered> {
+    cx.try_global::<Shown>().map(|shown| shown.2)
+}
+
 /// Makes the menus again, for when shortcuts have changed.
 pub fn refresh(cx: &mut App) {
     let Some(Shown(scope, alone, offered)) = cx.try_global::<Shown>() else { return };

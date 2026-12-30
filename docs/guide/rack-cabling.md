@@ -126,10 +126,14 @@ Cables from older files that do not fit stay as they are. The [suggestions](rack
 
 ## Patch panels
 
-A patch panel's front port is wired to a rear port, where the building's cable ends. A run passes straight through. From behind, a panel shows its rear ports, each behind its front one, so port 1 is on the right. One that is not wired shows the bare ends of its jacks.
+A patch panel is wired straight through from the start: behind each port in front there is one at the back, where the building's cable ends. A run passes from one to the other. From behind, a panel shows its rear ports, each behind its front one, so port 1 is on the right.
 
-- **Wire a patch panel front to back** pairs every free front port with a rear one, and adds rear ports that are missing. The button on the panel says **Wire front to back**.
-- In the panel's list of ports, click **Not wired** to wire one port by hand.
+Each port takes one cable in front and one at the back. A cable from something outside the racks, such as a phone, goes to the back, whichever side you see. **Put it in front** changes that. Between gear in racks it goes to the side you choose, or to the other when that is taken.
+
+A panel of a project from before NexMap 0.8 may not be wired. It stays as it is, and shows the bare ends of its jacks at the back.
+
+- To wire it, choose it and click **Wire all 24 front to back** beside its ports. The message has the same button when a cable needs the back. The command is **Wire a patch panel front to back**.
+- To wire one port to another, or to nothing, click what stands beside it in the panel's list of ports.
 
 ## Change a cable
 

@@ -445,7 +445,7 @@ impl<'a> Lay<'a> {
         let sites: HashSet<&String> =
             f.gear.iter().filter_map(|g| f.sites.get(g.place)).filter(|s| !s.is_empty()).collect();
         if sites.len() > 1 {
-            add(sites.len(), "site", "sites");
+            add(sites.len(), f.site_word, &format!("{}s", f.site_word));
         }
         add(f.devices, "device", "devices");
         add(services, "service", "services");

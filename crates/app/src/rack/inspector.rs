@@ -30,11 +30,12 @@ use nexmap_rack::{
     mounting::{self, MOST_LIFT_MM, millimetres, on_wall, usual_lift},
     placement::{Fixing, Slot, belongs_in_a_rack, place, resize_rack},
     power::{kilowatts, strip_rating},
-    trace::{is_fully_wired, wired_through},
+    trace::{unwired, wired_through},
 };
 
 use super::{
     bits::{fact, key, meter, row, section, segments, tool},
+    connect::wire_words,
     library::element_name,
     palette::hex,
     view::{RackDesigner, RackEvent},
@@ -540,7 +541,7 @@ impl RackDesigner {
                 self.edit("Edit cable", cx, |d| {
                     d.rack_cables.update(id.as_str(), |c| match field {
                         Field::Label => c.label = words(value),
-                        _ => c.length_ft = number,
+                        _ => c.give_length(number),
                     });
                 });
             }
@@ -1565,22 +1566,18 @@ impl RackDesigner {
     }
 
     fn render_ports(&self, device: &Device, cx: &mut Context<Self>) -> Div {
-        let used = device
-            .interfaces
-            .iter()
-            .filter(|p| {
-                self.floor.cabled.contains(&PortRef { device_id: device.id.clone(), iface_id: p.id.clone() })
-            })
-            .count();
+        let (used, all) = device.count_ports(|p| {
+            self.floor.cabled.contains(&PortRef { device_id: device.id.clone(), iface_id: p.id.clone() })
+        });
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let title = if device.interfaces.is_empty() {
             "Ports".to_owned()
         } else {
-            format!("Ports · {used} of {} in use", device.interfaces.len())
+            format!("Ports · {used} of {all} in use")
         };
         let panel = passes_through(&device.device_type) && !device.interfaces.is_empty();
-        let wired = panel && is_fully_wired(device);
+        let open = if panel { unwired(device) } else { 0 };
         let device_id = device.id.clone();
         section(title, cx)
             .child(crate::tour::marked(
@@ -1608,17 +1605,17 @@ impl RackDesigner {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().flex_1().min_w_0().text_xs().text_color(muted).child(if wired {
-                            "Every front port is wired to the back."
-                        } else {
-                            "A run stops at a front port that is not wired to the back."
+                        .child(div().flex_1().min_w_0().text_xs().text_color(muted).child(match open {
+                            0 => "Every port is wired front to back.".to_owned(),
+                            1 => "1 port is not wired front to back, so a run stops there.".into(),
+                            n => format!("{n} ports are not wired front to back, so a run stops there."),
                         }))
-                        .when(!wired, |el| {
+                        .when(open > 0, |el| {
                             el.child(
                                 Button::new("rack-wire-panel")
                                     .outline()
                                     .xsmall()
-                                    .label("Wire front to back")
+                                    .label(wire_words(open))
                                     .tooltip(
                                         "Each free front port to a rear one. Missing rear ports are made",
                                     )

@@ -450,17 +450,18 @@ pub fn let_lengths_go(before: &Document, after: &mut Document) -> usize {
     }
     let (was, now) = (Fleet::new(before), Fleet::new(after));
     let lengths = Lengths::new(&was, LengthUnit::default());
+    // The cable itself says it since format 14. Before that, the length has to tell.
+    let was_estimate = |old: &RackCable, feet: f64| {
+        old.is_estimated().unwrap_or_else(|| lengths.may_be_estimate(feet, &old.a_end, &old.b_end))
+    };
     let gone = after.rack_cables.iter().filter(|c| {
-        let old = before.rack_cables.get(c.id.as_str());
+        let old = before.rack_cables.get(c.id.as_str()).filter(|old| old.length_ft == c.length_ft);
         is_between(&now, c)
-            && old.is_some_and(|old| {
-                old.length_ft == c.length_ft
-                    && old.length_ft.is_some_and(|feet| lengths.may_be_estimate(feet, &old.a_end, &old.b_end))
-            })
+            && old.is_some_and(|old| old.length_ft.is_some_and(|feet| was_estimate(old, feet)))
     });
     let gone: Vec<Id> = gone.map(|c| c.id.clone()).collect();
     for id in &gone {
-        after.rack_cables.update(id.as_str(), |c| c.length_ft = None);
+        after.rack_cables.update(id.as_str(), |c| c.estimate(None));
     }
     gone.len()
 }
@@ -855,6 +856,26 @@ mod tests {
         assert_eq!((length("same"), length("measured")), (None, Some(33.3)));
         // And no new one is made up.
         assert_eq!(crate::cabling::fill_lengths(&mut doc.clone(), LengthUnit::Metres), 0);
+    }
+
+    #[test]
+    fn a_length_that_somebody_gave_never_goes_and_an_estimate_does_whatever_it_says() {
+        let mut doc = office();
+        let estimate =
+            Lengths::new(&Fleet::new(&doc), LengthUnit::Metres).between(&at("sa", "sa-0"), &at("sc", "sc-0"));
+        let gone = |set: &dyn Fn(&mut RackCable), doc: &mut Document| {
+            doc.rack_cables.update("same", set);
+            let was = doc.clone();
+            put(doc, &["c".into()], Some(&"reception".into()), None);
+            let gone = let_lengths_go(&was, doc);
+            put(doc, &["c".into()], Some(&"server".into()), None);
+            gone
+        };
+        assert_eq!(gone(&|c| c.give_length(estimate), &mut doc), 0);
+        // No such length is on sale, so only the mark can tell.
+        assert_eq!(gone(&|c| c.estimate(Some(33.3)), &mut doc), 1);
+        let cable = doc.rack_cables.get("same").unwrap();
+        assert_eq!((cable.length_ft, cable.estimated_ft, cable.given_ft), (None, None, None));
     }
 
     #[test]

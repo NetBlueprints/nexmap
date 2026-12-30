@@ -188,11 +188,16 @@ pub static PARTS: [ReadyPart; 32] = {
 };
 
 impl ReadyPart {
-    /// Whether a device can have it. A telephone has no supplies to swap and no line cards.
+    /// Whether a device can have it. A telephone has no supplies to swap, no line cards and no slot
+    /// for a card.
     pub fn suits(&self, device: &Device) -> bool {
         use PartWord::*;
-        let in_a_rack = self.hot || matches!(self.kind, Storage | Management | Stacking | Uplinks | LineCard);
-        !in_a_rack || belongs_in_a_rack(device) || is_full_depth(&device.device_type)
+        let in_a_rack =
+            self.hot || matches!(self.kind, Card | Storage | Management | Stacking | Uplinks | LineCard);
+        !in_a_rack
+            || belongs_in_a_rack(device)
+            || is_full_depth(&device.device_type)
+            || device.device_type == DeviceType::EndUser && self.kind == Card
     }
 }
 

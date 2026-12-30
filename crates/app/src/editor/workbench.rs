@@ -1186,7 +1186,7 @@ impl Workbench {
                 let links = count(document.links.len(), "link");
                 match racked {
                     0 => format!("{drawn} · {links}"),
-                    n => format!("{drawn} · {links} · {n} more in the racks"),
+                    n => format!("{drawn} · {links} · {n} only in the racks"),
                 }
             }))
     }

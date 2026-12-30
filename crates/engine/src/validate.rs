@@ -206,7 +206,9 @@ fn check_couplings(document: &Document, devices: &Devices, issues: &mut Vec<Issu
 
 fn check_panels(document: &Document, issues: &mut Vec<Issue>) {
     for device in document.devices.iter().filter(|d| d.device_type == DeviceType::PatchPanel) {
-        let (ports, units) = (device.interfaces.len(), device.ru_span.unwrap_or(1).max(1));
+        // The back of a port takes no room of its own.
+        let (_, ports) = device.count_ports(|_| false);
+        let units = device.ru_span.unwrap_or(1).max(1);
         let needed = ports.div_ceil(PORTS_PER_ROW).div_ceil(ROWS_PER_UNIT);
         if needed > units as usize {
             let message = format!(

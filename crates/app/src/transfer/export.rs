@@ -33,6 +33,7 @@ use super::{
     Close, Go, addresses,
     bits::{Frame, filling, key, mono, notes, nothing, quiet, remark, working},
     formats::{self, Choices, Drawn, GROUPS, Kind, Picture, Reach, Sealed, Shown, View},
+    rooms::Rooms,
     save::{self, guard},
 };
 use crate::{
@@ -115,7 +116,10 @@ pub struct ExportWindow {
     pub(super) design: Document,
     pub(super) choices: Choices,
     pub(super) racks: Vec<(Id, SharedString)>,
+    /// The rooms that have racks, and the racks that have no room.
     pub(super) areas: Vec<(Option<Id>, SharedString)>,
+    /// Every place that has something in it.
+    pub(super) places: Vec<(Id, SharedString)>,
     /// Devices among what is selected.
     pub(super) selected: usize,
     view: Option<Result<View, SharedString>>,
@@ -190,6 +194,7 @@ impl ExportWindow {
             (a.place.clone(), SharedString::from(name))
         });
         let areas = areas.collect();
+        let places = Rooms::of(&design).picks();
         let racks =
             fleet.racks().iter().map(|r| (r.id.clone(), SharedString::from(r.name.clone()))).collect();
         let selected = design.devices.ids().filter(|id| start.selection.contains(*id)).count();
@@ -212,6 +217,7 @@ impl ExportWindow {
             logo: logo::on_exports(cx),
             addresses: addresses::shown(cx),
             names_on_click: addresses::names_on_click(cx),
+            no_columns: addresses::no_columns(cx),
             ..Choices::default()
         };
         if let Some(own) = project.as_ref().and_then(|p| cx.try_global::<FloorKinds>()?.0.get(p)) {
@@ -231,6 +237,7 @@ impl ExportWindow {
             choices,
             racks,
             areas,
+            places,
             selected,
             view: None,
             is_example: false,

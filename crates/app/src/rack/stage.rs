@@ -25,13 +25,14 @@ use nexmap_rack::{
 use super::{
     aim,
     bits::{segments, tool},
+    connect::wire_words,
     floor::Hit,
     kinds::KEY_BESIDE,
     notes,
     paint::{self, Look},
     palette::hex,
     rooms::{Later, Named},
-    view::{Gesture, RackDesigner, Schedule, What},
+    view::{Gesture, Instead, RackDesigner, Schedule, What},
 };
 use crate::{
     assets::icon,
@@ -47,6 +48,8 @@ use crate::{
 const DRAG_THRESHOLD: f64 = 4.;
 /// The room that the words about a run take at the foot of the stage.
 const TRACE_ROOM: f32 = 96.;
+/// How tall what is said at the foot is, on one line. A window that waits for it leaves this free.
+pub(super) const NOTICE: Rems = Rems(2.25);
 
 /// How near a view is, as the tools say it.
 pub(crate) fn percent(scale: f64) -> f64 {
@@ -287,7 +290,7 @@ impl RackDesigner {
                     self.pick_port(port, cx);
                 }
                 (None, Some(Hit::Device(id))) if *id != from.device_id => {
-                    self.refuse(self.miss(id, &from), cx);
+                    self.say_miss(id, &from, cx);
                 }
                 _ => {}
             }
@@ -633,7 +636,7 @@ impl RackDesigner {
                     if let Some(Hit::Device(id)) = over
                         && id != from.device_id
                     {
-                        self.refuse(self.miss(&id, &from), cx);
+                        self.say_miss(&id, &from, cx);
                     }
                 }
             },
@@ -1422,6 +1425,7 @@ impl RackDesigner {
             div()
                 // In pixels, so that text on two lines is measured as such.
                 .max_w(px((stage - if stage < 700. { 326. } else { 440. }).max(160.)))
+                .min_h(NOTICE)
                 .flex()
                 .items_center()
                 .gap_2p5()
@@ -1449,6 +1453,15 @@ impl RackDesigner {
                                 this.undo(cx);
                             })),
                     )
+                })
+                .when_some(notice.offer.as_ref(), |el, offer| {
+                    let button =
+                        Button::new("rack-notice-offer").debug_selector(|| "rack-notice-offer".into());
+                    let button = match offer {
+                        Instead::Wire(_, count, _) => button.primary().label(wire_words(*count)),
+                        Instead::InFront(_) => button.outline().label("Put it in front"),
+                    };
+                    el.child(button.xsmall().on_click(cx.listener(|this, _, _, cx| this.take_offer(cx))))
                 })
                 .child(tool("rack-notice-close", Icon::Close, "Dismiss", false).xsmall().on_click(
                     cx.listener(|this, _, _, cx| {

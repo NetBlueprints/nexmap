@@ -103,7 +103,10 @@ fn relabel(found: &mut Found, options: &DiagramOptions, bare: Option<&Nameless>)
     }
     if !options.labels && matches!(view.by, ColourBy::Site | ColourBy::Location) {
         // The letters go by the list of places, and the legend was in the order of the names.
-        view.groups.sort_by_cached_key(|g| (g.label.matches(',').count(), g.label.len(), g.label.clone()));
+        view.groups.sort_by_cached_key(|g| {
+            let word = g.label.split(' ').next().unwrap_or_default().to_owned();
+            (g.label.matches(',').count(), word, g.label.len(), g.label.clone())
+        });
     }
     let mut made: HashMap<*const Tag, Arc<Tag>> = HashMap::new();
     for tag in view.devices.values_mut().chain(view.links.values_mut()) {

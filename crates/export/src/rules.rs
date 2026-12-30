@@ -10,7 +10,7 @@ use nexmap_model::{Document, Id};
 use crate::{
     bare::without_addresses,
     diagram::{DiagramOptions, Scope},
-    names,
+    layers, names,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,13 +102,18 @@ pub fn report(document: &Document) -> Vec<Entry> {
 /// says something of what is not included.
 pub fn told(document: &Document, options: &DiagramOptions) -> Vec<Entry> {
     let mut out = report(document);
-    if let Scope::Only(ids) = &options.scope {
+    let hidden = layers::devices(document);
+    if options.scope != Scope::Whole || !hidden.is_empty() {
+        let has = |id: &Id| match &options.scope {
+            Scope::Whole => !hidden.contains(id),
+            Scope::Only(ids) => ids.contains(id) && !hidden.contains(id),
+        };
         let network = |d: &&nexmap_model::Device| !is_parked(d) && expects_logical_links(d);
-        let all = document.devices.iter().filter(network).all(|d| ids.contains(&d.id));
+        let all = document.devices.iter().filter(network).all(|d| has(&d.id));
         // As they are in the report: ours first, then the author's.
         let ours = out.len() - document.custom_rules.len();
         let own = |rule| rules::subjects(document, rule);
-        let is_in = |all: Vec<Id>| !all.is_empty() && all.iter().all(|id| ids.contains(id));
+        let is_in = |all: Vec<Id>| !all.is_empty() && all.iter().all(has);
         let mut keep: Vec<bool> = vec![all; ours];
         keep.extend(document.custom_rules.iter().map(|rule| is_in(own(rule))));
         let mut keep = keep.into_iter();

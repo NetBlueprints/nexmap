@@ -482,6 +482,8 @@ pub(crate) fn copy(
             let colour = Some(c.color.trim()).filter(|c| is_colour(c)).unwrap_or("#64748b");
             out.rack_cables.insert(RackCable {
                 length_ft: c.length_ft,
+                estimated_ft: c.estimated_ft,
+                given_ft: c.given_ft,
                 kind: c.kind.as_ref().and_then(|v| known(v, CableKind::ALL)),
                 as_is: c.as_is,
                 ..RackCable::new(a, b, colour)

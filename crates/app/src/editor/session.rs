@@ -10,7 +10,7 @@ use nexmap_model::{
     CanvasObject, Device, Document, Editor, Id, Link, MAX_COORD, MergeKey, Point, Rect, View,
 };
 use nexmap_plan::{
-    naming::new_name,
+    naming::new_name_in,
     sites::{self, Level, Split},
 };
 
@@ -439,6 +439,7 @@ impl Session {
             edit(document);
             // A cord that is pulled leaves its supply on the feed it was on.
             nexmap_rack::power::keep_feeds(&was, document);
+            nexmap_rack::trace::keep_backs(&was, document);
             lost = nexmap_rack::areas::let_lengths_go(&was, document);
         };
         let check = |before: &Document, next: &Document| {
@@ -568,6 +569,11 @@ impl Session {
             self.finish_typing(cx);
             self.typing = Some(Typing { field: field.to_owned(), before: self.document().clone() });
         }
+        let was = self.document().clone();
+        let edit = |document: &mut Document| {
+            edit(document);
+            nexmap_rack::trace::keep_backs(&was, document);
+        };
         let changed = self.editor.edit_merged(label, MergeKey::Gesture(self.gesture), edit);
         self.after_change(changed, cx)
     }
@@ -847,7 +853,7 @@ impl Session {
 
     /// A device centred on a point, named by the design's naming rules.
     fn new_device(&self, Kind { device_type, look }: Kind, at: Point, layer: Id) -> Device {
-        let name = new_name(self.document(), &device_type, None);
+        let name = new_name_in(self.document(), &device_type, look);
         let mut device = Device::new(device_type, at.x, at.y, layer);
         device.set_look(look.unwrap_or_default());
         device.x -= device.width / 2.;

@@ -215,6 +215,8 @@
   }
   function sift(words) {
     var none = true;
+    // Little is left of each card then, so none has to be split over two columns.
+    sheet.classList.toggle('sifted', !!words);
     if (words && !folded) folded = folds.map(function (f) { return f.open; });
     things.forEach(function (n) {
       var text = (n.textContent + ' ' + (n.getAttribute('data-find') || '')).toLowerCase();

@@ -439,11 +439,9 @@ impl Template {
                     patches += 1;
                     format!("P-{patches:03}")
                 };
-                document.rack_cables.insert(RackCable {
-                    label: Some(label),
-                    length_ft: cord.metres.map(|m| LengthUnit::Metres.to_feet(m)),
-                    ..RackCable::new(a, b, cord.colour)
-                });
+                let mut cable = RackCable { label: Some(label), ..RackCable::new(a, b, cord.colour) };
+                cable.give_length(cord.metres.map(|m| LengthUnit::Metres.to_feet(m)));
+                document.rack_cables.insert(cable);
             }
         }
         if !self.cords.is_empty() {

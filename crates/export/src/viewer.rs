@@ -20,6 +20,7 @@ use crate::{
     colour::WHITE,
     diagram::{self, DiagramOptions, Scope},
     fonts::{Font, Used},
+    layers,
     names::{self, filled, line, plural},
     onesheet::unaddressed,
     raster,
@@ -188,13 +189,14 @@ pub fn html(document: &Document, options: &DiagramOptions) -> Export {
     let scene = drawn(&taken);
     let drawing = &scene.drawing;
     let part = options.scope != Scope::Whole;
+    let hidden = layers::hidden(document);
     let tells = Tells {
         names,
         addresses: options.addresses,
-        only: part.then(|| scene.spots.iter().map(|(id, _)| *id).collect()),
+        only: (part || !hidden.is_empty()).then(|| scene.spots.iter().map(|(id, _)| *id).collect()),
     };
     let mut links: HashMap<&Id, Vec<&nexmap_model::Link>> = HashMap::new();
-    for l in document.links.iter() {
+    for l in document.links.iter().filter(|l| !hidden.contains(&l.layer_id)) {
         links.entry(&l.source_id).or_default().push(l);
         if l.source_id != l.target_id {
             links.entry(&l.target_id).or_default().push(l);
@@ -211,9 +213,10 @@ pub fn html(document: &Document, options: &DiagramOptions) -> Export {
     rules_panel(&told, &mut side);
 
     // The same in one column, for a phone and for whoever wants to read rather than look.
-    let whole = names && !part && !crate::onesheet::is_empty(document);
-    let bare = (whole && !options.addresses).then(|| unaddressed(document));
-    let sheet = whole.then(|| crate::onesheet::column(bare.as_ref().unwrap_or(document)));
+    let seen = layers::without(document);
+    let whole = names && !part && !crate::onesheet::is_empty(&seen);
+    let bare = (whole && !options.addresses).then(|| unaddressed(&seen));
+    let sheet = whole.then(|| crate::onesheet::column(bare.as_ref().unwrap_or(&seen)));
     let title = diagram::title(document);
     let (logo, logo_style) = crate::logo::page(document, 26);
     let find = match (&sheet, options.addresses) {

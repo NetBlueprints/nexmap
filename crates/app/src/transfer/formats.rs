@@ -16,12 +16,13 @@ use nexmap_engine::{
 use nexmap_export::{
     Export, Stamp,
     config::{self, Configs, Fit, Syntax},
-    csv,
+    csv::{self, Group},
     diagram::{self, DiagramOptions, Scope},
     document::{self, Outline},
     file_name,
     floors::{self, FloorOptions},
     labels::{self, CustomSheet, Fields, Job, JobOptions, LabelScope, Sheet, Stock, Style},
+    layers,
     logo::Mark,
     onesheet::{self, SheetOptions},
     package::{self, PackageOptions},
@@ -44,7 +45,7 @@ use nexmap_rack::{
 };
 use nexmap_running::plan::Arranged;
 
-use super::save::count;
+use super::{rooms::Rooms, save::count};
 
 /// Something a person can take away.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -232,6 +233,27 @@ impl Kind {
         }
     }
 
+    /// The columns of a list that can be left out, by what they say in this one.
+    pub fn columns(self) -> &'static [(Group, &'static str)] {
+        match self {
+            Self::Inventory => &[
+                (Group::People, "Owners"),
+                (Group::Purchase, "Serial numbers, asset tags, warranty"),
+                (Group::Notes, "Notes"),
+            ],
+            Self::Ports => &[(Group::Notes, "Notes")],
+            Self::Links => &[(Group::Purchase, "Circuit numbers")],
+            Self::Services => &[(Group::People, "Who looks after it"), (Group::Notes, "Notes")],
+            Self::PartsList => &[(Group::Purchase, "Prices")],
+            _ => &[],
+        }
+    }
+
+    /// Whether the diagram is in it, by itself or beside other things.
+    pub fn draws_diagram(self) -> bool {
+        matches!(self, Self::Diagram | Self::Pdf | Self::Viewer | Self::Documentation | Self::Package)
+    }
+
     pub fn needs_racks(self) -> bool {
         self.reach() == Cut::Racks || self == Self::Labels
     }
@@ -251,7 +273,7 @@ pub enum Reach {
     All,
     Selection,
     Rack(Id),
-    /// The racks of one area, or those that have none.
+    /// One place with all that is in it, or the racks that have none.
     Area(Option<Id>),
 }
 
@@ -370,12 +392,16 @@ pub struct Choices {
     /// Devices on the diagram that belong only in a rack. They are left out only when a
     /// person says so here, whatever the view shows.
     pub rack_gear: bool,
+    /// Things on hidden layers. The diagram does not show them, so a person has to ask for them.
+    pub hidden: bool,
     pub rear: bool,
     pub cables: bool,
     pub names: bool,
     pub configs: bool,
     pub syntaxes: HashMap<Id, Syntax>,
     pub label: LabelChoices,
+    /// Columns that a list goes without.
+    pub no_columns: Vec<Group>,
     pub keep_hardware: bool,
     /// Kinds of things that are left out, for the exports that ask.
     pub leave_out: Kinds,
@@ -433,6 +459,7 @@ impl Default for Choices {
             pages: Pages::Auto,
             page: 0,
             rack_gear: true,
+            hidden: false,
             rear: true,
             cables: true,
             names: true,
@@ -451,6 +478,7 @@ impl Default for Choices {
                 fields: Fields::default(),
                 page: 0,
             },
+            no_columns: Vec::new(),
             keep_hardware: true,
             leave_out: Kinds::new(),
             floor_leave_out: Kinds::new(),
@@ -506,6 +534,7 @@ impl Choices {
         match self.covers() {
             Reach::All => Scope::Whole,
             Reach::Selection => Scope::Only(self.selection.clone()),
+            Reach::Area(Some(place)) => Scope::Only(Rooms::of(design).devices(&place).cloned().collect()),
             reach => {
                 let racks: Vec<&Id> =
                     racked(&reach).racks(&Fleet::new(design)).into_iter().map(|r| &r.id).collect();
@@ -731,6 +760,36 @@ impl Choices {
         Some(out)
     }
 
+    /// The design with its hidden layers in view, where they are asked for and there are some.
+    fn with_hidden(&self, design: &Document) -> Option<Document> {
+        (self.hidden && self.kind.draws_diagram()).then(|| layers::all_shown(design)).flatten()
+    }
+
+    /// How many things the diagram leaves out for being on hidden layers. Each saved view has its own,
+    /// so for those there is nothing to say.
+    pub fn on_hidden_layers(&self, design: &Document) -> usize {
+        let by_view = self.kind == Kind::Pdf && self.pages == Pages::Views && !design.views.is_empty();
+        let none = design.layers.iter().all(|l| l.visible);
+        if none || by_view || !self.kind.draws_diagram() {
+            return 0;
+        }
+        layers::left_out(design, &self.drawn_scope(design))
+    }
+
+    /// Whether something of the diagram is in what is chosen, and not on a layer that is left out.
+    pub fn draws(&self, design: &Document, id: &Id, layer: &Id) -> bool {
+        let is_chosen = match self.covers() {
+            Reach::All => true,
+            Reach::Selection => self.selection.contains(id),
+            // Only devices are in a place or a rack.
+            _ => {
+                design.devices.contains(id.as_str())
+                    && matches!(self.scope(design), Scope::Only(ids) if ids.contains(id))
+            }
+        };
+        is_chosen && (self.hidden || design.layers.get(layer.as_str()).is_none_or(|l| l.visible))
+    }
+
     /// Whether it takes long enough that it should wait to be asked for.
     pub fn is_heavy(&self, design: &Document) -> bool {
         let large = design.devices.len() + design.links.len() > 1500;
@@ -755,6 +814,13 @@ impl Choices {
         }
         if self.kind.needs_racks() && design.racks.is_empty() && self.covers() != Reach::Selection {
             return Some(("There are no racks yet", "Add a rack in the rack designer. It will show here."));
+        }
+        let covers = self.covers();
+        if self.kind.needs_racks()
+            && matches!(covers, Reach::Area(_))
+            && racked(&covers).racks(&Fleet::new(design)).is_empty()
+        {
+            return Some(("There are no racks here", "Include another room, or all racks."));
         }
         match self.kind {
             Kind::Plan | Kind::Services if design.services.is_empty() => {
@@ -851,13 +917,15 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
     let whole = clean.as_ref().unwrap_or(whole);
     let bare = choices.bare(whole);
     let design = bare.as_ref().unwrap_or(whole);
+    let seen = choices.with_hidden(design);
+    let design = seen.as_ref().unwrap_or(design);
     let reach = choices.covers();
     let scope = racked(&reach);
     let diagram = choices.diagram(design);
     let scale = f64::from(choices.scale);
     let page = Page { paper: choices.paper, landscape: choices.landscape };
     let words = |error: nexmap_export::ExportError| error.to_string();
-    Ok(match choices.kind {
+    let made = match choices.kind {
         Kind::Diagram => match choices.picture {
             Picture::Png => diagram::png(design, &diagram, scale).map_err(words)?,
             Picture::Jpg => diagram::jpg(design, &diagram, scale, 90).map_err(words)?,
@@ -929,7 +997,7 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
             let project = match &choices.sealed {
                 // The project itself is always all of it, but for what a floor does not show of its
                 // page: that is for nobody else.
-                Sealed::Plain if bare.is_some() || crops(whole) => {
+                Sealed::Plain if bare.is_some() || seen.is_some() || crops(whole) => {
                     let shown = crops(whole).then(|| crate::ground::only_shown(whole));
                     let whole = shown.as_ref().unwrap_or(whole);
                     Some(to_json(whole).map_err(|e| e.to_string())?.into_bytes())
@@ -958,7 +1026,9 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
                 notes: Vec::new(),
             }
         }
-    })
+    };
+    let fewer = !choices.no_columns.is_empty() && !choices.kind.columns().is_empty();
+    Ok(if fewer { csv::without(made, &choices.no_columns) } else { made })
 }
 
 /// A picture ready to show.
@@ -1107,6 +1177,8 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
     let whole = clean.as_ref().unwrap_or(whole);
     let bare = choices.bare(whole);
     let design = bare.as_ref().unwrap_or(whole);
+    let seen = choices.with_hidden(design);
+    let design = seen.as_ref().unwrap_or(design);
     if let Some((title, hint)) = choices.nothing(design) {
         return Ok(View::Nothing(title.into(), hint.into()));
     }
@@ -1367,51 +1439,30 @@ fn sentence(text: &str) -> SharedString {
     format!("{first}{}{}", letters.as_str(), if text.ends_with('.') { "" } else { "." }).into()
 }
 
-/// What a package holds, as the engine packs it.
+/// What a package holds, from the list of the files that are packed.
 fn contents(design: &Document, choices: &Choices) -> Vec<(SharedString, SharedString)> {
-    let devices = count(design.devices.len(), "device", "devices");
-    let mut files: Vec<(SharedString, SharedString)> = vec![
-        (
-            "project.nexmap".into(),
-            if matches!(choices.sealed, Sealed::Plain) {
-                "The editable project"
-            } else {
-                "The editable project, still protected by its password"
-            }
-            .into(),
-        ),
-        ("documentation.html, .md".into(), "The design as built".into()),
-        ("inventory.csv".into(), devices.into()),
-    ];
-    if package::has_diagram(design) {
-        files.insert(1, ("diagram.svg, .png, .pdf".into(), "The diagram, as you set it here".into()));
-        files.push(("links.csv".into(), count(design.links.len(), "link", "links").into()));
+    let packed = package::files(design, choices.labels);
+    // Those of one name, or of one folder, are on one line.
+    let group = |name: &'static str| match name.split_once('/') {
+        Some((folder, _)) => folder,
+        None => name.split('.').next().unwrap_or(name),
+    };
+    let mut files: Vec<(SharedString, SharedString)> = Vec::new();
+    let mut said: Vec<&str> = Vec::new();
+    for name in packed.iter().map(|name| group(name)) {
+        if said.contains(&name) {
+            continue;
+        }
+        said.push(name);
+        let own = packed.iter().copied().filter(|n| group(n) == name);
+        let shown = if own.clone().any(|n| n.contains('/')) {
+            format!("{name}/")
+        } else {
+            let ends = own.filter_map(|n| n.split_once('.')).map(|(_, end)| format!(".{end}"));
+            format!("{name}{}", ends.collect::<Vec<_>>().join(", "))
+        };
+        files.push((shown.into(), says(name, design, choices).into()));
     }
-    if !design.services.is_empty() {
-        let runs = design.tally();
-        let services = (runs.services > 0).then(|| count(runs.services, "service", "services"));
-        let hosts = (runs.hosts > 0).then(|| count(runs.hosts, "host", "hosts"));
-        let what = services.into_iter().chain(hosts).collect::<Vec<_>>().join(" and ");
-        files.push(("services.csv, .svg, .pdf".into(), format!("{what}: a list and the plan").into()));
-    }
-    if !design.floor_plans.is_empty() {
-        let floors = count(design.floor_plans.len(), "floor", "floors");
-        files.push(("floor-plans.pdf".into(), format!("{floors}, with what stands there").into()));
-    }
-    if !design.invariants.is_empty() || !design.custom_rules.is_empty() {
-        files.push(("rules.csv".into(), "Your rules, and whether each holds".into()));
-    }
-    if !design.racks.is_empty() {
-        files.push((
-            "racks/".into(),
-            format!(
-                "{}: drawing, install packet, cables, power and parts",
-                count(design.racks.len(), "rack", "racks")
-            )
-            .into(),
-        ));
-    }
-    files.push(("validation-report.txt".into(), "Every issue NexMap found".into()));
     if choices.configs {
         let known = |d: &&nexmap_model::Device| {
             config::is_configurable(d) && !matches!(config::default_syntax(d).1, Fit::Unsupported(_))
@@ -1422,6 +1473,40 @@ fn contents(design: &Document, choices: &Choices) -> Vec<(SharedString, SharedSt
         }
     }
     files
+}
+
+/// What a file of a package is, by its name without its ending, or a folder in it.
+fn says(name: &str, design: &Document, choices: &Choices) -> String {
+    match name {
+        "project" if matches!(choices.sealed, Sealed::Plain) => "The editable project".into(),
+        "project" => "The editable project, still protected by its password".into(),
+        "diagram" => "The diagram, as you set it here".into(),
+        "documentation" => "The design as built".into(),
+        "inventory" => count(design.devices.len(), "device", "devices"),
+        "ports" => {
+            let ports = design.devices.iter().map(|d| d.interfaces.len()).sum();
+            format!("{}, and where each goes", count(ports, "port", "ports"))
+        }
+        "links" => count(design.links.len(), "link", "links"),
+        "sheet" => "The Sheet: all of it at a glance, to print".into(),
+        "services" => {
+            let runs = design.tally();
+            let services = (runs.services > 0).then(|| count(runs.services, "service", "services"));
+            let hosts = (runs.hosts > 0).then(|| count(runs.hosts, "host", "hosts"));
+            let what = services.into_iter().chain(hosts).collect::<Vec<_>>().join(" and ");
+            format!("{what}: a list and the plan")
+        }
+        "floor-plans" => {
+            format!("{}, with what stands there", count(design.floor_plans.len(), "floor", "floors"))
+        }
+        "rules" => "Your rules, and whether each holds".into(),
+        "racks" => format!(
+            "{}: drawing, install packet, cables, power and parts",
+            count(design.racks.len(), "rack", "racks")
+        ),
+        "validation-report" => "Every issue NexMap found".into(),
+        _ => String::new(),
+    }
 }
 
 /// The first rows of a CSV file, and how many it has.
@@ -1639,18 +1724,57 @@ mod tests {
             });
             design
         };
-        for design in [office(), nexmap_running::examples::office(), undrawn] {
-            let choices = Choices { kind: Kind::Package, scale: 1, ..Default::default() };
-            let made = make(&design, &choices).unwrap();
-            let text = String::from_utf8_lossy(&made.bytes).into_owned();
-            let listed = contents(&design, &choices);
-            for (name, _) in &listed {
-                let first = name.split(',').next().unwrap();
-                assert!(text.contains(first), "{first}");
+        let mut floors = office();
+        floors.floor_plans.insert(nexmap_model::FloorPlan::new(None, 100., 100.));
+        for design in [office(), nexmap_running::examples::office(), undrawn, floors] {
+            for labels in [true, false] {
+                let choices = Choices { kind: Kind::Package, scale: 1, labels, ..Default::default() };
+                let made = make(&design, &choices).unwrap();
+                let zip = zip::ZipArchive::new(std::io::Cursor::new(&made.bytes[..])).unwrap();
+                let listed = contents(&design, &choices);
+                assert!(listed.iter().all(|(_, says)| !says.is_empty()), "{listed:?}");
+                let is_in = |line: &str, file: &str| match line.strip_suffix('/') {
+                    Some(folder) => file.starts_with(&format!("{folder}/")),
+                    None => {
+                        let (name, end) = file.split_once('.').unwrap();
+                        let (own, ends) = line.split_once('.').unwrap();
+                        own == name && ends.split(", .").any(|e| e == end)
+                    }
+                };
+                let packed: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
+                for file in &packed {
+                    let lines = listed.iter().filter(|(line, _)| is_in(line, file)).count();
+                    assert_eq!(lines, 1, "{file} in {listed:?}");
+                }
+                for (line, _) in &listed {
+                    let ends = line.matches('.').count().max(1);
+                    let files = packed.iter().filter(|file| is_in(line, file)).count();
+                    assert!(files == ends || line.ends_with('/') && files > 0, "{line}");
+                }
             }
-            for name in ["diagram.svg", "services.csv"] {
-                assert_eq!(text.contains(name), listed.iter().any(|(n, _)| n.starts_with(name)), "{name}");
-            }
+        }
+    }
+
+    /// Each switch for columns is about some that are there, and no list has such columns without one.
+    #[test]
+    fn every_column_that_can_go_has_a_switch() {
+        let mut design = nexmap_running::examples::office();
+        let id = design.devices.at(0).unwrap().id.clone();
+        design.racks.insert(nexmap_model::Rack::new("Rack 1", 12));
+        let rack = design.racks.at(0).unwrap().id.clone();
+        design.devices.update(id.as_str(), |d| {
+            (d.rack_id, d.ru, d.price_usd) = (Some(rack), Some(1), Some(100.));
+        });
+        for kind in Kind::all() {
+            let Ok(View::Table { headings, .. }) = view(&design, &Choices { kind, ..Default::default() })
+            else {
+                assert!(kind.columns().is_empty(), "{kind:?}");
+                continue;
+            };
+            let mut had: Vec<Group> = headings.iter().filter_map(|h| Group::of(h)).collect();
+            had.dedup();
+            let own: Vec<Group> = kind.columns().iter().map(|c| c.0).collect();
+            assert!(Group::ALL.iter().all(|g| had.contains(g) == own.contains(g)), "{kind:?} {had:?}");
         }
     }
 

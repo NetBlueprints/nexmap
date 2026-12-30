@@ -740,8 +740,15 @@ const RACK: &[(&str, Rule)] = &[
     ("hideFaceplateText", Flag),
 ];
 
-const CABLE: &[(&str, Rule)] =
-    &[("color", ColourOr("#64748b")), ("label", Text), ("lengthFt", ANY), ("kind", Text), ("asIs", Flag)];
+const CABLE: &[(&str, Rule)] = &[
+    ("color", ColourOr("#64748b")),
+    ("label", Text),
+    ("lengthFt", ANY),
+    ("estimatedFt", ANY),
+    ("givenFt", ANY),
+    ("kind", Text),
+    ("asIs", Flag),
+];
 const PORT: &[(&str, Rule)] = &[("deviceId", TextOr("")), ("ifaceId", TextOr(""))];
 const LOCATION: &[(&str, Rule)] = &[
     ("name", TextOr("")),

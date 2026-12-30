@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use gpui_kit::*;
 use nexmap_export::{Export, labels, labels::Style, pages::Pages};
 use nexmap_library::{Library, NewProject, Places};
-use nexmap_model::{Device, DeviceType, Document, Id, PortRef, RackCable, Rect};
+use nexmap_model::{Device, DeviceType, Document, Id, Layer, PortRef, RackCable, Rect};
 use nexmap_plan::{
     sites::{self, Level},
     templates,
@@ -145,6 +145,7 @@ pub fn shots() -> Vec<Shot> {
     use Kept::*;
     add("picture", WIDE, harbour, Plain, |t, w, cx| open(Kind::Diagram, t, w, cx));
     add("picture-small", SMALL, harbour, Plain, |t, w, cx| open(Kind::Diagram, t, w, cx));
+    add("picture-hidden", WIDE, harbour_hidden, Plain, |t, w, cx| open(Kind::Diagram, t, w, cx));
     add("picture-clear", WIDE, harbour, Plain, |t, w, cx| {
         open(Kind::Diagram, t, w, cx);
         choose(t, cx, |c| {
@@ -460,12 +461,26 @@ fn office() -> Document {
     templates::build("small-office").unwrap_or_else(|| Document::new("No such template"))
 }
 
-/// An office with two racks, makes and models, and cables.
+/// The same, with what is of one kind on a layer that is hidden.
+fn harbour_hidden() -> Document {
+    let mut d = harbour();
+    let mut layer = Layer::new("Later", 9.);
+    layer.visible = false;
+    let ids: Vec<Id> =
+        d.devices.iter().filter(|x| x.device_type == DeviceType::Server).map(|x| x.id.clone()).collect();
+    for id in &ids {
+        d.devices.update(id.as_str(), |x| x.layer_id = layer.id.clone());
+    }
+    d.layers.insert(layer);
+    d
+}
+
 /// The same, with the logo of an invented organisation.
 fn harbour_logo() -> Document {
     crate::logo::with_logo(harbour())
 }
 
+/// An office with two racks, makes and models, and cables.
 fn harbour() -> Document {
     let mut d = templates::build("redundant-office").unwrap_or_else(|| Document::new(""));
     d.project.name = "Harbour House".into();

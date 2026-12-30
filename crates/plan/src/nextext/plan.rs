@@ -511,7 +511,7 @@ fn losses(doc: &Document, removed: &[&Device], label: impl Fn(&Device) -> String
         .map(|d| DeviceLoss {
             id: d.id.clone(),
             name: label(d),
-            ports: d.interfaces.len(),
+            ports: d.count_ports(|_| false).1,
             rack: d.rack_id.as_ref().map(|id| {
                 let rack = doc.racks.get(id.as_str()).map(|r| r.name.trim()).filter(|n| !n.is_empty());
                 let unit = d.ru.map(|ru| format!(" U{ru}")).unwrap_or_default();

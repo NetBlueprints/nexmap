@@ -1230,6 +1230,7 @@ impl Table {
             let new = RackCable {
                 label: self.short(row, Field::Label),
                 length_ft: length,
+                given_ft: length,
                 kind,
                 ..RackCable::new(
                     a_end,

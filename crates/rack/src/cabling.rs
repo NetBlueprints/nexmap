@@ -17,16 +17,16 @@ use nexmap_model::{
 use crate::{
     Fleet,
     faceplate::port_side,
-    gear::{Feed, Side, is_cable_manager, is_pdu, is_power_port, is_transfer_switch},
+    gear::{Feed, Side, is_cable_manager, is_pdu, is_power_port, is_transfer_switch, passes_through},
     joining::{facts, legs_of},
     layout::{CHANNEL_MM, Row, UNIT_MM},
     parts::supplies_of,
-    placement::{Fixing, Slot},
+    placement::{Fixing, Slot, belongs_in_a_rack},
     power::{
         RackPower, is_battery, is_outlet, keep_feeds, leads, nearest_outlet, planned_feeds, share_feeds,
     },
     solid::Seat,
-    trace::Wiring,
+    trace::{Wiring, wired_through},
 };
 
 mod lengths;
@@ -197,6 +197,21 @@ pub enum ConnectError {
     NoPort,
     #[error("{device} port {port} already has a cable. Remove it first, or pick another port.")]
     Taken { cable: Id, device: String, port: String },
+    /// Both sides of a port of a panel are in use. It says what is in each.
+    #[error(
+        "{device} port {port} has a cable on both sides: to {front} in front, and to {back} at the back. \
+         Remove one of them first, or pick another port."
+    )]
+    Full { device: String, port: String, front: String, back: String },
+    /// The back of a panel port has the cable of another room. The front would take this one.
+    #[error(
+        "{device} port {port} has a cable at the back already, to {back}. Cables from the rooms go there, \
+         so pick another port, or put this one in front."
+    )]
+    Behind { front: PortRef, device: String, port: String, back: String },
+    /// The front of a panel port is in use, and there is no back to go to.
+    #[error("{device} port {port} has its patch in front, and its back is not wired yet.")]
+    NotWired { panel: Id, device: String, port: String },
     #[error("The two ports are of different kinds, and a panel only passes a cable straight through.")]
     Panel,
     /// The plugs do not go in both. It says what would.
@@ -207,6 +222,141 @@ pub enum ConnectError {
 /// Checks that a cable can join two ports.
 pub fn check_connect(document: &Document, a: &PortRef, b: &PortRef) -> Result<(), ConnectError> {
     check_ends(document, a, b, None)
+}
+
+/// Whether a cable comes from the rooms: it begins at something that is in no rack and belongs in none.
+pub fn is_from_a_room(document: &Document, end: &PortRef) -> bool {
+    document.devices.get(end.device_id.as_str()).is_some_and(|d| !belongs_in_a_rack(d))
+}
+
+/// The back of a panel port that was meant for a cable from a room. That is where the building's
+/// cables end, whether the front has its patch yet or not.
+fn behind(document: &Document, meant: &PortRef, far: &PortRef) -> Option<PortRef> {
+    let panel = document.devices.get(meant.device_id.as_str())?;
+    let port = panel.interface(meant.iface_id.as_str())?;
+    if panel.device_type != DeviceType::PatchPanel
+        || Side::of(port.side.as_ref()) == Side::Rear
+        || !is_from_a_room(document, far)
+    {
+        return None;
+    }
+    let back = PortRef { device_id: panel.id.clone(), iface_id: wired_through(panel, port)?.id.clone() };
+    fit::check_ports(document, &back, far).is_ok().then_some(back)
+}
+
+/// Where the two ends of a new cable go. A port of a panel has two sides: a cable from a room goes to
+/// the back, and any other to the side that is meant. Where that has its cable, the other takes this one.
+/// So nobody has to turn the rack round.
+pub fn settle_ends(document: &Document, a: PortRef, b: PortRef) -> Result<[PortRef; 2], ConnectError> {
+    let back = [behind(document, &a, &b), behind(document, &b, &a)];
+    let mut ends = [a, b];
+    for (end, back) in ends.iter_mut().zip(back) {
+        *end = back.unwrap_or_else(|| end.clone());
+    }
+    // Each end may have to give way once.
+    for _ in 0..2 {
+        let Err(why) = check_connect(document, &ends[0], &ends[1]) else { break };
+        let at = usize::from(!has_cable(&why, document, &ends[0]));
+        ends[at] = other_side(document, &ends[at], &ends[1 - at], why, None)?;
+    }
+    check_connect(document, &ends[0], &ends[1])?;
+    Ok(ends)
+}
+
+/// The same for one end of a cable that is moved. One that is in front stays in front, and one that is
+/// taken from the back to the front of the same port is meant to be there.
+pub fn settle_move(
+    document: &Document,
+    cable: &str,
+    plug: Plug,
+    to: PortRef,
+) -> Result<PortRef, ConnectError> {
+    let ends = document.rack_cables.get(cable).ok_or(ConnectError::NoPort)?;
+    let (from, far) = plug.of(ends);
+    let is_in_front = behind(document, from, far).is_some();
+    let to = match behind(document, &to, far).filter(|back| !is_in_front && back != from) {
+        Some(back) => back,
+        None => to,
+    };
+    let Err(why) = check_move(document, cable, plug, &to) else { return Ok(to) };
+    let to = other_side(document, &to, far, why, Some(cable))?;
+    check_move(document, cable, plug, &to)?;
+    Ok(to)
+}
+
+/// Whether the cable in the way is in this port.
+fn has_cable(why: &ConnectError, document: &Document, at: &PortRef) -> bool {
+    let ConnectError::Taken { cable, .. } = why else { return false };
+    document.rack_cables.get(cable.as_str()).is_some_and(|c| c.a_end == *at || c.b_end == *at)
+}
+
+/// The other side of a panel port that is taken, or why there is none.
+fn other_side(
+    document: &Document,
+    at: &PortRef,
+    far: &PortRef,
+    why: ConnectError,
+    moving: Option<&str>,
+) -> Result<PortRef, ConnectError> {
+    let device = document.devices.get(at.device_id.as_str()).filter(|d| passes_through(&d.device_type));
+    let own = device.and_then(|d| Some((d, d.interface(at.iface_id.as_str())?)));
+    let Some((device, port)) = own.filter(|_| has_cable(&why, document, at)) else { return Err(why) };
+    let is_front = Side::of(port.side.as_ref()) == Side::Front;
+    let Some(partner) = wired_through(device, port) else {
+        return Err(match is_front {
+            true => ConnectError::NotWired {
+                panel: device.id.clone(),
+                device: device.name.clone(),
+                port: port.name.clone(),
+            },
+            false => why,
+        });
+    };
+    let there = PortRef { device_id: device.id.clone(), iface_id: partner.id.clone() };
+    let goes_to = |end: &PortRef| {
+        let mut others = document.rack_cables.iter().filter(|c| Some(c.id.as_str()) != moving);
+        let cable = others.find(|c| c.a_end == *end || c.b_end == *end)?;
+        let far = if cable.a_end == *end { &cable.b_end } else { &cable.a_end };
+        let device = document.devices.get(far.device_id.as_str());
+        let port = device.and_then(|d| d.interface(far.iface_id.as_str()));
+        Some(match (device, port) {
+            (Some(d), Some(p)) => format!("{} {}", d.name, p.name),
+            _ => "a port that is gone".into(),
+        })
+    };
+    let here = goes_to(at).unwrap_or_default();
+    let (name, port) = (device.name.clone(), if is_front { port } else { partner }.name.clone());
+    let Some(other) = goes_to(&there) else {
+        let is_wrong_way = !is_front && device.device_type == DeviceType::PatchPanel;
+        return match is_wrong_way && is_from_a_room(document, far) {
+            true => Err(ConnectError::Behind { front: there, device: name, port, back: here }),
+            false => Ok(there),
+        };
+    };
+    let (front, back) = if is_front { (here, other) } else { (other, here) };
+    Err(ConnectError::Full { device: name, port, front, back })
+}
+
+/// The port of a panel for a cable that comes from the room: at the back, behind a port that has
+/// its patch in front already, or else behind the first that is free.
+pub fn first_free_behind(
+    panel: &Device,
+    used: &HashSet<PortRef>,
+    from: Option<Connector>,
+) -> Option<PortRef> {
+    if panel.device_type != DeviceType::PatchPanel {
+        return None;
+    }
+    let at = |p: &Interface| PortRef { device_id: panel.id.clone(), iface_id: p.id.clone() };
+    let takes = |p: &Interface| from.is_none_or(|from| fits(connector(panel, p), from));
+    let pairs = panel.interfaces.iter().filter(|p| Side::of(p.side.as_ref()) == Side::Front);
+    let pairs = pairs.filter_map(|front| Some((at(front), wired_through(panel, front)?)));
+    let free: Vec<_> = pairs
+        .map(|(front, rear)| (front, at(rear), rear))
+        .filter(|(_, r, p)| !used.contains(r) && takes(p))
+        .collect();
+    let patched = free.iter().find(|(front, ..)| used.contains(front));
+    patched.or(free.first()).map(|(_, rear, _)| rear.clone())
 }
 
 /// `moving` is a cable that is out of its ports, so it is not in its own way.
@@ -291,7 +441,9 @@ pub fn move_end(
     let lengths = Lengths::new(&fleet, unit);
     let old = document.rack_cables.get(cable).ok_or(ConnectError::NoPort)?;
     let (from, far) = plug.of(old);
-    let estimated = old.length_ft.is_none_or(|feet| lengths.is_estimate(feet, from, far));
+    let estimated = old
+        .length_ft
+        .is_none_or(|feet| old.is_estimated().unwrap_or_else(|| lengths.is_estimate(feet, from, far)));
     let length = lengths.between(&to, far);
     document.rack_cables.update(cable, |c| {
         match plug {
@@ -299,7 +451,7 @@ pub fn move_end(
             Plug::B => c.b_end = to,
         }
         if estimated {
-            c.length_ft = length;
+            c.estimate(length);
         }
     });
     Ok(estimated)
@@ -531,7 +683,8 @@ pub fn connect(
 ) -> Result<Id, ConnectError> {
     check_connect(document, &a, &b)?;
     let length = Lengths::new(&Fleet::new(document), unit).between(&a, &b);
-    let cable = RackCable { length_ft: length, ..RackCable::new(a, b, colour) };
+    let mut cable = RackCable::new(a, b, colour);
+    cable.estimate(length);
     let id = cable.id.clone();
     document.rack_cables.insert(cable);
     Ok(id)
@@ -1115,5 +1268,64 @@ mod tests {
         doc.devices.update("a", |d| d.interfaces[7].name = "PSU-A".into());
         assert_eq!(free(&doc, outlet), Some(at("a", "a-7")));
         assert_eq!(free(&doc, None), Some(at("a", "a-1")));
+    }
+
+    #[test]
+    fn a_cable_for_a_panel_port_goes_to_the_side_that_is_free() {
+        let room = |id: &str| with_ports(device(id, DeviceType::IpPhone), 1);
+        let mut pp = with_ports(racked("pp", DeviceType::PatchPanel, 5, 1), 3);
+        crate::trace::wire_panel(&mut pp);
+        let gear = [with_ports(racked("sw", Switch, 3, 1), 3), pp, room("phone"), room("other")];
+        let patch = cable("patch", ("sw", "sw-0"), ("pp", "pp-1"));
+        let mut doc = document([rack("r1", 10)], gear, [patch]);
+        let pp = doc.devices.get("pp").unwrap().clone();
+        let behind = |i: usize| at("pp", pp.interfaces[3 + i].id.as_str());
+        let phone = at("phone", "phone-0");
+        // From either end, and whether its front has a patch or not.
+        let settled = settle_ends(&doc, phone.clone(), at("pp", "pp-1")).unwrap();
+        assert_eq!(settled, [phone.clone(), behind(1)]);
+        let settled = settle_ends(&doc, at("pp", "pp-1"), phone.clone()).unwrap();
+        assert_eq!(settled, [behind(1), phone.clone()]);
+        assert_eq!(settle_ends(&doc, phone.clone(), at("pp", "pp-0")).unwrap()[1], behind(0));
+        // Between two things in racks it is the side that was meant.
+        for meant in [at("pp", "pp-0"), behind(0)] {
+            assert_eq!(settle_ends(&doc, at("sw", "sw-1"), meant.clone()).unwrap()[1], meant);
+        }
+        // Without a port that is pressed, it is behind the one with its patch.
+        assert_eq!(first_free_behind(&pp, &used_ports(&doc), None), Some(behind(1)));
+
+        doc.rack_cables.insert(cable("room", ("phone", "phone-0"), ("pp", behind(1).iface_id.as_str())));
+        assert_eq!(first_free_behind(&pp, &used_ports(&doc), None), Some(behind(0)));
+        let other = at("other", "other-0");
+        for meant in [at("pp", "pp-1"), behind(1)] {
+            let why = settle_ends(&doc, other.clone(), meant).unwrap_err().to_string();
+            assert_eq!(
+                why,
+                "pp port pp-1 has a cable on both sides: to sw sw-0 in front, and to phone phone-0 at the back. \
+                 Remove one of them first, or pick another port."
+            );
+        }
+        // Where only the back is taken it says so, and the front is there for whoever wants it.
+        doc.rack_cables.remove("patch");
+        let why = settle_ends(&doc, at("pp", "pp-1"), other.clone()).unwrap_err();
+        assert!(matches!(&why, ConnectError::Behind { front, .. } if *front == at("pp", "pp-1")), "{why}");
+        doc.rack_cables.insert(cable("patch", ("sw", "sw-0"), ("pp", "pp-1")));
+        // A cable from a room goes behind another port too, but to the front of its own on purpose.
+        // From then on it stays in front.
+        assert_eq!(settle_move(&doc, "room", Plug::B, at("pp", "pp-0")), Ok(behind(0)));
+        doc.rack_cables.update("room", |c| c.b_end = behind(0));
+        assert_eq!(settle_move(&doc, "room", Plug::B, at("pp", "pp-0")), Ok(at("pp", "pp-0")));
+        doc.rack_cables.update("room", |c| c.b_end = at("pp", "pp-0"));
+        assert_eq!(settle_move(&doc, "room", Plug::B, at("pp", "pp-2")), Ok(at("pp", "pp-2")));
+        doc.rack_cables.update("room", |c| c.b_end = behind(1));
+        // The end of a cable that moves is not in its own way, and gives way too.
+        assert_eq!(settle_move(&doc, "patch", Plug::B, at("pp", "pp-0")), Ok(at("pp", "pp-0")));
+        assert_eq!(settle_move(&doc, "patch", Plug::B, behind(1)), Ok(at("pp", "pp-1")));
+        // A panel that is not wired says so, and gear that is no panel says what it always did.
+        doc.devices.update("pp", |d| d.interfaces.iter_mut().for_each(|p| p.through_to = None));
+        let why = settle_ends(&doc, other.clone(), at("pp", "pp-1")).unwrap_err();
+        assert!(matches!(why, ConnectError::NotWired { .. }), "{why}");
+        let why = settle_ends(&doc, other, at("sw", "sw-0")).unwrap_err();
+        assert!(matches!(why, ConnectError::Taken { .. }), "{why}");
     }
 }

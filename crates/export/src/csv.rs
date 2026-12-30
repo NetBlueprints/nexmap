@@ -54,6 +54,59 @@ fn covers(scope: &Scope, id: &Id) -> bool {
     }
 }
 
+/// Columns that not everybody who gets a list should have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Group {
+    People,
+    Purchase,
+    Notes,
+}
+
+impl Group {
+    pub const ALL: [Self; 3] = [Self::People, Self::Purchase, Self::Notes];
+
+    pub fn of(title: &str) -> Option<Self> {
+        Some(match title {
+            "owner" | "looked_after_by" => Self::People,
+            "serial" | "asset_tag" | "warranty_expiry" | "circuit_id" | "price_usd" => Self::Purchase,
+            "notes" => Self::Notes,
+            _ => return None,
+        })
+    }
+}
+
+/// The list without the columns of these groups.
+pub fn without(list: Export, groups: &[Group]) -> Export {
+    let text = String::from_utf8_lossy(&list.bytes);
+    // Every quote is closed in what we write, so a comma or an end of line outside of them ends a cell.
+    let mut rows: Vec<Vec<&str>> = vec![Vec::new()];
+    let (mut from, mut quoted) = (0, false);
+    for (at, letter) in text.char_indices() {
+        match letter {
+            '"' => quoted = !quoted,
+            ',' | '\n' if !quoted => {
+                let cell = text[from..at].trim_end_matches('\r');
+                rows.last_mut().expect("never empty").push(cell);
+                from = at + 1;
+                if letter == '\n' {
+                    rows.push(Vec::new());
+                }
+            }
+            _ => {}
+        }
+    }
+    let title = |cell: &&str| Group::of(cell.trim_start_matches('\u{feff}'));
+    let keep: Vec<bool> =
+        rows[0].iter().map(|cell| title(cell).is_none_or(|own| !groups.contains(&own))).collect();
+    let line = |row: &Vec<&str>| {
+        let kept = row.iter().zip(&keep).filter(|(_, keep)| **keep);
+        kept.map(|(cell, _)| *cell).collect::<Vec<_>>().join(",")
+    };
+    // The last line ends too, so there is an empty row after it.
+    let bytes = rows.iter().map(line).collect::<Vec<_>>().join("\r\n").into_bytes();
+    Export { bytes, ..list }
+}
+
 /// Every device. The columns are the ones the CSV import reads.
 pub fn inventory(document: &Document, scope: &Scope) -> Export {
     let titles = [
@@ -385,6 +438,22 @@ mod tests {
         assert_eq!(cell("x;=1+1;"), "\"x;'=1+1;\"");
         assert_eq!(cell("a,\"b\"\nc"), "\"a,\"\"b\"\"\nc\"");
         assert_eq!((cell("sw-01"), cell("10.0.0.1/24")), ("sw-01".into(), "10.0.0.1/24".into()));
+    }
+
+    #[test]
+    fn a_list_can_go_without_some_of_its_columns() {
+        let mut d = office();
+        d.devices.update("fw-01", |x| {
+            (x.owner, x.serial) = (Some("Ada, at the desk".into()), Some("SN-1".into()));
+            x.notes = Some("two \"lines\",\nof it".into());
+        });
+        let made = || inventory(&d, &Scope::Whole);
+        assert_eq!(without(made(), &[]).bytes, made().bytes);
+        let fewer = text(without(made(), &[Group::People, Group::Notes]));
+        assert!(fewer.contains("SN-1") && !fewer.contains("Ada") && !fewer.contains("lines"));
+        assert_eq!(fewer.lines().count(), 1 + d.devices.len());
+        assert!(fewer.lines().next().unwrap().ends_with("serial,asset_tag,warranty_expiry,look"));
+        assert_eq!(fewer.lines().nth(1).unwrap().split(',').count(), 12);
     }
 
     #[test]

@@ -934,14 +934,12 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         );
         (s.count, s.objects) = (apart.len(), apart.iter().map(|c| c.id.clone()).collect());
     }
+    // Of one that goes to a phone or a camera nobody can tell, and it is no fault.
+    let missing: Vec<_> =
+        missing.into_iter().filter(|c| lengths.between(&c.a_end, &c.b_end).is_some()).collect();
     if !missing.is_empty() {
-        let can = missing.iter().any(|c| lengths.between(&c.a_end, &c.b_end).is_some());
         let title = format!("{} without a length", plural(missing.len(), "cable"));
-        let detail = if can {
-            "NexMap can estimate them from where the gear sits."
-        } else {
-            "Rack the gear at both ends to estimate them."
-        };
+        let detail = "NexMap can estimate them from where the gear sits.";
         let s = list.add(
             Info,
             Cabling,
@@ -951,8 +949,7 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
             format!("Fill in the length of {}", cables(missing.len())),
         );
         s.count = missing.len();
-        (s.fix, s.objects) =
-            (can.then_some(Fix::FillLengths), missing.iter().map(|c| c.id.clone()).collect());
+        (s.fix, s.objects) = (Some(Fix::FillLengths), missing.iter().map(|c| c.id.clone()).collect());
     }
 
     let (misfits, findings): (Vec<&Finding>, Vec<&Finding>) = findings.iter().partition(|f| f.code == MISFIT);
@@ -1473,6 +1470,24 @@ mod tests {
             find(&document([rack("r1", 24)], [racked("b", Server, 3, 1)], []), "depth-unchecked-r1")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_cable_to_a_phone_lacks_no_length_and_costs_no_score() {
+        let phone = with_ports(device("phone", IpPhone), 1);
+        let gear =
+            [with_ports(racked("a", Switch, 1, 1), 4), with_ports(racked("b", Switch, 9, 1), 4), phone];
+        let loose = |id: &str, a, b| nexmap_model::RackCable { length_ft: None, ..cable(id, a, b) };
+        let mut d = document([rack("r1", 24)], gear, [loose("1", ("a", "a-0"), ("phone", "phone-0"))]);
+        let cabling = |d: &Document| {
+            let analysis = crate::analysis::analyse(d, Focus::default());
+            analysis.rack("r1").unwrap().health.parts.last().unwrap().note.clone()
+        };
+        assert!(find(&d, "missing-lengths").is_none());
+        assert_eq!(cabling(&d), "Cabling is clean.");
+        d.rack_cables.insert(loose("2", ("a", "a-1"), ("b", "b-1")));
+        assert_eq!(find(&d, "missing-lengths").unwrap().count, 1);
+        assert_eq!(cabling(&d), "1 cable without a length.");
     }
 
     #[test]

@@ -73,7 +73,6 @@ struct Pen<'a> {
     design: &'a Design,
     sheet: &'a Sheet,
     arranged: Arranged,
-    names: bool,
     theme: Theme,
     page: Rgb,
     ink: Rgb,
@@ -158,20 +157,13 @@ impl Pen<'_> {
         }
     }
 
-    /// What a thing is called here.
     fn name(&self, thing: usize) -> String {
-        let own = &self.design.things[thing];
-        if self.names {
-            return names::short(&own.name, 80);
-        }
-        plain_name(self.design, thing)
+        names::short(&self.design.things[thing].name, 80)
     }
 
     fn symbol(&mut self, thing: usize, x: f64, y: f64, side: f64) {
         let own = &self.design.things[thing];
-        // Somebody's own picture may say who they are, so it goes with the names.
-        let picture = own.picture.as_ref().filter(|_| self.names);
-        if let Some(Some(picture)) = picture.and_then(|id| self.pictures.get(id)) {
+        if let Some(Some(picture)) = own.picture.as_ref().and_then(|id| self.pictures.get(id)) {
             let made = picture.items(x, y, side, self.page, self.edge);
             self.items.extend(made);
             return;
@@ -249,13 +241,11 @@ impl Pen<'_> {
         let left = x + 7. + f64::from(deep) * 13.;
         let side = if host { 15. } else { 16.5 };
         let mid = y + h / 2.;
-        let aside = match (self.names, host) {
-            (false, _) => String::new(),
-            (_, true) => {
-                let same = own.on.is_some_and(|on| self.design.things[on].address == own.address);
-                if same { String::new() } else { names::short(&own.address, 40) }
-            }
-            _ => own.port.to_string(),
+        let aside = if host {
+            let same = own.on.is_some_and(|on| self.design.things[on].address == own.address);
+            if same { String::new() } else { names::short(&own.address, 40) }
+        } else {
+            own.port.to_string()
         };
         self.symbol(spot.thing, left, mid - side / 2., side);
         let (text, end) = (left + side + 7., x + w - 8.);
@@ -276,7 +266,7 @@ impl Pen<'_> {
         let own = &self.design.things[spot.thing];
         let Is::Machine(look) = own.is else { return };
         let (ink, muted) = (self.ink, self.muted);
-        let address = if self.names { names::short(&own.address, 60) } else { String::new() };
+        let address = names::short(&own.address, 60);
         let name = self.name(spot.thing);
         if spot.part == Part::Alone {
             let side = 52.;
@@ -299,7 +289,7 @@ impl Pen<'_> {
         let text = left + side + 10.;
         let room = x + w - 8. - text;
         let kind = if own.slug.is_empty() || small { "" } else { kind_name(own.slug) };
-        let kind = if self.names { kind } else { "" };
+        let kind = if *own.name == *kind { "" } else { kind };
         let lines: Vec<(String, f64, Font, Rgb)> = [
             (name, 13., Font::SansSemi, ink),
             (address, 9.8, Font::Mono, muted),
@@ -374,9 +364,7 @@ impl Pen<'_> {
             self.items.push(Item::line(&ends, Paint::line(mix(self.page, self.ink, 0.35), 1.)));
         }
         rest.iter().for_each(|s| self.spot(s));
-        // Where things are says more than what they are.
-        let places = self.names || self.arranged == Arranged::ByNeed;
-        for (title, [x, y], wide) in self.sheet.titles.clone().into_iter().filter(|_| places) {
+        for (title, [x, y], wide) in self.sheet.titles.clone().into_iter().filter(|t| !t.0.is_empty()) {
             let (x, y, wide) = (f64::from(x), f64::from(y), f64::from(wide));
             let title = Text::eyebrow(x, y + 4., 10.5, &names::short(&title, 60)).colour(self.muted);
             self.items.push(Item::Text(title));
@@ -402,6 +390,25 @@ impl Pen<'_> {
         let ink = mix(self.page, self.ink, 0.22);
         self.items.push(Item::Path { segs, paint: Paint::line(ink, 0.9) });
     }
+}
+
+/// The design as it is drawn. Without names they are taken off here, once, so that nothing that
+/// draws has a word of anybody's to write, neither today nor later. The safe copy that the other
+/// drawings are made from has no services.
+fn read(document: &Document, options: &PlanOptions) -> Design {
+    let mut design = Design::new(document);
+    if options.names {
+        return design;
+    }
+    let plain: Vec<String> = (0..design.things.len()).map(|i| plain_name(&design, i)).collect();
+    for (thing, plain) in design.things.iter_mut().zip(plain) {
+        thing.name = plain.into();
+        (thing.address, thing.port, thing.picture) = ("".into(), "".into(), None);
+        thing.needs.iter_mut().for_each(|need| need.what = "".into());
+    }
+    design.places.iter_mut().for_each(|place| *place = "".into());
+    design.document = None;
+    design
 }
 
 /// What a thing is, without whose: "PostgreSQL", "Server", "Team".
@@ -536,7 +543,6 @@ fn on_sheet(
         design,
         sheet,
         arranged: options.arranged,
-        names: options.names,
         theme: if dark { Theme::Dark } else { Theme::Light },
         page,
         ink,
@@ -553,7 +559,7 @@ fn on_sheet(
     let (w, h) = (f64::from(sheet.size.0), f64::from(sheet.size.1));
     // Names under the last machines may reach a little past the edge.
     let view = Rect { x: -PADDING, y: -PADDING, width: w + 2. * PADDING + 12., height: h + 2. * PADDING };
-    let title = design.document.as_ref().map(|d| d.project.name.clone()).filter(|_| options.names);
+    let title = design.document.as_ref().map(|d| d.project.name.clone());
     let mut out = Drawing {
         title: title.unwrap_or_default(),
         view,
@@ -571,7 +577,7 @@ fn on_sheet(
 /// The plan as one drawing.
 pub fn draw(document: &Document, options: &PlanOptions) -> Drawing {
     let document = &*addressed(document, options);
-    let design = Design::new(document);
+    let design = read(document, options);
     let sheet = lay(&design, options.arranged, PAGE);
     let pictures = own_pictures(document, options.ground.unwrap_or(WHITE));
     on_sheet(&design, &sheet, options, &pictures)
@@ -635,7 +641,7 @@ fn fits(drawing: &Drawing, body: Rect) -> f64 {
 fn pages(document: &Document, options: &PlanOptions) -> Vec<Drawing> {
     let options = &PlanOptions { ground: Some(WHITE), ..options.clone() };
     let document = &*addressed(document, options);
-    let design = Design::new(document);
+    let design = read(document, options);
     let pictures = own_pictures(document, WHITE);
     let head = if options.names { Head::of(document) } else { Head::default() };
     let sides = [true, false].map(|landscape| Page { paper: options.paper, landscape });
@@ -674,7 +680,7 @@ fn pages(document: &Document, options: &PlanOptions) -> Vec<Drawing> {
             }
         }
         for (place, machines) in places {
-            let name = design.places.get(place).filter(|p| options.names && !p.is_empty());
+            let name = design.places.get(place).filter(|p| !p.is_empty());
             let title = name.map_or("What runs where".to_owned(), |p| names::short(p, 80));
             let mut next = vec![machines];
             while let Some(some) = next.pop() {

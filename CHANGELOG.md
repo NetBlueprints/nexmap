@@ -75,8 +75,9 @@ Some answers to "What stops?" were wrong. Look at yours again if you rely on the
 - **A rack that moves to another room takes no wrong lengths along.** Estimated lengths go when their cables come to run
   between rooms. Where the racks had been put in another order since, some stayed, such as 3 m to a rack that is now in
   another room. Now all of them go, on whatever way: in Racks, on the floor, in the list of places, or with a whole row.
-  One line says how many, and undo brings them back. Lengths you typed stay, unless one is just what NexMap would have
-  estimated in that room. If you moved racks to other rooms before, look at the cables **Between rooms** once.
+  One line says how many, and undo brings them back. Lengths you typed stay: a project now holds
+  which ones NexMap estimated. For cables from before it has to tell by the length itself, so one that you typed goes too
+  if it is just what NexMap would have estimated in that room. If you moved racks to other rooms before, look at the cables **Between rooms** once.
 - **What you switch off in the export window is not in the file.** An interactive page without **Addresses** still told them
   when you clicked a device, as the guide said and the window did not. Now none is in the file. Without **Names and
   labels** no name is in it either: not in the details, the title, the key to the colours, the search or the suggested
@@ -99,11 +100,19 @@ Some answers to "What stops?" were wrong. Look at yours again if you rely on the
   never was. The lists and Lifelines know such a cable, but no line is drawn to it in the rack.
 - **A line on the diagram that ends at a patch panel is followed to the switch**, in the details of a port and of a
   link, and in the documentation. A port that something has already says "in use", and NexMap says what has it.
+- **A patch panel is wired front to back from the start.** If you joined a phone to a panel port with its patch in front,
+  NexMap said that it "already has a cable". Now a cable from a phone, a camera or anything else outside the racks goes to
+  the back of the port, where the cables from the rooms end, whether the front has its patch yet or not. **Put it in
+  front** is in the message for whoever wants that. Between gear in racks a cable goes to the side you choose, and to the
+  other one when that is taken. Cables that you have stay where they are. Panels that you have stay as they are: **Wire all
+  24 front to back** is beside their ports, and in the message when a cable needs it. A port and its back count as one
+  port. A run that stops at a panel says why, and the same at both of its ends.
 - **A patch panel can be seen from behind**, with each rear port behind its front one, also in 3D and in what you export.
   Rear ports were set out from the left before, so the estimated length of a new cable to one can differ a little.
 - **Add rack gear to the diagram** and **Put on the diagram** join a switch to a patch panel that is on the diagram, where
   its cable ends at that panel. **Drawn against patched** counts such a link as patched.
-- **Connect** in the line "Next" stays where it is while messages come and go, so you can press it again and again.
+- **Connect** in the line "Next" stays where it is while messages come and go, so you can press it again and again. So does
+  the one in the window **Connect ports**, which jumped after each cable on a small screen.
 - **Ports and parts** of a phone or a camera is a plain box, without the ears of a rack unit and without parts that such
   a device cannot have. Its examples for hardware are gone too. A card terminal is no longer listed as a till.
 - **A camera that is on the diagram and also cabled is no longer missing from the diagram.** NexMap listed its cable as a
@@ -129,10 +138,22 @@ Some answers to "What stops?" were wrong. Look at yours again if you rely on the
 - **The score of some racks falls, by up to 10 points.** Where a strip or a transfer switch trips, gear on one feed was
   hidden behind that, so a rack could score better because something in it trips. The score and the suggestions see such
   gear now.
-- **The score of a rack with cables to phones, cameras or access points in the rooms rises**, by up to 25 points. They count
-  neither as faults nor as weak points of the rack any more. In 36,000 made-up racks without such a cable, 398 scores
-  fell and none rose. With a few of these in each, 33,520 rose and 224 fell.
-- **A drawing without names** lists its places from A on, names several VLANs of one device by their letters alone, so
+- **The score of a rack with cables to phones, cameras or access points in the rooms rises**, for many racks by up to 25
+  points. They count neither as faults nor as weak points of the rack any more. Nor does a cable without a length where
+  NexMap cannot estimate it, such as one to a phone or to another room. It told you to put the phone in a rack for that.
+- **What is on a hidden layer is in no drawing**, as the preview shows it. The interactive page and the lists of a PDF
+  could still name such things. **Things on hidden layers** puts them in, and says how many there are.
+- **Include takes any room, floor or site**, with everything in it: devices that stand there or in a rack there, and what
+  is in the rooms of a floor. Before, it took only rooms with racks, and only what is in these.
+- **Lists say which columns they have.** The preview shows the first ones, and the file had more, such as owners and serial
+  numbers. **Columns** names all of them, and leaves out owners, serial numbers, prices or notes if you want. NexMap
+  remembers that.
+- **The export window lists what is really in the handoff package**, such as no Sheet where names are off.
+- A search for a device to add ranks by what people mean: "cabinet", "enclosure" and "comms cabinet" find a rack first,
+  and "card reader" a card terminal. A new one is named by what you chose, so a card terminal is not called "Till".
+- Long names of ports are written out in the interactive page, and its search keeps a card in one piece. The overview of a
+  PDF shows the whole name of a place. Without names, the name of a zone is not drawn where **Names when clicked** is on.
+- **A drawing without names** calls a room "Room A" and a site "Site A", lists them from A on, names several VLANs of one device by their letters alone, so
   that these stay clear of what is beside them, and says "Without names" in the title block of a blueprint, not "Untitled".
 - Undoing **Add rack gear to the diagram** clears the selection and goes back to what you saw before.
 - The guide says how to start NexMap from the `.tar.gz`, and that a rule about workstations stands beside one about PCs.

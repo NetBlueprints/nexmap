@@ -240,6 +240,8 @@ pub struct Facts {
     pub places: Vec<String>,
     /// For each place the one it is in at the top, such as a site.
     pub sites: Vec<String>,
+    /// What those are called: a site or a place.
+    pub site_word: &'static str,
     pub gear: Vec<Gear>,
     pub wires: Vec<Wire>,
     pub ways: Vec<Way>,
@@ -659,6 +661,7 @@ impl Facts {
             nets,
             places,
             sites,
+            site_word: nexmap_plan::sites::word_for_places(document),
             gear,
             wires,
             ways: Vec::new(),

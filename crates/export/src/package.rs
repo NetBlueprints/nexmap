@@ -98,8 +98,9 @@ fn validation(document: &Document) -> String {
     out
 }
 
-/// The steps of [`handoff`], for telling how far along it is.
-const PARTS: usize = 6;
+/// The files that take long, for telling how far along it is. Configurations are the last step.
+const STEPS: [&str; 5] =
+    ["diagram.svg", "diagram.png", "diagram.pdf", "documentation.html", "racks/install-packet.pdf"];
 
 /// Whether there is a diagram to hand over, and links to list. A design that is only
 /// racks, or only what runs, has none.
@@ -107,116 +108,153 @@ pub fn has_diagram(document: &Document) -> bool {
     !is_only_racks(document) && (document.services.is_empty() || document.is_drawn())
 }
 
+/// Every file of a package but the configurations, in order. Whoever lists what is in one asks here,
+/// so that nothing is packed without a word.
+pub fn files(document: &Document, names: bool) -> Vec<&'static str> {
+    let mut out = vec!["project.nexmap"];
+    let has_diagram = has_diagram(document);
+    if has_diagram {
+        out.extend(["diagram.svg", "diagram.png", "diagram.pdf"]);
+    }
+    out.extend(["documentation.html", "documentation.md", "inventory.csv"]);
+    if document.devices.iter().any(|d| !d.interfaces.is_empty()) {
+        out.push("ports.csv");
+    }
+    if has_diagram {
+        out.push("links.csv");
+    }
+    // It is nothing but names and addresses.
+    if names && has_sheet(document) {
+        out.push("sheet.pdf");
+    }
+    if !document.services.is_empty() {
+        out.extend(["services.csv", "services.svg", "services.pdf"]);
+    }
+    if !document.floor_plans.is_empty() {
+        out.push("floor-plans.pdf");
+    }
+    if !document.invariants.is_empty() || !document.custom_rules.is_empty() {
+        out.push("rules.csv");
+    }
+    if !document.racks.is_empty() {
+        out.extend(["racks/install-packet.pdf", "racks/elevation.svg", "racks/cables.csv"]);
+        if document.racks.iter().any(|r| r.location_id.is_some()) {
+            out.push("racks/rooms.csv");
+        }
+        out.extend(["racks/power-cords.csv", "racks/power-strips.csv", "racks/bill-of-materials.csv"]);
+    }
+    out.push("validation-report.txt");
+    out
+}
+
+/// Whether there is a Sheet to hand over, where names may be said.
+pub fn has_sheet(document: &Document) -> bool {
+    !is_only_racks(document) && !document.devices.is_empty()
+}
+
 /// The whole project: the editable file, the diagram as SVG, PNG and PDF, the lists,
 /// the documentation, and for racks their drawings and install packet.
 pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, ExportError> {
-    let diagram = options.diagram.clone();
-    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut notes = Vec::new();
-    let project = match &options.project {
-        Some(bytes) => bytes.clone(),
-        None => nexmap_model::to_json(document).map_err(|_| ExportError::Package)?.into_bytes(),
-    };
-    files.push(("project.nexmap".into(), project));
-    // The drawings are most of the work: the PNG alone is about half.
-    let mut parts = progress::stage(PARTS);
-    let mut add = |name: &str, export: Export| {
-        progress::check();
-        notes.extend(export.notes);
-        files.push((name.to_owned(), export.bytes));
-    };
+    let diagram = &options.diagram;
+    let page = Page { paper: options.paper, landscape: true };
+    let all = RackScope::All;
     // A diagram without names does not say whose it is either, as when it is saved alone.
     let unsigned = (!diagram.labels && document.has_logo()).then(|| document.without_logo());
     let drawn = unsigned.as_ref().unwrap_or(document);
-    let page = Page { paper: options.paper, landscape: true };
-    let has_diagram = has_diagram(document);
-    parts.next();
-    if has_diagram {
-        add("diagram.svg", diagram::svg(drawn, &diagram));
-    }
+    let plan = PlanOptions {
+        names: diagram.labels,
+        addresses: diagram.addresses,
+        paper: options.paper,
+        date: diagram.date.clone(),
+        author: diagram.author.clone(),
+        ..PlanOptions::default()
+    };
+    let make = |name: &str| -> Result<Export, ExportError> {
+        Ok(match name {
+            "diagram.svg" => diagram::svg(drawn, diagram),
+            "diagram.png" => diagram::png(drawn, diagram, options.scale)?,
+            "diagram.pdf" => pages::pdf(drawn, diagram, &PdfOptions { page, pages: Pages::Auto }),
+            "documentation.html" => document::html(document, diagram),
+            "documentation.md" => document::markdown(document, diagram.stamp()),
+            "inventory.csv" => csv::inventory(document, &Scope::Whole),
+            "ports.csv" => csv::ports(document, &Scope::Whole),
+            "links.csv" => csv::links(document, &Scope::Whole),
+            "sheet.pdf" => {
+                // On paper as large as it is laid out for, whatever the rest is printed on.
+                let sheet = SheetOptions {
+                    addresses: diagram.addresses,
+                    date: diagram.date.clone(),
+                    author: diagram.author.clone(),
+                    ..SheetOptions::default()
+                };
+                onesheet::pdf(document, &sheet)
+            }
+            "services.csv" => services::table(document),
+            "services.svg" => services::svg(document, &plan),
+            "services.pdf" => services::pdf(document, &plan),
+            "floor-plans.pdf" => {
+                let floors = FloorOptions {
+                    paper: options.paper,
+                    unit: options.unit,
+                    names: diagram.labels,
+                    date: diagram.date.clone(),
+                    author: diagram.author.clone(),
+                    ..FloorOptions::default()
+                };
+                floors::pdf(drawn, &floors)
+            }
+            "rules.csv" => csv::rules(document),
+            "racks/install-packet.pdf" => {
+                racks::install_packet(document, all, options.paper, diagram.stamp(), options.unit)
+            }
+            "racks/elevation.svg" => {
+                let racks = ElevationOptions {
+                    names: diagram.labels,
+                    unit: options.unit,
+                    author: diagram.author.clone(),
+                    ..Default::default()
+                };
+                racks::elevation_svg(document, all, &racks)
+            }
+            "racks/cables.csv" => csv::cable_schedule(document, all, options.unit),
+            "racks/rooms.csv" => csv::areas(document),
+            "racks/power-cords.csv" => csv::power_cords(document, all),
+            "racks/power-strips.csv" => csv::power_sources(document, all),
+            "racks/bill-of-materials.csv" => csv::bill_of_materials(document, all, options.unit),
+            _ => return Err(ExportError::Package),
+        })
+    };
+    let mut packed: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut notes = Vec::new();
     // A picture too large for this computer should not cost the rest of the package.
     let mut missing = None;
-    parts.next();
-    if has_diagram {
-        match diagram::png(drawn, &diagram, options.scale) {
-            Ok(png) => add("diagram.png", png),
-            Err(error) => missing = Some(error),
+    // The drawings are most of the work: the PNG alone is about half.
+    let mut parts = progress::stage(STEPS.len() + 1);
+    for name in files(document, diagram.labels) {
+        if STEPS.contains(&name) {
+            parts.next();
         }
-    }
-    parts.next();
-    if has_diagram {
-        add("diagram.pdf", pages::pdf(drawn, &diagram, &PdfOptions { page, pages: Pages::Auto }));
-    }
-    parts.next();
-    add("documentation.html", document::html(document, &diagram));
-    add("documentation.md", document::markdown(document, diagram.stamp()));
-    add("inventory.csv", csv::inventory(document, &Scope::Whole));
-    if document.devices.iter().any(|d| !d.interfaces.is_empty()) {
-        add("ports.csv", csv::ports(document, &Scope::Whole));
-    }
-    if has_diagram {
-        add("links.csv", csv::links(document, &Scope::Whole));
-    }
-    if diagram.labels && !crate::document::is_only_racks(document) && !document.devices.is_empty() {
-        // On paper as large as it is laid out for, whatever the rest is printed on.
-        let sheet = SheetOptions {
-            addresses: diagram.addresses,
-            date: diagram.date.clone(),
-            author: diagram.author.clone(),
-            ..SheetOptions::default()
+        progress::check();
+        let bytes = match (name, &options.project) {
+            ("project.nexmap", Some(bytes)) => bytes.clone(),
+            ("project.nexmap", None) => {
+                nexmap_model::to_json(document).map_err(|_| ExportError::Package)?.into_bytes()
+            }
+            ("validation-report.txt", _) => validation(document).into_bytes(),
+            _ => match make(name) {
+                Ok(export) => {
+                    notes.extend(export.notes);
+                    export.bytes
+                }
+                Err(error) if name == "diagram.png" => {
+                    missing = Some(error);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            },
         };
-        add("sheet.pdf", onesheet::pdf(document, &sheet));
+        packed.push((name.to_owned(), bytes));
     }
-    if !document.services.is_empty() {
-        let plan = PlanOptions {
-            names: diagram.labels,
-            addresses: diagram.addresses,
-            paper: options.paper,
-            date: diagram.date.clone(),
-            author: diagram.author.clone(),
-            ..PlanOptions::default()
-        };
-        add("services.csv", services::table(document));
-        add("services.svg", services::svg(document, &plan));
-        add("services.pdf", services::pdf(document, &plan));
-    }
-    if !document.floor_plans.is_empty() {
-        let floors = FloorOptions {
-            paper: options.paper,
-            unit: options.unit,
-            names: diagram.labels,
-            date: diagram.date.clone(),
-            author: diagram.author.clone(),
-            ..FloorOptions::default()
-        };
-        add("floor-plans.pdf", floors::pdf(drawn, &floors));
-    }
-    if !document.invariants.is_empty() || !document.custom_rules.is_empty() {
-        add("rules.csv", csv::rules(document));
-    }
-    parts.next();
-    if !document.racks.is_empty() {
-        let all = RackScope::All;
-        add(
-            "racks/install-packet.pdf",
-            racks::install_packet(document, all, options.paper, diagram.stamp(), options.unit),
-        );
-        let racks = ElevationOptions {
-            names: diagram.labels,
-            unit: options.unit,
-            author: diagram.author.clone(),
-            ..Default::default()
-        };
-        add("racks/elevation.svg", racks::elevation_svg(document, all, &racks));
-        add("racks/cables.csv", csv::cable_schedule(document, all, options.unit));
-        if document.racks.iter().any(|r| r.location_id.is_some()) {
-            add("racks/rooms.csv", csv::areas(document));
-        }
-        add("racks/power-cords.csv", csv::power_cords(document, all));
-        add("racks/power-strips.csv", csv::power_sources(document, all));
-        add("racks/bill-of-materials.csv", csv::bill_of_materials(document, all, options.unit));
-    }
-    files.push(("validation-report.txt".into(), validation(document).into_bytes()));
     parts.next();
     if options.configs {
         let configs = config::Configs::new(document);
@@ -227,7 +265,7 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
         for device in document.devices.iter().filter(supported) {
             progress::check();
             let config = configs.build(device, None);
-            files.push((format!("configs/{}", used.unique(config.file_name)), config.text.into_bytes()));
+            packed.push((format!("configs/{}", used.unique(config.file_name)), config.text.into_bytes()));
         }
     }
     if let Some(error) = missing {
@@ -239,7 +277,7 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
     Ok(Export {
         file_name: names::file_name(&format!("{} handoff", document.project.name), "zip"),
         media_type: "application/zip",
-        bytes: zip(&files)?,
+        bytes: zip(&packed)?,
         notes,
     })
 }

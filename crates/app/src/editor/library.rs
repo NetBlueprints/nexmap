@@ -196,6 +196,7 @@ fn also(kind: &DeviceType) -> &'static str {
         Monitoring => "metrics alerts logs siem",
         MailServer => "email smtp",
         Repository => "git code registry",
+        Rack => "cabinet enclosure comms data network server frame",
         _ => "",
     }
 }
@@ -229,6 +230,25 @@ fn titled(kind: &str, look: &nexmap_model::Look) -> String {
         first.make_ascii_lowercase();
     }
     format!("{kind}, {label}")
+}
+
+/// What a word means to most people, where the names alone would put something else first: a
+/// cabinet is a rack, and not the box of a provider in the street. Only the order goes by it.
+const MEANT: [(&str, &str); 5] = [
+    ("cabinet", "rack"),
+    ("enclosure", "rack"),
+    ("card reader", "pos/card"),
+    ("card reader", "door-controller/reader"),
+    ("card terminal", "pos/card"),
+];
+
+/// Whether a choice is what is mostly meant by what is typed, also while it is not all there yet. The
+/// best at 0.
+pub(super) fn meant(key: &str, typed: &str) -> usize {
+    let own = MEANT.iter().position(|(word, own)| {
+        *own == key && (*word == typed || typed.len() >= 5 && word.starts_with(typed))
+    });
+    own.unwrap_or(MEANT.len())
 }
 
 /// How well a name fits what was typed, the best at 0. The last word of a name says what
@@ -452,7 +472,9 @@ impl Library {
         };
         let mut kinds: Vec<&DeviceType> =
             GROUPS.iter().flat_map(|(_, kinds)| kinds.iter()).filter(|k| says(k)).collect();
-        kinds.sort_by_cached_key(|k| fit(art(k).label(), also(k), typed.trim()));
+        kinds.sort_by_cached_key(|k| {
+            (meant(k.as_str(), typed.trim()), fit(art(k).label(), also(k), typed.trim()))
+        });
         // A type that is found stands for all its looks, unless it is the only one.
         let alone = kinds.len() == 1;
         // A look that is called just that is what is meant: a tablet, and not any phone.
@@ -474,11 +496,17 @@ impl Library {
             .filter(|h| Self::matches(&format!("{} {}", h.vendor, h.model).to_lowercase(), &words));
         let first = called.0.into_iter().map(|kind| Carried { kind, hardware: None });
         let looks = called.1.into_iter().chain(looks);
-        first
+        let all = first
             .chain(kinds.into_iter().map(|k| Carried { kind: k.clone().into(), hardware: None }))
             .chain(looks.map(|kind| Carried { kind, hardware: None }))
-            .chain(hardware.map(Carried::hardware))
-            .collect()
+            .chain(hardware.map(Carried::hardware));
+        let mut all: Vec<Carried> = all.collect();
+        // Everything stays in its order but what is meant.
+        all.sort_by_key(|c| match c.hardware {
+            Some(_) => usize::MAX,
+            None => meant(&c.kind.key(), typed.trim()),
+        });
+        all
     }
 
     fn picture(&self, look: Look, side: f32, window: &mut Window, cx: &App) -> Div {
@@ -1047,6 +1075,21 @@ mod tests {
         assert_eq!(best("phone"), Some(DeviceType::IpPhone));
         assert_eq!(best("switch"), Some(DeviceType::Switch));
         assert_eq!(best("ntp"), Some(DeviceType::TimeServer));
+    }
+
+    #[test]
+    fn what_a_word_mostly_means_comes_first() {
+        let all = choices();
+        let found = |typed: &str| -> Vec<&str> {
+            super::super::picker::found(&all, typed).into_iter().map(|i| all[i].key.as_ref()).collect()
+        };
+        for typed in ["cabinet", "cabin", "enclosure", "comms cabinet", "rack"] {
+            assert_eq!(found(typed).first(), Some(&"rack"), "{typed}");
+        }
+        assert!(found("cabinet").contains(&"isp/cabinet"), "nothing is left out");
+        assert_eq!(found("card reader")[..2], ["pos/card", "door-controller/reader"]);
+        assert_eq!(found("card terminal")[0], "pos/card");
+        assert_eq!(found("till")[0], "pos/till");
     }
 
     #[test]

@@ -12,6 +12,7 @@ use nexmap_export::{
     config::Syntax,
     floors,
     labels::{self, Fields, SheetSize, Style},
+    package,
     pages::Pages,
     racks::leaves_out,
     sheet::Paper,
@@ -32,7 +33,7 @@ use super::{
     export::{ExportEvent, ExportWindow},
     formats::{
         Choices, ConfigRow, Cut, Drawn, Ground, Kind, LabelChoices, Picture, RackPicture, Reach,
-        SHEET_PAPERS, Sealed, StockPick, rack_only, racked,
+        SHEET_PAPERS, Sealed, StockPick, View, rack_only, racked,
     },
     save::count,
 };
@@ -52,8 +53,11 @@ fn rack_named(name: &SharedString) -> SharedString {
 
 /// How many texts and pictures somebody put on the diagram. Zones that tidying drew say a place, which
 /// goes with the names.
-fn on_drawing(design: &Document) -> (usize, usize) {
-    let own = design.objects.iter().filter(|o| o.is_on_diagram() && !is_site_zone(&o.id));
+fn on_drawing(design: &Document, choices: &Choices) -> (usize, usize) {
+    let own = design
+        .objects
+        .iter()
+        .filter(|o| o.is_on_diagram() && !is_site_zone(&o.id) && choices.draws(design, &o.id, &o.layer_id));
     own.fold((0, 0), |(texts, pictures), o| match &o.content {
         ObjectContent::Text { role: None, .. } => (texts + 1, pictures),
         ObjectContent::Shape { label: Some(label), .. } if !label.trim().is_empty() => (texts + 1, pictures),
@@ -226,6 +230,7 @@ impl ExportWindow {
         if kind.reach() != Cut::Whole {
             out.push(self.render_reach(cx));
         }
+        self.column_options(&mut out, cx);
         let drawn = match kind {
             Kind::Diagram | Kind::Pdf | Kind::Viewer | Kind::Package => true,
             Kind::Documentation => !c.markdown,
@@ -234,6 +239,7 @@ impl ExportWindow {
         if drawn {
             self.diagram_options(&mut out, cx);
             out.extend(self.rack_gear(cx));
+            out.extend(self.hidden_things(cx));
             if self.has_lists() {
                 out.push(quiet(self.lists_have_all(), cx).into_any_element());
             }
@@ -474,6 +480,70 @@ impl ExportWindow {
         })
     }
 
+    /// Which columns are in a list. A wide one goes on beyond what the preview has room for.
+    fn column_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
+        let groups = self.choices.kind.columns();
+        let headings = match self.view() {
+            Some(View::Table { headings, .. }) => headings.as_slice(),
+            _ => &[],
+        };
+        // Prices are only a column where there are some.
+        let priced = self.choices.kind != Kind::PartsList
+            || self.design.devices.iter().any(|d| d.price_usd.is_some_and(|p| p > 0.));
+        if groups.is_empty() && headings.is_empty() {
+            return;
+        }
+        let switches = groups.iter().filter(|_| priced).map(|(group, name)| {
+            let group = *group;
+            let on = !self.choices.no_columns.contains(&group);
+            let choose = Self::pick(cx, move |c, on: bool| {
+                c.no_columns.retain(|g| *g != group);
+                if !on {
+                    c.no_columns.push(group);
+                }
+            });
+            let choose = move |on, window: &mut Window, cx: &mut App| {
+                super::addresses::keep_columns(group, on, cx);
+                choose(on, window, cx);
+            };
+            toggle(format!("columns-{group:?}"), *name, on, cx, choose)
+        });
+        let all = headings.iter().map(|h| h.replace('_', " ")).collect::<Vec<_>>().join(", ");
+        let own = div()
+            .debug_selector(|| "export-columns".into())
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .children(switches)
+            .when(!all.is_empty(), |el| {
+                el.child(quiet(format!("{} columns in the file: {all}.", headings.len()), cx))
+            });
+        out.push(field("Columns", own, cx).into_any_element());
+    }
+
+    /// Whether things on hidden layers are drawn, where there are some.
+    fn hidden_things(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let count = self.choices.on_hidden_layers(&self.design);
+        (count > 0).then(|| {
+            let on = self.choices.hidden;
+            let choose = Self::pick(cx, |c, v| c.hidden = v);
+            let switch = toggle("hidden-things", "Things on hidden layers", on, cx, choose);
+            let things = if count == 1 {
+                "1 thing on a hidden layer is"
+            } else {
+                &format!("{count} things on hidden layers are")
+            };
+            let words = match (on, self.has_lists()) {
+                (true, _) => format!("{things} drawn too."),
+                (false, false) => format!("{things} left out."),
+                (false, true) => {
+                    format!("{things} left out of the drawing. The lists have all devices and links.")
+                }
+            };
+            div().flex().flex_col().gap_1().child(switch).child(quiet(words, cx)).into_any_element()
+        })
+    }
+
     fn render_reach(&self, cx: &Context<Self>) -> AnyElement {
         let kind = self.choices.kind;
         let racks_only = kind.reach() == Cut::Racks;
@@ -482,14 +552,27 @@ impl ExportWindow {
         if !racks_only && self.selected > 0 {
             picks.push((Reach::Selection, format!("What is selected ({})", self.selected).into()));
         }
-        picks.extend(self.areas.iter().map(|(id, name)| (Reach::Area(id.clone()), name.clone())));
+        let area = |(id, name): &(Option<Id>, SharedString)| (Reach::Area(id.clone()), name.clone());
+        let place = |(id, name): &(Id, SharedString)| (Reach::Area(Some(id.clone())), name.clone());
+        let now = self.choices.covers();
+        if racks_only || kind == Kind::Labels {
+            picks.extend(self.areas.iter().map(area));
+            // One without racks stays chosen from another kind, and the preview says that it has none.
+            if !picks.iter().any(|p| p.0 == now) {
+                picks.extend(self.places.iter().map(place).filter(|p| p.0 == now));
+            }
+        } else {
+            picks.extend(self.places.iter().map(place));
+            let loose =
+                self.areas.iter().filter(|(id, _)| !self.places.iter().any(|p| Some(&p.0) == id.as_ref()));
+            picks.extend(loose.map(area));
+        }
         picks.extend(self.racks.iter().map(|(id, name)| (Reach::Rack(id.clone()), rack_named(name))));
         let choose = Self::pick(cx, |c, v| {
             c.reach = v;
             c.label.page = 0;
         });
-        field("Include", menu("reach", "Include", &self.choices.covers(), picks, choose), cx)
-            .into_any_element()
+        field("Include", menu("reach", "Include", &now, picks, choose), cx).into_any_element()
     }
 
     fn diagram_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
@@ -575,7 +658,7 @@ impl ExportWindow {
 
     /// What somebody wrote or put on the drawing stays without names, so that is said.
     fn written_stays(&self) -> Option<String> {
-        let (texts, pictures) = on_drawing(&self.design);
+        let (texts, pictures) = on_drawing(&self.design, &self.choices);
         let one = texts + pictures == 1;
         let texts = (texts > 0).then(|| count(texts, "text", "texts"));
         let pictures = (pictures > 0).then(|| count(pictures, "picture", "pictures"));
@@ -924,6 +1007,10 @@ impl ExportWindow {
 
     fn package_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
         let c = &self.choices;
+        if !c.labels && package::has_sheet(&self.design) {
+            let words = "Names are off, so the Sheet is left out: it is made of them.";
+            out.push(quiet(words, cx).into_any_element());
+        }
         out.push(
             toggle("configs", "Starter configs", c.configs, cx, Self::pick(cx, |c, v| c.configs = v))
                 .into_any_element(),

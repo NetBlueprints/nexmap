@@ -7,7 +7,7 @@ use nexmap_engine::{
     fit::{self, Connector, bare_connector, connector, fits_directly},
     topology::Belongs,
 };
-use nexmap_model::{Device, Document, Face, Id, Interface, PortRef, RackCable};
+use nexmap_model::{Device, DeviceType, Document, Face, Id, Interface, PortRef, RackCable};
 
 use crate::{
     Fleet,
@@ -46,8 +46,10 @@ pub struct Hop {
 pub enum TraceEnd {
     /// It reached a port on something other than a panel.
     Reached,
-    /// Nothing is plugged in, or the panel port is not wired through.
+    /// Nothing is plugged in there.
     Open,
+    /// The port of a panel has nothing behind it, so nothing can go on from there.
+    NotWired,
     /// The cabling comes back to a port already passed.
     Loop,
     /// The port has more than one cable, so there is no single way on.
@@ -59,9 +61,8 @@ impl TraceEnd {
     pub fn explain(self) -> &'static str {
         match self {
             Self::Reached => "The run is complete.",
-            Self::Open => {
-                "The run stops here. Nothing is plugged in, or the panel port is not wired through."
-            }
+            Self::Open => "The run stops here. Nothing is plugged in on the other side of the panel.",
+            Self::NotWired => "The run stops at the panel. That port is not wired front to back.",
             Self::Loop => "The run loops back on itself.",
             Self::SeveralCables => "This port has more than one cable, so the run cannot be followed.",
             Self::TooLong => "The run is longer than NexMap follows.",
@@ -177,7 +178,7 @@ impl<'a> Wiring<'a> {
     fn partner(&self, device: &'a Device, port: &Interface) -> Option<PortRef> {
         let target = port.through_to.as_ref().filter(|t| **t != port.id)?;
         let at = PortRef { device_id: device.id.clone(), iface_id: target.clone() };
-        let (_, partner) = look_up(&self.ports, &at)?;
+        let (_, partner) = self.port(&at)?;
         (partner.through_to.as_ref() == Some(&port.id)).then_some(at)
     }
 
@@ -211,7 +212,7 @@ impl<'a> Wiring<'a> {
             if !passes_through(&device.device_type) {
                 break TraceEnd::Reached;
             }
-            let Some(partner) = self.partner(device, port) else { break TraceEnd::Open };
+            let Some(partner) = self.partner(device, port) else { break TraceEnd::NotWired };
             if hops.iter().any(|h| h.port == partner) {
                 break TraceEnd::Loop;
             }
@@ -222,6 +223,22 @@ impl<'a> Wiring<'a> {
             here = partner;
         };
         Trace { hops, end }
+    }
+
+    /// The whole run through a port, both ways: what is behind a port of a panel, and what
+    /// leaves it by cable. Says why it is not complete, if it is not, and that is the same
+    /// whichever of its ports is asked.
+    pub fn whole(&self, port: &PortRef) -> (Option<Trace>, Trace, Option<TraceEnd>) {
+        let onward = self.trace(port);
+        let panel = self.port(port).filter(|(d, _)| passes_through(&d.device_type));
+        let behind = panel.and_then(|(d, p)| self.partner(d, p)).map(|at| self.trace(&at));
+        let ends = [Some(onward.end), behind.as_ref().map(|t| t.end)];
+        let ends = ends.into_iter().flatten().chain(
+            // The far end may be fine, and nothing comes of it here.
+            (panel.is_some() && behind.is_none()).then_some(TraceEnd::NotWired),
+        );
+        let broken = ends.into_iter().find(|end| *end != TraceEnd::Reached);
+        (behind, onward, broken)
     }
 
     /// Where a line of the diagram that ends at a port of a panel goes on to: along the cable in
@@ -494,6 +511,11 @@ pub fn compare_with_diagram(document: &Document) -> Comparison {
 /// then to new ones named after the front with an `r`. Pairs already made are
 /// kept, so doing it again changes nothing. Returns how many pairs it made.
 pub fn wire_panel(panel: &mut Device) -> usize {
+    wire_ports(panel, |_| true)
+}
+
+/// The same for some of its ports.
+fn wire_ports(panel: &mut Device, which: impl Fn(&Interface) -> bool) -> usize {
     let through: HashMap<&Id, Option<&Id>> =
         panel.interfaces.iter().map(|p| (&p.id, p.through_to.as_ref().filter(|t| **t != p.id))).collect();
     let is_wired = |p: &&Interface| {
@@ -506,7 +528,8 @@ pub fn wire_panel(panel: &mut Device) -> usize {
     let wired: HashSet<Id> = panel.interfaces.iter().filter(is_wired).map(|p| p.id.clone()).collect();
     let free = |side: Side| {
         let ports = panel.interfaces.iter().enumerate();
-        let ports = ports.filter(|(_, p)| Side::of(p.side.as_ref()) == side && !wired.contains(&p.id));
+        let ports =
+            ports.filter(|(_, p)| Side::of(p.side.as_ref()) == side && !wired.contains(&p.id) && which(p));
         ports.map(|(i, _)| i).collect::<Vec<usize>>()
     };
     let (fronts, mut rears) = (free(Side::Front), free(Side::Rear));
@@ -539,10 +562,66 @@ pub fn wire_panel(panel: &mut Device) -> usize {
     fronts.len()
 }
 
+/// How many front ports of a panel are not wired to a rear one.
+pub fn unwired(panel: &Device) -> usize {
+    let fronts = panel.interfaces.iter().filter(|p| Side::of(p.side.as_ref()) == Side::Front);
+    fronts.filter(|p| wired_through(panel, p).is_none()).count()
+}
+
 /// Whether every front port of a panel is wired to a rear one.
 pub fn is_fully_wired(panel: &Device) -> bool {
-    let mut fronts = panel.interfaces.iter().filter(|p| Side::of(p.side.as_ref()) == Side::Front);
-    fronts.all(|p| wired_through(panel, p).is_some())
+    unwired(panel) == 0
+}
+
+/// After an edit, whatever it was: a patch panel is wired straight through from the start, so new
+/// ports of one get their other side. The rear of a port that was renamed or taken away goes with
+/// it. A panel that was there without wiring stays as it is, and so does a pair undone by hand.
+pub fn keep_backs(before: &Document, after: &mut Document) {
+    let mut changed = Vec::new();
+    for now in after.devices.iter().filter(|d| d.device_type == DeviceType::PatchPanel) {
+        let was = before.devices.get(now.id.as_str());
+        if was.is_some_and(|was| was.interfaces == now.interfaces) {
+            continue;
+        }
+        let old: &[Interface] = was.map_or(&[], |d| &d.interfaces);
+        let mut panel = now.clone();
+        for front in old {
+            let Some(rear) = was.and_then(|d| wired_through(d, front)) else { continue };
+            if Side::of(front.side.as_ref()) != Side::Front || rear.name != format!("{}r", front.name) {
+                continue;
+            }
+            match now.interface(front.id.as_str()) {
+                Some(front) => {
+                    let own = |p: &&mut Interface| p.id == rear.id && p.name == rear.name;
+                    if let Some(rear) = panel.interfaces.iter_mut().find(own) {
+                        rear.name = format!("{}r", front.name);
+                    }
+                }
+                None => {
+                    let end = PortRef { device_id: now.id.clone(), iface_id: rear.id.clone() };
+                    if !after.rack_cables.iter().any(|c| c.a_end == end || c.b_end == end) {
+                        panel.interfaces.retain(|p| {
+                            p.id != rear.id || p.through_to.as_ref().is_some_and(|to| *to != front.id)
+                        });
+                    }
+                }
+            }
+        }
+        let known: HashSet<&Id> = old.iter().map(|p| &p.id).collect();
+        let is_new = |p: &&Interface| !known.contains(&p.id);
+        let wired = |d: &Device| d.interfaces.iter().any(|p| p.through_to.is_some());
+        // A copy is like the first, with the pairs that it has.
+        let goes_through = if old.is_empty() { !wired(now) } else { was.is_some_and(wired) };
+        if goes_through {
+            wire_ports(&mut panel, |p| is_new(&p));
+        }
+        if panel != *now {
+            changed.push(panel);
+        }
+    }
+    for panel in changed {
+        after.devices.update(panel.id.clone().as_str(), |d| *d = panel);
+    }
 }
 
 /// Wires one port of a panel to another, or to nothing. Whatever either was wired
@@ -662,7 +741,7 @@ mod tests {
         ] {
             let cables = [cable("1", ("sw", "sw-0"), ("pp", "f")), cable("2", ("pp", "r"), ("srv", "srv-0"))];
             let t = run([end("sw", Switch), panel, end("srv", Server)], cables, ("sw", "sw-0"));
-            assert_eq!((path(&t), t.end), (vec!["sw-0".into(), "f".into()], TraceEnd::Open));
+            assert_eq!((path(&t), t.end), (vec!["sw-0".into(), "f".into()], TraceEnd::NotWired));
         }
     }
 
@@ -919,5 +998,56 @@ mod tests {
         p.interfaces[1].kind = Some("LC".into());
         let (front, rear) = (p.interfaces[0].id.clone(), p.interfaces[1].id.clone());
         assert!(matches!(wire_pair(&mut p, &front, Some(&rear)), Err(ConnectError::Panel)));
+    }
+
+    #[test]
+    fn a_new_panel_is_wired_and_one_that_was_there_is_left_alone() {
+        let plain = with_ports(device("old", PatchPanel), 3);
+        let before = document([], [plain], []);
+        let mut after = before.clone();
+        after.devices.insert(with_ports(device("new", PatchPanel), 3));
+        after.devices.insert(with_ports(device("switch", Switch), 3));
+        after.devices.update("old", |d| d.name = "Renamed".into());
+        keep_backs(&before, &mut after);
+        let open = |d: &Document, id: &str| unwired(d.devices.get(id).unwrap());
+        assert_eq!((open(&after, "new"), open(&after, "old")), (0, 3));
+        assert_eq!(after.devices.get("switch").unwrap().interfaces.len(), 3);
+        assert_eq!(after.devices.get("new").unwrap().count_ports(|_| true), (3, 3));
+
+        // A pair undone by hand stays so, a new port gets its back, and what is behind a port is
+        // called like it and goes with it.
+        let before = after;
+        let mut after = before.clone();
+        after.devices.update("new", |d| {
+            wire_pair(d, &"new-0".into(), None).unwrap();
+            d.interfaces[1].name = "B".into();
+            d.interfaces.remove(2);
+            d.interfaces.push(port("more"));
+        });
+        keep_backs(&before, &mut after);
+        let now = after.devices.get("new").unwrap();
+        let names: Vec<&str> = now.interfaces.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["new-0", "B", "new-0r", "Br", "more", "morer"]);
+        assert_eq!(unwired(now), 1);
+        // A copy has the pairs of the first.
+        let mut copied = after.clone();
+        copied.devices.insert(Device { id: "copy".into(), ..now.clone() });
+        keep_backs(&after, &mut copied);
+        assert_eq!(copied.devices.get("copy").unwrap().interfaces, now.interfaces);
+        assert_eq!(unwired(copied.devices.get("old").unwrap()), 3);
+    }
+
+    #[test]
+    fn a_run_is_called_the_same_from_both_of_its_ends() {
+        // A phone, a panel and a switch, and only the front of the panel has its cable.
+        let mut open = with_ports(device("pp", PatchPanel), 1);
+        let gear = [with_ports(device("sw", Switch), 1), open.clone()];
+        let cables = [cable("c", ("sw", "sw-0"), ("pp", "pp-0"))];
+        let told = |d: &Document| ["sw", "pp"].map(|id| Wiring::new(d).whole(&at(id, &format!("{id}-0"))).2);
+        let doc = document([], gear.clone(), cables.clone());
+        assert_eq!(told(&doc), [Some(TraceEnd::NotWired); 2]);
+        wire_panel(&mut open);
+        let doc = document([], [gear[0].clone(), open], cables);
+        assert_eq!(told(&doc), [Some(TraceEnd::Open); 2]);
     }
 }
