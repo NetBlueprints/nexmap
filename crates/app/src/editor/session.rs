@@ -320,6 +320,11 @@ impl Session {
         self.set_selection(next, cx);
     }
 
+    /// Selects these and nothing that is grouped with them on the diagram.
+    pub fn choose_only(&mut self, ids: HashSet<Id>, cx: &mut Context<Self>) {
+        self.set_selection(ids, cx);
+    }
+
     pub fn toggle(&mut self, id: &Id, cx: &mut Context<Self>) {
         let members = self.with_groups(HashSet::from([id.clone()]));
         let next = if self.selection.contains(id) {

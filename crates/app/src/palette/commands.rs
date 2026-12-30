@@ -6,7 +6,7 @@ use std::fmt;
 use gpui_kit::{Action, App};
 use nexmap_art::Icon;
 
-use crate::{editor as e, home as h, keys as k, rack, running as p, settings, transfer};
+use crate::{editor as e, ground as g, home as h, keys as k, rack, running as p, settings, transfer};
 
 /// Where an action works.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -18,13 +18,15 @@ pub enum Scope {
     Racks,
     /// What runs on the machines.
     Plan,
+    /// Where things stand on the floors.
+    Floors,
     /// Formatted text, while it has the keyboard.
     Writing,
 }
 
 impl Scope {
-    pub const ALL: [Self; 6] =
-        [Self::Everywhere, Self::Diagram, Self::Racks, Self::Plan, Self::Home, Self::Writing];
+    pub const ALL: [Self; 7] =
+        [Self::Everywhere, Self::Diagram, Self::Racks, Self::Plan, Self::Floors, Self::Home, Self::Writing];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -33,6 +35,7 @@ impl Scope {
             Self::Diagram => "Diagram",
             Self::Racks => "Racks",
             Self::Plan => crate::running::name(),
+            Self::Floors => crate::ground::name(),
             Self::Writing => "While writing",
         }
     }
@@ -139,6 +142,7 @@ commands! {
         "Go to the project library" ArrowLeft Project "home all projects close back" => k::GoHome;
         "Go to the diagram" Topology Project "network designer switch" => k::OpenDiagram;
         "Go to what runs here" Isometric Project "lifelines services plan docker virtual machines what stops if dependencies switch" => k::OpenServices;
+        "Go to the floors" Location Project "whereabouts floor plan plans rooms building where things stand switch" => k::OpenFloors;
         "Go to the racks" Rack Project "rack designer cabinet switch" => k::OpenRacks;
         "Present" Fullscreen Project "presentation full screen slideshow show read-only" => k::Present;
         "Topology outline" Docs Project "text list screen reader accessibility read summary" => k::ShowOutline;
@@ -398,6 +402,44 @@ commands! {
         "Go to the thing at the right" ArrowRight Keyboard "" => p::Right;
         "Open the menu of what is chosen" More Keyboard "context right click" => p::OpenMenu;
         "Step back or clear the selection" Close Keyboard "escape cancel put back" => p::PutBack;
+    }
+    Floors "Floors" {
+        "Undo" Undo Nothing "back" => g::Undo;
+        "Redo" Redo Nothing "again" => g::Redo;
+        "Add an empty floor" Plus Nothing "new floor plan storey level building" => g::AddFloor;
+        "Draw a room" Shape Nothing "outline walls tool" => g::RoomTool;
+        "Choose and move things" Select Nothing "select tool pointer" => g::SelectTool;
+        "Measure between two points" Measure Nothing "length distance tool ruler" => g::MeasureTool;
+        "Put all of this room here" Location Nothing "place devices racks" => g::PutAllHere;
+        "Say which room it is" Edit Nothing "name rename room" => g::SayRoom;
+        "Turn to the right" Redo Nothing "rotate clockwise front direction" => g::TurnRight;
+        "Turn to the left" Undo Nothing "rotate front direction" => g::TurnLeft;
+        "Take off the plan" Trash Nothing "delete remove walls room" => g::Delete;
+        "Show where it is drawn" Topology Nothing "diagram rack device open" => g::ShowDrawn;
+        "The next floor" ChevronDown Nothing "down page" => g::NextFloor;
+        "The floor before" ChevronUp Nothing "up page previous" => g::PreviousFloor;
+        "Search what is not placed" Search Nothing "find device rack" => g::Find;
+        "Fit to window" Fit Nothing "zoom everything" => g::Fit;
+        "Zoom in" ZoomIn Nothing "bigger" => g::ZoomIn;
+        "Zoom out" ZoomOut Nothing "smaller" => g::ZoomOut;
+        "Show or hide the floors" SidebarLeft Nothing "panel list sidebar" => g::ToggleList;
+        "Show or hide the details" SidebarRight Nothing "panel inspector sidebar" => g::TogglePanel;
+        "Take the last corner back" Undo Keyboard "" => g::Back;
+        "Step back or clear the selection" Close Keyboard "escape cancel put back" => g::PutBack;
+    }
+    Floors "Ground" {
+        "Put down, or close the room" Check Keyboard "enter place finish" => g::Enter;
+        "The next thing on the floor" ArrowRight Keyboard "" => g::NextThing;
+        "The thing before, on the floor" ArrowLeft Keyboard "" => g::PreviousThing;
+        "Move it up" ChevronUp Keyboard "" => g::Up;
+        "Move it down" ChevronDown Keyboard "" => g::Down;
+        "Move it to the left" ArrowLeft Keyboard "" => g::Left;
+        "Move it to the right" ArrowRight Keyboard "" => g::Right;
+        "Move it further up" ChevronUp Keyboard "" => g::FurtherUp;
+        "Move it further down" ChevronDown Keyboard "" => g::FurtherDown;
+        "Move it further left" ArrowLeft Keyboard "" => g::FurtherLeft;
+        "Move it further right" ArrowRight Keyboard "" => g::FurtherRight;
+        "Open the menu of what is chosen" More Keyboard "context right click" => g::OpenMenu;
     }
     Home "Home" {
         "Search the library" Search Keyboard "find palette" => h::Search;

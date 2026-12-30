@@ -21,7 +21,7 @@ An empty drawing opens. It is a file already, called Untitled, in your library f
 
 The arrow keys move between the choices, <kbd>Enter</kbd> chooses and <kbd>Backspace</kbd> goes back. What you made last is under the keyboard the next time. **New network diagram**, **New rack design** and **New project of what runs** in [Search and commands](network-designer.md#search-for-anything) skip the question.
 
-You are not tied to your choice. The middle of the bar at the very top has **Add racks** or **Add a network diagram**, and **+ Lifelines**, whenever you want another side.
+You are not tied to your choice. The middle of the bar at the very top has **Add racks** or **Add a network diagram**, **+ Lifelines** and **+ Whereabouts**, whenever you want another side.
 
 4. Click the name at the top left and type `Harbour office`.
 

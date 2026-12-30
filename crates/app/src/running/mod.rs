@@ -27,12 +27,12 @@ use crate::{
 };
 
 /// What turning the wheel over a view does, as it is chosen in Settings.
-enum Turned {
+pub(crate) enum Turned {
     Closer(f32),
     Along(f32, f32),
 }
 
-fn turned(event: &ScrollEvent, cx: &App) -> Turned {
+pub(crate) fn turned(event: &ScrollEvent, cx: &App) -> Turned {
     let by = event.delta.pixel_delta(px(20.));
     let (dx, dy) = (f32::from(by.x), f32::from(by.y));
     let held = event.modifiers.secondary(cx) || event.modifiers.control;

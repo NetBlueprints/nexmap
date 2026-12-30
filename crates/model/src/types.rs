@@ -1508,7 +1508,8 @@ pub struct Spot {
     /// The middle of it.
     pub x: f64,
     pub y: f64,
-    /// Degrees clockwise. Absent means as it is drawn.
+    /// Which way its front looks: 0 is down the sheet, and more is clockwise from there.
+    /// Absent means that nobody said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<f64>,
     #[serde(flatten)]

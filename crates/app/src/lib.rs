@@ -8,6 +8,7 @@ pub mod clipboard;
 pub mod editor;
 #[cfg(feature = "frames")]
 pub mod frames;
+pub mod ground;
 #[cfg(test)]
 mod guide;
 pub mod help;

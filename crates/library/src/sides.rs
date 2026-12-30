@@ -48,6 +48,7 @@ impl Shape {
             racks: Self::has_racks(document),
             units: u32::try_from(units).unwrap_or(u32::MAX),
             services: u32::try_from(services).unwrap_or(u32::MAX),
+            floors: u32::try_from(document.floor_plans.len()).unwrap_or(u32::MAX),
         }
     }
 
@@ -69,6 +70,7 @@ impl Shape {
             units: row["units"].as_u64()?.try_into().ok()?,
             // Versions that know nothing of them do not say.
             services: row["services"].as_u64().and_then(|n| n.try_into().ok()).unwrap_or(0),
+            floors: row["floors"].as_u64().and_then(|n| n.try_into().ok()).unwrap_or(0),
         })
     }
 }
@@ -128,6 +130,7 @@ pub(crate) fn note(
     now["racks"] = json!(shape.racks);
     now["units"] = json!(shape.units);
     now["services"] = json!(shape.services);
+    now["floors"] = json!(shape.floors);
     ahead::put_warranties(&mut now, warranties, hash);
     write(conn, project, &now)
 }
@@ -230,7 +233,7 @@ mod tests {
         assert_eq!(blank.opens_on(Some(Side::Racks)), Side::Racks);
         assert_eq!(blank.opens_on(None), Side::Diagram);
         let mut design = racks();
-        assert_eq!(shape(&design), Shape { network: false, racks: true, units: 3, services: 0 });
+        assert_eq!(shape(&design), Shape { network: false, racks: true, units: 3, services: 0, floors: 0 });
         assert_eq!(shape(&design).opens_on(Some(Side::Diagram)), Side::Racks);
         let layer = design.layers.at(0).unwrap().id.clone();
         design.devices.insert(Device::new(DeviceType::Router, 0., 0., layer));

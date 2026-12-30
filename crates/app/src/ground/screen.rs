@@ -1,0 +1,613 @@
+//! The parts of the screen round the drawing, and how they are put together.
+
+use gpui_kit::{
+    component::{
+        self, ActiveTheme as _, Disableable as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        menu::{DropdownMenu as _, PopupMenu},
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_art::Icon;
+use nexmap_ground::{placing::NOWHERE, plans, units};
+use nexmap_model::{LocationKind, SpotKind};
+use nexmap_plan::text::plural;
+
+use super::{
+    self as act,
+    view::{Floors, FloorsEvent, Tool},
+};
+use crate::{
+    assets::icon,
+    editor::fields::{Pick, chooser},
+    home::pieces::{dot, icon_button, tip},
+    keys, overlay,
+    running::plan::afloat,
+    transfer::{SafeCopy, SetPassword},
+    ui::Tone,
+};
+
+/// Below this a window has room for one side panel at a time.
+const ROOMY: f32 = 1080.;
+
+impl Floors {
+    /// Whether the list and the details are shown in a window so wide.
+    pub(super) fn sides(&self, width: f32) -> (bool, bool) {
+        let roomy = width >= ROOMY;
+        let list = self.library_open.unwrap_or(true);
+        // Before there is a floor nothing can be known about one.
+        let panel = self.panel_open.unwrap_or(roomy) && self.open_plan().is_some();
+        if roomy { (list, panel) } else { (list && !(panel && self.panel_open == Some(true)), panel) }
+    }
+
+    fn header(&self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let title = crate::editor::project_name(&self.session, window, cx);
+        let scale = crate::settings::with(cx, |s| s.text.scale());
+        let (roomy, tight) = (width >= 1240., width / scale < 900.);
+        let border = cx.theme().border;
+        let line = || div().w(px(1.)).h(px(20.)).mx_1().flex_none().bg(border);
+        let (list, panel) = self.sides(width);
+        let session = self.session.read(cx);
+        let undo = session.editor().undo_label().is_some() || !self.draft.is_empty();
+        let redo = session.editor().redo_label().is_some();
+        let letters = session.document().project.name.chars().count() as f32;
+        let name = (letters * 7.6 + 20.).clamp(76., if tight { 130. } else { 240. });
+        let (tone, saved) = self.save_state(cx);
+        let floors: Vec<Pick> = plans::in_order(&self.doc)
+            .into_iter()
+            .map(|p| Pick::new(p.id.to_string(), plans::title(&self.doc, p)))
+            .collect();
+        let this = cx.entity().downgrade();
+        let open = self.plan.as_ref().map(|id| SharedString::from(id.to_string()));
+        let focus = self.focus.clone();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .map(|el| if tight { el.gap_1().px_2() } else { el.gap_2().px_3() })
+            .h(px(48.))
+            .border_b_1()
+            .border_color(border)
+            .child(
+                icon_button("floors-back", Icon::ArrowLeft, "Back to home")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(FloorsEvent::GoHome))),
+            )
+            .child(
+                div()
+                    .w(px(name))
+                    .min_w(px(if tight { 36. } else { 60. }))
+                    .flex_shrink(1.)
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .id("floors-saved")
+                    .w(px(8.))
+                    .flex_none()
+                    .tooltip(tip(saved))
+                    .when(tone != Tone::Good, |el| el.child(dot(tone.colour(cx), 6.))),
+            )
+            .when(open.is_some(), |el| {
+                el.child(line()).child(
+                    div()
+                        .debug_selector(|| "floors-open".into())
+                        .w(px(if tight { 170. } else { 230. }))
+                        .flex_shrink(1.)
+                        .min_w(px(96.))
+                        .child(chooser("floors-open", "Floor", open, floors, move |id, _, cx| {
+                            let id = id.as_ref().into();
+                            let _ = this.update(cx, |this, cx| this.show_floor(&id, cx));
+                        })),
+                )
+            })
+            .child(div().flex_1())
+            .child(
+                icon_button("floors-undo", Icon::Undo, "Undo")
+                    .disabled(!undo)
+                    .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
+            )
+            .child(
+                icon_button("floors-redo", Icon::Redo, "Redo")
+                    .disabled(!redo)
+                    .on_click(cx.listener(|this, _, _, cx| this.redo(cx))),
+            )
+            .child(
+                icon_button("floors-more", Icon::More, "More")
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                        more(menu.action_context(focus.clone()))
+                    }),
+            )
+            .child(
+                Button::new("floors-export")
+                    .outline()
+                    .small()
+                    .icon(icon(Icon::Export))
+                    .accessibility_label("Export")
+                    .when(roomy, |b| b.label("Export"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(FloorsEvent::Export))),
+            )
+            .child(
+                Button::new("floors-save")
+                    .primary()
+                    .small()
+                    .label("Save")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(FloorsEvent::Save))),
+            )
+            .child(line())
+            .child(
+                icon_button("floors-left", Icon::SidebarLeft, "Floors, and what is not placed")
+                    .debug_selector(|| "floors-left".into())
+                    .toggled(list)
+                    .on_click(cx.listener(move |this, _, window, cx| this.toggle_list(window, cx))),
+            )
+            .child(
+                icon_button("floors-right", Icon::SidebarRight, "Details")
+                    .debug_selector(|| "floors-right".into())
+                    .toggled(panel)
+                    .on_click(cx.listener(move |this, _, window, cx| this.toggle_panel(window, cx))),
+            )
+    }
+
+    fn toggle_list(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let width = f32::from(window.viewport_size().width);
+        let (list, _) = self.sides(width);
+        self.library_open = Some(!list);
+        if !list && width < ROOMY {
+            self.panel_open = Some(false);
+        }
+        cx.notify();
+    }
+
+    fn toggle_panel(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let width = f32::from(window.viewport_size().width);
+        let (_, panel) = self.sides(width);
+        self.panel_open = Some(!panel);
+        cx.notify();
+    }
+
+    fn save_state(&self, cx: &App) -> (Tone, SharedString) {
+        let unsaved = self.session.read(cx).has_unsaved_changes();
+        self.save_note.clone().unwrap_or(if unsaved {
+            (Tone::Warning, "Not saved yet".into())
+        } else {
+            (Tone::Good, "Saved".into())
+        })
+    }
+
+    pub(super) fn tools(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let scaled = self.has_scale();
+        let words = self.size.0 >= 420. || f32::from(window.viewport_size().width) >= ROOMY;
+        let tool = |id: &'static str,
+                    glyph: Icon,
+                    name: &'static str,
+                    tip: &'static str,
+                    tool: Tool,
+                    cx: &mut Context<Self>| {
+            let on = self.tool == tool;
+            Button::new(id)
+                .debug_selector(move || id.into())
+                .ghost()
+                .small()
+                .icon(icon(glyph))
+                .tooltip(tip)
+                .accessibility_label(name)
+                .toggled(on)
+                .when(on, |b| b.primary())
+                .when(words, |b| b.label(name))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.focus.focus(window, cx);
+                    this.use_tool(tool, cx);
+                }))
+        };
+        let strip = afloat(cx)
+            .id("floor-tools")
+            .role(Role::Toolbar)
+            .aria_label("Tools")
+            .flex()
+            .items_center()
+            .gap_0p5()
+            .p(px(4.))
+            .debug_selector(|| "floor-tools".into())
+            .child(tool(
+                "floor-select",
+                Icon::Select,
+                "Select",
+                "Choose and move things (V)",
+                Tool::Select,
+                cx,
+            ))
+            .child(tool("floor-room", Icon::Shape, "Room", "Draw a room (R)", Tool::Room, cx))
+            .child(
+                tool(
+                    "floor-measure",
+                    Icon::Measure,
+                    "Measure",
+                    if scaled {
+                        "Measure between two points (M)"
+                    } else {
+                        "Without a scale nothing has a length"
+                    },
+                    Tool::Measure,
+                    cx,
+                )
+                .disabled(!scaled),
+            );
+        div().absolute().top(px(12.)).left_0().right_0().flex().justify_center().child(strip)
+    }
+
+    /// What was just done with a way to undo it, and what is offered about it.
+    pub(super) fn foot(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let theme = cx.theme();
+        // Between the ruler and the zoom, or over them where there is no room.
+        let narrow = self.size.0 < 860.;
+        let room = if narrow { self.size.0 - 40. } else { self.size.0 - 330. }.clamp(200., 700.);
+        let bar = || {
+            div()
+                .max_w(px(room))
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .pl_3()
+                .pr_1p5()
+                .py_1p5()
+                .rounded(px(5.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .shadow_md()
+                .text_sm()
+                .occlude()
+        };
+        let now = self.session.read(cx).editor().revision();
+        let refused = self.session.read(cx).has_refused();
+        let said = self.said.as_ref().map(|said| {
+            let undo = said.undo == Some(now);
+            bar()
+                .debug_selector(|| "floor-foot".into())
+                .child(dot(said.tone.colour(cx), 7.))
+                .child(component::live_region::LiveRegion::new("floor-said", said.text.clone()).min_w_0())
+                .when(undo, |el| {
+                    el.child(
+                        Button::new("floor-said-undo")
+                            .debug_selector(|| "floor-said-undo".into())
+                            .outline()
+                            .xsmall()
+                            .label("Undo")
+                            .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
+                    )
+                })
+                .when(refused && !undo, |el| {
+                    el.child(
+                        Button::new("floor-said-allow").outline().xsmall().label("Do it anyway").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.session.update(cx, |session, cx| session.allow_refused(cx));
+                            }),
+                        ),
+                    )
+                })
+                .child(icon_button("floor-said-close", Icon::Close, "Close").size(px(20.)).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.said = None;
+                        cx.notify();
+                    }),
+                ))
+        });
+        let offer = self.offered().map(|(words, verb)| {
+            bar()
+                .debug_selector(|| "floor-offer".into())
+                .child(icon(Icon::Location).size(px(14.)))
+                .child(component::live_region::LiveRegion::new("floor-offered", words).min_w_0())
+                .child(
+                    Button::new("offer-take")
+                        .debug_selector(|| "offer-take".into())
+                        .primary()
+                        .xsmall()
+                        .label(verb)
+                        .on_click(cx.listener(|this, _, _, cx| this.take_offer(cx))),
+                )
+                .child(
+                    Button::new("offer-leave")
+                        .debug_selector(|| "offer-leave".into())
+                        .outline()
+                        .xsmall()
+                        .label("Leave it")
+                        .on_click(cx.listener(|this, _, _, cx| this.leave_offer(cx))),
+                )
+        });
+        if said.is_none() && offer.is_none() {
+            return None;
+        }
+        let all = div().flex().flex_col().items_center().gap_2().children(said).children(offer);
+        // In a narrow drawing the zoom stands where this would.
+        let up = if narrow { 62. } else { 14. };
+        Some(div().absolute().left_0().right_0().bottom(px(up)).flex().justify_center().child(all))
+    }
+
+    fn status(&self, cx: &App) -> Div {
+        let muted = cx.theme().muted_foreground;
+        let mark = |tone: Tone, text: SharedString| {
+            div().flex().items_center().gap_1p5().child(dot(tone.colour(cx), 6.)).child(text)
+        };
+        let (saved, words) = self.save_state(cx);
+        let waiting = self.to_place();
+        let (tone, placed) = match (waiting, self.open_plan().is_some()) {
+            (_, false) => (Tone::Neutral, "No floor yet".to_owned()),
+            (0, _) => (Tone::Good, "Everything is placed".into()),
+            (n, _) => (Tone::Neutral, format!("{n} not placed yet")),
+        };
+        let floors = self.doc.floor_plans.len();
+        let counted = format!(
+            "{} · {} · {}",
+            plural(floors, "floor"),
+            plural(self.doc.room_outlines.len(), "drawn room"),
+            plural(self.doc.spots.iter().filter(|s| self.doc.is_standing(s)).count(), "thing")
+        );
+        let size = self.open_plan().and_then(plans::size_of).map(|(wide, deep)| {
+            let unit = Self::unit(cx);
+            format!("{} \u{d7} {}", units::show(wide, unit), units::show(deep, unit))
+        });
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_4()
+            .h(px(26.))
+            .px_3()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .text_xs()
+            .text_color(muted)
+            .child(mark(saved, words))
+            .child(mark(tone, placed.into()))
+            .child(div().flex_1())
+            .children(size.map(|size| div().font_family(crate::theme::MONO).child(size)))
+            .child(div().font_family(crate::theme::MONO).child(counted))
+    }
+
+    /// How many there are that somebody would look for on a plan.
+    fn to_place(&self) -> usize {
+        self.waiting.iter().filter(|w| w.reason != NOWHERE).count()
+    }
+
+    /// How to begin, while there is no floor.
+    pub(super) fn first_card(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.open_plan().is_some() {
+            return None;
+        }
+        let muted = cx.theme().muted_foreground;
+        let rooms = self.doc.locations.iter().filter(|l| l.kind == LocationKind::Room).count();
+        let racks = self.waiting.iter().filter(|w| w.what.kind == SpotKind::Rack).count();
+        let devices = self.to_place() - racks;
+        let has: Vec<String> = [(rooms, "room"), (racks, "rack"), (devices, "device")]
+            .into_iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, one)| plural(n, one))
+            .collect();
+        let has = match has.as_slice() {
+            [] => None,
+            [one] => Some(one.clone()),
+            [all @ .., last] => Some(format!("{} and {last}", all.join(", "))),
+        };
+        let card = afloat(cx)
+            .debug_selector(|| "floor-first".into())
+            .w(px(430.))
+            .max_w(px((self.size.0 - 24.).max(200.)))
+            .p_5()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .text_size(px(17.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Draw a floor, and see where everything is."),
+            )
+            .children(has.map(|has| {
+                div().text_sm().text_color(muted).child(format!("Your design has {has} to place."))
+            }))
+            .child(
+                div().flex().flex_wrap().gap_2().child(
+                    Button::new("floor-begin")
+                        .debug_selector(|| "floor-begin".into())
+                        .primary()
+                        .icon(icon(Icon::Plus))
+                        .label("Start with an empty floor")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.begin_floor(cx);
+                            this.focus.focus(window, cx);
+                        })),
+                ),
+            );
+        Some(div().absolute().inset_0().flex().items_center().justify_center().child(card))
+    }
+
+    // ---- the menu of what is chosen ---------------------------------------------------
+
+    pub(super) fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_plan().is_none() {
+            return;
+        }
+        let focus = self.focus.clone();
+        let (spots, room) = (self.picked.len(), self.room.is_some());
+        let rack =
+            self.picked.last().and_then(|id| self.spot(id)).is_some_and(|s| s.what.kind == SpotKind::Rack);
+        let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+            let menu = menu.action_context(focus).min_w(px(230.));
+            if room {
+                return menu
+                    .menu_with_icon(
+                        "Put all of this room here",
+                        icon(Icon::Location),
+                        Box::new(act::PutAllHere),
+                    )
+                    .menu_with_icon("Say which room it is", icon(Icon::Edit), Box::new(act::SayRoom))
+                    .separator()
+                    .menu_with_icon("Delete the drawn walls", icon(Icon::Trash), Box::new(act::Delete));
+            }
+            if spots > 0 {
+                let menu = menu
+                    .menu_with_icon("Turn to the right", icon(Icon::Redo), Box::new(act::TurnRight))
+                    .menu_with_icon("Turn to the left", icon(Icon::Undo), Box::new(act::TurnLeft))
+                    .separator();
+                let show = if rack {
+                    ("Open in Racks", Icon::Rack)
+                } else {
+                    ("Show where it is drawn", Icon::Topology)
+                };
+                let menu = if spots == 1 {
+                    menu.menu_with_icon(show.0, icon(show.1), Box::new(act::ShowDrawn))
+                } else {
+                    menu
+                };
+                return menu.menu_with_icon("Take off the plan", icon(Icon::Unpin), Box::new(act::Delete));
+            }
+            menu.menu_with_icon("Draw a room", icon(Icon::Shape), Box::new(act::RoomTool))
+                .menu_with_icon("Measure", icon(Icon::Measure), Box::new(act::MeasureTool))
+                .separator()
+                .menu_with_icon("Show all of it", icon(Icon::Fit), Box::new(act::Fit))
+        });
+        let gone = cx.subscribe_in(&menu, window, |this, _, _: &DismissEvent, window, cx| {
+            this.popup = None;
+            // The choice may have opened something that now has the keyboard.
+            if this.naming.is_none() {
+                this.focus.focus(window, cx);
+            }
+            cx.notify();
+        });
+        let key = overlay::closes_with_a_key(&menu, &self.focus, cx, |this| this.popup = None);
+        menu.focus_handle(cx).focus(window, cx);
+        self.popup = Some((at, menu, Subscription::join(gone, key)));
+        self.hover = None;
+        cx.notify();
+    }
+
+    /// Opens it beside what is chosen, for the keyboard.
+    fn open_menu_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let spot = self.picked.last().and_then(|id| self.spot(id)).map(|s| s.at());
+        let room = || self.room.as_ref().and_then(|id| self.outline(id)).map(nexmap_ground::shape::middle);
+        let at = spot.or_else(room).map(|p| self.window_at(p));
+        let middle = self.origin + point(px(self.size.0 / 2.), px(self.size.1 / 2.));
+        self.open_menu(at.unwrap_or(middle), window, cx);
+    }
+
+    pub(super) fn render_popup(&self) -> Option<AnyElement> {
+        let (at, menu, _) = self.popup.as_ref()?;
+        let floating = anchored().position(*at).snap_to_window_with_margin(px(8.));
+        Some(
+            deferred(
+                floating.child(div().debug_selector(|| "floor-menu".into()).occlude().child(menu.clone())),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
+    }
+}
+
+/// What can be done here that has no button of its own.
+fn more(menu: PopupMenu) -> PopupMenu {
+    menu.min_w(px(240.))
+        .menu_with_icon("Import", icon(Icon::Import), Box::new(crate::editor::Import))
+        .menu_with_icon("Export", icon(Icon::Export), Box::new(crate::editor::Export))
+        .menu_with_icon("Logo", icon(Icon::Image), Box::new(keys::EditLogo))
+        .separator()
+        .menu_with_icon("Protect with a password", icon(Icon::Lock), Box::new(SetPassword))
+        .menu_with_icon("Save a safe copy", icon(Icon::Redact), Box::new(SafeCopy))
+        .separator()
+        .menu_with_icon("Version history", icon(Icon::History), Box::new(keys::ShowHistory))
+        .separator()
+        .menu_with_icon("Commands", icon(Icon::Search), Box::new(keys::OpenPalette))
+        .menu_with_icon("Settings", icon(Icon::Settings), Box::new(keys::OpenSettings))
+        .menu_with_icon("Read the guide", icon(Icon::External), Box::new(keys::ReadGuide))
+        .menu_with_icon("Keyboard shortcuts", icon(Icon::Keyboard), Box::new(keys::ShowShortcuts))
+        .menu_with_icon("Report a problem", icon(Icon::Warning), Box::new(keys::ReportProblem))
+}
+
+impl Render for Floors {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = f32::from(window.viewport_size().width);
+        let (list, panel) = self.sides(width);
+        let list = list.then(|| self.shelf(window, cx));
+        let panel = panel.then(|| self.panel(window, cx));
+        let header = self.header(width, window, cx);
+        let stage = self.stage(window, cx);
+        let root = div()
+            .id("floors")
+            .key_context(act::FLOORS)
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground);
+        self.hears(root, cx)
+            // In its field these belong to the list under it.
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                let down = match event.keystroke.key.as_str() {
+                    "down" => true,
+                    "up" => false,
+                    _ => return,
+                };
+                if this.naming_step(down, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(header)
+            .child(div().flex_1().min_h_0().flex().children(list).child(stage).children(panel))
+            .child(self.status(cx))
+    }
+}
+
+impl Floors {
+    fn hears(&self, root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        macro_rules! on {
+            ($el:expr, $($action:ident => |$this:ident, $window:ident, $cx:ident| $does:expr;)*) => {
+                $el$(.on_action(cx.listener(|$this: &mut Self, _: &act::$action, $window, $cx| {
+                    let _ = &$window;
+                    $does
+                })))*
+            };
+        }
+        on!(root,
+            PutBack => |this, window, cx| this.escape(window, cx);
+            Fit => |this, window, cx| this.fit(cx);
+            ZoomIn => |this, window, cx| this.zoom(1.25, None, cx);
+            ZoomOut => |this, window, cx| this.zoom(1. / 1.25, None, cx);
+            Undo => |this, window, cx| this.undo(cx);
+            Redo => |this, window, cx| this.redo(cx);
+            Delete => |this, window, cx| this.delete(cx);
+            Back => |this, window, cx| this.back(cx);
+            SelectTool => |this, window, cx| this.use_tool(Tool::Select, cx);
+            RoomTool => |this, window, cx| this.use_tool(Tool::Room, cx);
+            MeasureTool => |this, window, cx| this.use_tool(Tool::Measure, cx);
+            AddFloor => |this, window, cx| this.begin_floor(cx);
+            NextFloor => |this, window, cx| this.step_floor(false, cx);
+            PreviousFloor => |this, window, cx| this.step_floor(true, cx);
+            PutAllHere => |this, window, cx| this.put_all(cx);
+            SayRoom => |this, window, cx| this.rename_room(window, cx);
+            TurnRight => |this, window, cx| this.turn_picked(45., cx);
+            TurnLeft => |this, window, cx| this.turn_picked(-45., cx);
+            Find => |this, window, cx| {
+                this.library_open = Some(true);
+                this.find.update(cx, |input, cx| input.focus(window, cx));
+                cx.notify();
+            };
+            ShowDrawn => |this, window, cx| this.show_drawn(cx);
+            OpenMenu => |this, window, cx| this.open_menu_here(window, cx);
+            ToggleList => |this, window, cx| this.toggle_list(window, cx);
+            TogglePanel => |this, window, cx| this.toggle_panel(window, cx);
+            NextThing => |this, window, cx| this.step(false, window, cx);
+            PreviousThing => |this, window, cx| this.step(true, window, cx);
+            Enter => |this, window, cx| this.enter(window, cx);
+            Up => |this, window, cx| this.arrow(0., -1., false, cx);
+            Down => |this, window, cx| this.arrow(0., 1., false, cx);
+            Left => |this, window, cx| this.arrow(-1., 0., false, cx);
+            Right => |this, window, cx| this.arrow(1., 0., false, cx);
+            FurtherUp => |this, window, cx| this.arrow(0., -1., true, cx);
+            FurtherDown => |this, window, cx| this.arrow(0., 1., true, cx);
+            FurtherLeft => |this, window, cx| this.arrow(-1., 0., true, cx);
+            FurtherRight => |this, window, cx| this.arrow(1., 0., true, cx);
+        )
+    }
+}

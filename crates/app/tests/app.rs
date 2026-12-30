@@ -381,7 +381,7 @@ fn a_drawing_has_the_keyboard_after_every_way_back(cx: &mut TestAppContext) {
             assert!(bounds(cx, "overview-close").is_none(), "{way}: it is still open");
             check(way, cx);
         }
-        for side in [Side::Racks, Side::Services] {
+        for side in [Side::Racks, Side::Services, Side::Floors] {
             bench.shell.update_in(cx, |s, window, cx| s.turn_to(side, window, cx));
             settle(cx);
             // There too, once something in front has closed.

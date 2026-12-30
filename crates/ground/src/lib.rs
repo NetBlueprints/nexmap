@@ -10,10 +10,12 @@
 //! * [`outlines`]: drawing rooms and changing them
 //! * [`placing`]: putting things down, moving them, and what is not placed yet
 //! * [`sheet`]: what is under the pointer, and what it snaps to
+//! * [`lay`]: how it is shown at a size, with a free place for every name
 //! * [`find`]: where something is
 //! * [`units`]: lengths as people write them
 
 pub mod find;
+pub mod lay;
 pub mod outlines;
 pub mod picture;
 pub mod placing;
@@ -51,6 +53,8 @@ pub enum Refusal {
     Outline(#[from] shape::Fault),
     #[error("These two points are too close together. Choose two that are further apart.")]
     TooClose,
+    #[error("This floor has no scale yet, so nobody can say how long anything is.")]
+    NoScale,
     /// The size the floor would have.
     #[error("The whole floor would be {0} then, which cannot be right. Check the length and its unit.")]
     Unlikely(String),

@@ -108,6 +108,16 @@
       ]
     },
     {
+      "title": "Where it stands",
+      "pages": [
+        {
+          "file": "whereabouts.md",
+          "title": "Whereabouts: where everything stands",
+          "summary": "Draw the floors and their rooms, and put devices and racks where they are."
+        }
+      ]
+    },
+    {
       "title": "Plan addresses",
       "pages": [
         {

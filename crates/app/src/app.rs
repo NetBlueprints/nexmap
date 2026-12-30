@@ -33,6 +33,7 @@ pub fn init(cx: &mut App) {
     overlay::init(cx);
     present::init(cx);
     crate::running::init(cx);
+    crate::ground::init(cx);
     start::init(cx);
     keys::bind(
         cx,
@@ -47,6 +48,7 @@ pub fn init(cx: &mut App) {
             ("secondary-shift-r", Box::new(OpenRacks)),
             ("secondary-shift-d", Box::new(OpenDiagram)),
             ("secondary-shift-m", Box::new(OpenServices)),
+            ("secondary-shift-w", Box::new(OpenFloors)),
             ("secondary-shift-o", Box::new(ShowOutline)),
             ("secondary-e", Box::new(editor::Export)),
             ("secondary-i", Box::new(editor::Import)),
@@ -114,6 +116,7 @@ impl Shell {
         match &self.stage {
             Stage::Design(design) if design.showing == Side::Racks => Scope::Racks,
             Stage::Design(design) if design.showing == Side::Services => Scope::Plan,
+            Stage::Design(design) if design.showing == Side::Floors => Scope::Floors,
             Stage::Design(_) => Scope::Diagram,
             _ => Scope::Home,
         }
@@ -596,7 +599,7 @@ impl Shell {
         let (projection, seen) = (canvas.projection(), canvas.window_size());
         // It begins with what is on the screen.
         let begin = match design.showing {
-            Side::Diagram => None,
+            Side::Diagram | Side::Floors => None,
             Side::Racks => {
                 design.racks.as_ref().and_then(|r| r.read(cx).current_rack().cloned()).map(Begin::Rack)
             }
@@ -757,6 +760,11 @@ impl Shell {
                     return notes::tell(Notification::info(words), window, cx);
                 }
                 this.turn_to(Side::Services, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenFloors, window, cx| {
+                if !this.is_behind(window, cx) {
+                    this.turn_to(Side::Floors, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenRacks, window, cx| {
                 if !this.is_behind(window, cx) {

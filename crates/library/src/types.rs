@@ -129,12 +129,14 @@ words! {
 }
 
 words! {
-    /// One side of a project. Each has a designer of its own. What people call the third is
-    /// written here and nowhere else in the app. The word that is stored does not follow it.
+    /// One side of a project. Each has a designer of its own. What people call the third and
+    /// the fourth is written here and nowhere else in the app. The words that are stored do
+    /// not follow it.
     Side {
         #[default] Diagram = "diagram", "Network diagram";
         Racks = "racks", "Rack design";
         Services = "services", "Lifelines";
+        Floors = "floor-plans", "Whereabouts";
     }
 }
 
@@ -149,6 +151,8 @@ pub struct Shape {
     pub units: u32,
     /// What runs on the machines, or is needed from outside.
     pub services: u32,
+    /// Floors with a plan.
+    pub floors: u32,
 }
 
 impl Shape {
@@ -157,11 +161,12 @@ impl Shape {
             Side::Diagram => self.network,
             Side::Racks => self.racks,
             Side::Services => self.services > 0,
+            Side::Floors => self.floors > 0,
         }
     }
 
     pub fn is_blank(self) -> bool {
-        !self.network && !self.racks && self.services == 0
+        !self.network && !self.racks && self.services == 0 && self.floors == 0
     }
 
     pub fn is_both(self) -> bool {

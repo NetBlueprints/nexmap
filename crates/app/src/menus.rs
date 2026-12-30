@@ -3,7 +3,9 @@
 
 use gpui_kit::{Action, App, Global, Menu, MenuItem, OsAction, SystemMenuType};
 
-use crate::{editor as e, home as h, keys as k, palette::commands::Scope, rack, running as p, transfer};
+use crate::{
+    editor as e, ground as g, home as h, keys as k, palette::commands::Scope, rack, running as p, transfer,
+};
 
 /// What is on screen, which decides what Undo in the menu undoes.
 struct Shown(Scope, bool, bool);
@@ -47,7 +49,8 @@ pub fn menus(scope: Scope, alone: bool, services: bool) -> Vec<Menu> {
     let rule = MenuItem::separator;
     let (diagram, racks) = (scope == Scope::Diagram, scope == Scope::Racks);
     let plan = scope == Scope::Plan;
-    let design = diagram || racks || plan;
+    let floors = scope == Scope::Floors;
+    let design = diagram || racks || plan || floors;
 
     let app = vec![
         item("About NexMap", Box::new(k::ShowAbout)),
@@ -126,6 +129,13 @@ pub fn menus(scope: Scope, alone: bool, services: bool) -> Vec<Menu> {
             item("Delete", Box::new(p::Delete)),
             item("Find\u{2026}", Box::new(p::Find)),
         ],
+        Scope::Floors => vec![
+            known("Undo", Box::new(g::Undo), OsAction::Undo),
+            known("Redo", Box::new(g::Redo), OsAction::Redo),
+            rule(),
+            item("Delete", Box::new(g::Delete)),
+            item("Find\u{2026}", Box::new(g::Find)),
+        ],
         _ => vec![
             known("Undo", Box::new(h::Undo), OsAction::Undo),
             known("Redo", Box::new(h::Redo), OsAction::Redo),
@@ -177,6 +187,17 @@ pub fn menus(scope: Scope, alone: bool, services: bool) -> Vec<Menu> {
             item("Diagram", Box::new(k::OpenDiagram)),
             item("Racks", Box::new(k::OpenRacks)),
         ],
+        Scope::Floors => vec![
+            item("Fit to Window", Box::new(g::Fit)),
+            item("Zoom In", Box::new(g::ZoomIn)),
+            item("Zoom Out", Box::new(g::ZoomOut)),
+            rule(),
+            item("Floors", Box::new(g::ToggleList)),
+            item("Details", Box::new(g::TogglePanel)),
+            rule(),
+            item("Diagram", Box::new(k::OpenDiagram)),
+            item("Racks", Box::new(k::OpenRacks)),
+        ],
         _ => vec![
             item("Overview", Box::new(h::ShowOverview)),
             item("All Projects", Box::new(h::ShowProjects)),
@@ -184,8 +205,11 @@ pub fn menus(scope: Scope, alone: bool, services: bool) -> Vec<Menu> {
             item("Trash", Box::new(h::ShowTrash)),
         ],
     };
-    if (diagram || racks) && services {
+    if (diagram || racks || floors) && services {
         view.push(item(crate::running::name(), Box::new(k::OpenServices)));
+    }
+    if diagram || racks || plan {
+        view.push(item(crate::ground::name(), Box::new(k::OpenFloors)));
     }
     if design {
         view.extend([
@@ -272,6 +296,21 @@ pub fn menus(scope: Scope, alone: bool, services: bool) -> Vec<Menu> {
             item("Move to\u{2026}", Box::new(p::MoveTo)),
             rule(),
             item("What Stops If\u{2026}?", Box::new(p::WhatStops)),
+        ]));
+    }
+    if floors {
+        all.push(Menu::new("Floor").items([
+            item("Add an Empty Floor", Box::new(g::AddFloor)),
+            item("Next Floor", Box::new(g::NextFloor)),
+            item("Previous Floor", Box::new(g::PreviousFloor)),
+            rule(),
+            item("Draw a Room", Box::new(g::RoomTool)),
+            item("Say Which Room It Is", Box::new(g::SayRoom)),
+            item("Put All of This Room Here", Box::new(g::PutAllHere)),
+            rule(),
+            item("Measure", Box::new(g::MeasureTool)),
+            item("Turn to the Right", Box::new(g::TurnRight)),
+            item("Turn to the Left", Box::new(g::TurnLeft)),
         ]));
     }
     all.push(

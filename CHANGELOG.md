@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- **Whereabouts shows where everything stands.** It is the fourth side of a project, in the bar at the very top. Begin
+  an empty floor, draw its rooms with their lengths beside them, and say which rooms they are. Then drag your devices and
+  racks from **Not placed yet** to where they are, or put all of a room there at once.
+
 ## 0.7.2
 
 What NexMap says about your design is now the same everywhere, and true.

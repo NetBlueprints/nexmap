@@ -438,6 +438,7 @@ impl Library {
                     racks: c.racks > 0,
                     units: 0,
                     services: 0,
+                    floors: 0,
                 })
             });
             list.push(Project {

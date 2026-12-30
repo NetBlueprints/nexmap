@@ -94,7 +94,7 @@ fn copies_are_not_placed_and_the_original_stays_where_it_is() {
     assert_eq!((after.devices.len(), &after.spots), (before.devices.len() + 2, &before.spots));
     let waiting = |d: &Document| placing::not_placed(d, Some(&"plan".into()), None);
     assert_eq!(waiting(&after).len(), waiting(&before).len() + 2);
-    assert_eq!(waiting(&after)[0].reason, "In Harbour/North wing/Ground floor/Meeting room");
+    assert_eq!(waiting(&after)[0].reason, "In Meeting room");
 
     // Pasted into another design they bring no plan along.
     let clip = clone::Clipboard::copy(&before, &chosen);

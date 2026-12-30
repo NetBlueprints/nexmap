@@ -145,6 +145,8 @@ impl Shell {
             Side::Diagram => &DIAGRAM,
             Side::Racks => &RACKS,
             Side::Services => &SERVICES,
+            // It has none yet.
+            Side::Floors => return None,
         };
         let document = design.session.read(cx).document();
         let empty = match design.showing {
@@ -152,6 +154,7 @@ impl Shell {
             Side::Racks => !document.devices.iter().any(|d| d.rack_id.is_some()),
             // Whoever has written down a few by hand is in the middle of it, and knows how.
             Side::Services => document.services.len() < 8,
+            Side::Floors => document.floor_plans.is_empty(),
         };
         let unwanted = !design.begun_here
             || design.worked_in
@@ -301,6 +304,7 @@ fn hands_full(design: &Design, cx: &App) -> bool {
             (Side::Services, _) => {
                 design.running.as_ref().is_some_and(|r| r.read(cx).plan().read(cx).has_hands_full())
             }
+            (Side::Floors, _) => design.floors.as_ref().is_some_and(|f| f.read(cx).has_hands_full()),
             _ => design.diagram.read(cx).has_hands_full(cx),
         }
 }

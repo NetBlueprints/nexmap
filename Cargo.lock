@@ -4749,6 +4749,7 @@ dependencies = [
  "nexmap-art",
  "nexmap-engine",
  "nexmap-export",
+ "nexmap-ground",
  "nexmap-images",
  "nexmap-import",
  "nexmap-library",

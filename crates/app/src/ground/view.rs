@@ -1,0 +1,1062 @@
+//! What this side knows and does. How it looks is in the files beside this one.
+
+use std::{
+    cell::{Ref, RefCell},
+    collections::HashSet,
+    rc::Rc,
+    time::Duration,
+};
+
+use gpui_kit::{
+    component::input::{InputEvent, InputState},
+    *,
+};
+use nexmap_engine::LengthUnit;
+use nexmap_ground::{
+    Refusal,
+    lay::{self, Crowd},
+    outlines::{self, Draft},
+    placing::{self, Offer, Waiting},
+    plans,
+    sheet::{Sheet, Snapped},
+    units,
+};
+use nexmap_model::{Document, FloorPlan, Id, Point as Place, RoomOutline, Spot, SpotKind, SpotThing};
+use nexmap_plan::text::plural;
+
+use super::{
+    naming::Naming,
+    paint::Kept,
+    stage::{Drag, Eye, On},
+};
+use crate::{
+    audio::{self, Sound},
+    editor::{Analysis, Event, Inspector, InspectorEvent, Outcome, Session, sprites::Sprites},
+    settings,
+    ui::Tone,
+};
+
+/// What this asks of the window.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FloorsEvent {
+    GoHome,
+    Save,
+    Export,
+    /// Show a device where it is drawn, or a rack in the rack designer.
+    Show(Id),
+    /// What the details of a device ask for.
+    Details(InspectorEvent),
+}
+
+/// What a click of the pointer does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tool {
+    #[default]
+    Select,
+    Room,
+    Measure,
+}
+
+/// Something said at the foot of the drawing.
+pub(super) struct Said {
+    pub text: SharedString,
+    pub tone: Tone,
+    /// The design as this left it. Undo is offered while that is how it is.
+    pub undo: Option<u64>,
+}
+
+/// Something from the list on its way to its place.
+pub(super) struct Hand {
+    pub what: SpotThing,
+    /// Where it would go now. Under the pointer once that has been over the drawing.
+    pub at: Place,
+}
+
+pub struct Floors {
+    pub(super) session: Entity<Session>,
+    pub(super) inspector: Entity<Inspector>,
+    /// The design as it is drawn, with the revision it is of.
+    pub(super) doc: Rc<Document>,
+    revision: Option<u64>,
+    /// The floor that is shown.
+    pub(super) plan: Option<Id>,
+    pub(super) crowd: Rc<Crowd>,
+    pub(super) waiting: Rc<Vec<Waiting>>,
+    /// Those of them that fit what is typed.
+    pub(super) shown: Rc<Vec<usize>>,
+    pub(super) eye: Eye,
+    /// All of the floor is shown, also when the window changes.
+    pub(super) fits: bool,
+    pub(super) size: (f32, f32),
+    pub(super) origin: Point<Pixels>,
+    pub(super) tool: Tool,
+    /// Spots that are chosen, the one looked at last.
+    pub(super) picked: Vec<Id>,
+    /// The outline that is chosen. Never together with spots.
+    pub(super) room: Option<Id>,
+    pub(super) hover: Option<On>,
+    pub(super) pointer: Option<Point<Pixels>>,
+    pub(super) drag: Option<Drag>,
+    pub(super) draft: Draft,
+    pub(super) snapped: Option<Snapped>,
+    pub(super) naming: Option<Naming>,
+    pub(super) hand: Option<Hand>,
+    /// Things that stand in another room than is written down.
+    pub(super) offers: Vec<SpotThing>,
+    /// The two ends of what was measured last.
+    pub(super) measured: Vec<Place>,
+    pub(super) popup: Option<(Point<Pixels>, Entity<component::menu::PopupMenu>, Subscription)>,
+    pub(super) kept: Rc<RefCell<Kept>>,
+    pub(super) sprites: Rc<RefCell<Sprites>>,
+    pub(super) find: Entity<InputState>,
+    pub(super) wide: Entity<InputState>,
+    pub(super) deep: Entity<InputState>,
+    pub(super) library_open: Option<bool>,
+    pub(super) panel_open: Option<bool>,
+    pub(super) said: Option<Said>,
+    said_over: Task<()>,
+    pub(super) save_note: Option<(Tone, SharedString)>,
+    pub(super) focus: FocusHandle,
+    pub(super) list_scroll: UniformListScrollHandle,
+    pub(super) panel_scroll: ScrollHandle,
+    /// What is chosen is to be brought into sight once its place is known.
+    pub(super) follow: bool,
+    _events: Vec<Subscription>,
+}
+
+impl EventEmitter<FloorsEvent> for Floors {}
+
+impl Focusable for Floors {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Floors {
+    /// Without the diagram beside it, for tests.
+    pub fn alone(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let analysis = cx.new(|cx| Analysis::new(session.clone(), cx));
+        Self::new(session, analysis, window, cx)
+    }
+
+    pub fn new(
+        session: Entity<Session>,
+        analysis: Entity<Analysis>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Search what is not placed"));
+        let [wide, deep] = [(); 2].map(|()| cx.new(|cx| InputState::new(window, cx)));
+        let inspector = cx.new(|cx| Inspector::new(session.clone(), analysis, cx));
+        let mut events = vec![
+            cx.subscribe_in(&find, window, |this, _, event, window, cx| match event {
+                InputEvent::Change => {
+                    this.sift(cx);
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => {
+                    if let Some(first) = this.shown.first().and_then(|i| this.waiting.get(*i)) {
+                        let what = first.what.clone();
+                        this.take_up(what, window, cx);
+                    }
+                }
+                _ => {}
+            }),
+            cx.subscribe(&session, |this, _, event: &Event, cx| match event {
+                Event::Edited => this.refresh(cx),
+                Event::Notice(notice) => {
+                    let tone = if notice.refused { Tone::Warning } else { Tone::Good };
+                    this.say(notice.text.clone(), tone, cx);
+                }
+                _ => {}
+            }),
+            cx.subscribe(&inspector, |_, _, event: &InspectorEvent, cx| {
+                cx.emit(FloorsEvent::Details(event.clone()));
+            }),
+        ];
+        for input in [&wide, &deep] {
+            events.push(cx.subscribe_in(input, window, |this, _, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.take_size(window, cx);
+                }
+            }));
+        }
+        let mut this = Self {
+            session,
+            inspector,
+            doc: Rc::new(Document::new("")),
+            revision: None,
+            plan: None,
+            crowd: Rc::default(),
+            waiting: Rc::default(),
+            shown: Rc::default(),
+            eye: Eye::default(),
+            fits: true,
+            size: (0., 0.),
+            origin: Point::default(),
+            tool: Tool::default(),
+            picked: Vec::new(),
+            room: None,
+            hover: None,
+            pointer: None,
+            drag: None,
+            draft: Draft::default(),
+            snapped: None,
+            naming: None,
+            hand: None,
+            offers: Vec::new(),
+            measured: Vec::new(),
+            popup: None,
+            kept: Rc::default(),
+            sprites: Rc::default(),
+            find,
+            wide,
+            deep,
+            library_open: None,
+            panel_open: None,
+            said: None,
+            said_over: Task::ready(()),
+            save_note: None,
+            focus: cx.focus_handle().tab_stop(true),
+            list_scroll: UniformListScrollHandle::new(),
+            panel_scroll: ScrollHandle::new(),
+            follow: false,
+            _events: events,
+        };
+        this.refresh(cx);
+        this
+    }
+
+    // ---- following the design -------------------------------------------------
+
+    /// Follows the design after a change, whoever made it.
+    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+        let now = self.session.read(cx).editor().revision();
+        if self.revision.replace(now) == Some(now) {
+            return;
+        }
+        self.doc = Rc::new(self.session.read(cx).document().clone());
+        if self.open_plan().is_none() {
+            let first = plans::in_order(&self.doc).first().map(|p| p.id.clone());
+            self.show_floor_quietly(first);
+        }
+        self.settle(cx);
+        cx.notify();
+    }
+
+    /// Works out again what follows from the design and the floor that is open.
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        let doc = self.doc.clone();
+        let sheet = self.plan.as_ref().and_then(|id| Sheet::new(&doc, id));
+        let standing: HashSet<&Id> = sheet.iter().flat_map(|s| &s.spots).map(|s| &s.id).collect();
+        self.picked.retain(|id| standing.contains(id));
+        let drawn = |id: &Id| sheet.as_ref().is_some_and(|s| s.rooms.iter().any(|r| r.outline.id == *id));
+        self.room = self.room.take().filter(drawn);
+        self.crowd = Rc::new(sheet.as_ref().map(|s| Crowd::new(&doc, s)).unwrap_or_default());
+        self.kept.borrow_mut().stale();
+        self.hover = None;
+        self.waiting = Rc::new(placing::not_placed(&doc, self.plan.as_ref(), None));
+        if self.hand.as_ref().is_some_and(|h| !doc.has_thing(&h.what)) {
+            self.hand = None;
+        }
+        self.offers.retain(|what| offer_of(&doc, what).is_some());
+        self.sift(cx);
+    }
+
+    fn sift(&mut self, cx: &App) {
+        let typed = self.find.read(cx).value().trim().to_lowercase();
+        let words: Vec<&str> = typed.split_whitespace().collect();
+        let fits = |w: &Waiting| {
+            let all = format!("{} {} {} {}", w.name, w.kind, w.reason, w.path).to_lowercase();
+            words.iter().all(|word| all.contains(word))
+        };
+        let shown = self.waiting.iter().enumerate().filter(|(_, w)| fits(w)).map(|(i, _)| i).collect();
+        self.shown = Rc::new(shown);
+    }
+
+    pub(super) fn open_plan(&self) -> Option<&FloorPlan> {
+        self.doc.floor_plans.get(self.plan.as_ref()?.as_str())
+    }
+
+    pub(super) fn sheet(&self) -> Option<Sheet<'_>> {
+        Sheet::new(&self.doc, self.plan.as_ref()?)
+    }
+
+    pub(super) fn has_scale(&self) -> bool {
+        self.open_plan().is_some_and(|p| p.metres_per_unit.is_some_and(|m| m > 0.))
+    }
+
+    pub(super) fn unit(cx: &App) -> LengthUnit {
+        settings::length_unit(cx)
+    }
+
+    /// How long something on this floor is, in words. Nothing without a scale.
+    pub(super) fn length(&self, a: Place, b: Place, cx: &App) -> Option<String> {
+        Some(units::show(plans::metres(self.open_plan()?, a, b)?, Self::unit(cx)))
+    }
+
+    pub(super) fn outline(&self, id: &Id) -> Option<&RoomOutline> {
+        self.doc.room_outlines.get(id.as_str())
+    }
+
+    pub(super) fn spot(&self, id: &Id) -> Option<&Spot> {
+        self.doc.spots.get(id.as_str())
+    }
+
+    pub(super) fn room_name(&self, outline: &RoomOutline) -> String {
+        let place = outline.location_id.as_ref().and_then(|id| self.doc.locations.get(id.as_str()));
+        place.map_or_else(|| "Room without a name".into(), |l| l.name.clone())
+    }
+
+    fn place_name(&self, id: &Id) -> String {
+        self.doc.locations.get(id.as_str()).map_or_else(String::new, |l| l.name.clone())
+    }
+
+    // ---- floors -----------------------------------------------------------------
+
+    fn show_floor_quietly(&mut self, plan: Option<Id>) {
+        if self.plan == plan {
+            return;
+        }
+        self.plan = plan;
+        (self.fits, self.follow) = (true, false);
+        self.forget();
+    }
+
+    /// Puts away whatever was under way on the floor that was open.
+    fn forget(&mut self) {
+        (self.draft, self.snapped, self.naming) = (Draft::default(), None, None);
+        self.measured.clear();
+        self.picked.clear();
+        (self.room, self.drag, self.hover) = (None, None, None);
+    }
+
+    pub fn show_floor(&mut self, plan: &Id, cx: &mut Context<Self>) {
+        if !self.doc.floor_plans.contains(plan.as_str()) || self.plan.as_ref() == Some(plan) {
+            return;
+        }
+        self.show_floor_quietly(Some(plan.clone()));
+        self.tell_session(cx);
+        self.settle(cx);
+        audio::play(Sound::Select, cx);
+        cx.notify();
+    }
+
+    /// Goes to the floor after this one, or before it.
+    pub(super) fn step_floor(&mut self, back: bool, cx: &mut Context<Self>) {
+        let all: Vec<Id> = plans::in_order(&self.doc).into_iter().map(|p| p.id.clone()).collect();
+        let Some(at) = all.iter().position(|id| Some(id) == self.plan.as_ref()) else { return };
+        let next = if back { at.checked_sub(1) } else { Some(at + 1) };
+        if let Some(id) = next.and_then(|i| all.get(i)) {
+            self.show_floor(id, cx);
+        }
+    }
+
+    /// Begins an empty floor at once. How large it is and which one stand at the side.
+    pub fn begin_floor(&mut self, cx: &mut Context<Self>) {
+        let unit = Self::unit(cx);
+        let first = match unit {
+            LengthUnit::Feet => plans::FIRST_IN_FEET,
+            LengthUnit::Metres => plans::FIRST,
+        };
+        let begun = self.change("Add floor plan", cx, |doc| plans::begin(doc, first));
+        let Some(id) = begun else { return };
+        audio::play(Sound::Place, cx);
+        self.show_floor(&id, cx);
+        self.panel_open = Some(true);
+        let floor = self.open_plan().and_then(|p| plans::floor(&self.doc, p));
+        let name = floor.map_or("The floor", |l| l.name.trim());
+        let size = [first.0, first.1].map(|n| units::show(n, unit)).join(" by ");
+        self.say_done(format!("{name} is {size} to begin with. Press R to draw a room."), cx);
+    }
+
+    pub(super) fn move_floor(&mut self, id: &Id, before: Option<&Id>, cx: &mut Context<Self>) {
+        let order =
+            |doc: &Document| -> Vec<Id> { plans::in_order(doc).into_iter().map(|p| p.id.clone()).collect() };
+        let mut next = (*self.doc).clone();
+        if plans::move_before(&mut next, id, before).is_ok() && order(&next) != order(&self.doc) {
+            self.change("Move floor", cx, |doc| plans::move_before(doc, id, before));
+            audio::play(Sound::Place, cx);
+        }
+    }
+
+    pub(super) fn remove_floor(&mut self, cx: &mut Context<Self>) {
+        let Some(plan) = self.open_plan() else { return };
+        let (id, name) = (plan.id.clone(), plans::title(&self.doc, plan));
+        let gone = self.change("Delete floor plan", cx, |doc| {
+            if doc.remove_floor_plan(&id) { Ok(()) } else { Err(Refusal::NoPlan) }
+        });
+        if gone.is_some() {
+            audio::play(Sound::Delete, cx);
+            self.say_done(
+                format!("The plan of {name} is gone. Its rooms, devices and racks are still in the project."),
+                cx,
+            );
+        }
+    }
+
+    /// Puts the size of the open floor into its two fields, unless somebody is typing there.
+    pub(super) fn follow_size(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((wide, deep)) = self.open_plan().and_then(plans::size_of) else { return };
+        for (input, long) in [(&self.wide, wide), (&self.deep, deep)] {
+            let text = units::show(long, Self::unit(cx));
+            let typing = input.focus_handle(cx).is_focused(window);
+            if !typing && input.read(cx).value() != text {
+                input.update(cx, |input, cx| input.set_value(text, window, cx));
+            }
+        }
+    }
+
+    fn take_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, was)) = self.open_plan().and_then(|p| Some((p.id.clone(), plans::size_of(p)?))) else {
+            return;
+        };
+        let unit = Self::unit(cx);
+        let typed = |input: &Entity<InputState>, was: f64, cx: &App| {
+            let text = input.read(cx).value().to_string();
+            // What it says already is rounded, and no reason to change anything.
+            if text.trim() == units::show(was, unit) { Ok(was) } else { units::read(&text, unit) }
+        };
+        let now = (typed(&self.wide, was.0, cx), typed(&self.deep, was.1, cx));
+        match now {
+            (Ok(wide), Ok(deep)) if (wide, deep) != was => {
+                self.change("Size of the floor", cx, |doc| plans::set_size(doc, &id, wide, deep));
+                self.fits = true;
+            }
+            (Err(why), _) | (_, Err(why)) => self.refuse(why.to_string(), cx),
+            _ => return,
+        }
+        for (input, long) in self
+            .open_plan()
+            .and_then(plans::size_of)
+            .map_or([None, None], |(w, d)| [Some((&self.wide, w)), Some((&self.deep, d))])
+            .into_iter()
+            .flatten()
+        {
+            input.update(cx, |input, cx| input.set_value(units::show(long, unit), window, cx));
+        }
+    }
+
+    // ---- choosing -----------------------------------------------------------------
+
+    pub(super) fn chosen_ids(&self) -> HashSet<Id> {
+        self.picked.iter().cloned().collect()
+    }
+
+    /// The details beside the drawing are those of what the whole window has selected.
+    fn tell_session(&mut self, cx: &mut Context<Self>) {
+        let device = |id: &Id| {
+            let what = &self.spot(id)?.what;
+            (what.kind == SpotKind::Device).then(|| what.id.clone())
+        };
+        let next: HashSet<Id> = match self.picked.as_slice() {
+            [one] => device(one).into_iter().collect(),
+            _ => HashSet::new(),
+        };
+        self.session.update(cx, |session, cx| {
+            session.finish_typing(cx);
+            session.choose_only(next, cx);
+        });
+    }
+
+    fn chosen_anew(&mut self, cx: &mut Context<Self>) {
+        self.kept.borrow_mut().stale();
+        self.panel_scroll.set_offset(Point::default());
+        self.tell_session(cx);
+        cx.notify();
+    }
+
+    pub fn choose(&mut self, spots: Vec<Id>, cx: &mut Context<Self>) {
+        if self.picked != spots || self.room.is_some() {
+            (self.picked, self.room) = (spots, None);
+            self.chosen_anew(cx);
+        }
+    }
+
+    pub fn choose_room(&mut self, outline: Option<Id>, cx: &mut Context<Self>) {
+        if self.room != outline || !self.picked.is_empty() {
+            self.picked.clear();
+            self.room = outline;
+            self.chosen_anew(cx);
+        }
+    }
+
+    pub(super) fn toggle(&mut self, spot: &Id, cx: &mut Context<Self>) {
+        self.room = None;
+        match self.picked.iter().position(|id| id == spot) {
+            Some(at) => drop(self.picked.remove(at)),
+            None => self.picked.push(spot.clone()),
+        }
+        self.chosen_anew(cx);
+    }
+
+    // ---- saying -------------------------------------------------------------------
+
+    pub(super) fn say(&mut self, text: impl Into<SharedString>, tone: Tone, cx: &mut Context<Self>) {
+        self.said = Some(Said { text: text.into(), tone, undo: None });
+        self.said_over = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(6)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.said = None;
+                cx.notify();
+            });
+        });
+        cx.notify();
+    }
+
+    /// Says what was done, with a way to undo it.
+    pub(super) fn say_done(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.say(text, Tone::Good, cx);
+        let now = self.session.read(cx).editor().revision();
+        if let Some(said) = &mut self.said {
+            said.undo = Some(now);
+        }
+    }
+
+    pub(super) fn refuse(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        audio::play(Sound::Error, cx);
+        self.say(text, Tone::Warning, cx);
+    }
+
+    // ---- changing -----------------------------------------------------------------
+
+    /// Runs one step. What goes wrong changes nothing and is explained.
+    pub(super) fn change<T>(
+        &mut self,
+        label: &str,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut Document) -> Result<T, Refusal>,
+    ) -> Option<T> {
+        let mut result = None;
+        let outcome = self.session.update(cx, |session, cx| {
+            session.attempt(label, cx, |document| {
+                let mut next = document.clone();
+                let done = edit(&mut next);
+                if done.is_ok() {
+                    *document = next;
+                }
+                result = Some(done);
+            })
+        });
+        match (outcome, result?) {
+            (Outcome::Refused, _) => None,
+            (_, Err(why)) => {
+                self.refuse(why.to_string(), cx);
+                None
+            }
+            (_, Ok(done)) => {
+                // Not only once word of it comes round: what was made is to be chosen now.
+                self.refresh(cx);
+                Some(done)
+            }
+        }
+    }
+
+    pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
+        self.said = None;
+        // A corner is no step of the design yet, so it goes first.
+        if self.draft.back() {
+            audio::play(Sound::Undo, cx);
+            return cx.notify();
+        }
+        if self.session.update(cx, |session, cx| session.undo(cx)) {
+            audio::play(Sound::Undo, cx);
+        }
+    }
+
+    pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
+        self.said = None;
+        if self.session.update(cx, |session, cx| session.redo(cx)) {
+            audio::play(Sound::Redo, cx);
+        }
+    }
+
+    /// Takes what is chosen off the plan. All of it stays in the project.
+    pub fn delete(&mut self, cx: &mut Context<Self>) {
+        if let Some(room) = self.room.clone() {
+            let name = self.outline(&room).map(|o| self.room_name(o)).unwrap_or_default();
+            let gone = self.change("Delete drawn room", cx, |doc| {
+                if outlines::remove(doc, &room) { Ok(()) } else { Err(Refusal::NoOutline) }
+            });
+            if gone.is_some() {
+                audio::play(Sound::Delete, cx);
+                self.say_done(format!("{name} is not drawn any more. The room itself is still there."), cx);
+            }
+            return;
+        }
+        if self.picked.is_empty() {
+            return;
+        }
+        let what = self.called(&self.picked);
+        let (gone, one) = (self.chosen_ids(), self.picked.len() == 1);
+        self.change("Take off the plan", cx, |doc| {
+            placing::take_away(doc, &gone);
+            Ok(())
+        });
+        audio::play(Sound::Delete, cx);
+        self.say_done(
+            format!("{what} {} off the plan, and still in the project.", if one { "is" } else { "are" }),
+            cx,
+        );
+    }
+
+    pub(super) fn called(&self, spots: &[Id]) -> String {
+        match spots {
+            [one] => self.spot(one).map(|s| placing::name(&self.doc, &s.what)).unwrap_or_default(),
+            many => plural(many.len(), "thing"),
+        }
+    }
+
+    // ---- placing ------------------------------------------------------------------
+
+    /// Takes something from the list, to be put down with a click or with Enter.
+    pub fn take_up(&mut self, what: SpotThing, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_plan().is_none() {
+            return self.say("Add a floor plan first, then there is somewhere to put it.", Tone::Info, cx);
+        }
+        self.tool = Tool::Select;
+        (self.draft, self.naming) = (Draft::default(), None);
+        let at = self.good_place(&what);
+        self.hand = Some(Hand { what, at });
+        self.focus.focus(window, cx);
+        audio::play(Sound::Select, cx);
+        cx.notify();
+    }
+
+    /// Where something goes that nobody points at: in its room if that is drawn here, else in
+    /// the middle of what is seen, and beside what is there already.
+    pub(super) fn good_place(&self, what: &SpotThing) -> Place {
+        let middle = self.eye.back((self.size.0 / 2., self.size.1 / 2.));
+        let Some(sheet) = self.sheet() else { return middle };
+        let place = match what.kind {
+            SpotKind::Device => self.doc.devices.get(what.id.as_str()).and_then(|d| d.location_id.as_ref()),
+            _ => self.doc.racks.get(what.id.as_str()).and_then(|r| r.location_id.as_ref()),
+        };
+        let room =
+            place.and_then(|id| sheet.rooms.iter().find(|r| r.outline.location_id.as_ref() == Some(id)));
+        let start = room.map_or(middle, |r| r.middle);
+        let step = self.body(what) * 1.15;
+        // Round by round about the middle, to the first that is free.
+        let free = |p: &Place| {
+            sheet.spots.iter().all(|s| (s.x - p.x).abs().max((s.y - p.y).abs()) >= step * 0.95)
+                && room.is_none_or(|r| r.outline.contains(*p))
+        };
+        let round = |n: i32| {
+            (-n..=n)
+                .flat_map(move |y| (-n..=n).map(move |x| (x, y)))
+                .filter(move |(x, y)| x.abs().max(y.abs()) == n)
+        };
+        let all = (0..12).flat_map(round);
+        let places =
+            all.map(|(x, y)| Place { x: start.x + f64::from(x) * step, y: start.y + f64::from(y) * step });
+        places.into_iter().find(free).unwrap_or(start)
+    }
+
+    /// How large something is on the plan, for putting things beside each other.
+    pub(super) fn body(&self, what: &SpotThing) -> f64 {
+        let Some(plan) = self.open_plan() else { return 1. };
+        match lay::footprint(&self.doc, plan, what) {
+            Some((wide, deep)) => wide.max(deep),
+            None => lay::natural(plan),
+        }
+    }
+
+    /// Puts something down, and says what follows from the room it is in now.
+    pub fn put(&mut self, what: &SpotThing, at: Place, cx: &mut Context<Self>) -> bool {
+        let Some(plan) = self.plan.clone() else { return false };
+        let Some(placed) = self.change("Place on the plan", cx, |doc| placing::put(doc, &plan, what, at))
+        else {
+            return false;
+        };
+        audio::play(Sound::Place, cx);
+        self.choose(vec![placed.spot], cx);
+        self.ask_about(std::slice::from_ref(what));
+        cx.notify();
+        true
+    }
+
+    /// Puts down what is in the hand, and takes the next one of the list.
+    pub(super) fn put_down(&mut self, at: Place, cx: &mut Context<Self>) {
+        let Some(hand) = self.hand.take() else { return };
+        let list: Vec<SpotThing> =
+            self.shown.iter().filter_map(|i| self.waiting.get(*i)).map(|w| w.what.clone()).collect();
+        let next = list.iter().position(|w| w.is(&hand.what)).and_then(|i| list.get(i + 1)).cloned();
+        if self.put(&hand.what, at, cx)
+            && let Some(what) = next
+        {
+            let at = self.good_place(&what);
+            self.hand = Some(Hand { what, at });
+        }
+    }
+
+    /// Everything that belongs to the chosen room and is not placed yet goes into it.
+    pub fn put_all(&mut self, cx: &mut Context<Self>) {
+        let chosen = self.room.as_ref().and_then(|id| self.outline(id)).and_then(|o| o.location_id.clone());
+        let Some((plan, room)) = self.plan.clone().zip(chosen) else {
+            return self.refuse("Choose a drawn room with a name first.", cx);
+        };
+        let doc = self.doc.clone();
+        let size = |what: &SpotThing| self.body(what);
+        let mut tried = (*doc).clone();
+        let filled = placing::put_all(&mut tried, &plan, &room, &size);
+        let name = self.place_name(&room);
+        match filled {
+            Ok(filled) if filled.spots.is_empty() && filled.left == 0 => {
+                self.say(format!("All that belongs in {name} is placed."), Tone::Info, cx);
+            }
+            Ok(filled) if filled.spots.is_empty() => {
+                self.refuse(format!("There is no room left in {name}."), cx);
+            }
+            Err(why) => self.refuse(why.to_string(), cx),
+            Ok(filled) => {
+                if self
+                    .change("Place all of a room", cx, |doc| {
+                        *doc = tried;
+                        Ok(())
+                    })
+                    .is_none()
+                {
+                    return;
+                }
+                audio::play(Sound::Place, cx);
+                let count = plural(filled.spots.len(), "thing");
+                let left = match filled.left {
+                    0 => String::new(),
+                    n => format!(" There was no room for {n} more."),
+                };
+                self.choose(filled.spots, cx);
+                self.say_done(
+                    format!("Put {count} into {name}. Drag them to where they really are.{left}"),
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Notes for whom to offer the room that they stand in now.
+    pub(super) fn ask_about(&mut self, things: &[SpotThing]) {
+        for what in things {
+            self.offers.retain(|o| !o.is(what));
+            if offer_of(&self.doc, what).is_some() {
+                self.offers.push(what.clone());
+            }
+        }
+    }
+
+    /// The offer in words, and what the button for it says.
+    pub(super) fn offered(&self) -> Option<(String, String)> {
+        if let [one] = self.offers.as_slice() {
+            let (offer, name) = (offer_of(&self.doc, one)?, placing::name(&self.doc, one));
+            return Some(match offer {
+                Offer::Set(to) => {
+                    let to = self.place_name(&to);
+                    (
+                        format!("{name} stands in {to}. Its room is not written down yet."),
+                        format!("Set room to {to}"),
+                    )
+                }
+                Offer::Narrow { from, to } | Offer::Change { from, to } => {
+                    let (from, to) = (self.place_name(&from), self.place_name(&to));
+                    (
+                        format!("{name} stands in {to}, and is written down for {from}."),
+                        format!("Set room to {to}"),
+                    )
+                }
+                Offer::Nothing => return None,
+            });
+        }
+        let n = self.offers.len();
+        (n > 0).then(|| {
+            (format!("{n} things stand in another room than is written down."), "Set their rooms".into())
+        })
+    }
+
+    pub fn take_offer(&mut self, cx: &mut Context<Self>) {
+        let all: Vec<(SpotThing, Id)> = self
+            .offers
+            .iter()
+            .filter_map(|what| match offer_of(&self.doc, what)? {
+                Offer::Set(to) | Offer::Narrow { to, .. } | Offer::Change { to, .. } => {
+                    Some((what.clone(), to))
+                }
+                Offer::Nothing => None,
+            })
+            .collect();
+        self.offers.clear();
+        let done = self.change("Set room", cx, |doc| {
+            all.iter().try_for_each(|(what, room)| placing::accept(doc, what, room).map(|_| ()))
+        });
+        if done.is_some() {
+            audio::play(Sound::Success, cx);
+            let said = match all.as_slice() {
+                [(what, room)] => {
+                    format!("{} is in {} now.", placing::name(&self.doc, what), self.place_name(room))
+                }
+                many => format!("The rooms of {} are written down.", plural(many.len(), "thing")),
+            };
+            self.say_done(said, cx);
+        }
+    }
+
+    pub(super) fn leave_offer(&mut self, cx: &mut Context<Self>) {
+        self.offers.clear();
+        cx.notify();
+    }
+
+    pub(super) fn move_picked(&mut self, by: Place, cx: &mut Context<Self>) {
+        let spots = self.chosen_ids();
+        if spots.is_empty() || (by.x == 0. && by.y == 0.) {
+            return;
+        }
+        self.change("Move on the plan", cx, |doc| {
+            placing::move_by(doc, &spots, by);
+            Ok(())
+        });
+        let things: Vec<SpotThing> =
+            self.picked.iter().filter_map(|id| self.spot(id)).map(|s| s.what.clone()).collect();
+        self.ask_about(&things);
+    }
+
+    pub(super) fn turn_picked(&mut self, by: f64, cx: &mut Context<Self>) {
+        if self.picked.is_empty() {
+            return;
+        }
+        let spots = self.picked.clone();
+        // Those that nobody has turned yet look down the sheet first. A rack is drawn so already.
+        self.change("Turn on the plan", cx, |doc| {
+            for id in &spots {
+                let now = doc.spots.get(id.as_str()).map(|s| match (s.turn, &s.what.kind) {
+                    (Some(turn), _) => turn + by,
+                    (None, SpotKind::Rack) => by,
+                    (None, _) => 0.,
+                });
+                if let Some(turn) = now {
+                    placing::turn(doc, &[id.clone()].into(), turn);
+                }
+            }
+            Ok(())
+        });
+        audio::play(Sound::Snap, cx);
+    }
+
+    /// How far an arrow key moves: 10 centimetres or 3 inches, or as much as can just be seen.
+    /// Further is a metre or a foot.
+    pub(super) fn nudge(&self, further: bool, cx: &App) -> f64 {
+        let metres = self.open_plan().and_then(|p| p.metres_per_unit).filter(|m| *m > 0.);
+        let Some(metres) = metres else { return if further { 40. } else { 4. } / self.eye.scale };
+        let (near, far) = match Self::unit(cx) {
+            LengthUnit::Metres => (0.1, 1.),
+            LengthUnit::Feet => (0.0762, 0.3048),
+        };
+        if further { far / metres } else { near / metres }
+    }
+
+    pub(super) fn arrow(&mut self, x: f64, y: f64, further: bool, cx: &mut Context<Self>) {
+        let step = self.nudge(further, cx);
+        let by = Place { x: x * step, y: y * step };
+        if let Some(hand) = &mut self.hand {
+            (hand.at.x, hand.at.y) = (hand.at.x + by.x, hand.at.y + by.y);
+            self.pointer = None;
+            return cx.notify();
+        }
+        if !self.picked.is_empty() {
+            return self.move_picked(by, cx);
+        }
+        if let Some(room) = self.room.clone() {
+            self.change("Move room", cx, |doc| outlines::move_all(doc, &room, by));
+            return;
+        }
+        let far = if further { 240. } else { 60. };
+        self.eye.at = (self.eye.at.0 - x * far, self.eye.at.1 - y * far);
+        self.fits = false;
+        cx.notify();
+    }
+
+    /// Everything on the floor in the order one reads it: each room, then what stands there.
+    fn in_order(&self) -> Vec<On> {
+        let Some(sheet) = self.sheet() else { return Vec::new() };
+        let mut rooms: Vec<usize> = (0..sheet.rooms.len()).collect();
+        let band = |y: f64| (y / (sheet.plan.height / 12.).max(1.)).floor();
+        let by = |a: (f64, f64), b: (f64, f64)| band(a.1).total_cmp(&band(b.1)).then(a.0.total_cmp(&b.0));
+        rooms.sort_by(|a, b| {
+            let of = |i: &usize| (sheet.rooms[*i].bounds.x, sheet.rooms[*i].bounds.y);
+            by(of(a), of(b))
+        });
+        let mut spots: Vec<usize> = (0..sheet.spots.len()).collect();
+        spots.sort_by(|a, b| {
+            let of = |i: &usize| (sheet.spots[*i].x, sheet.spots[*i].y);
+            by(of(a), of(b))
+        });
+        let mut out = Vec::new();
+        let inside = |room: Option<usize>| {
+            let of = |i: &&usize| self.crowd.inside.get(**i).copied().flatten() == room;
+            spots.iter().filter(of).map(|i| On::Spot(sheet.spots[*i].id.clone())).collect::<Vec<_>>()
+        };
+        for room in rooms {
+            out.push(On::Room(sheet.rooms[room].outline.id.clone()));
+            out.extend(inside(Some(room)));
+        }
+        out.extend(inside(None));
+        out
+    }
+
+    /// Chooses what is next. At the end the keyboard goes on to whatever is beside the drawing.
+    pub(super) fn step(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let all = self.in_order();
+        let now = match (self.picked.last(), &self.room) {
+            (Some(id), _) => Some(On::Spot(id.clone())),
+            (_, Some(id)) => Some(On::Room(id.clone())),
+            _ => None,
+        };
+        let at = now.and_then(|now| all.iter().position(|on| *on == now));
+        let next = match (at, back) {
+            (None, false) => Some(0),
+            (None, true) => all.len().checked_sub(1),
+            (Some(i), false) => Some(i + 1),
+            (Some(i), true) => i.checked_sub(1),
+        };
+        match next.and_then(|i| all.get(i)).cloned() {
+            Some(On::Spot(id)) => self.choose(vec![id], cx),
+            Some(On::Room(id)) => self.choose_room(Some(id), cx),
+            _ => {
+                self.choose(Vec::new(), cx);
+                if back {
+                    window.focus_prev(cx)
+                } else {
+                    window.focus_next(cx)
+                }
+                return;
+            }
+        }
+        self.follow = true;
+    }
+
+    // ---- drawing rooms ------------------------------------------------------------
+
+    pub(super) fn use_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        if tool == Tool::Measure && !self.has_scale() {
+            return self.refuse("This floor has no scale yet, so nothing on it has a length.", cx);
+        }
+        if self.open_plan().is_none() {
+            return;
+        }
+        self.tool = tool;
+        (self.draft, self.snapped, self.naming, self.hand) = (Draft::default(), None, None, None);
+        self.measured.clear();
+        if tool != Tool::Select {
+            self.choose(Vec::new(), cx);
+        }
+        cx.notify();
+    }
+
+    /// Whether anything is under way that Esc would leave.
+    pub(super) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.popup.take().is_some() {
+            self.focus.focus(window, cx);
+            return cx.notify();
+        }
+        if self.naming.take().is_some() {
+            // Back to the corners, which are all still there.
+            self.focus.focus(window, cx);
+            return cx.notify();
+        }
+        if self.find.focus_handle(cx).is_focused(window) {
+            self.find.update(cx, |input, cx| input.set_value("", window, cx));
+            self.sift(cx);
+            self.focus.focus(window, cx);
+            return cx.notify();
+        }
+        self.focus.focus(window, cx);
+        if self.drag.take().is_some() || self.hand.take().is_some() {
+            return cx.notify();
+        }
+        if !self.draft.is_empty() || !self.measured.is_empty() {
+            (self.draft, self.snapped) = (Draft::default(), None);
+            self.measured.clear();
+            return cx.notify();
+        }
+        if self.tool != Tool::Select {
+            self.tool = Tool::Select;
+            return cx.notify();
+        }
+        self.choose(Vec::new(), cx);
+    }
+
+    /// Ends the room that is being drawn, wherever its last corner is.
+    pub(super) fn close_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let corners = self.draft.corners().to_vec();
+        match nexmap_ground::shape::fault(&corners) {
+            Some(why) => self.refuse(why.to_string(), cx),
+            None => self.ask_name(corners, window, cx),
+        }
+    }
+
+    pub(super) fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(at) = self.hand.as_ref().map(|h| h.at) {
+            return self.put_down(at, cx);
+        }
+        if self.tool == Tool::Room && !self.draft.is_empty() {
+            return self.close_draft(window, cx);
+        }
+        if self.room.is_some() {
+            self.rename_room(window, cx);
+        }
+    }
+
+    // ---- for the window round it ----------------------------------------------------
+
+    pub fn set_save_note(&mut self, note: Option<(Tone, SharedString)>, cx: &mut Context<Self>) {
+        self.save_note = note;
+        cx.notify();
+    }
+
+    /// Something is being drawn or carried past, so nothing should come in the way.
+    pub fn has_hands_full(&self) -> bool {
+        self.drag.is_some() || self.hand.is_some() || self.naming.is_some() || !self.draft.is_empty()
+    }
+
+    pub(super) fn show_drawn(&mut self, cx: &mut Context<Self>) {
+        if let Some(spot) = self.picked.last().and_then(|id| self.spot(id)) {
+            let id = spot.what.id.clone();
+            cx.emit(FloorsEvent::Show(id));
+        }
+    }
+
+    // ---- for tests ------------------------------------------------------------------
+
+    pub fn floor(&self) -> Option<&Id> {
+        self.plan.as_ref()
+    }
+
+    pub fn picked(&self) -> &[Id] {
+        &self.picked
+    }
+
+    pub fn chosen_room(&self) -> Option<&Id> {
+        self.room.as_ref()
+    }
+
+    pub fn tool(&self) -> Tool {
+        self.tool
+    }
+
+    /// What is said at the foot of the drawing.
+    pub fn words(&self) -> Option<SharedString> {
+        self.said.as_ref().map(|s| s.text.clone())
+    }
+
+    /// What is in the hand.
+    pub fn holding(&self) -> Option<&SpotThing> {
+        self.hand.as_ref().map(|h| &h.what)
+    }
+
+    pub fn laid(&self) -> Ref<'_, lay::Laid> {
+        Ref::map(self.kept.borrow(), Kept::laid)
+    }
+}
+
+/// What to ask about where a thing stands now, if anything.
+pub(super) fn offer_of(doc: &Document, what: &SpotThing) -> Option<Offer> {
+    let spot = doc.spot_of(what)?;
+    Some(placing::offer(doc, what, &spot.floor_plan_id, spot.at())).filter(|o| *o != Offer::Nothing)
+}

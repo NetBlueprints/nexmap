@@ -335,7 +335,7 @@ fn what_is_not_placed_begins_with_what_belongs_here() {
     let doc = office();
     let list = placing::not_placed(&doc, Some(&"plan".into()), None);
     let short: Vec<(&str, &str)> = list.iter().map(|w| (w.name.as_str(), w.reason.as_str())).collect();
-    let here = "In Harbour/North wing/Ground floor/Meeting room";
+    let here = "In Meeting room";
     assert_eq!(
         short,
         [
@@ -414,7 +414,7 @@ fn things_move_together_and_stop_at_the_edge() {
     placing::turn(&mut doc, &two, -90.);
     assert_eq!(doc.spots.get("spot-desk-1").unwrap().turn, Some(270.));
     placing::turn(&mut doc, &two, 720.);
-    assert_eq!(doc.spots.get("spot-desk-1").unwrap().turn, None);
+    assert_eq!(doc.spots.get("spot-desk-1").unwrap().turn, Some(0.));
     placing::take_away(&mut doc, &two);
     assert!(doc.devices.contains("desk-1") && doc.spot_of(&dev("desk-1")).is_none());
 }
@@ -471,4 +471,28 @@ fn everything_is_found_and_the_name_counts_most() {
     assert_eq!(found("ground")[0].target, find::Target::Floor(plan.clone()));
     assert!(found("  ").is_empty() && found("no such thing").is_empty() && found("İ\u{0}").is_empty());
     assert_eq!(names("switch 1"), ["Switch 1"]);
+}
+
+#[test]
+fn an_empty_floor_begins_where_a_plan_is_missing() {
+    let mut doc = office();
+    let first = plans::begin(&mut doc, plans::FIRST).unwrap();
+    let plan = doc.floor_plans.get(first.as_str()).unwrap();
+    assert_eq!(
+        (plan.location_id.as_ref().map(Id::as_str), plans::size_of(plan)),
+        (Some("upper"), Some(plans::FIRST))
+    );
+    // Every floor has one now, so there is a new floor in the only building.
+    let second = plans::begin(&mut doc, plans::FIRST).unwrap();
+    let plan = doc.floor_plans.get(second.as_str()).unwrap();
+    assert_eq!(plans::title(&doc, plan), "Harbour/North wing/Floor 1");
+    plans::set_size(&mut doc, &second, 12.5, 8.).unwrap();
+    let plan = doc.floor_plans.get(second.as_str()).unwrap();
+    assert_eq!((plan.width, plan.height), (1250., 800.));
+    assert!(plans::set_size(&mut doc, &second, 0., 8.).is_err());
+    let bare = plans::add(&mut doc, None, plans::Start::Empty).unwrap();
+    assert!(plans::set_size(&mut doc, &bare, 10., 8.).is_err());
+    let mut blank = nexmap_model::Document::new("Blank");
+    let only = plans::begin(&mut blank, plans::FIRST).unwrap();
+    assert_eq!(plans::title(&blank, blank.floor_plans.get(only.as_str()).unwrap()), "Floor 1");
 }

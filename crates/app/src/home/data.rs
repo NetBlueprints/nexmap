@@ -240,10 +240,12 @@ pub enum Kind {
     Both,
     /// What runs on the machines is what it is about.
     Services,
+    /// Where things stand on the floors is.
+    Floors,
 }
 
 impl Kind {
-    pub const ALL: [Self; 4] = [Self::Network, Self::Racks, Self::Both, Self::Services];
+    pub const ALL: [Self; 5] = [Self::Network, Self::Racks, Self::Both, Self::Services, Self::Floors];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -251,6 +253,7 @@ impl Kind {
             Self::Racks => "Rack designs",
             Self::Both => "Both together",
             Self::Services => crate::running::name(),
+            Self::Floors => crate::ground::name(),
         }
     }
 
@@ -260,6 +263,7 @@ impl Kind {
             Self::Racks => Icon::Rack,
             Self::Both => Icon::Layers,
             Self::Services => Icon::Isometric,
+            Self::Floors => Icon::Location,
         }
     }
 
@@ -270,9 +274,10 @@ impl Kind {
         Some(match shape.only().or(project.side).unwrap_or_default() {
             // Whoever has machines there too was on that side last.
             Side::Services if shape.services > 0 || shape.is_blank() => Self::Services,
+            Side::Floors if shape.floors > 0 || shape.is_blank() => Self::Floors,
             _ if shape.is_both() => Self::Both,
             Side::Racks => Self::Racks,
-            Side::Diagram | Side::Services => Self::Network,
+            Side::Diagram | Side::Services | Side::Floors => Self::Network,
         })
     }
 }
@@ -296,6 +301,10 @@ pub fn holds(project: &Project) -> String {
             let services = project.shape.map_or(0, |s| s.services);
             format!("{}, {devices}", count(services as usize, "service"))
         }
+        (Some(Kind::Floors), _) => {
+            let floors = project.shape.map_or(0, |s| s.floors);
+            format!("{}, {devices}", count(floors as usize, "floor"))
+        }
         _ => devices,
     }
 }
@@ -303,7 +312,7 @@ pub fn holds(project: &Project) -> String {
 /// There is work in it, and none of it is in its file yet: what the file holds says nothing.
 pub fn only_unsaved(project: &Project) -> bool {
     let empty = project.counts.is_some_and(|c| (c.devices, c.links, c.racks) == (0, 0, 0));
-    project.has_draft && empty && project.shape.is_none_or(|s| s.services == 0)
+    project.has_draft && empty && project.shape.is_none_or(|s| s.services == 0 && s.floors == 0)
 }
 
 /// What a version holds. A design that is only racks has no links to speak of.
@@ -695,7 +704,7 @@ mod tests {
                 (p.shape, p.counts, p.side) = (Some(shape), Some(Counts { devices, links, racks }), side);
             })
         };
-        let shape = |network, racks, units| Shape { network, racks, units, services: 0 };
+        let shape = |network, racks, units| Shape { network, racks, units, services: 0, floors: 0 };
         let seen = |p: Arc<Project>| (Kind::of(&p), holds(&p));
         let racks = made(shape(false, true, 41), (30, 0, 3), Some(Side::Diagram));
         assert_eq!(seen(racks), (Some(Kind::Racks), "3 racks, 41 units used".into()));

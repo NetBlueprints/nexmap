@@ -99,6 +99,62 @@ fn likely(sides: &[f64], (width, height): (f64, f64)) -> Result<(), Refusal> {
     Err(Refusal::Unlikely(format!("{} by {}", show(width), show(height))))
 }
 
+/// An empty floor to begin with, in metres. It is easily made larger or smaller.
+pub const FIRST: (f64, f64) = (20., 15.);
+/// The same for whoever thinks in feet: 60 by 50.
+pub const FIRST_IN_FEET: (f64, f64) = (60. * 0.3048, 50. * 0.3048);
+
+/// Begins an empty floor at once: of the first floor of the design that has no plan, or else
+/// of a new one. Which floor it is and how large can be said afterwards.
+pub fn begin(doc: &mut Document, (width, height): (f64, f64)) -> Result<Id, Refusal> {
+    let start = Start::Sized { width, height };
+    let free = |id: &Id| !doc.floor_plans.iter().any(|p| p.location_id.as_ref() == Some(id));
+    let floor = floors_to_choose(doc).into_iter().map(|c| c.id).find(free);
+    if doc.floor_plans.len() >= MOST_PLANS {
+        return Err(Refusal::TooManyPlans);
+    }
+    let floor = floor.unwrap_or_else(|| new_floor(doc, None));
+    add(doc, Some(&floor), start)
+}
+
+/// Adds a floor to the places of the design. Without a name it is the next number. It is in
+/// the building there is, when there is only one.
+pub fn new_floor(doc: &mut Document, name: Option<&str>) -> Id {
+    let taken = |name: &str| doc.locations.iter().any(|l| l.name.trim().eq_ignore_ascii_case(name));
+    let next = || (1..).map(|n| format!("Floor {n}")).find(|n| !taken(n)).unwrap_or_default();
+    let name = name.map(str::trim).filter(|n| !n.is_empty()).map_or_else(next, str::to_owned);
+    let only = |kind: LocationKind| {
+        let mut all = doc.locations.iter().filter(|l| l.kind == kind);
+        all.next().filter(|_| all.next().is_none()).map(|l| l.id.clone())
+    };
+    let parent_id = only(LocationKind::Building).or_else(|| only(LocationKind::Site));
+    let floor = Location { parent_id, ..Location::new(name, LocationKind::Floor) };
+    let id = floor.id.clone();
+    doc.locations.insert(floor);
+    id
+}
+
+/// How many units there are to a metre, when a floor has a scale.
+pub fn metre(plan: &FloorPlan) -> Option<f64> {
+    plan.metres_per_unit.filter(|m| *m > 0.).map(|m| 1. / m)
+}
+
+/// How wide and deep a floor is in metres, when it has a scale.
+pub fn size_of(plan: &FloorPlan) -> Option<(f64, f64)> {
+    let metres = plan.metres_per_unit.filter(|m| *m > 0.)?;
+    Some((plan.width * metres, plan.height * metres))
+}
+
+/// Makes the sheet of a floor wider or deeper. What is on it stays where it is, also what is
+/// outside then: that is still shown.
+pub fn set_size(doc: &mut Document, id: &Id, width: f64, height: f64) -> Result<(), Refusal> {
+    let metres = plan(doc, id)?.metres_per_unit.filter(|m| *m > 0.).ok_or(Refusal::NoScale)?;
+    likely(&[width, height], (width, height))?;
+    let long = |n: f64| (n / metres).clamp(1., MAX_COORD);
+    doc.floor_plans.update(id.as_str(), |p| (p.width, p.height) = (long(width), long(height)));
+    Ok(())
+}
+
 /// Says which floor a plan is of.
 pub fn set_floor(doc: &mut Document, id: &Id, floor: Option<&Id>) -> Result<(), Refusal> {
     if floor.is_some_and(|id| !doc.locations.contains(id.as_str())) {

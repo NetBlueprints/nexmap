@@ -1,0 +1,306 @@
+//! The left side: the floors, and what is on none of them yet.
+
+use std::ops::Range;
+
+use gpui_kit::{
+    component::{ActiveTheme as _, Sizable as _, input::Input},
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_art::Icon;
+use nexmap_ground::plans;
+use nexmap_model::{Id, SpotKind};
+use nexmap_plan::text::plural;
+
+use super::{
+    stage::{Carried, CarriedFloor, Ghost},
+    view::Floors,
+};
+use crate::{
+    assets::icon,
+    editor,
+    home::pieces::{icon_button, quiet, scrolls, tip},
+    theme::Signal,
+    ui::eyebrow,
+};
+
+pub(super) const WIDE: f32 = 236.;
+const ROW: f32 = 42.;
+
+impl Floors {
+    pub(super) fn shelf(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let (border, muted) = (cx.theme().border, cx.theme().muted_foreground);
+        let count = self.waiting.len();
+        let floors = self.floor_rows(window, cx);
+        let shown = self.shown.len();
+        let list = uniform_list(
+            "waiting",
+            shown,
+            cx.processor(|this, range: Range<usize>, window, cx| {
+                range.filter_map(|i| this.waiting_row(i, window, cx)).collect::<Vec<_>>()
+            }),
+        );
+        let has_floor = self.open_plan().is_some();
+        let words = match (count, shown) {
+            (0, _) if self.doc.spots.is_empty() => Some("There are no devices or racks in this project yet."),
+            (0, _) => Some("Everything is placed."),
+            (_, 0) => Some("Nothing here is called that."),
+            _ => None,
+        };
+        div()
+            .w(px(WIDE))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(border)
+            .bg(cx.theme().sidebar)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .pl_3()
+                    .pr_1p5()
+                    .pt_2()
+                    .pb_1()
+                    .child(eyebrow("Floors", cx))
+                    .child(div().flex_1())
+                    .child(
+                        icon_button("floor-add", Icon::Plus, "Add an empty floor")
+                            .debug_selector(|| "floor-add".into())
+                            .on_click(cx.listener(|this, _, _, cx| this.begin_floor(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .id("floor-list")
+                    .role(Role::List)
+                    .aria_label("Floors")
+                    .flex_none()
+                    .max_h(relative(0.42))
+                    .overflow_y_scroll()
+                    .px_2()
+                    .pb_2()
+                    .children(floors)
+                    .when(!has_floor, |el| el.child(quiet("None yet", cx).px_1())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .gap_1p5()
+                    .border_t_1()
+                    .border_color(border)
+                    .px_2()
+                    .pt_2p5()
+                    .pb_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .px_1()
+                            .child(eyebrow("Not placed yet", cx))
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .debug_selector(move || format!("waiting-count-{count}"))
+                                    .text_size(px(10.5))
+                                    .text_color(muted)
+                                    .child(if shown == count {
+                                        count.to_string()
+                                    } else {
+                                        format!("{shown} of {count}")
+                                    }),
+                            ),
+                    )
+                    .when(count > 0, |el| {
+                        el.child(
+                            Input::new(&self.find)
+                                .small()
+                                .cleanable(true)
+                                .aria_label("Search what is not placed")
+                                .prefix(icon(Icon::Search).small().text_color(muted)),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .pl_1p5()
+                    .when(shown > 0, |el| el.child(scrolls(list, &self.list_scroll)))
+                    .children(words.map(|words| quiet(words, cx).px_2())),
+            )
+            .when(shown > 0 && has_floor, |el| {
+                el.child(
+                    quiet("Drag one onto the plan, or choose it and click there.", cx)
+                        .flex_none()
+                        .border_t_1()
+                        .border_color(border)
+                        .px_3()
+                        .py_2(),
+                )
+            })
+    }
+
+    fn floor_rows(&self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme();
+        let (hover, ring, muted, spark) =
+            (theme.accent, theme.ring, theme.muted_foreground, Signal::of(cx).spark);
+        let mut out: Vec<AnyElement> = Vec::new();
+        let mut under: Option<Option<Id>> = None;
+        let all = plans::in_order(&self.doc);
+        let buildings = all.iter().map(|p| plans::building(&self.doc, p).map(|l| &l.id)).collect::<Vec<_>>();
+        let several = buildings.iter().any(|b| *b != buildings[0]);
+        for plan in &all {
+            let building = plans::building(&self.doc, plan);
+            let own = building.map(|l| l.id.clone());
+            // The name of the building stands over its floors, where there is more than one.
+            if several && under.as_ref() != Some(&own) {
+                let name = building.map_or_else(|| "Elsewhere".into(), |l| l.name.clone());
+                out.push(
+                    div().px_1().pt_1p5().pb_0p5().text_xs().text_color(muted).child(name).into_any_element(),
+                );
+                under = Some(own);
+            }
+            let (id, open) = (plan.id.clone(), self.plan.as_ref() == Some(&plan.id));
+            let name: SharedString = plans::floor(&self.doc, plan)
+                .map_or_else(|| "Floor without a name".into(), |l| l.name.clone())
+                .into();
+            let things =
+                self.doc.spots.iter().filter(|s| s.floor_plan_id == id && self.doc.is_standing(s)).count();
+            let (to, dropped, selector) = (id.clone(), id.clone(), id.to_string());
+            out.push(
+                div()
+                    .id(SharedString::from(format!("floor-{id}")))
+                    .debug_selector(move || format!("floor-{selector}"))
+                    .role(Role::ListItem)
+                    .aria_label(format!("{name}, {}", plural(things, "thing")))
+                    .aria_selected(open)
+                    .tab_index(0)
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(30.))
+                    .px_2()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(transparent_black())
+                    .cursor_pointer()
+                    .text_sm()
+                    .when(open, |el| el.bg(hover).font_weight(FontWeight::MEDIUM))
+                    .hover(move |el| el.bg(hover))
+                    .focus_visible(move |el| el.border_color(ring))
+                    .child(icon(Icon::Layers).size(px(14.)).text_color(if open { spark } else { muted }))
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .child(div().text_size(px(10.5)).text_color(muted).child(things.to_string()))
+                    .on_drag(CarriedFloor(id, name), |carried, _, _, cx| {
+                        let name = carried.1.clone();
+                        cx.new(|_| Ghost(name))
+                    })
+                    .drag_over::<CarriedFloor>(move |style, _, _, _| style.border_color(spark))
+                    .on_drop(cx.listener(move |this, carried: &CarriedFloor, _, cx| {
+                        this.drop_floor(&carried.0, &dropped, cx);
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.show_floor(&to, cx)))
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+
+    /// A floor that is let go on another takes its place, and that one gives way.
+    fn drop_floor(&mut self, moved: &Id, on: &Id, cx: &mut Context<Self>) {
+        let order: Vec<Id> = plans::in_order(&self.doc).into_iter().map(|p| p.id.clone()).collect();
+        let at = |id: &Id| order.iter().position(|o| o == id);
+        let (Some(from), Some(to)) = (at(moved), at(on)) else { return };
+        // Down the list it goes behind that one.
+        let before = if from < to { order.get(to + 1).cloned() } else { Some(on.clone()) };
+        if from != to {
+            self.move_floor(moved, before.as_ref(), cx);
+        }
+    }
+
+    fn waiting_row(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let waiting = self.waiting.get(*self.shown.get(i)?)?.clone();
+        let held = self.hand.as_ref().is_some_and(|h| h.what.is(&waiting.what));
+        let picture = match waiting.what.kind {
+            SpotKind::Device => {
+                let look = self.doc.devices.get(waiting.what.id.as_str()).map(editor::look)?;
+                let image = self.sprites.borrow_mut().get(look, 26., window, cx);
+                div().size(px(26.)).flex_none().children(image.map(|i| img(i).size_full()))
+            }
+            _ => div()
+                .size(px(26.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(Icon::Rack).size(px(18.))),
+        };
+        let theme = cx.theme();
+        let (hover, ring, muted, spark) =
+            (theme.accent, theme.ring, theme.muted_foreground, Signal::of(cx).spark);
+        let about = format!("{} · {}", waiting.kind, waiting.reason);
+        let (what, name) = (waiting.what.clone(), SharedString::from(waiting.name.clone()));
+        let selector = waiting.what.id.to_string();
+        Some(
+            div()
+                .id(SharedString::from(format!("waiting-{selector}")))
+                .debug_selector(move || format!("waiting-{selector}"))
+                .role(Role::ListItem)
+                .aria_label(format!("{name}. {about}. Not placed yet"))
+                .aria_selected(held)
+                .tab_index(0)
+                .h(px(ROW))
+                .w(px(WIDE - 15.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_1p5()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(if held { spark } else { transparent_black() })
+                .when(held, |el| el.bg(spark.opacity(0.1)))
+                .cursor_grab()
+                .hover(move |el| el.bg(hover))
+                .focus_visible(move |el| el.border_color(ring))
+                .tooltip(tip(if waiting.path.is_empty() {
+                    about.clone()
+                } else {
+                    format!("{} · {}", waiting.kind, waiting.path)
+                }))
+                .child(picture)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_sm().line_height(px(17.)).truncate().child(name.clone()))
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .line_height(px(14.))
+                                .text_color(muted)
+                                .truncate()
+                                .child(about),
+                        ),
+                )
+                .on_drag(Carried(what.clone(), name), |carried, _, _, cx| {
+                    let name = carried.1.clone();
+                    cx.new(|_| Ghost(name))
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let held = this.hand.as_ref().is_some_and(|h| h.what.is(&what));
+                    if held {
+                        this.hand = None;
+                        return cx.notify();
+                    }
+                    this.take_up(what.clone(), window, cx);
+                }))
+                .into_any_element(),
+        )
+    }
+}

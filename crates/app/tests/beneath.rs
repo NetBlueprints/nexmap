@@ -17,6 +17,7 @@ use gpui_kit::{
 use nexmap_app::{
     beneath::Beneath,
     editor::{self, Canvas, Session, Workbench},
+    ground::Floors,
     home,
     rack::{self, Lens, RackDesigner},
     running::{Face, RunningView},
@@ -371,6 +372,39 @@ fn nothing_goes_through_what_floats_over_the_sheet(cx: &mut TestAppContext) {
     sheet.update(cx, |s, cx| s.ask(cx));
     settle(cx);
     on.is_shut("sheet-verdict", Take::All, cx);
+}
+
+// ---- the floors ----------------------------------------------------------------
+
+#[gpui_kit::test]
+fn nothing_goes_through_what_floats_over_the_floors(cx: &mut TestAppContext) {
+    init(cx);
+    let session = cx.new(|_| Session::new(nexmap_ground::samples::office()));
+    let slot = Rc::new(RefCell::new(None));
+    let inside = slot.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| Floors::alone(session, window, cx));
+        *inside.borrow_mut() = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    settle(cx);
+    let floors = slot.borrow().clone().unwrap();
+    let stage = cx.debug_bounds("floor-stage").unwrap();
+    let on = Over::new(&floors, stage);
+    on.is_shut("floor-corner", Take::All, cx);
+    on.is_shut("floor-tools", Take::All, cx);
+    // What is said and offered after something is put down.
+    let (thing, at) =
+        (nexmap_model::SpotThing::device("spare".into()), nexmap_model::Point { x: 1680., y: 900. });
+    floors.update(cx, |f, cx| f.put(&thing, at, cx));
+    settle(cx);
+    on.is_shut("floor-offer", Take::All, cx);
+    over(cx, stage.center());
+    cx.simulate_mouse_down(stage.center(), MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(stage.center(), MouseButton::Right, Modifiers::default());
+    settle(cx);
+    on.is_shut("floor-menu", Take::Look, cx);
 }
 
 // ---- the diagram ----------------------------------------------------------------

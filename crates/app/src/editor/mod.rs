@@ -47,10 +47,11 @@ pub use canvas::{Canvas, CanvasEvent};
 pub(crate) use fields::port_words;
 #[cfg(test)]
 pub(crate) use hardware::HARDWARE;
-pub(crate) use inspector::worked_out;
+pub(crate) use inspector::{Inspector, InspectorEvent, worked_out};
 pub use lesson::Step as LessonStep;
 #[cfg(test)]
 pub(crate) use library::GROUPS as DEVICE_GROUPS;
+pub(crate) use library::look;
 pub use library::{Kind, described, device_icon, device_looks, device_types};
 #[cfg(test)]
 pub(crate) use panels::SCORE_EXPLAINED;

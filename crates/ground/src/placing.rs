@@ -54,6 +54,11 @@ fn place<'a>(doc: &'a Document, what: &SpotThing) -> Option<&'a Id> {
     doc.locations.contains(id.as_str()).then_some(id)
 }
 
+/// Whether a thing is written down to be in a place, or in something that is in it.
+pub fn belongs(doc: &Document, what: &SpotThing, room: &Id) -> bool {
+    place(doc, what).is_some_and(|at| location_chain(doc, at).iter().any(|l| l.id == *room))
+}
+
 /// What to ask about a thing that stands at a point of a plan.
 pub fn offer(doc: &Document, what: &SpotThing, plan: &Id, at: Point) -> Offer {
     let room = doc.outline_at(plan, at).and_then(|o| o.location_id.as_ref());
@@ -140,14 +145,14 @@ pub fn move_by(doc: &mut Document, spots: &HashSet<Id>, by: Point) {
     }
 }
 
-/// Turns things to so many degrees clockwise from how they are drawn.
+/// Turns things so that their front looks so many degrees clockwise from down the sheet.
 pub fn turn(doc: &mut Document, spots: &HashSet<Id>, degrees: f64) {
     if !degrees.is_finite() {
         return;
     }
     let degrees = degrees.rem_euclid(360.);
     for id in spots {
-        doc.spots.update(id.as_str(), |s| s.turn = Some(degrees).filter(|d| *d > 0. && *d < 360.));
+        doc.spots.update(id.as_str(), |s| s.turn = Some(if degrees < 360. { degrees + 0. } else { 0. }));
     }
 }
 
@@ -155,6 +160,9 @@ pub fn turn(doc: &mut Document, spots: &HashSet<Id>, degrees: f64) {
 pub fn take_away(doc: &mut Document, spots: &HashSet<Id>) {
     doc.spots.retain(|s| !spots.contains(&s.id));
 }
+
+/// Why something is at the end of the list: it is nothing one can walk up to.
+pub const NOWHERE: &str = "Usually stands nowhere";
 
 /// Something that is on no plan yet.
 #[derive(Clone, Debug, PartialEq)]
@@ -165,6 +173,8 @@ pub struct Waiting {
     pub kind: String,
     /// Why it is where it is in the list.
     pub reason: String,
+    /// Where it is said to be, in full, or nothing.
+    pub path: String,
 }
 
 /// Things that stand nowhere, as they are bought by the month or run on something else. They
@@ -214,40 +224,40 @@ pub fn not_placed(doc: &Document, plan: Option<&Id>, room: Option<&Id>) -> Vec<W
     let floor = plan.and_then(|id| doc.floor_plans.get(id.as_str())).and_then(|p| p.location_id.as_ref());
     let building = floor.and_then(|f| places::parent(doc, f));
     // How near a place is, and why, each worked out once.
-    let mut near: HashMap<Id, (u8, String)> = HashMap::new();
+    let mut near: HashMap<Id, (u8, String, String)> = HashMap::new();
     let mut nearness = |at: Option<&Id>| match at.filter(|id| doc.locations.contains(id.as_str())) {
-        None => (3, "No place yet".to_owned()),
+        None => (3, "No place yet".to_owned(), String::new()),
         Some(id) => near
             .entry(id.clone())
             .or_insert_with(|| {
                 let chain = location_chain(doc, id);
                 let within = |outer: Option<&Id>| outer.is_some_and(|o| chain.iter().any(|l| l.id == *o));
-                let path = places::path(doc, id);
+                let own = doc.locations.get(id.as_str()).map_or("", |l| l.name.trim());
                 let rank = match () {
                     () if within(room) => 0,
                     () if within(floor) => 1,
                     () if within(building) => 2,
                     () => 4,
                 };
-                (rank, format!("In {path}"))
+                (rank, format!("In {own}"), places::path(doc, id))
             })
             .clone(),
     };
     let mut all: Vec<(u8, Waiting)> = Vec::new();
     for rack in doc.racks.iter().filter(|r| !placed.contains(&(&SpotKind::Rack, &r.id))) {
-        let (rank, reason) = nearness(rack.location_id.as_ref());
+        let (rank, reason, path) = nearness(rack.location_id.as_ref());
         let what = SpotThing::rack(rack.id.clone());
-        all.push((rank, Waiting { name: name(doc, &what), what, kind: "Rack".into(), reason }));
+        all.push((rank, Waiting { name: name(doc, &what), what, kind: "Rack".into(), reason, path }));
     }
     let free = |d: &&Device| !placed.contains(&(&SpotKind::Device, &d.id)) && doc.rack_of(d).is_none();
     for device in doc.devices.iter().filter(free) {
-        let (mut rank, mut reason) = nearness(device.location_id.as_ref());
+        let (mut rank, mut reason, path) = nearness(device.location_id.as_ref());
         if has_no_body(&device.device_type) && rank > 0 {
-            (rank, reason) = (5, "Usually stands nowhere".into());
+            (rank, reason) = (5, NOWHERE.into());
         }
         let what = SpotThing::device(device.id.clone());
         let kind = type_label(&device.device_type).to_owned();
-        all.push((rank, Waiting { name: name(doc, &what), what, kind, reason }));
+        all.push((rank, Waiting { name: name(doc, &what), what, kind, reason, path }));
     }
     let is_device = |w: &Waiting| w.what.kind == SpotKind::Device;
     all.sort_by(|(a, x), (b, y)| {
@@ -287,9 +297,7 @@ pub fn put_all(
         return Err(Refusal::NoOutline);
     }
     outlines.sort_by(|a, b| b.area().total_cmp(&a.area()));
-    let belongs = |w: &Waiting| {
-        place(doc, &w.what).is_some_and(|at| location_chain(doc, at).iter().any(|l| l.id == *room))
-    };
+    let belongs = |w: &Waiting| belongs(doc, &w.what, room);
     let mut waiting: Vec<Waiting> =
         not_placed(doc, Some(plan), Some(room)).into_iter().filter(belongs).collect();
     // Racks first, then all of one kind beside each other.
@@ -309,8 +317,14 @@ pub fn put_all(
     let mut most = None;
     // As much air as there is room for. The last try is no grid any more: a quarter of a thing
     // at a time, which finds the gaps between what is there.
-    for air in [1., 0.6, 0.3, 0.1, 0., -0.75] {
-        let tried = rows(&outlines, &there, &sized, air);
+    // Where there is room enough, the top is left to the name of the room.
+    let largest = sized.iter().map(|(_, side)| *side).fold(0., f64::max);
+    let name = outlines[0].bounds().map(|b| Rect { height: (largest * 0.9).min(b.height), ..b });
+    let below: Vec<Rect> = there.iter().copied().chain(name).collect();
+    let tries = [(2., &below), (1., &below), (0.6, &below)];
+    let others = [1., 0.6, 0.3, 0.1, 0., -0.75].map(|air| (air, &there));
+    for (air, there) in tries.into_iter().chain(others) {
+        let tried = rows(&outlines, there, &sized, air);
         let count = tried.iter().flatten().count();
         if most.is_none_or(|m| count > m) {
             (best, most) = (tried, Some(count));

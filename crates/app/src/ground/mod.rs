@@ -1,0 +1,124 @@
+//! Where everything is: floors, the rooms on them, and the devices and racks that stand there.
+//!
+//! What a floor holds and how it is laid out is in [`nexmap_ground`]. This is the screen:
+//! [`view`] knows what is chosen and does what is asked, [`stage`] hears the pointer, `paint`
+//! draws, and `shelf`, `panel` and `naming` are what stands beside the drawing.
+
+mod naming;
+mod paint;
+mod panel;
+mod screen;
+mod shelf;
+#[cfg(feature = "frames")]
+mod shots;
+mod stage;
+mod view;
+
+use gpui_kit::{App, actions};
+use nexmap_library::Side;
+#[cfg(feature = "frames")]
+pub use shots::shots;
+pub use view::{Floors, FloorsEvent, Tool};
+
+use crate::keys;
+
+/// What people call this side of a design. It is written in one place, with the names of the
+/// other sides, so that it can be changed at once.
+pub fn name() -> &'static str {
+    Side::Floors.label()
+}
+
+actions!(
+    floors,
+    [
+        PutBack,
+        Fit,
+        ZoomIn,
+        ZoomOut,
+        Undo,
+        Redo,
+        Delete,
+        SelectTool,
+        RoomTool,
+        MeasureTool,
+        AddFloor,
+        NextFloor,
+        PreviousFloor,
+        PutAllHere,
+        SayRoom,
+        TurnRight,
+        TurnLeft,
+        Find,
+        ShowDrawn,
+        OpenMenu,
+        ToggleList,
+        TogglePanel,
+        NextThing,
+        PreviousThing,
+        Enter,
+        Back,
+        Up,
+        Down,
+        Left,
+        Right,
+        FurtherUp,
+        FurtherDown,
+        FurtherLeft,
+        FurtherRight,
+    ]
+);
+
+/// Where the keys work.
+pub const FLOORS: &str = "Floors";
+/// Where those work that go from thing to thing.
+pub const GROUND: &str = "Ground";
+
+/// Sets up the keys. Call once, at start-up.
+pub fn init(cx: &mut App) {
+    // Letters are for writing while a field has the keyboard.
+    keys::bind(
+        cx,
+        "Floors && !Input",
+        [
+            ("f", Box::new(Fit)),
+            ("shift-1", Box::new(Fit)),
+            ("+", Box::new(ZoomIn)),
+            ("=", Box::new(ZoomIn)),
+            ("-", Box::new(ZoomOut)),
+            ("v", Box::new(SelectTool)),
+            ("r", Box::new(RoomTool)),
+            ("m", Box::new(MeasureTool)),
+            ("t", Box::new(TurnRight)),
+            ("shift-t", Box::new(TurnLeft)),
+            ("p", Box::new(PutAllHere)),
+            ("f2", Box::new(SayRoom)),
+            ("delete", Box::new(Delete)),
+            ("backspace", Box::new(Back)),
+            ("pagedown", Box::new(NextFloor)),
+            ("pageup", Box::new(PreviousFloor)),
+            ("secondary-z", Box::new(Undo)),
+            ("secondary-shift-z", Box::new(Redo)),
+            ("secondary-y", Box::new(Redo)),
+        ],
+    );
+    keys::bind(cx, FLOORS, [("escape", Box::new(PutBack)), ("secondary-f", Box::new(Find))]);
+    keys::bind(
+        cx,
+        GROUND,
+        [
+            ("enter", Box::new(Enter)),
+            ("tab", Box::new(NextThing)),
+            ("shift-tab", Box::new(PreviousThing)),
+            ("up", Box::new(Up)),
+            ("down", Box::new(Down)),
+            ("left", Box::new(Left)),
+            ("right", Box::new(Right)),
+            ("shift-up", Box::new(FurtherUp)),
+            ("shift-down", Box::new(FurtherDown)),
+            ("shift-left", Box::new(FurtherLeft)),
+            ("shift-right", Box::new(FurtherRight)),
+            ("shift-f10", Box::new(OpenMenu)),
+            ("menu", Box::new(OpenMenu)),
+        ],
+    );
+}

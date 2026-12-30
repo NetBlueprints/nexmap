@@ -18,6 +18,7 @@ actions!(
         OpenDiagram,
         OpenRacks,
         OpenServices,
+        OpenFloors,
         AddRackGear,
         OpenPalette,
         OpenSettings,

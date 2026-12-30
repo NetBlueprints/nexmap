@@ -24,6 +24,7 @@ These work on every screen. Those about a project need one to be open.
 | Go to the project library | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> |
 | Go to the diagram | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> |
 | Go to what runs here | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> |
+| Go to the floors | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd> |
 | Go to the racks | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> |
 | Present | <kbd>F5</kbd> | <kbd>F5</kbd> |
 | Topology outline | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> |
@@ -290,6 +291,47 @@ These work where you say what runs on the machines.
 | Go to the thing at the right | <kbd>Right</kbd> | <kbd>Right</kbd> |
 | Open the menu of what is chosen | <kbd>Shift</kbd>+<kbd>F10</kbd> or <kbd>Menu</kbd> | <kbd>Shift</kbd>+<kbd>F10</kbd> or <kbd>Menu</kbd> |
 | Step back or clear the selection | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
+
+## Whereabouts
+
+These work on the floors, where you say where everything stands.
+
+| Command | Windows and Linux | Mac |
+| --- | --- | --- |
+| Undo | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | <kbd>Cmd</kbd>+<kbd>Z</kbd> |
+| Redo | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Cmd</kbd>+<kbd>Y</kbd> |
+| Add an empty floor | - | - |
+| Draw a room | <kbd>R</kbd> | <kbd>R</kbd> |
+| Choose and move things | <kbd>V</kbd> | <kbd>V</kbd> |
+| Measure between two points | <kbd>M</kbd> | <kbd>M</kbd> |
+| Put all of this room here | <kbd>P</kbd> | <kbd>P</kbd> |
+| Say which room it is | <kbd>F2</kbd> | <kbd>F2</kbd> |
+| Turn to the right | <kbd>T</kbd> | <kbd>T</kbd> |
+| Turn to the left | <kbd>Shift</kbd>+<kbd>T</kbd> | <kbd>Shift</kbd>+<kbd>T</kbd> |
+| Take off the plan | <kbd>Delete</kbd> | <kbd>Fn Delete</kbd> |
+| Show where it is drawn | - | - |
+| The next floor | <kbd>Page Down</kbd> | <kbd>Page Down</kbd> |
+| The floor before | <kbd>Page Up</kbd> | <kbd>Page Up</kbd> |
+| Search what is not placed | <kbd>Ctrl</kbd>+<kbd>F</kbd> | <kbd>Cmd</kbd>+<kbd>F</kbd> |
+| Fit to window | <kbd>F</kbd> or <kbd>Shift</kbd>+<kbd>1</kbd> | <kbd>F</kbd> or <kbd>Shift</kbd>+<kbd>1</kbd> |
+| Zoom in | <kbd>+</kbd> or <kbd>=</kbd> | <kbd>+</kbd> or <kbd>=</kbd> |
+| Zoom out | <kbd>-</kbd> | <kbd>-</kbd> |
+| Show or hide the floors | - | - |
+| Show or hide the details | - | - |
+| Take the last corner back | <kbd>Backspace</kbd> | <kbd>Delete</kbd> |
+| Step back or clear the selection | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
+| Put down, or close the room | <kbd>Enter</kbd> | <kbd>Return</kbd> |
+| The next thing on the floor | <kbd>Tab</kbd> | <kbd>Tab</kbd> |
+| The thing before, on the floor | <kbd>Shift</kbd>+<kbd>Tab</kbd> | <kbd>Shift</kbd>+<kbd>Tab</kbd> |
+| Move it up | <kbd>Up</kbd> | <kbd>Up</kbd> |
+| Move it down | <kbd>Down</kbd> | <kbd>Down</kbd> |
+| Move it to the left | <kbd>Left</kbd> | <kbd>Left</kbd> |
+| Move it to the right | <kbd>Right</kbd> | <kbd>Right</kbd> |
+| Move it further up | <kbd>Shift</kbd>+<kbd>Up</kbd> | <kbd>Shift</kbd>+<kbd>Up</kbd> |
+| Move it further down | <kbd>Shift</kbd>+<kbd>Down</kbd> | <kbd>Shift</kbd>+<kbd>Down</kbd> |
+| Move it further left | <kbd>Shift</kbd>+<kbd>Left</kbd> | <kbd>Shift</kbd>+<kbd>Left</kbd> |
+| Move it further right | <kbd>Shift</kbd>+<kbd>Right</kbd> | <kbd>Shift</kbd>+<kbd>Right</kbd> |
+| Open the menu of what is chosen | <kbd>Shift</kbd>+<kbd>F10</kbd> or <kbd>Menu</kbd> | <kbd>Shift</kbd>+<kbd>F10</kbd> or <kbd>Menu</kbd> |
 
 ## Project library
 

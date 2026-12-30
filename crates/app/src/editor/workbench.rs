@@ -220,13 +220,7 @@ impl Workbench {
                 PanelEvent::OpenRack(id) => cx.emit(WorkbenchEvent::OpenRack(id.clone())),
                 PanelEvent::WithoutPower => this.show_without_power(cx),
             }),
-            cx.subscribe(&inspector, |this, _, event, cx| match event {
-                InspectorEvent::Places => this.open_tab(Tab::Places, cx),
-                InspectorEvent::Config => this.show_config(cx),
-                InspectorEvent::Labels => cx.emit(WorkbenchEvent::Labels),
-                InspectorEvent::EditPorts => this.edit_ports(cx),
-                InspectorEvent::WithoutPower => this.show_without_power(cx),
-            }),
+            cx.subscribe(&inspector, |this, _, event, cx| this.heard_details(event, cx)),
         ];
         let offer = cx.new(|cx| Offer::new(session.clone(), false, cx));
         Self {
@@ -327,6 +321,17 @@ impl Workbench {
     pub(super) fn point_out(&mut self, spot: Spot, cx: &mut Context<Self>) {
         self.show(Side::Right, true, cx);
         self.inspector.update(cx, |inspector, cx| inspector.point_out(spot, cx));
+    }
+
+    /// Does what was asked for among the details, here or beside another side.
+    pub(crate) fn heard_details(&mut self, event: &InspectorEvent, cx: &mut Context<Self>) {
+        match event {
+            InspectorEvent::Places => self.open_tab(Tab::Places, cx),
+            InspectorEvent::Config => self.show_config(cx),
+            InspectorEvent::Labels => cx.emit(WorkbenchEvent::Labels),
+            InspectorEvent::EditPorts => self.edit_ports(cx),
+            InspectorEvent::WithoutPower => self.show_without_power(cx),
+        }
     }
 
     #[cfg(feature = "frames")]

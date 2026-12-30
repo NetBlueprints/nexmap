@@ -144,6 +144,11 @@ fn change(doc: &mut Document, outline: &Id, edit: impl FnOnce(&mut Vec<Point>)) 
     Ok(())
 }
 
+/// Gives an outline other corners, all at once.
+pub fn set_corners(doc: &mut Document, outline: &Id, to: Vec<Point>) -> Result<(), Refusal> {
+    change(doc, outline, |corners| *corners = to)
+}
+
 /// Puts a corner into the wall that begins at corner `after`.
 pub fn add_corner(doc: &mut Document, outline: &Id, after: usize, at: Point) -> Result<usize, Refusal> {
     let mut place = 0;

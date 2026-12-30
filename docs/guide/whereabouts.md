@@ -1,0 +1,55 @@
+# Whereabouts: where everything stands
+
+The diagram shows how things are joined, and the racks show what is in them. **Whereabouts** is the fourth side of a project, and shows where everything is in the building: the floors, their rooms, and each device and rack at its place. On a Mac, press <kbd>Cmd</kbd> where this page says <kbd>Ctrl</kbd>.
+
+## Begin
+
+In an open project, choose **Whereabouts** in the bar at the very top. The command is **Go to the floors** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>). Your design has devices already, so NexMap says how many there are to place.
+
+Choose **Start with an empty floor**. It gets a size to begin with, which you change at the right under **Width** and **Depth**. Type lengths as you say them: `18 m`, `350 cm` or `60 ft 6 in`. With **Add an empty floor**, the plus above the list, you begin the next one.
+
+If your project has [places](places.md), the first floor without a plan is taken. At the right, under **Floor**, you can say that it is another one.
+
+## Draw the rooms
+
+1. Choose **Room** at the top, or run **Draw a room** (<kbd>R</kbd>).
+2. Drag from one corner to the other. For other shapes, click corner by corner. The length of each wall is beside it, and corners keep to those of other rooms and to right angles.
+3. Click the first corner again, or press <kbd>Enter</kbd>. <kbd>Backspace</kbd> takes the last corner back, and <kbd>Esc</kbd> leaves it.
+4. Say which room it is. All rooms of your project are in the list, and the one that fits best is on top. Type a name that is not there, and it is a new room.
+
+To change a room, choose it. Drag a corner or a wall, click a wall twice for one more corner, and press <kbd>Backspace</kbd> with the pointer on a corner to take that away. **Say which room it is** (<kbd>F2</kbd>) opens the list again. **Delete the drawn walls** leaves the room and all that is in it in your project.
+
+A room may be drawn in two parts, also on two floors. They belong together.
+
+## Place devices and racks
+
+At the left, under **Not placed yet**, is everything that is on no floor. What belongs to this floor comes first. **Search what is not placed** (<kbd>Ctrl</kbd>+<kbd>F</kbd>) finds the rest.
+
+- Drag one onto the plan.
+- Or click it, and click where it stands. The next one is in your hand at once, until you press <kbd>Esc</kbd>.
+- Or with the keyboard: <kbd>Enter</kbd> on one in the list, the arrow keys to move it, and <kbd>Enter</kbd> to put it down.
+- Or choose a room and **Put all of this room here** (<kbd>P</kbd>). Everything that is said to be in it is put there in rows, and you drag it to where it really is.
+
+If you put something in a room that is not written down as its room, NexMap offers to set that. It never does so by itself.
+
+What is mounted in a rack is not in the list, as it stands where its rack does.
+
+## Move, turn and take away
+
+**Choose and move things** (<kbd>V</kbd>) is the tool for all of this. Drag what you want to move, or use the arrow keys: a short step each, and a longer one with <kbd>Shift</kbd>. Hold <kbd>Shift</kbd> and click to choose several.
+
+**Turn to the right** (<kbd>T</kbd>) and **Turn to the left** (<kbd>Shift</kbd>+<kbd>T</kbd>) say which way the front looks. It is shown for what has a direction, such as a camera, a screen or a rack.
+
+**Take off the plan** (<kbd>Delete</kbd>) puts a thing back under **Not placed yet**. It stays in your project.
+
+The details at the right are the same as beside the diagram, with where it stands above them. **Show where it is drawn** goes to it on the diagram, or in **Racks**.
+
+## Look around
+
+Pan and zoom as on the diagram. **Fit to window** (<kbd>F</kbd>) shows all of the floor. **The next floor** and **The floor before** are <kbd>Page Down</kbd> and <kbd>Page Up</kbd>. Drag the floors in the list to put them in order.
+
+Racks are as large as they really are. Devices keep a size you can read, become dots where they are close together, and are counted when you are far out. Come closer to see them one by one.
+
+**Measure between two points** (<kbd>M</kbd>) says how far two points are apart.
+
+**Show or hide the floors** and **Show or hide the details** make room for the drawing. In a small window there is one of them at a time.

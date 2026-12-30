@@ -160,7 +160,12 @@ impl<'a> Sheet<'a> {
 
     /// The smallest room round a point.
     pub fn room_at(&self, p: Point) -> Option<&Drawn<'a>> {
-        self.rooms.iter().rev().find(|r| r.bounds.contains(p) && r.outline.contains(p))
+        self.room_index(p).map(|i| &self.rooms[i])
+    }
+
+    /// The same, by its place among the rooms.
+    pub fn room_index(&self, p: Point) -> Option<usize> {
+        self.rooms.iter().rposition(|r| r.bounds.contains(p) && r.outline.contains(p))
     }
 
     /// What is under the pointer: corners and walls of the room that is being changed, then

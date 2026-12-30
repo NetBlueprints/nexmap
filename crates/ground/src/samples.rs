@@ -75,7 +75,7 @@ pub fn office() -> Document {
     });
     let standing = [
         ("ap", "AP 1", DeviceType::AccessPoint, "office", (740., 240.), 0.),
-        ("camera", "Camera 1", DeviceType::Camera, "reception", (110., 810.), 45.),
+        ("camera", "Camera 1", DeviceType::Camera, "reception", (110., 810.), 315.),
         ("desk-1", "Desk 1", DeviceType::EndUser, "office", (200., 140.), 0.),
         ("desk-2", "Desk 2", DeviceType::EndUser, "office", (380., 140.), 0.),
         ("desk-3", "Desk 3", DeviceType::EndUser, "office", (1080., 560.), 90.),

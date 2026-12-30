@@ -65,6 +65,7 @@ nexmap-picture.workspace = true
 nexmap-library.workspace = true
 # A look at what is to come. No build that people get has it yet.
 nexmap-running.workspace = true
+nexmap-ground.workspace = true
 nexmap-services.workspace = true
 nexmap-plan.workspace = true
 nexmap-rack.workspace = true

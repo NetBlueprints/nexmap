@@ -27,4 +27,5 @@ pub use menu::confirm;
 pub use own::Pictures;
 pub use screen::{afloat, symbol};
 pub use slide::PlanSlide;
+pub(crate) use stage::Ghost;
 pub use view::{Plan, PlanEvent};

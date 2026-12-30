@@ -9,7 +9,7 @@ use std::{
 };
 
 use nexmap_ground::{
-    find, outlines, placing, plans,
+    find, lay, outlines, placing, plans,
     samples::large,
     sheet::{Aim, Sheet, Sizes},
 };
@@ -61,6 +61,27 @@ fn a_floor_answers_at_once() {
     };
     assert!(time("snapping", 5000, snap) < small);
     time("the room at a point, without a sheet", 1000, |i| doc.outline_at(&plan, at(i)).is_some());
+
+    // What a zoom works out again, on a floor that everything stands on.
+    let mut full = doc.clone();
+    let ids: Vec<Id> = full.spots.iter().map(|s| s.id.clone()).collect();
+    for (i, id) in ids.iter().enumerate() {
+        full.spots.update(id.as_str(), |s| {
+            s.floor_plan_id = plan.clone();
+            s.x += (i / 400) as f64 * 24.;
+            s.y += (i / 400) as f64 * 24.;
+        });
+    }
+    let all = Sheet::new(&full, &plan).unwrap();
+    time("who stands near whom, 2,000 things", 50, |_| lay::Crowd::new(&full, &all));
+    let crowd = lay::Crowd::new(&full, &all);
+    let measure = |text: &str, _: lay::Words| text.chars().count() as f64 * 6.5;
+    let extent = |_: &nexmap_model::RoomOutline| "30 m\u{b2}".to_owned();
+    for scale in [0.1, 0.2, 0.4, 0.8, 1.6] {
+        let chosen = std::collections::HashSet::new();
+        let view = lay::View { scale, chosen: &chosen, extent: &extent, measure: &measure };
+        time(&format!("2,000 things laid out at {scale}"), 50, |_| lay::lay(&full, &all, &crowd, &view));
+    }
 
     // Changes are made to a copy, as the history has one.
     let was = doc.clone();

@@ -104,7 +104,8 @@ Of format 14:
   spot at most, and the first of several counts. It is not the place on the diagram, and says nothing about `locationId`
   of the thing: which room it stands in follows from the outlines. A spot of a device that is in a rack waits until the
   device is taken out again.
-- All turns are in degrees clockwise.
+- All turns are in degrees clockwise. The turn of a spot says which way its front looks: 0 is down the
+  sheet, 90 is to the left. Without it, nobody has said.
 
 A design is written in the lowest format that holds it: 8 to 14. 0.1.0 and 0.2.0 refuse
 every format above 8, and go on opening a design that has nothing newer. 0.3.0 to 0.5.0 open
