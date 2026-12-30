@@ -2039,7 +2039,9 @@ fn in_every_group(providers: bool, reasons: bool) {
         if only.as_deref().is_some_and(|o| o != name) {
             continue;
         }
-        let (asked, answers, _, mut found) = compare(has, rounds(400), seed());
+        // Without the optimiser it takes many times as long.
+        let usual = if cfg!(debug_assertions) { 60 } else { 400 };
+        let (asked, answers, _, mut found) = compare(has, rounds(usual), seed());
         found.retain(|what, _| reasons || !what.starts_with("reason"));
         let wrong: usize = found.values().map(|f| f.0).sum();
         bad += wrong;
