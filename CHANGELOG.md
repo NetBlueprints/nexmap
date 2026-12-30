@@ -27,6 +27,7 @@ Where everything stands: your floor plans, with your devices and racks on them.
   only the part that a floor shows goes along, cut out and not just hidden. **Throw the rest away** does the same in
   your own project.
 - **Draw, measure and set a scale without a mouse**: on a floor, the arrow keys move a cross and Enter sets a point.
+- **A floor plan can be your first project**: the questions of the first start offer one too.
 - **Take the tour** has one for the floors, on a small sample, and **Small office** among the ready-made designs has a floor
   with its plan.
 - **Older versions keep your floors.** NexMap 0.3.0 to 0.7.3 open a project that has some, say that a newer version saved
@@ -50,6 +51,7 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - Undoing **Add rack gear to the diagram** clears the selection and goes back to what you saw before.
 - The guide says how to start NexMap from the `.tar.gz`, and that a rule about workstations stands beside one about PCs.
 - **A file dropped right after a key was pressed** is taken now. Before, nothing happened until the pointer had moved.
+- The buttons of the first start can be read on a computer that is set to light. **Skip** was black on black there.
 - After a click on the tab of a rack or a room, Ctrl+V and all other keys work at once. Before, one had to click the
   drawing first.
 

@@ -348,13 +348,28 @@ fn with_lifelines_off_no_command_leads_there(cx: &mut TestAppContext) {
     assert!(tried > 300, "{tried}");
 }
 
+/// The first project can be a floor plan. The system's own window asks for the file.
+#[gpui_kit::test]
+fn the_first_start_offers_a_floor_plan(cx: &mut TestAppContext) {
+    let (bench, cx) = open_as(cx, false, |_| {});
+    click(cx, "intro-option-4");
+    // Motion is reduced here, which is the one thing that is asked as well.
+    button(cx, "intro-next");
+    assert!(cx.did_prompt_for_paths(), "for the plan");
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    assert_eq!(bench.showing(cx), Some(Side::Floors), "it can begin with an empty floor too");
+    assert!(bench.document(cx).devices.is_empty());
+    assert_eq!(bench.stored("start", cx), Some(json!({ "making": "floors" })));
+}
+
 /// The welcome comes again to somebody whose profile is gone. What they had set stands.
 #[gpui_kit::test]
 fn the_welcome_leaves_the_settings_there_are(cx: &mut TestAppContext) {
     let (bench, cx) = open_as(cx, false, |l| {
         l.set_setting("settings", &json!({ "services": false, "minimap": false })).unwrap();
     });
-    assert!(shown(cx, "intro-option-2") && !shown(cx, "intro-option-3"), "Lifelines is not offered");
+    assert!(shown(cx, "intro-option-3") && !shown(cx, "intro-option-4"), "Lifelines is not offered");
     press(cx, "escape");
     assert_eq!(bench.showing(cx), Some(Side::Diagram));
     let now = cx.update(|_, cx| nexmap_app::settings::get(cx));

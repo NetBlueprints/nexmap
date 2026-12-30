@@ -110,7 +110,7 @@ On a Mac the command is `shasum -a 256 -c SHA256SUMS`. It also complains about t
 
 NexMap shows a short opening and then asks two things: what you would like to make, and what it is for. There is nothing to do before that. A click or any of <kbd>Enter</kbd>, <kbd>Space</kbd> and <kbd>Esc</kbd> goes on sooner.
 
-Click an answer, or choose it with the arrow keys and press <kbd>Enter</kbd>. The first answers are a good start, so <kbd>Enter</kbd> alone will do. NexMap makes a first design to suit: a network diagram, a rack design or both. **Skip** gives you a small home network.
+Click an answer, or choose it with the arrow keys and press <kbd>Enter</kbd>. The first answers are a good start, so <kbd>Enter</kbd> alone will do. NexMap makes a first design to suit: a network diagram, a rack design, both, or [what runs](services.md) on your machines. With **A floor plan** it asks for the file of your plan instead, and you begin on [a floor of your own](whereabouts.md). **Skip** gives you a small home network.
 
 A moment later a [short tour](help.md#take-the-tour) begins. It never gets in the way, and <kbd>Esc</kbd> ends it.
 

@@ -12,11 +12,14 @@
    The website shows this folder.
 4. Run `cargo run -p nexmap-app --example corpus -- write`. It keeps sample files of this
    version, so that every later one is tested with them. See [FORMAT.md](FORMAT.md).
-5. Push a tag such as `v1.2.3`. The release workflow builds everything and leaves a
+5. On the day of the release, set the `date` of the version in
+   `packaging/linux/xyz.nexmap.NexMap.metainfo.xml` to that day, in the last commit before the
+   tag. Software centres on Linux show it.
+6. Push a tag such as `v1.2.3`. The release workflow builds everything and leaves a
    draft release. If you push the tag again, the draft gets the new files. A release that
    is published already is left alone.
-6. Read the draft and publish it. From then on the app offers it to people.
-7. Look at the run of **Updating packages** that this starts. It updates an older released
+7. Read the draft and publish it. From then on the app offers it to people.
+8. Look at the run of **Updating packages** that this starts. It updates an older released
    package to the new one on Ubuntu, Debian, Fedora, openSUSE and Arch, once by the app's own
    window and once for each thing that can go wrong. It uses only what anyone can download
    and has no access to the key. Its pictures are kept with the run. Start it by hand to
@@ -24,7 +27,7 @@
    for the installer and the disk image. Its pictures are worth a look: they show the
    app as people on those systems see it.
 
-8. Send the version to the Microsoft Store, as below.
+9. Send the version to the Microsoft Store, as below.
 
 ## The Microsoft Store
 

@@ -63,12 +63,6 @@ impl Making {
         Self::ALL.into_iter().filter(offered).collect()
     }
 
-    /// The same for somebody who opens NexMap for the first time, and gets an example of it. A
-    /// floor begins with a plan of one's own.
-    pub fn offered_first(cx: &App) -> Vec<Self> {
-        Self::offered(cx).into_iter().filter(|m| *m != Self::Floors).collect()
-    }
-
     pub fn name(self) -> &'static str {
         match self {
             Self::Network => "Network diagram",

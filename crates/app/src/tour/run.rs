@@ -3,7 +3,14 @@
 
 use std::{collections::HashSet, time::Duration};
 
-use gpui_kit::*;
+use gpui_kit::{
+    component::{
+        Sizable as _, WindowExt as _,
+        button::{Button, ButtonVariants as _},
+        notification::{Notification, NotificationType},
+    },
+    *,
+};
 use nexmap_model::{DeviceType, Id, PortRef};
 use nexmap_rack::{
     Feed, Side as Face,
@@ -14,7 +21,7 @@ use super::{DIAGRAM, FLOORS, Facts, MOTION, NEWS, RACKS, SERVICES, Tour, TourCar
 use crate::{
     editor::Tab,
     ground::Floors,
-    motion,
+    motion, notes,
     rack::{PartsEditor, RackDesigner},
     running::{HINT, TypeIn, TypedView, plan::Plan},
     settings::{self, Section, SettingsView},
@@ -301,6 +308,11 @@ impl Shell {
             Some(Side::Floors) => &FLOORS,
             _ => &DIAGRAM,
         });
+        // On a floor that is open there is something to show, whatever the settings say.
+        let off = tour.side == Side::Floors && !settings::with(cx, |s| s.floors);
+        if off && self.showing() != Some(Side::Floors) {
+            return tell_floors_are_off(tour, window, cx);
+        }
         self.show_sample((tour.sample)(), tour.side, window, cx);
         self.begin_tour(tour, window, cx);
     }
@@ -309,6 +321,38 @@ impl Shell {
         let Stage::Design(design) = &self.stage else { return };
         design.session.update(cx, |s, cx| s.select(id.into_iter().collect::<HashSet<_>>(), false, cx));
     }
+}
+
+struct FloorsAreOff;
+
+/// Shows nothing that somebody has switched off, and says how it comes back.
+fn tell_floors_are_off(tour: &'static Tour, window: &mut Window, cx: &mut Context<Shell>) {
+    let words =
+        format!("This tour is about {}, which is off in your settings, under Canvas.", crate::ground::name());
+    let this = cx.entity().downgrade();
+    let inside = move |_: &mut App| {
+        let shell = this.clone();
+        let turn_on = Button::new("floors-on")
+            .debug_selector(|| "floors-on".into())
+            .primary()
+            .small()
+            .label("Turn it on and show me")
+            .on_click(move |_, window, cx| {
+                window.remove_notification::<FloorsAreOff>(cx);
+                settings::change(cx, |s| s.floors = true);
+                let _ = shell.update(cx, |shell, cx| shell.take_tour(Some(tour), window, cx));
+            });
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .text_sm()
+            .child(words.clone())
+            .child(div().flex().child(turn_on))
+            .into_any_element()
+    };
+    let note = Notification::new().with_type(NotificationType::Info).id::<FloorsAreOff>().autohide(false);
+    notes::tell_more(note, inside, window, cx);
 }
 
 /// Whether the person is carrying something, or drawing.
