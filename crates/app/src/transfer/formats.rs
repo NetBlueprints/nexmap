@@ -31,7 +31,7 @@ use nexmap_export::{
     sheet::{Page, Paper},
     viewer,
 };
-use nexmap_model::{Care, Document, Id, Logos, Projection, to_json};
+use nexmap_model::{Care, Document, Id, Logos, Projection, Spot, SpotKind, to_json};
 use nexmap_plan::{
     colour::ColourBy,
     redact::{Dropped, RedactOptions, Redacted, redact},
@@ -155,7 +155,7 @@ impl Kind {
             Self::Package => "Everything about the project in one ZIP.",
             Self::SafeCopy => "The same design without its identity, to share with a vendor or a forum.",
             Self::Plan => "What runs where, and what it needs, as a picture or for printing.",
-            Self::Floor => "Where things stand, with a scale bar and a legend. A PDF has every floor.",
+            Self::Floor => "Where things stand, with a scale bar and a legend. A PDF can hold every floor.",
             Self::Sheet => {
                 "The whole design on one page, for somebody who has never seen it. A large one has more pages."
             }
@@ -379,6 +379,10 @@ pub struct Choices {
     pub keep_hardware: bool,
     /// Kinds of things that are left out, for the exports that ask.
     pub leave_out: Kinds,
+    /// The same for a floor. Few things on that is no reason for as few in a safe copy.
+    pub floor_leave_out: Kinds,
+    /// The racks on a floor, which are no kind of device.
+    pub floor_racks: bool,
     /// Floor plans in a safe copy, and the pictures under them. Neither unless it is asked for.
     pub keep_floors: bool,
     pub keep_floor_pictures: bool,
@@ -447,6 +451,8 @@ impl Default for Choices {
             },
             keep_hardware: true,
             leave_out: Kinds::new(),
+            floor_leave_out: Kinds::new(),
+            floor_racks: true,
             keep_floors: false,
             keep_floor_pictures: false,
             sealed: Sealed::Plain,
@@ -661,9 +667,28 @@ impl Choices {
         out.then(|| design.without_logo())
     }
 
+    /// The kinds that are left out of what is exported now.
+    pub fn left_out(&self) -> &Kinds {
+        if self.kind == Kind::Floor { &self.floor_leave_out } else { &self.leave_out }
+    }
+
+    pub(super) fn left_out_mut(&mut self) -> &mut Kinds {
+        if self.kind == Kind::Floor { &mut self.floor_leave_out } else { &mut self.leave_out }
+    }
+
     /// The design without the kinds of things that are to be left out, where there are some.
     fn without_kinds(&self, design: &Document) -> Option<Document> {
-        self.kind.leaves_kinds().then(|| kinds::without(design, &self.leave_out)).flatten()
+        let fewer = self.kind.leaves_kinds().then(|| kinds::without(design, self.left_out())).flatten();
+        let is_rack = |spot: &Spot| spot.what.kind == SpotKind::Rack;
+        if self.kind != Kind::Floor || self.floor_racks || !design.spots.iter().any(is_rack) {
+            return fewer;
+        }
+        let mut out = fewer.unwrap_or_else(|| design.clone());
+        let racks: Vec<Id> = out.spots.iter().filter(|s| is_rack(s)).map(|s| s.id.clone()).collect();
+        for id in &racks {
+            out.spots.remove(id.as_str());
+        }
+        Some(out)
     }
 
     /// Whether it takes long enough that it should wait to be asked for.

@@ -7,6 +7,7 @@ use nexmap_ground::{
     find::Target,
     joined::{self, How},
     outlines, placing,
+    written::Homes,
 };
 use nexmap_model::{Id, Point as Place, Rect, Spot, SpotKind, SpotThing};
 
@@ -52,15 +53,16 @@ impl Floors {
         (self.naming, self.draft) = (None, Default::default());
         let Some(plan) = self.plan.clone() else { return };
         let free = self.free_part();
+        let homes = Homes::new(&self.doc);
         let here = |id: &Id| {
             self.doc.spots.iter().any(|s| {
                 let at = Place { x: s.x, y: s.y };
-                s.floor_plan_id == plan && free.contains(at) && placing::belongs(&self.doc, &s.what, id)
+                s.floor_plan_id == plan && free.contains(at) && homes.belongs(&s.what, id)
             })
         };
-        let rooms = outlines::rooms_to_choose(&self.doc, &plan);
+        let rooms = outlines::rooms_to_choose(&self.doc, &plan, &[]);
         // The one whose things stand there already, or a new one.
-        let room = rooms.into_iter().map(|r| r.id).find(here);
+        let room = rooms.into_iter().filter_map(|r| r.id).find(here);
         let (right, bottom) = (free.x + free.width, free.y + free.height);
         let corners = [(free.x, free.y), (right, free.y), (right, bottom), (free.x, bottom)]
             .map(|(x, y)| Place { x, y });

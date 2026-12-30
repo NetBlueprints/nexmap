@@ -55,7 +55,7 @@ fn work(d: &mut Document, dice: &mut Dice) {
         if dice.roll(4) == 0 { SpotThing::rack(rack.clone()) } else { SpotThing::device(device.clone()) };
     let spots = HashSet::from([spot]);
     let corner = dice.roll(7);
-    match dice.roll(34) {
+    match dice.roll(36) {
         0 if d.floor_plans.len() < 4 => {
             let start = [Start::Empty, Start::Sized { width: dice.number(), height: dice.number() }];
             let _ = plans::add(d, Some(&place), dice.one(&start).unwrap());
@@ -124,6 +124,21 @@ fn work(d: &mut Document, dice: &mut Dice) {
         31 => {
             d.devices.update(device.as_str(), |d| d.rack_id = d.rack_id.is_none().then_some(rack));
         }
+        32 => {
+            // Words of any kind, those of a room among them.
+            let words = d.locations.get(place.as_str()).map(|l| l.name.to_uppercase());
+            d.devices.update(device.as_str(), |d| (d.location, d.location_id) = (words, None));
+        }
+        33 => {
+            let settled = placing::settle(d, &outline);
+            let on = d.room_outlines.get(outline.as_str()).map(|o| o.floor_plan_id.clone());
+            for what in settled.elsewhere {
+                assert_ne!(
+                    placing::offer(d, &what, on.as_ref().unwrap(), d.spot_of(&what).unwrap().at()),
+                    placing::Offer::Nothing
+                );
+            }
+        }
         _ => {}
     }
 }
@@ -148,7 +163,7 @@ fn look(d: &Document, dice: &mut Dice) {
         plans::picture_corners(d, plan);
         plans::bounds(d, plan);
         plans::title(d, plan);
-        outlines::rooms_to_choose(d, &plan.id);
+        outlines::rooms_to_choose(d, &plan.id, &[]);
         let waiting = placing::not_placed(d, Some(&plan.id), None);
         // Everything is either placed or in the list, and never both.
         let gear = d.racks.len() + d.devices.iter().filter(|x| x.rack_id.is_none()).count();

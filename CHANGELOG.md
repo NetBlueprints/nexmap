@@ -15,6 +15,12 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **Floor plans come from a PDF or a picture**: choose the page, and click two points to say how large it is, or take the
   scale the page names. Straighten a crooked scan, keep only a part of the page, and choose how strongly it shows. When
   the plan is drawn anew, replace it, and everything on it stays where it is.
+- **Rename floors where their names are**, with a double-click or F2, and put them in order by dragging or with
+  Alt+Up and Alt+Down.
+- **Add devices right on the plan**: double-click where one stands, or press A, and choose what it is. Access points,
+  cameras, printers and phones are on top, and several of a kind go down one after the other. Each is on the diagram too.
+- **The rooms of your list are the rooms you draw.** If you imported devices with their rooms, choose the name of a room as
+  you draw it, and all that belongs there does. What stood there before is written into the room in the same step.
 - **Search all floors at once** for a device, a rack, a room or somebody, by name, address or serial number. Enter goes
   there. What is not placed yet is found too, and a chosen device says what it is joined to, such as "Switch 1 port 7".
 - **Show in Whereabouts** leads from a device, a rack, a room or Lifelines to where it stands, and **Back to** returns
@@ -23,6 +29,8 @@ Where everything stands: your floor plans, with your devices and racks on them.
   evenly, turn them, take them off the plan, or change their status, room or owner together.
 - **Take a floor with you as a PDF, PNG or SVG**, with a scale bar, the day and a legend that counts what is there. A PDF
   has a page for each floor, and so has the handoff package. **Present** shows the floors too.
+- **A floor for the electrician**: choose **Only access points and cameras**, or any other kinds, and the file, its legend
+  and its counts have only those. Racks have a switch of their own.
 - **A safe copy leaves floor plans out** unless you want them in it, and their pictures unless you want those too. Then
   only the part that a floor shows goes along, cut out and not just hidden. **Throw the rest away** does the same in
   your own project.
@@ -32,6 +40,12 @@ Where everything stands: your floor plans, with your devices and racks on them.
   with its plan.
 - **Older versions keep your floors.** NexMap 0.3.0 to 0.7.3 open a project that has some, say that a newer version saved
   it, do not show them, and leave them in the file. A project without floors is saved as before.
+
+### Changed
+
+- **Skip at the first start** takes you to your library, and leaves no sample project in your folder.
+- The first time you save a project, NexMap says where its file is, with a button that shows it.
+- A tour that runs on a sample says so.
 
 ### Fixed
 

@@ -329,6 +329,16 @@ impl Render for TourCard {
                 }
             }))
             .child(eyebrow(self.tour.name, cx))
+            // Yours looks different, and whoever looks for it here gets a fright.
+            .when(self.sample && here == 1 && !step.text.contains("sample"), |el| {
+                el.child(
+                    div()
+                        .debug_selector(|| "tour-sample".into())
+                        .text_xs()
+                        .text_color(muted)
+                        .child("On a sample project. Yours waits behind it, as you left it."),
+                )
+            })
             .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(step.title))
             .child(div().line_height(relative(1.45)).text_color(muted).child(step.text))
             .children(trying.map(|t| {

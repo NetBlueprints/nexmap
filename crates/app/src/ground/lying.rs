@@ -41,6 +41,11 @@ impl Tool {
     pub fn is_task(self) -> bool {
         matches!(self, Self::Scale | Self::LineUp | Self::Straighten | Self::Crop)
     }
+
+    /// Whether what it says is more than fits where the tools are.
+    pub fn says_much(self) -> bool {
+        matches!(self, Self::Scale | Self::Crop)
+    }
 }
 
 impl Floors {
@@ -60,9 +65,7 @@ impl Floors {
                     self.measured.clear();
                 }
                 self.measured.push(at);
-                if self.measured.len() > 1 {
-                    self.long.update(cx, |input, cx| input.focus(window, cx));
-                }
+                self.ask_length(window, cx);
             }
             Tool::Straighten => {
                 self.measured.push(at);
@@ -81,6 +84,13 @@ impl Floors {
             _ => {}
         }
         cx.notify();
+    }
+
+    /// Once both ends are set, the length is what is typed next.
+    pub(super) fn ask_length(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tool == Tool::Scale && self.measured.len() > 1 {
+            self.long.update(cx, |input, cx| input.focus(window, cx));
+        }
     }
 
     /// A corner or a wall of a room, if there is one so near.
@@ -102,12 +112,19 @@ impl Floors {
         };
         self.leave_tools(cx);
         audio::play(Sound::Place, cx);
+        let slant = match self.is_photo() {
+            true => " If other walls still lean, the photo was taken at a slant, and lengths can be off.",
+            false => "",
+        };
         let by = (by.abs() * 10.).round() / 10.;
         if by == 0. {
-            self.say("That was straight already.", crate::ui::Tone::Info, cx);
+            self.say(format!("That was straight already.{slant}"), crate::ui::Tone::Info, cx);
         } else {
             let degrees = if by == 1. { "degree" } else { "degrees" };
-            self.say_done(format!("The floor is turned by {by} {degrees}, with all that is on it."), cx);
+            self.say_done(
+                format!("The floor is turned by {by} {degrees}, with all that is on it.{slant}"),
+                cx,
+            );
         }
     }
 
@@ -160,7 +177,7 @@ impl Floors {
     }
 
     /// The next floor on the same page, which is there again as a whole to choose from.
-    fn another_part(&mut self, cx: &mut Context<Self>) {
+    pub fn another_part(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.plan.clone() else { return };
         if let Some(new) = self.change("Add floor plan", cx, |doc| plans::another_of(doc, &id)) {
             self.show_floor(&new, cx);
@@ -189,6 +206,14 @@ impl Floors {
         if self.strong.is_none() && (self.strength.read(cx).value().end() - now).abs() > 0.01 {
             self.strength.update(cx, |slider, cx| slider.set_value(now, window, cx));
         }
+    }
+
+    /// Whether the picture is one that a camera may have made. A page of a PDF is flat.
+    pub(super) fn is_photo(&self) -> bool {
+        let Some(lies) = self.open_plan().and_then(|p| p.picture.as_ref()) else { return false };
+        let picture = self.doc.picture_or_drawing(&lies.picture_id);
+        !self.papers.contains_key(&lies.picture_id)
+            && picture.is_some_and(|p| p.href.starts_with("data:image/jpeg"))
     }
 
     // ---- the scale --------------------------------------------------------------------
@@ -281,11 +306,11 @@ impl Floors {
                 LengthUnit::Metres => "How long is that really? Such as 4.2, 420 cm or 13 ft 9 in.",
                 LengthUnit::Feet => "How long is that really? Such as 13 ft 9 in, or 4.2 m.",
             },
-            (Tool::Straighten, 0) => "Click one end of a wall that should be level or upright.",
+            (Tool::Straighten, 0) => "Click one end of a level or upright wall.",
             (Tool::Straighten, _) => "Now click the other end of that wall.",
             (Tool::LineUp, 0) => "Click a corner in the picture.",
             (Tool::LineUp, 1) => "Now click where that corner belongs.",
-            (Tool::LineUp, 2) => "Click a second corner in the picture, far from the first.",
+            (Tool::LineUp, 2) => "Click a second corner, far from the first.",
             (Tool::LineUp, _) => "Now click where that one belongs.",
             _ => "Drag round the part of the page that is this floor.",
         };
@@ -357,8 +382,8 @@ impl Floors {
             )
             .children(body)
             .children(keys)
-            // The drawing keeps clear of it, however much it says. It stays there when the card says
-            // less, or the other end of a wall would go off as somebody aims at it.
+            // The drawing keeps clear of it, however much it says at first. Once a point is set it
+            // stays where it is, or the other end would go off as somebody aims at it.
             .child(
                 canvas(
                     {
@@ -367,7 +392,7 @@ impl Floors {
                             let again = this.clone();
                             let _ = this.update(cx, |this, cx| {
                                 let ends = f32::from(bounds.bottom() - this.origin.y);
-                                if ends - this.card_ends > 0.5 {
+                                if ends - this.card_ends > 0.5 && this.measured.is_empty() {
                                     this.card_ends = ends;
                                     cx.defer(move |cx| {
                                         let _ = again.update(cx, |_, cx| cx.notify());
@@ -381,8 +406,8 @@ impl Floors {
                 .absolute()
                 .inset_0(),
             );
-        // Under the tools.
-        Some(div().absolute().top(px(56.)).left_0().right_0().flex().justify_center().child(card))
+        // Where the tools are otherwise.
+        Some(div().absolute().top(px(12.)).left_0().right_0().flex().justify_center().child(card))
     }
 
     fn scale_body(&self, cx: &mut Context<Self>) -> Div {
@@ -390,9 +415,11 @@ impl Floors {
         let offers = self.offers(cx);
         let tried = self.tried(cx);
         let sound = matches!(tried, Some(Ok(_)));
+        let slanted = self.measured.is_empty() && self.is_photo();
         let said = match &tried {
             Some(Ok(sized)) => Some((format!("The whole sheet is {} then.", self.sized(sized, cx)), false)),
             Some(Err(why)) => Some((why.clone(), true)),
+            None if self.measured.len() > 1 => Some(("Drag an end to correct it.".to_owned(), false)),
             None => None,
         };
         div()
@@ -419,6 +446,15 @@ impl Floors {
                                 .label("Set the scale")
                                 .on_click(cx.listener(|this, _, window, cx| this.take_length(window, cx))),
                         ),
+                )
+            })
+            .when(slanted, |el| {
+                el.child(
+                    quiet(
+                        "If this is a photo taken at a slant, lengths are off, more so far from what you measure here. A scan or a PDF has them right.",
+                        cx,
+                    )
+                    .debug_selector(|| "scale-photo".into()),
                 )
             })
             .children(said.map(|(words, wrong)| quiet(words, cx).when(wrong, |el| el.text_color(bad))))

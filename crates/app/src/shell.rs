@@ -117,9 +117,21 @@ pub(crate) struct Design {
     pub begun_here: bool,
     /// Something has been done in it since it was opened, so nobody is shown round by itself.
     pub worked_in: bool,
+    /// Whether the person is to be told where the file is, once it is saved. They are told once.
+    told_where: Told,
     /// What comes back once this one, a sample to try things on, is done with.
     pub behind: Option<Box<Stage>>,
     _events: Vec<Subscription>,
+}
+
+/// Whether somebody who saved was told where the file is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Told {
+    #[default]
+    No,
+    /// As soon as it is saved.
+    Soon,
+    Yes,
 }
 
 impl Design {
@@ -333,8 +345,12 @@ impl Shell {
                     .detach_and_log_err(cx);
             }
             this.ready = true;
-            start::remember(choices.making, cx);
-            if this.waiting.is_empty() && choices.making == Making::Floors {
+            if !choices.skipped {
+                start::remember(choices.making, cx);
+            }
+            if choices.skipped && this.waiting.is_empty() {
+                this.go_home(window, cx);
+            } else if this.waiting.is_empty() && choices.making == Making::Floors {
                 this.begin_floors(window, cx);
             } else if this.waiting.is_empty() {
                 let unit = settings::length_unit(cx);
@@ -661,13 +677,45 @@ impl Shell {
         }
     }
 
+    /// Says where the file of a design is, the first time that somebody saves it.
+    fn tell_where(&mut self, project: &Entity<Project>, window: &mut Window, cx: &mut Context<Self>) {
+        let Stage::Design(design) = &mut self.stage else { return };
+        if design.told_where != Told::Soon {
+            return;
+        }
+        design.told_where = Told::Yes;
+        let path = project.read(cx).path();
+        let words = format!("Saved as {}", transfer::save::whole_place_of(&path));
+        let inside = move |_: &mut App| {
+            let path = path.clone();
+            div()
+                .debug_selector(|| "saved-where".into())
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(div().flex_1().min_w_0().child(words.clone()))
+                .child(
+                    Button::new("saved-show")
+                        .outline()
+                        .small()
+                        .label("Show it")
+                        .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                )
+                .into_any_element()
+        };
+        notes::tell_more(Notification::success("").id::<SavedWhere>(), inside, window, cx);
+    }
+
     /// Joins a file to the design on screen, and follows how saving it goes.
     fn give_file(&mut self, project: Entity<Project>, window: &mut Window, cx: &mut Context<Self>) {
         let followed = cx.subscribe_in(&project, window, |this, project, _: &StateChanged, window, cx| {
             match project.read(cx).state().clone() {
                 SaveState::Failed(reason) => not_safe(reason, project.read(cx).is_unkept(), window, cx),
                 SaveState::Conflict(reason) => conflict(project, reason, window, cx),
-                SaveState::Saved => forget_trouble(window, cx),
+                SaveState::Saved => {
+                    forget_trouble(window, cx);
+                    this.tell_where(project, window, cx);
+                }
                 SaveState::Unsaved | SaveState::Saving => {}
             }
             this.show_state(window, cx);
@@ -1437,6 +1485,7 @@ impl Shell {
             logo: Box::default(),
             begun_here: false,
             worked_in: false,
+            told_where: Told::default(),
             behind: None,
             _events: events,
         }));
@@ -1492,6 +1541,8 @@ impl Shell {
                     let floors = cx.new(|cx| Floors::new(session, analysis, window, cx));
                     design._events.push(cx.subscribe_in(&floors, window, Self::heard_floors));
                     design.floors = Some(floors);
+                } else if let Some(floors) = design.floors.clone() {
+                    floors.update(cx, |floors, cx| floors.shown_again(cx));
                 }
                 design.focus_handle(cx).focus(window, cx);
             }
@@ -2227,8 +2278,11 @@ impl Shell {
 
     fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_typed(window, cx);
-        let Stage::Design(design) = &self.stage else { return };
+        let Stage::Design(design) = &mut self.stage else { return };
         if let Some(project) = &design.project {
+            if design.told_where == Told::No {
+                design.told_where = Told::Soon;
+            }
             project.update(cx, |project, cx| project.save(OnConflict::Stop, cx));
             audio::play(Sound::Save, cx);
             return;
@@ -2589,6 +2643,8 @@ struct NotKept;
 struct NotSaved;
 struct Changed;
 struct StillOpen;
+/// Where the file is.
+struct SavedWhere;
 
 /// What to do with a PDF that was dropped.
 struct PlanDropped;

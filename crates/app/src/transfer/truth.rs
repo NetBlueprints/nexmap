@@ -399,6 +399,7 @@ enum Switch {
     FloorPicture,
     OneFloor,
     LeaveKinds,
+    FloorRacks,
     Hardware,
     Floors,
     FloorPictures,
@@ -438,8 +439,9 @@ fn decided(kind: Kind, switch: Switch) -> Result<(), &'static str> {
         Switch::Logo => {
             &[Diagram, RackDrawing, Pdf, Viewer, Documentation, InstallPacket, Plan, Floor, Sheet, Labels]
         }
-        Switch::FloorPicture | Switch::OneFloor => &[Floor],
-        Switch::LeaveKinds | Switch::Hardware | Switch::Floors | Switch::FloorPictures => &[SafeCopy],
+        Switch::FloorPicture | Switch::OneFloor | Switch::FloorRacks => &[Floor],
+        Switch::LeaveKinds => &[SafeCopy, Floor],
+        Switch::Hardware | Switch::Floors | Switch::FloorPictures => &[SafeCopy],
         Switch::Configs => &[Package],
         Switch::Secrets => &[
             Diagram,
@@ -469,7 +471,7 @@ fn decided(kind: Kind, switch: Switch) -> Result<(), &'static str> {
     })
 }
 
-const SWITCHES: [Switch; 17] = [
+const SWITCHES: [Switch; 18] = [
     Switch::Names,
     Switch::Addresses,
     Switch::Risks,
@@ -482,6 +484,7 @@ const SWITCHES: [Switch; 17] = [
     Switch::FloorPicture,
     Switch::OneFloor,
     Switch::LeaveKinds,
+    Switch::FloorRacks,
     Switch::Hardware,
     Switch::Floors,
     Switch::FloorPictures,
@@ -504,6 +507,8 @@ fn nothing_new(choices: Choices) {
         floor: _,
         floor_picture: _,
         leave_out: _,
+        floor_leave_out: _,
+        floor_racks: _,
         keep_hardware: _,
         keep_floors: _,
         keep_floor_pictures: _,
@@ -650,7 +655,7 @@ fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
                 .collect()
         }
         Switch::LeaveKinds => {
-            c.leave_out.insert(nexmap_rack::kinds::cameras().to_owned());
+            c.left_out_mut().insert(nexmap_rack::kinds::cameras().to_owned());
             let is = |x: &Device| nexmap_rack::kinds::kind_of(x) == nexmap_rack::kinds::cameras();
             let own: Vec<&Device> = d.devices.iter().filter(|x| is(x)).collect();
             assert!(!own.is_empty());
@@ -658,6 +663,10 @@ fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
             gone.extend(own.iter().flat_map(|x| addresses(&format!("{x:?}"))));
             gone.extend(words(&["\"camera\""]));
             gone
+        }
+        Switch::FloorRacks => {
+            c.floor_racks = false;
+            d.racks.iter().flat_map(|r| full.of(&r.name)).chain(words(&["rack"])).collect()
         }
         Switch::Hardware => {
             c.keep_hardware = false;

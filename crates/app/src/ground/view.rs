@@ -26,23 +26,31 @@ use nexmap_ground::{
     sheet::{Sheet, Snapped},
     units,
 };
-use nexmap_model::{Document, FloorPlan, Id, Point as Place, Rect, RoomOutline, Spot, SpotKind, SpotThing};
+use nexmap_model::{
+    Document, FloorPlan, Id, Picture, Point as Place, Rect, RoomOutline, Spot, SpotKind, SpotThing,
+};
 use nexmap_plan::text::plural;
 
 use super::{
     adding::{Adding, Choosing, Paper},
     below::Below,
     finding::Flight,
+    making::{New, Picking},
     naming::Naming,
     paint::Kept,
+    shelf::FloorNaming,
     stage::{Drag, Eye, On},
 };
 use crate::{
     audio::{self, Sound},
-    editor::{Analysis, Event, Inspector, InspectorEvent, Outcome, Session, sprites::Sprites},
+    editor::{Analysis, Event, Inspector, InspectorEvent, Kind, Outcome, Session, sprites::Sprites},
     settings,
     ui::Tone,
 };
+
+/// How far down the card for the scale reaches once it asks for the length. It is given that much
+/// from the start, or the other end of a wall would go off as somebody aims at it.
+const SCALE_CARD: f32 = 160.;
 
 /// What this asks of the window.
 #[derive(Clone, Debug, PartialEq)]
@@ -100,6 +108,19 @@ pub(super) struct Said {
     pub tone: Tone,
     /// The design as this left it. Undo is offered while that is how it is.
     pub undo: Option<u64>,
+    /// What mostly follows on it.
+    pub then: Option<Then>,
+}
+
+/// What can be done next, at a button beside what was said.
+#[derive(Clone)]
+pub(super) enum Then {
+    /// One more device of the same kind.
+    Another(Kind),
+    /// The rest of what belongs to the chosen room goes into it.
+    PutAll,
+    /// The new picture goes under the other floors that showed the old one.
+    ReplaceToo(Vec<Id>, Box<Picture>),
 }
 
 /// Something from the list on its way to its place.
@@ -107,6 +128,18 @@ pub(super) struct Hand {
     pub what: SpotThing,
     /// Where it would go now. Under the pointer once that has been over the drawing.
     pub at: Place,
+    /// It is not in the design yet.
+    pub new: Option<New>,
+}
+
+/// Where somebody was on the floors before a link led them away.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Stand {
+    plan: Option<Id>,
+    picked: Vec<Id>,
+    room: Option<Id>,
+    eye: Eye,
+    fits: bool,
 }
 
 pub struct Floors {
@@ -154,7 +187,14 @@ pub struct Floors {
     pub(super) draft: Draft,
     pub(super) snapped: Option<Snapped>,
     pub(super) naming: Option<Naming>,
+    /// A floor of the list that is getting another name.
+    pub(super) floor_naming: Option<FloorNaming>,
     pub(super) hand: Option<Hand>,
+    /// The kinds a new device can be, while they are shown.
+    pub(super) picking: Option<Picking>,
+    pub(super) made_last: Option<Kind>,
+    /// Where the menu was opened.
+    pub(super) asked_at: Option<Place>,
     /// Things that stand in another room than is written down.
     pub(super) offers: Vec<SpotThing>,
     /// The two ends of what was measured last, and the points of a task.
@@ -316,7 +356,11 @@ impl Floors {
             draft: Draft::default(),
             snapped: None,
             naming: None,
+            floor_naming: None,
             hand: None,
+            picking: None,
+            made_last: None,
+            asked_at: None,
             offers: Vec::new(),
             measured: Vec::new(),
             popup: None,
@@ -377,7 +421,7 @@ impl Floors {
         self.kept.borrow_mut().stale();
         self.hover = None;
         self.waiting = Rc::new(placing::not_placed(&doc, self.plan.as_ref(), None));
-        if self.hand.as_ref().is_some_and(|h| !doc.has_thing(&h.what)) {
+        if self.hand.as_ref().is_some_and(|h| h.new.is_none() && !doc.has_thing(&h.what)) {
             self.hand = None;
         }
         self.offers.retain(|what| offer_of(&doc, what).is_some());
@@ -444,7 +488,7 @@ impl Floors {
         (self.draft, self.snapped, self.naming, self.cross) = (Draft::default(), None, None, None);
         self.measured.clear();
         self.picked.clear();
-        self.strong = None;
+        (self.strong, self.picking) = (None, None);
         if self.tool.is_task() {
             self.tool = Tool::Select;
         }
@@ -500,16 +544,45 @@ impl Floors {
         }
     }
 
+    /// Moves a floor by one place in the list.
+    pub(super) fn shift_floor(&mut self, id: Option<&Id>, up: bool, cx: &mut Context<Self>) {
+        let Some(id) = id.cloned().or_else(|| self.plan.clone()) else { return };
+        let order: Vec<Id> = plans::in_order(&self.doc).into_iter().map(|p| p.id.clone()).collect();
+        let Some(at) = order.iter().position(|o| *o == id) else { return };
+        let before = match up {
+            true if at == 0 => return,
+            true => order.get(at - 1),
+            false if at + 1 == order.len() => return,
+            false => order.get(at + 2),
+        };
+        self.move_floor(&id, before, cx);
+    }
+
     pub(super) fn remove_floor(&mut self, cx: &mut Context<Self>) {
         let Some(plan) = self.open_plan() else { return };
         let (id, name) = (plan.id.clone(), plans::name(&self.doc, plan));
+        let things = self.doc.spots.iter().filter(|s| s.floor_plan_id == id && self.doc.is_standing(s));
+        let rooms = self.doc.room_outlines.iter().filter(|o| o.floor_plan_id == id).count();
+        // What went with it cannot be told from the floor that is open next.
+        let mut went = Vec::new();
+        match things.count() {
+            0 => {}
+            n => went.push(format!("the places of {}", plural(n, "thing"))),
+        }
+        if rooms > 0 {
+            went.push(plural(rooms, "drawn room"));
+        }
+        let went = match went.is_empty() {
+            true => String::new(),
+            false => format!(", and with it {}", went.join(" and ")),
+        };
         let gone = self.change("Delete floor plan", cx, |doc| {
             if doc.remove_floor_plan(&id) { Ok(()) } else { Err(Refusal::NoPlan) }
         });
         if gone.is_some() {
             audio::play(Sound::Delete, cx);
             self.say_done(
-                format!("The plan of {name} is gone. Its rooms, devices and racks are still in the project."),
+                format!("The plan of {name} is gone{went}. The devices and racks are still in the project."),
                 cx,
             );
         }
@@ -613,7 +686,7 @@ impl Floors {
     // ---- saying -------------------------------------------------------------------
 
     pub(super) fn say(&mut self, text: impl Into<SharedString>, tone: Tone, cx: &mut Context<Self>) {
-        self.said = Some(Said { text: text.into(), tone, undo: None });
+        self.said = Some(Said { text: text.into(), tone, undo: None, then: None });
         self.said_over = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(6)).await;
             let _ = this.update(cx, |this, cx| {
@@ -737,7 +810,7 @@ impl Floors {
         self.tool = Tool::Select;
         (self.draft, self.naming) = (Draft::default(), None);
         let at = self.good_place(&what);
-        self.hand = Some(Hand { what, at });
+        self.hand = Some(Hand { what, at, new: None });
         self.focus.focus(window, cx);
         audio::play(Sound::Select, cx);
         cx.notify();
@@ -798,6 +871,9 @@ impl Floors {
     /// Puts down what is in the hand, and takes the next one of the list.
     pub(super) fn put_down(&mut self, at: Place, cx: &mut Context<Self>) {
         let Some(hand) = self.hand.take() else { return };
+        if let Some(new) = hand.new {
+            return self.put_down_new(new, at, cx);
+        }
         let list: Vec<SpotThing> =
             self.shown.iter().filter_map(|i| self.waiting.get(*i)).map(|w| w.what.clone()).collect();
         let next = list.iter().position(|w| w.is(&hand.what)).and_then(|i| list.get(i + 1)).cloned();
@@ -805,7 +881,7 @@ impl Floors {
             && let Some(what) = next
         {
             let at = self.good_place(&what);
-            self.hand = Some(Hand { what, at });
+            self.hand = Some(Hand { what, at, new: None });
         }
     }
 
@@ -882,13 +958,36 @@ impl Floors {
                         format!("Set room to {to}"),
                     )
                 }
+                Offer::Said { words, to } => {
+                    let to = self.place_name(&to);
+                    (
+                        format!("{name} stands in {to}, and \u{201c}{words}\u{201d} is written down for it."),
+                        format!("Set room to {to}"),
+                    )
+                }
                 Offer::Nothing => return None,
             });
         }
-        let n = self.offers.len();
-        (n > 0).then(|| {
-            (format!("{n} things stand in another room than is written down."), "Set their rooms".into())
-        })
+        // A thing with no room written down is not in a wrong one.
+        let blank = |what: &&SpotThing| {
+            matches!(offer_of(&self.doc, what), Some(Offer::Set(_) | Offer::Narrow { .. }))
+        };
+        let (n, blank) = (self.offers.len(), self.offers.iter().filter(blank).count());
+        let words = match blank {
+            _ if n == 0 => return None,
+            0 => format!("{n} things stand in another room than is written down."),
+            b if b == n => format!("The rooms of {n} things are not written down yet."),
+            b => {
+                let others = match n - b {
+                    1 => "1 stands".to_owned(),
+                    n => format!("{n} stand"),
+                };
+                let rooms =
+                    if b == 1 { "The room of 1 thing is" } else { &format!("The rooms of {b} things are") };
+                format!("{rooms} not written down yet, and {others} in another than is written down.")
+            }
+        };
+        Some((words, "Set their rooms".into()))
     }
 
     pub fn take_offer(&mut self, cx: &mut Context<Self>) {
@@ -896,9 +995,10 @@ impl Floors {
             .offers
             .iter()
             .filter_map(|what| match offer_of(&self.doc, what)? {
-                Offer::Set(to) | Offer::Narrow { to, .. } | Offer::Change { to, .. } => {
-                    Some((what.clone(), to))
-                }
+                Offer::Set(to)
+                | Offer::Narrow { to, .. }
+                | Offer::Change { to, .. }
+                | Offer::Said { to, .. } => Some((what.clone(), to)),
                 Offer::Nothing => None,
             })
             .collect();
@@ -1113,7 +1213,10 @@ impl Floors {
         self.measured.clear();
         if tool.is_task() {
             // What was typed for another wall would be taken for this one.
-            (self.fits, self.card_ends) = (true, 0.);
+            // One finds the two ends where one looks now, so nothing moves for that. Of a page
+            // one has to see all to say which part it is.
+            self.card_ends = if tool == Tool::Scale { SCALE_CARD } else { 0. };
+            self.fits |= tool == Tool::Crop;
             self.said = None;
         }
         if tool != Tool::Select {
@@ -1124,7 +1227,11 @@ impl Floors {
 
     /// Whether anything is under way that Esc would leave.
     pub(super) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.popup.take().is_some() || self.stop_adding(cx) {
+        if self.floor_naming.take().is_some() {
+            self.focus.focus(window, cx);
+            return cx.notify();
+        }
+        if self.picking.take().is_some() || self.popup.take().is_some() || self.stop_adding(cx) {
             self.focus.focus(window, cx);
             return cx.notify();
         }
@@ -1140,7 +1247,7 @@ impl Floors {
             return cx.notify();
         }
         self.focus.focus(window, cx);
-        if self.drag.take().is_some() || self.hand.take().is_some() {
+        if self.drop_drag() || self.hand.take().is_some() {
             return cx.notify();
         }
         if !self.draft.is_empty() || !self.measured.is_empty() {
@@ -1192,6 +1299,7 @@ impl Floors {
             || self.hand.is_some()
             || self.naming.is_some()
             || self.adding.is_some()
+            || self.picking.is_some()
             || self.tool.is_task()
             || !self.draft.is_empty()
     }
@@ -1210,6 +1318,37 @@ impl Floors {
         }
     }
 
+    /// What is open and chosen, to come back to.
+    pub(crate) fn stand(&self) -> Stand {
+        Stand {
+            plan: self.plan.clone(),
+            picked: self.picked.clone(),
+            room: self.room.clone(),
+            eye: self.eye,
+            fits: self.fits,
+        }
+    }
+
+    /// Goes back there, with what was chosen in sight.
+    pub(crate) fn stand_again(&mut self, stand: Stand, cx: &mut Context<Self>) {
+        if stand.plan.as_ref().is_some_and(|id| self.doc.floor_plans.contains(id.as_str())) {
+            self.show_floor_quietly(stand.plan);
+            (self.eye, self.fits, self.flight) = (stand.eye, stand.fits, None);
+            (self.picked, self.room) = (stand.picked, stand.room);
+        }
+        self.settle(cx);
+        self.chosen_anew(cx);
+        self.follow = true;
+    }
+
+    /// Somebody has come here by themselves. What is chosen on the floor is what the details are
+    /// about, whatever was chosen elsewhere meanwhile.
+    pub(crate) fn shown_again(&mut self, cx: &mut Context<Self>) {
+        if !self.picked.is_empty() {
+            self.tell_session(cx);
+        }
+    }
+
     /// What is chosen here.
     pub fn chosen_target(&self) -> Option<nexmap_ground::find::Target> {
         if let Some(room) = self.room.as_ref().and_then(|id| self.outline(id)?.location_id.clone()) {
@@ -1223,6 +1362,22 @@ impl Floors {
 
     pub fn floor(&self) -> Option<&Id> {
         self.plan.as_ref()
+    }
+
+    /// What is asked about rooms.
+    pub fn offer_words(&self) -> Option<String> {
+        self.offered().map(|(words, _)| words)
+    }
+
+    /// The name of what is in the hand.
+    pub fn in_hand(&self) -> Option<String> {
+        self.hand.as_ref().map(|_| self.held_name())
+    }
+
+    /// Looks from somewhere else, for tests.
+    pub fn look_from(&mut self, at: (f64, f64), cx: &mut Context<Self>) {
+        (self.eye.at, self.fits) = (at, false);
+        cx.notify();
     }
 
     pub fn picked(&self) -> &[Id] {

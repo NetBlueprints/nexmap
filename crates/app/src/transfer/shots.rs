@@ -259,6 +259,13 @@ pub fn shots() -> Vec<Shot> {
     });
     let floors = nexmap_ground::samples::drawn as fn() -> Document;
     add("floor", WIDE, floors, Plain, |t, w, cx| open(Kind::Floor, t, w, cx));
+    add("floor-only", WIDE, floors, Plain, |t, w, cx| {
+        open(Kind::Floor, t, w, cx);
+        choose(t, cx, |c| {
+            let all = ["PC", "Printer", "Door controller", "Sensor", "IP Phone"];
+            (c.floor_leave_out, c.floor_racks) = (all.map(String::from).into(), false);
+        });
+    });
     add("floor-small", SMALL, two_floors, Plain, |t, w, cx| {
         open(Kind::Floor, t, w, cx);
         choose(t, cx, |c| c.rack_picture = super::formats::RackPicture::Png);

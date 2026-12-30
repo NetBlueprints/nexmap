@@ -297,6 +297,13 @@ impl Shell {
                 self.leave_for(hit.project, then, window, cx);
             }
             Choice::Add(kind) => {
+                let floors = self
+                    .floors()
+                    .filter(|f| self.showing() == Some(Side::Floors) && f.read(cx).floor().is_some());
+                if let Some(floors) = floors {
+                    kind.remember(cx);
+                    return floors.update(cx, |floors, cx| floors.begin_kind(kind, None, window, cx));
+                }
                 self.turn_to(Side::Diagram, window, cx);
                 diagram.update(cx, |diagram, cx| diagram.add_kind(kind, cx));
             }

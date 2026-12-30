@@ -20,7 +20,7 @@ impl Kind {
     /// Whether it asks which kinds of things to leave out. They are gone from the design before
     /// anything is made of it, see [`super::formats::make`].
     pub fn leaves_kinds(self) -> bool {
-        self == Self::SafeCopy
+        matches!(self, Self::SafeCopy | Self::Floor)
     }
 }
 
@@ -36,7 +36,7 @@ impl ExportWindow {
         if kinds.is_empty() {
             return None;
         }
-        let left = &self.choices.leave_out;
+        let left = self.choices.left_out();
         // What was chosen elsewhere is never out of sight.
         let first = |kind: &str| kind == cameras() || left.contains(kind);
         let (near, more): (Vec<_>, Vec<_>) =
@@ -48,9 +48,9 @@ impl ExportWindow {
             let on = left.contains(&kind);
             let choose = Self::pick(cx, move |c, leave: bool| {
                 if leave {
-                    c.leave_out.insert(kind.clone())
+                    c.left_out_mut().insert(kind.clone())
                 } else {
-                    c.leave_out.remove(&kind)
+                    c.left_out_mut().remove(&kind)
                 };
             });
             toggle(format!("leave-{}", name.split(" (").next().unwrap_or_default()), name, on, cx, choose)
@@ -79,7 +79,10 @@ impl ExportWindow {
             })
             .when(gone > 0, |el| {
                 let words = count(gone, "device is left out, with its", "devices are left out, with their");
-                let words = format!("{words} links, cables and places.");
+                let words = match self.choices.kind {
+                    Kind::Floor => count(gone, "device is left out.", "devices are left out."),
+                    _ => format!("{words} links, cables and places."),
+                };
                 el.child(div().debug_selector(|| "kinds-left-out".into()).child(quiet(words, cx)))
             });
         Some(field("Leave out", own, cx).into_any_element())

@@ -14,13 +14,13 @@ use nexmap_ground::{
     order::{Edge, Way},
     plans, units,
 };
-use nexmap_model::{LocationKind, SpotKind};
+use nexmap_model::{Id, LocationKind, SpotKind};
 use nexmap_plan::text::plural;
 
 use super::{
     self as act,
     adding::Goal,
-    view::{Floors, FloorsEvent, Tool},
+    view::{Floors, FloorsEvent, Then, Tool},
 };
 use crate::{
     assets::icon,
@@ -129,6 +129,13 @@ impl Floors {
                         more(menu.action_context(focus.clone()))
                     }),
             )
+            .when(!tight && self.open_plan().is_some(), |el| {
+                el.child(
+                    icon_button("floors-present", Icon::Fullscreen, "Present the floors (F5)")
+                        .debug_selector(|| "floors-present".into())
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(keys::Present), cx)),
+                )
+            })
             .child(marked(
                 "tour-export",
                 Button::new("floors-export")
@@ -292,6 +299,29 @@ impl Floors {
                             .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
                     )
                 })
+                .children(said.then.clone().filter(|_| undo).map(|then| {
+                    let words = match then {
+                        Then::Another(_) => "Another",
+                        Then::PutAll => "Put them there",
+                        Then::ReplaceToo(..) => "Replace it there too",
+                    };
+                    Button::new("floor-said-then")
+                        .debug_selector(|| "floor-said-then".into())
+                        .outline()
+                        .xsmall()
+                        .label(words)
+                        .on_click(cx.listener(move |this, _, window, cx| match &then {
+                            Then::Another(kind) => this.begin_another(kind.clone(), window, cx),
+                            Then::PutAll => {
+                                this.focus.focus(window, cx);
+                                this.put_all(cx);
+                            }
+                            Then::ReplaceToo(floors, picture) => {
+                                this.focus.focus(window, cx);
+                                this.replace_too(floors, picture, cx);
+                            }
+                        }))
+                }))
                 .when(refused && !undo, |el| {
                     el.child(
                         Button::new("floor-said-allow").outline().xsmall().label("Do it anyway").on_click(
@@ -348,6 +378,7 @@ impl Floors {
         let waiting = self.to_place();
         let (tone, placed) = match (waiting, self.open_plan().is_some()) {
             (_, false) => (Tone::Neutral, "No floor yet".to_owned()),
+            (0, _) if self.doc.spots.is_empty() => (Tone::Neutral, "Nothing to place yet".into()),
             (0, _) => (Tone::Good, "Everything is placed".into()),
             (n, _) => (Tone::Neutral, format!("{n} not placed yet")),
         };
@@ -466,6 +497,7 @@ impl Floors {
             return;
         }
         let focus = self.focus.clone();
+        self.asked_at = Some(self.place_at(at));
         let (spots, room) = (self.picked.len(), self.room.is_some());
         let rack =
             self.picked.last().and_then(|id| self.spot(id)).is_some_and(|s| s.what.kind == SpotKind::Rack);
@@ -478,14 +510,15 @@ impl Floors {
                         icon(Icon::Location),
                         Box::new(act::PutAllHere),
                     )
+                    .menu_with_icon("Add a device here", icon(Icon::Plus), Box::new(act::AddDeviceHere))
                     .menu_with_icon("Say which room it is", icon(Icon::Edit), Box::new(act::SayRoom))
                     .separator()
                     .menu_with_icon("Delete the drawn walls", icon(Icon::Trash), Box::new(act::Delete));
             }
             if spots > 0 {
                 let menu = menu
-                    .menu_with_icon("Turn to the right", icon(Icon::Redo), Box::new(act::TurnRight))
-                    .menu_with_icon("Turn to the left", icon(Icon::Undo), Box::new(act::TurnLeft))
+                    .menu_with_icon("Turn to the right", icon(Icon::Rotate), Box::new(act::TurnRight))
+                    .menu_with_icon("Turn to the left", icon(Icon::RotateLeft), Box::new(act::TurnLeft))
                     .separator();
                 let menu = if spots > 1 { lined_up(menu, spots, window, cx) } else { menu };
                 let show = if rack {
@@ -500,15 +533,48 @@ impl Floors {
                 };
                 return menu.menu_with_icon("Take off the plan", icon(Icon::Unpin), Box::new(act::Delete));
             }
-            menu.menu_with_icon("Draw a room", icon(Icon::Shape), Box::new(act::RoomTool))
+            menu.menu_with_icon("Add a device here", icon(Icon::Plus), Box::new(act::AddDeviceHere))
+                .menu_with_icon("Draw a room", icon(Icon::Shape), Box::new(act::RoomTool))
                 .menu_with_icon("Measure", icon(Icon::Measure), Box::new(act::MeasureTool))
                 .separator()
                 .menu_with_icon("Show all of it", icon(Icon::Fit), Box::new(act::Fit))
         });
+        self.show_menu(at, menu, window, cx);
+    }
+
+    /// What can be done with a floor of the list.
+    pub(super) fn open_floor_menu(
+        &mut self,
+        id: &Id,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_floor(id, cx);
+        let focus = self.focus.clone();
+        let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+            menu.action_context(focus)
+                .min_w(px(210.))
+                .menu_with_icon("Rename", icon(Icon::Edit), Box::new(act::RenameFloor))
+                .menu_with_icon("Move up", icon(Icon::ChevronUp), Box::new(act::FloorUp))
+                .menu_with_icon("Move down", icon(Icon::ChevronDown), Box::new(act::FloorDown))
+                .separator()
+                .menu_with_icon("Delete this plan", icon(Icon::Trash), Box::new(act::DeleteFloor))
+        });
+        self.show_menu(at, menu, window, cx);
+    }
+
+    fn show_menu(
+        &mut self,
+        at: Point<Pixels>,
+        menu: Entity<PopupMenu>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let gone = cx.subscribe_in(&menu, window, |this, _, _: &DismissEvent, window, cx| {
             this.popup = None;
             // The choice may have opened something that now has the keyboard.
-            if this.naming.is_none() {
+            if this.naming.is_none() && this.picking.is_none() && this.floor_naming.is_none() {
                 this.focus.focus(window, cx);
             }
             cx.notify();
@@ -566,6 +632,7 @@ fn more(menu: PopupMenu) -> PopupMenu {
     menu.min_w(px(240.))
         .menu_with_icon("Import", icon(Icon::Import), Box::new(crate::editor::Import))
         .menu_with_icon("Export", icon(Icon::Export), Box::new(crate::editor::Export))
+        .menu_with_icon("Present", icon(Icon::Fullscreen), Box::new(keys::Present))
         .menu_with_icon("Logo", icon(Icon::Image), Box::new(keys::EditLogo))
         .separator()
         .menu_with_icon("Protect with a password", icon(Icon::Lock), Box::new(SetPassword))
@@ -640,6 +707,11 @@ impl Floors {
             SelectTool => |this, window, cx| this.use_tool(Tool::Select, cx);
             RoomTool => |this, window, cx| this.use_tool(Tool::Room, cx);
             MeasureTool => |this, window, cx| this.use_tool(Tool::Measure, cx);
+            AddDevice => |this, window, cx| this.begin_device(None, window, cx);
+            AddDeviceHere => |this, window, cx| {
+                let at = this.asked_at.take();
+                this.begin_device(at, window, cx);
+            };
             AddFloor => |this, window, cx| this.begin_floor(cx);
             AddPlan => |this, window, cx| this.choose_plan(Goal::New, window, cx);
             AddPage => |this, window, cx| this.another_page(window, cx);
@@ -650,8 +722,19 @@ impl Floors {
             LineUp => |this, window, cx| this.use_tool(Tool::LineUp, cx);
             NextFloor => |this, window, cx| this.step_floor(false, cx);
             PreviousFloor => |this, window, cx| this.step_floor(true, cx);
+            RenameFloor => |this, window, cx| this.rename_floor(None, window, cx);
+            FloorUp => |this, window, cx| this.shift_floor(None, true, cx);
+            FloorDown => |this, window, cx| this.shift_floor(None, false, cx);
+            DeleteFloor => |this, window, cx| this.remove_floor(cx);
             PutAllHere => |this, window, cx| this.put_all(cx);
-            SayRoom => |this, window, cx| this.rename_room(window, cx);
+            SayRoom => |this, window, cx| {
+                // With nothing chosen it is about the floor, as the details are.
+                if this.room.is_none() && this.picked.is_empty() {
+                    this.rename_floor(None, window, cx);
+                } else {
+                    this.rename_room(window, cx);
+                }
+            };
             TurnRight => |this, window, cx| this.turn_picked(45., cx);
             TurnLeft => |this, window, cx| this.turn_picked(-45., cx);
             AlignLeft => |this, window, cx| this.align_picked(Edge::Left, cx);

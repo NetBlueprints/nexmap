@@ -294,11 +294,11 @@ fn an_outline_that_a_damaged_file_left_crossed_can_be_mended() {
 fn rooms_to_choose_begin_with_those_that_wait_to_be_drawn() {
     let mut doc = office();
     outlines::remove(&mut doc, &"outline-kitchen".into());
-    let list = outlines::rooms_to_choose(&doc, &"plan".into());
+    let list = outlines::rooms_to_choose(&doc, &"plan".into(), &[]);
     let short: Vec<(&str, &str)> =
         list.iter().map(|c| (c.name.rsplit('/').next().unwrap(), c.reason.as_str())).collect();
     assert_eq!(short.len(), 6, "all of them");
-    assert_eq!(short[0], ("Kitchen", "On this floor, not drawn yet"));
+    assert_eq!(short[0], ("Kitchen", "On this floor, not drawn yet \u{b7} 1 thing"));
     assert_eq!(short[5], ("Archive", "On another floor"));
     assert!(doc.locations.contains("kitchen"), "the room outlives its outline");
 }
@@ -325,6 +325,91 @@ fn placing_offers_the_room_and_never_sets_it() {
     assert_eq!(placing::offer(&doc, &dev("spare"), &plan, at(1000., 1000.)), Offer::Nothing);
     outlines::set_room(&mut doc, &"outline-reception".into(), None).unwrap();
     assert_eq!(placing::offer(&doc, &dev("spare"), &plan, at(300., 1000.)), Offer::Nothing);
+}
+
+/// An empty floor with a list of equipment, whose rooms are only words.
+fn listed() -> (Document, Id) {
+    let mut doc = Document::new("Office");
+    let plan = plans::begin(&mut doc, (20., 10.)).unwrap();
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    for (id, words) in [
+        ("desk-1", "Open office"),
+        ("desk-2", " open  OFFICE "),
+        ("copier", "Copy room"),
+        ("spare", ""),
+        ("screen", "Meeting"),
+    ] {
+        let mut device = Device::new(DeviceType::EndUser, 0., 0., layer.clone());
+        (device.id, device.name) = (id.into(), id.into());
+        device.location = (!words.is_empty()).then(|| words.into());
+        doc.devices.insert(device);
+    }
+    (doc, plan)
+}
+
+fn walls(x: f64) -> [Point; 4] {
+    [at(x, 0.), at(x + 400., 0.), at(x + 400., 400.), at(x, 400.)]
+}
+
+#[test]
+fn a_room_of_a_list_is_the_drawn_room_of_that_name() {
+    let (mut doc, plan) = listed();
+    for (id, x) in [("desk-1", 50.), ("desk-2", 150.), ("copier", 250.), ("spare", 350.), ("screen", 900.)] {
+        placing::put(&mut doc, &plan, &dev(id), at(x, 100.)).unwrap();
+    }
+    // The rooms of the list are offered, with the one on top that most of what stands here names.
+    let list = outlines::rooms_to_choose(&doc, &plan, &walls(0.));
+    let short: Vec<(&str, &str)> = list.iter().map(|c| (c.name.as_str(), c.reason.as_str())).collect();
+    assert_eq!(
+        short,
+        [
+            ("Open office", "In your list, not drawn yet \u{b7} 2 things here belong to it"),
+            ("Copy room", "In your list, not drawn yet \u{b7} 1 thing here belongs to it"),
+            ("Meeting", "In your list, not drawn yet \u{b7} 1 thing"),
+        ]
+    );
+    let far = outlines::rooms_to_choose(&doc, &plan, &walls(500.));
+    assert_eq!((far[0].name.as_str(), &far[1].name[..]), ("Meeting", "Open office"));
+
+    let room = outlines::new_room(&mut doc, &plan, "Open office").unwrap();
+    let outline = outlines::draw(&mut doc, &plan, &walls(0.), Some(&room)).unwrap();
+    let settled = placing::settle(&mut doc, &outline);
+    // Both desks and the one of which nothing was said. The copier is said to be elsewhere.
+    assert_eq!((settled.here, settled.elsewhere), (3, vec![dev("copier")]));
+    let home = |doc: &Document, id: &str| doc.devices.get(id).unwrap().location_id.clone();
+    assert_eq!(home(&doc, "desk-2"), Some(room.clone()));
+    assert_eq!(home(&doc, "spare"), Some(room.clone()));
+    assert_eq!(home(&doc, "copier"), None);
+    assert_eq!(doc.devices.get("desk-2").unwrap().location.as_deref(), Some(" open  OFFICE "));
+    let asked = placing::offer(&doc, &dev("copier"), &plan, at(250., 100.));
+    assert_eq!(asked, Offer::Said { words: "Copy room".into(), to: room.clone() });
+    // The room of the other is drawn as well, and it is asked about a place that exists.
+    let copy = outlines::new_room(&mut doc, &plan, "copy ROOM").unwrap();
+    let asked = placing::offer(&doc, &dev("copier"), &plan, at(250., 100.));
+    assert_eq!(asked, Offer::Change { from: copy.clone(), to: room });
+    assert!(placing::belongs(&doc, &dev("copier"), &copy));
+    assert!(outlines::rooms_to_choose(&doc, &plan, &[]).iter().all(|c| c.name != "Copy room"));
+}
+
+#[test]
+fn what_comes_after_its_room_needs_no_question() {
+    let (mut doc, plan) = listed();
+    let room = outlines::new_room(&mut doc, &plan, "OPEN office").unwrap();
+    outlines::draw(&mut doc, &plan, &walls(0.), Some(&room)).unwrap();
+    let put = placing::put(&mut doc, &plan, &dev("desk-1"), at(50., 100.)).unwrap();
+    assert_eq!(put.offer, Offer::Nothing);
+    assert_eq!(doc.devices.get("desk-1").unwrap().location_id, Some(room.clone()));
+    // And the rest of the room is known to belong there without having been put anywhere.
+    let filled = placing::put_all(&mut doc, &plan, &room, &|_| 40.).unwrap();
+    assert_eq!(filled.spots.len(), 1);
+    assert_eq!(doc.spots.get(filled.spots[0].as_str()).unwrap().what, dev("desk-2"));
+    // Two rooms of one name: it is the one it stands in.
+    let twin = outlines::new_room(&mut doc, &plan, "Meeting").unwrap();
+    outlines::new_room(&mut doc, &plan, "Meeting").unwrap();
+    outlines::draw(&mut doc, &plan, &walls(500.), Some(&twin)).unwrap();
+    let put = placing::put(&mut doc, &plan, &dev("screen"), at(700., 100.)).unwrap();
+    assert_eq!(put.offer, Offer::Nothing);
+    assert_eq!(doc.devices.get("screen").unwrap().location_id, Some(twin));
 }
 
 #[test]
@@ -488,7 +573,7 @@ fn everything_is_found_and_the_name_counts_most() {
     assert_eq!(found("camera 3")[0].about, "Not placed yet");
     assert_eq!(found("camera 3")[0].at, None);
     let switch = &found("192.0.2.2")[0];
-    assert_eq!(switch.about, "Address 192.0.2.2, In Rack 1, Ground floor, Server room");
+    assert_eq!(switch.about, "In Rack 1, Ground floor, Server room, Address 192.0.2.2");
     assert_eq!(switch.at, Some((plan.clone(), at(1540., 260.))));
     assert_eq!(names("phone"), ["Front desk phone", "Conference phone"], "the one on this plan");
     // Its look counts as what it is, as "every tablet" does in a rule.

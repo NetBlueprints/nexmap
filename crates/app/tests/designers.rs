@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 struct Bench {
     shell: Entity<Shell>,
     store: Entity<Store>,
-    _folder: tempfile::TempDir,
+    folder: tempfile::TempDir,
 }
 
 /// Opens the app over a library that `fill` prepares. Without a profile it is a first start.
@@ -72,7 +72,7 @@ fn open_as(
     let shell = slot.borrow().clone().unwrap();
     settle(cx);
     settle(cx);
-    (Bench { shell, store, _folder: folder }, cx)
+    (Bench { shell, store, folder }, cx)
 }
 
 fn open(cx: &mut TestAppContext, fill: impl FnOnce(&mut Library)) -> (Bench, &mut VisualTestContext) {
@@ -371,7 +371,12 @@ fn the_welcome_leaves_the_settings_there_are(cx: &mut TestAppContext) {
     });
     assert!(shown(cx, "intro-option-3") && !shown(cx, "intro-option-4"), "Lifelines is not offered");
     press(cx, "escape");
-    assert_eq!(bench.showing(cx), Some(Side::Diagram));
+    // Whoever skips it finds the library, and no project in it that they did not make.
+    assert!(bench.shell.read_with(cx, |shell, _| shell.is_home()));
+    assert!(
+        bench.stored("start", cx).is_none()
+            && std::fs::read_dir(bench.folder.path().join("designs")).map_or(0, Iterator::count) == 0
+    );
     let now = cx.update(|_, cx| nexmap_app::settings::get(cx));
     assert!(!now.services && !now.minimap);
     let stored = bench.stored("settings", cx).unwrap();
@@ -894,7 +899,7 @@ fn the_library_shows_and_filters_rack_designs_as_such(cx: &mut TestAppContext) {
 /// The one design in the library, as its file has it.
 fn in_the_file(bench: &Bench, cx: &mut VisualTestContext) -> Document {
     settle(cx);
-    let designs = bench._folder.path().join("designs");
+    let designs = bench.folder.path().join("designs");
     let file = std::fs::read_dir(designs)
         .unwrap()
         .map(|entry| entry.unwrap().path())

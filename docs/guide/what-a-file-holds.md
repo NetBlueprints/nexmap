@@ -11,7 +11,7 @@ What a switch leaves out is not in the file: not in the picture, and not hidden 
 | **Documentation**, **Handoff package** | About the drawings only | About the drawings only | Always the whole design |
 | **Rack drawing** | Racks are "Rack 1" and rooms "Place A" | Has none | Only those racks. A cable that leaves them says so. |
 | **Lifelines** | Each thing says what kind it is, and the list is left out | Go with the names | Always all of it |
-| **Floor plan** | Each thing says what kind it is. What is written on the plan under it stays. | Has none | Only that floor |
+| **Floor plan** | Each thing says what kind it is. What is written on the plan under it stays. | Has none | Only that floor, or only [some kinds of things](floor-plans.md#give-a-floor-to-somebody) |
 | **Safe copy** | Always without names | Always with other ones | [Kinds of things](passwords.md#save-a-safe-copy) can be left out |
 
 The sheet, the install packet and the lists are there for their names, so they have no such switch. For someone who must not see them, use a [safe copy](passwords.md#save-a-safe-copy).

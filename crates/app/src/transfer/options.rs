@@ -1,6 +1,6 @@
 //! The choices each kind of export has.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::{
     component::{ActiveTheme as _, Disableable as _, Sizable as _, button::Button, input::Input},
@@ -17,11 +17,14 @@ use nexmap_export::{
     sheet::Paper,
 };
 use nexmap_ground::plans;
-use nexmap_model::{Document, Id, LocationKind, ObjectContent, look_like};
+use nexmap_model::{
+    DeviceType, Document, Id, LocationKind, ObjectContent, Spot, SpotKind, SpotThing, look_like,
+};
 use nexmap_plan::{
     colour::ColourBy,
     sites::{Level, is_site_zone},
 };
+use nexmap_rack::kinds::{self, Kinds};
 use nexmap_running::plan::Arranged;
 
 use super::{
@@ -651,7 +654,7 @@ impl ExportWindow {
     }
 
     /// Which floor, and what is on it.
-    fn one_floor_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
+    fn one_floor_options(&self, out: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
         let c = &self.choices;
         let paper = c.rack_picture == RackPicture::Pdf;
         let floors = plans::in_order(&self.design);
@@ -688,7 +691,7 @@ impl ExportWindow {
             out.push(field("Floor", own, cx).into_any_element());
         }
         let waiting = nexmap_ground::placing::not_placed(&self.design, None, None);
-        let waiting = waiting.iter().filter(|w| !w.nowhere).count();
+        let waiting = waiting.iter().filter(|w| !w.nowhere && self.is_wanted(&w.what)).count();
         if waiting > 0 {
             let words = match waiting {
                 1 => "One thing has no place on a floor yet, so it is not in it.".to_owned(),
@@ -696,12 +699,24 @@ impl ExportWindow {
             };
             out.push(quiet(words, cx).into_any_element());
         }
+        let on = floors::inside(&self.design, &c.floors(), paper);
+        let here: Vec<&Spot> = self.design.spots.iter().filter(|s| on.contains(&s.floor_plan_id)).collect();
+        let racks = here.iter().filter(|s| s.what.kind == SpotKind::Rack).count();
+        let stands: HashSet<&Id> =
+            here.iter().filter(|s| s.what.kind == SpotKind::Device).map(|s| &s.what.id).collect();
+        out.extend(self.only_option(&stands, racks, cx));
+        out.extend(self.kinds_option(|d| stands.contains(&d.id), cx));
+        let fewer = here.iter().any(|s| !self.is_wanted(&s.what));
         let pictures = self.design.floor_plans.iter().any(|p| p.picture.is_some());
         let shown = div()
             .flex()
             .flex_col()
             .gap_1p5()
             .child(eyebrow("Show", cx))
+            .when(racks > 0, |el| {
+                let choose = Self::pick(cx, |c, v| c.floor_racks = v);
+                el.child(toggle("floor-racks", format!("Racks ({racks})"), c.floor_racks, cx, choose))
+            })
             .child(toggle("names", "Names", c.labels, cx, Self::pick(cx, |c, v| c.labels = v)))
             .when(!c.labels, |el| {
                 el.child(quiet(
@@ -721,12 +736,81 @@ impl ExportWindow {
                         "What is written on the plan can still be read, such as a name or an address.";
                     el.child(remark(Tone::Warning, words, cx))
                 }
+            })
+            .when(pictures && c.floor_picture && fewer, |el| {
+                let words = quiet("What is drawn in the plan itself stays.", cx);
+                el.child(div().debug_selector(|| "drawn-stays".into()).child(words))
             });
         out.push(shown.into_any_element());
         if self.unscaled(paper) {
             let words = "A floor without a scale says \u{201c}Not to scale\u{201d} where the others have a scale bar.";
             out.push(quiet(words, cx).into_any_element());
         }
+    }
+
+    /// Whether a floor shows this thing, as far as its kind goes.
+    fn is_wanted(&self, what: &SpotThing) -> bool {
+        match what.kind {
+            SpotKind::Rack => self.choices.floor_racks,
+            _ => self
+                .design
+                .devices
+                .get(what.id.as_str())
+                .is_none_or(|d| !self.choices.floor_leave_out.contains(kinds::kind_of(d))),
+        }
+    }
+
+    /// One click for a floor with only some of its things, such as the cameras for an electrician.
+    fn only_option(&self, stands: &HashSet<&Id>, racks: usize, cx: &Context<Self>) -> Option<AnyElement> {
+        let c = &self.choices;
+        let has_racks = racks > 0;
+        let here = kinds::among(self.design.devices.iter().filter(|d| stands.contains(&d.id)));
+        if here.len() + usize::from(has_racks) < 2 {
+            return None;
+        }
+        // What is kept: kinds of devices, and whether racks are.
+        type Kept = (Kinds, bool);
+        let all: Kept = (here.iter().map(|(kind, _)| kind.clone()).collect(), has_racks);
+        let mut picks: Vec<(Kept, SharedString)> = vec![(all.clone(), "Everything".into())];
+        let point = DeviceType::AccessPoint.label();
+        let both: Kinds = [point, kinds::cameras()].map(String::from).into();
+        if both.is_subset(&all.0) {
+            picks.push(((both, false), "Only access points and cameras".into()));
+        }
+        let one = |(kind, n): &(String, usize)| {
+            ((Kinds::from([kind.clone()]), false), SharedString::from(format!("Only {kind} ({n})")))
+        };
+        picks.extend(here.iter().map(one));
+        if has_racks {
+            picks.push(((Kinds::new(), true), format!("Only racks ({racks})").into()));
+        }
+        // The first of two that come to the same.
+        let mut seen: Vec<Kept> = Vec::new();
+        picks.retain(|(kept, _)| {
+            let new = !seen.contains(kept);
+            seen.push(kept.clone());
+            new
+        });
+        let now: Kept = (all.0.difference(&c.floor_leave_out).cloned().collect(), has_racks && c.floor_racks);
+        if !seen.contains(&now) {
+            picks.push((now.clone(), "Your own choice".into()));
+        }
+        // Another floor may have kinds that this one has not, and they are left out as well.
+        let known = kinds::among(self.design.devices.iter());
+        let choose = Self::pick(cx, move |c, (kept, racks): Kept| {
+            let everything = kept == all.0 && racks == has_racks;
+            for (kind, _) in &known {
+                if everything || kept.contains(kind) {
+                    c.floor_leave_out.remove(kind);
+                } else {
+                    c.floor_leave_out.insert(kind.clone());
+                }
+            }
+            c.floor_racks = racks || everything;
+        });
+        let own = menu("floor-only", "What is on it", &now, picks, choose);
+        let own = div().debug_selector(|| "floor-only".into()).child(own);
+        Some(field("What is on it", own, cx).into_any_element())
     }
 
     /// Whether one of the floors that are taken has no scale.

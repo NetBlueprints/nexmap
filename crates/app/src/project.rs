@@ -221,6 +221,11 @@ impl Project {
         self.unkept
     }
 
+    /// Where its file is.
+    pub fn path(&self) -> PathBuf {
+        self.file.lock().unwrap_or_else(PoisonError::into_inner).path().to_owned()
+    }
+
     pub fn state(&self) -> &SaveState {
         &self.state
     }

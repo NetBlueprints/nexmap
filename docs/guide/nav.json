@@ -114,6 +114,11 @@
           "file": "whereabouts.md",
           "title": "Whereabouts: where everything stands",
           "summary": "Draw the floors and their rooms, and put devices and racks where they are."
+        },
+        {
+          "file": "floor-plans.md",
+          "title": "Floor plans",
+          "summary": "Lay a PDF, a scan or a photo under a floor, give it its size, and replace it later."
         }
       ]
     },

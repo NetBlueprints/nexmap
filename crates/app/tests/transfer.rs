@@ -715,6 +715,52 @@ fn a_safe_copy_leaves_out_the_kinds_that_were_chosen(cx: &mut TestAppContext) {
     assert_eq!((copy.links.len(), copy.spots.len()), (design.links.len() - 2, design.spots.len() - 2));
 }
 
+#[gpui_kit::test]
+fn a_floor_goes_out_with_only_the_cameras_and_access_points(cx: &mut TestAppContext) {
+    let design = nexmap_ground::samples::office();
+    let racks = design.spots.iter().filter(|s| s.what.kind == nexmap_model::SpotKind::Rack).count();
+    assert!(racks > 0);
+    let (bench, cx) = open(cx, design.clone());
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Floor);
+    view.update(cx, |v, cx| v.set(cx, |c| c.rack_picture = RackPicture::Svg));
+    settle(cx);
+    let left = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| (v.choices().floor_leave_out.len(), v.choices().floor_racks))
+    };
+    assert_eq!(left(cx), (0, true));
+    // One thing is taken out by itself, and the menu says that it is a choice of one's own.
+    button(cx, "leave-Cameras");
+    button(cx, "floor-racks");
+    assert_eq!(left(cx), (1, false));
+    // One click for the opposite.
+    button(cx, "floor-only");
+    for key in ["down", "down", "enter"] {
+        press(cx, key);
+    }
+    let kinds: Vec<String> = view.read_with(cx, |v, _| v.choices().floor_leave_out.iter().cloned().collect());
+    assert!(kinds.len() > 3 && !kinds.iter().any(|k| k == "Camera" || k == "Access point"), "{kinds:?}");
+    assert!(cx.debug_bounds("kinds-left-out").is_some() && cx.debug_bounds("leave-Printer").is_some());
+    button(cx, "export-save");
+    bench.answer(cx, "Floor.svg");
+    let text = fs::read_to_string(bench.out("Floor.svg")).unwrap();
+    assert!(text.contains("Camera 1") && text.contains("AP 1"));
+    for gone in ["Desk 1", "Front desk phone", "Main door", "Fridge sensor", "Rack", ">Printer"] {
+        assert!(!text.contains(gone), "{gone}");
+    }
+    assert_eq!(bench.design(cx), design, "the project keeps everything");
+
+    // A safe copy has its own choice. And back to all of it.
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::SafeCopy);
+    view.read_with(cx, |v, _| assert!(v.choices().leave_out.is_empty()));
+    let view = bench.choose(cx, Kind::Floor);
+    button(cx, "floor-only");
+    press(cx, "down");
+    press(cx, "enter");
+    view.read_with(cx, |v, _| assert!(v.choices().floor_leave_out.is_empty() && v.choices().floor_racks));
+}
+
 /// The smallest picture there is, with these words beside it.
 fn picture_and(words: &str) -> ClipboardItem {
     let mut png = std::io::Cursor::new(Vec::new());

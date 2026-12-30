@@ -59,6 +59,8 @@ pub enum On {
     Wall(Id, usize, Place),
     /// A number that stands for several things.
     Group(usize),
+    /// A point that was set to measure from or to, or for a task.
+    Point(usize),
 }
 
 /// What the pointer is doing while a button is down.
@@ -97,6 +99,11 @@ pub enum Drag {
         corners: Vec<Place>,
         wrong: bool,
     },
+    /// A point that was set goes to a better place.
+    Point {
+        i: usize,
+        was: Place,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,10 +136,11 @@ impl Floors {
         let (w, h) = (f64::from(self.size.0), f64::from(self.size.1));
         let Some(plan) = self.open_plan() else { return Eye::default() };
         let all = plans::bounds(&self.doc, plan);
-        // Clear of the tools and what a task says, and of what is said under the drawing.
+        // Clear of the tools, and of what is said under the drawing. A task that says more than
+        // fits there has its room from the start.
         let (gap, foot) = (28., 62.);
-        let card = if self.tool.is_task() { f64::from(self.card_ends) + 12. } else { 0. };
-        let top = card.max(66.);
+        let card = if self.tool.says_much() { f64::from(self.card_ends) + 12. } else { 0. };
+        let top = card.max(72.);
         let room = ((w - gap * 2.).max(40.), (h - top - foot).max(40.));
         let (least, most) = self.limits();
         let scale = (room.0 / all.width.max(1.)).min(room.1 / all.height.max(1.)).clamp(least, most);
@@ -237,6 +245,11 @@ impl Floors {
         let sheet = self.sheet()?;
         let p = self.place_at(at);
         let scale = self.eye.scale;
+        let far = |q: &Place| (q.x - p.x).hypot(q.y - p.y) * scale;
+        let near = self.measured.iter().map(far).enumerate().filter(|(_, far)| *far <= REACH);
+        if let Some((i, _)) = near.min_by(|a, b| a.1.total_cmp(&b.1)) {
+            return Some(On::Point(i));
+        }
         let kept = self.kept.borrow();
         let laid = kept.laid();
         let on = |a: &[f64; 4]| {
@@ -333,7 +346,8 @@ impl Floors {
         }
         self.cross = None;
         let pan = event.button == MouseButton::Middle || self.hand.is_some();
-        let on = self.aim(event.position).filter(|_| !pan && self.tool == Tool::Select);
+        let ours = |on: &On| self.tool == Tool::Select || matches!(on, On::Point(_));
+        let on = self.aim(event.position).filter(|on| !pan && ours(on));
         let extend = event.modifiers.shift || event.modifiers.secondary(cx);
         self.drag = Some(Drag::Pressed { at: event.position, eye: self.eye.at, on, extend });
     }
@@ -348,6 +362,7 @@ impl Floors {
     ) {
         let from = self.place_at(at);
         self.drag = Some(match on {
+            Some(On::Point(i)) if i < self.measured.len() => Drag::Point { i, was: self.measured[i] },
             _ if self.tool == Tool::Room && self.draft.is_empty() && self.hand.is_none() => {
                 let from = self.snap(from).at;
                 Drag::Box { from, to: from }
@@ -394,6 +409,13 @@ impl Floors {
             }
             Some(Drag::Moving { from, by }) => *by = Place { x: to.x - from.x, y: to.y - from.y },
             Some(Drag::Within { to: end, .. }) => *end = to,
+            Some(Drag::Point { i, .. }) => {
+                // Where a corner of the picture belongs is at the rooms, as when it was set.
+                let to = if self.tool == Tool::LineUp && *i % 2 == 1 { self.near_room(to) } else { to };
+                if let Some(point) = self.measured.get_mut(*i) {
+                    *point = to;
+                }
+            }
             Some(Drag::Box { to: end, .. }) if self.tool == Tool::Crop => *end = to,
             Some(Drag::Box { to: end, .. }) => {
                 let snapped = self.snap_with(Aim {
@@ -488,6 +510,10 @@ impl Floors {
                     audio::play(Sound::Place, cx);
                 }
             }
+            Some(Drag::Point { .. }) => {
+                audio::play(Sound::Snap, cx);
+                self.ask_length(window, cx);
+            }
             Some(Drag::Sliding { .. }) | None => self.snapped = was_room.filter(|_| self.tool == Tool::Room),
         }
         cx.notify();
@@ -524,6 +550,10 @@ impl Floors {
     ) {
         if self.hand.is_some() {
             return self.put_down(at, cx);
+        }
+        // A point is there already. Only a corner may belong right beside where it is now.
+        if matches!(on, Some(On::Point(_))) && self.tool != Tool::LineUp {
+            return self.ask_length(window, cx);
         }
         match self.tool {
             Tool::Room => {
@@ -565,16 +595,37 @@ impl Floors {
                     self.change("Add a corner", cx, |doc| outlines::add_corner(doc, &room, i, at));
                 }
                 Some(On::Room(id) | On::Corner(id, _) | On::Wall(id, ..)) => {
+                    // The name of a room is for changing it, and the floor for what stands there.
+                    if clicks > 1 && !self.on_name(&id, at) {
+                        return self.begin_device(Some(at), window, cx);
+                    }
                     self.choose_room(Some(id), cx);
                     audio::play(Sound::Select, cx);
                     if clicks > 1 {
                         self.rename_room(window, cx);
                     }
                 }
+                None if clicks > 1 && self.on_sheet(at) => self.begin_device(Some(at), window, cx),
                 None if !extend => self.choose(Vec::new(), cx),
-                None => {}
+                None | Some(On::Point(_)) => {}
             },
         }
+    }
+
+    /// Whether a point is on the name of a room, or on how large it is.
+    fn on_name(&self, room: &Id, at: Place) -> bool {
+        let (Some(sheet), laid) = (self.sheet(), self.laid()) else { return false };
+        let (x, y) = (at.x * self.eye.scale, at.y * self.eye.scale);
+        laid.rooms.iter().any(|name| {
+            let [left, top, wide, high] = name.area;
+            sheet.rooms.get(name.of).is_some_and(|r| r.outline.id == *room)
+                && (left - 2. ..=left + wide + 2.).contains(&x)
+                && (top - 2. ..=top + high + 2.).contains(&y)
+        })
+    }
+
+    fn on_sheet(&self, at: Place) -> bool {
+        self.open_plan().is_some_and(|p| plans::bounds(&self.doc, p).contains(at))
     }
 
     /// What to come closer to for a number: its room, or all that it stands for.
@@ -630,7 +681,7 @@ impl Floors {
     pub(super) fn spoken(&self, cx: &App) -> SharedString {
         let Some(plan) = self.open_plan() else { return "No floor yet".into() };
         if let Some(hand) = &self.hand {
-            let name = placing::name(&self.doc, &hand.what);
+            let name = self.held_name();
             let room = self.doc.outline_at(&plan.id, hand.at).map(|o| self.room_name(o));
             let room = room.map_or_else(|| "in no room".into(), |r| format!("in {r}"));
             return format!("Placing {name}, {room}. The arrow keys move it, Enter puts it down.").into();
@@ -674,6 +725,7 @@ impl Floors {
                 CursorStyle::ClosedHand
             }
             (Some(Drag::Within { .. }), ..) => CursorStyle::Crosshair,
+            (None, _, Some(On::Point(_))) => CursorStyle::OpenHand,
             (_, tool, _) if tool != Tool::Select => CursorStyle::Crosshair,
             _ if self.hand.is_some() => CursorStyle::ClosedHand,
             (_, _, Some(On::Room(_)) | None) => CursorStyle::Arrow,
@@ -717,7 +769,7 @@ impl Floors {
                     .on_mouse_up_out(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            if this.drag.take().is_some() {
+                            if this.drop_drag() {
                                 cx.notify();
                             }
                         }),
@@ -743,7 +795,9 @@ impl Floors {
             )
             .children(hint.map(|(at, words)| {
                 let at = at - self.origin;
-                let right = f32::from(at.x) > self.size.0 * 0.7;
+                // About as wide as it gets, to the side where there is room for it.
+                let wide = words.chars().count() as f32 * 6.6 + 34.;
+                let right = f32::from(at.x) + wide > self.size.0 && f32::from(at.x) > self.size.0 * 0.4;
                 div()
                     .debug_selector(|| "floor-hint".into())
                     .absolute()
@@ -761,13 +815,16 @@ impl Floors {
                     .whitespace_nowrap()
                     .child(words)
             }))
-            .when(has_floor, |el| el.child(self.tools(window, cx)).child(self.corner(cx)))
+            // What a task says stands where the tools are, so the drawing can stay where it is.
+            .when(has_floor && !self.tool.is_task(), |el| el.child(self.tools(window, cx)))
+            .when(has_floor, |el| el.child(self.corner(cx)))
             .children(self.foot(cx))
             .children(self.task_card(window, cx))
             .children(self.naming_card(window, cx))
             .children(self.first_card(cx))
             .children(self.adding_card(cx))
             .when(self.popup.is_some(), |el| el.children(self.render_popup()))
+            .children(self.picker())
             .drag_over::<Carried>({
                 let spark = Signal::of(cx).spark;
                 move |style, _, _, _| style.bg(spark.opacity(0.04))
@@ -814,7 +871,7 @@ impl Floors {
         match self.aim(at) {
             Some(On::Spot(id)) if !self.picked.contains(&id) => self.choose(vec![id], cx),
             Some(On::Room(id) | On::Corner(id, _) | On::Wall(id, ..)) => self.choose_room(Some(id), cx),
-            None | Some(On::Group(_)) => self.choose(Vec::new(), cx),
+            None | Some(On::Group(_) | On::Point(_)) => self.choose(Vec::new(), cx),
             Some(On::Spot(_)) => {}
         }
     }
@@ -822,14 +879,21 @@ impl Floors {
     /// What is said beside the pointer.
     fn hint(&self) -> Option<(Point<Pixels>, String)> {
         let at = self.pointer?;
-        if self.popup.is_some() || self.naming.is_some() {
+        if self.popup.is_some() || self.naming.is_some() || self.picking.is_some() {
             return None;
         }
         let plan = self.open_plan()?;
         if let Some(hand) = &self.hand {
             let room = self.doc.outline_at(&plan.id, hand.at).map(|o| self.room_name(o));
-            let name = placing::name(&self.doc, &hand.what);
-            return Some((at, room.map_or_else(|| name.clone(), |r| format!("{name} in {r}"))));
+            let name = self.held_name();
+            let words = room.map_or_else(|| name.clone(), |r| format!("{name} in {r}"));
+            // Whoever puts down one mostly has more of them, and has to know how it ends.
+            let words = if hand.new.is_some() {
+                format!("{words}. Click to put it down, Esc to stop.")
+            } else {
+                words
+            };
+            return Some((at, words));
         }
         if self.tool == Tool::Room && self.draft.is_empty() && self.drag.is_none() {
             let words = if self.cross.is_some() {
@@ -838,6 +902,10 @@ impl Floors {
                 "Click corner by corner, or drag from one corner to the other"
             };
             return Some((at, words.into()));
+        }
+        let on_point = matches!(self.hover, Some(On::Point(i)) if i < self.measured.len());
+        if self.drag.is_none() && on_point {
+            return Some((at, "Drag it to correct it".into()));
         }
         if self.drag.is_some() || self.tool != Tool::Select {
             return None;
@@ -882,6 +950,17 @@ impl Floors {
             self.fits = false;
             cx.notify();
         }
+    }
+
+    /// Lets go of what the pointer is doing, as if it had not begun.
+    pub(super) fn drop_drag(&mut self) -> bool {
+        let drag = self.drag.take();
+        if let Some(Drag::Point { i, was }) = &drag
+            && let Some(point) = self.measured.get_mut(*i)
+        {
+            *point = *was;
+        }
+        drag.is_some()
     }
 
     /// Whether this room is being drawn or bent now.

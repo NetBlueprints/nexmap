@@ -378,7 +378,7 @@ fn every_command_is_explained() {
                     "rack-designer.md, rack-cabling.md, rack-3d.md, rack-power.md or rack-handoff.md"
                 }
                 Scope::Plan => "services.md",
-                Scope::Floors => "whereabouts.md",
+                Scope::Floors => "whereabouts.md or floor-plans.md",
                 Scope::Home => "library.md",
                 Scope::Writing => "notes-and-zones.md",
             };

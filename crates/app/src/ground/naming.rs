@@ -12,10 +12,15 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_ground::{outlines, plans::Choice};
+use nexmap_ground::{
+    outlines::{self, RoomChoice},
+    placing,
+    written::Homes,
+};
 use nexmap_model::{Id, Point as Place};
+use nexmap_plan::places;
 
-use super::view::{Floors, Tool};
+use super::view::{Floors, Then, Tool};
 use crate::{
     assets::icon,
     audio::{self, Sound},
@@ -52,7 +57,7 @@ impl Naming {
 /// One line of the list.
 #[derive(Clone)]
 enum Line {
-    Room(Choice),
+    Room(RoomChoice),
     New(String),
     None,
 }
@@ -93,13 +98,21 @@ impl Floors {
         cx.notify();
     }
 
+    /// The corners of what is to be named.
+    fn walls(&self, naming: &Naming) -> Vec<Place> {
+        match &naming.of {
+            Of::New(corners) => corners.clone(),
+            Of::Drawn(id) => self.outline(id).map(|o| o.corners.clone()).unwrap_or_default(),
+        }
+    }
+
     fn lines(&self, cx: &App) -> Vec<Line> {
         let (Some(naming), Some(plan)) = (&self.naming, &self.plan) else { return Vec::new() };
         let typed = naming.typed.read(cx).value().trim().to_owned();
-        let words = typed.to_lowercase();
-        let own = |c: &Choice| c.name.rsplit('/').next().unwrap_or_default().trim().to_lowercase();
-        let mut all = outlines::rooms_to_choose(&self.doc, plan);
-        all.retain(|c| c.name.to_lowercase().contains(&words));
+        let words = places::plainly(&typed);
+        let own = |c: &RoomChoice| places::plainly(c.name.rsplit('/').next().unwrap_or_default());
+        let mut all = outlines::rooms_to_choose(&self.doc, plan, &self.walls(naming));
+        all.retain(|c| places::plainly(&c.name).contains(&words));
         let same = all.iter().any(|c| own(c) == words);
         let mut out: Vec<Line> = Vec::new();
         // Whoever types a name that there is not means a new room.
@@ -144,16 +157,20 @@ impl Floors {
         // The room and its walls are one thing to undo.
         let made = self.change("Draw a room", cx, |doc| {
             let room = match &line {
-                Line::Room(choice) => Some(choice.id.clone()),
-                Line::New(name) => Some(outlines::new_room(doc, &plan, name)?),
+                Line::Room(RoomChoice { id: Some(id), .. }) => Some(id.clone()),
+                Line::New(name) | Line::Room(RoomChoice { name, .. }) => {
+                    Some(outlines::new_room(doc, &plan, name)?)
+                }
                 Line::None => None,
             };
-            match &of {
-                Of::New(corners) => outlines::draw(doc, &plan, corners, room.as_ref()),
-                Of::Drawn(id) => outlines::set_room(doc, id, room.as_ref()).map(|()| id.clone()),
-            }
+            let made = match &of {
+                Of::New(corners) => outlines::draw(doc, &plan, corners, room.as_ref())?,
+                Of::Drawn(id) => outlines::set_room(doc, id, room.as_ref()).map(|()| id.clone())?,
+            };
+            let settled = placing::settle(doc, &made);
+            Ok((made, settled))
         });
-        let Some(made) = made else {
+        let Some((made, settled)) = made else {
             // Nothing that was drawn is lost over it.
             if let Of::New(corners) = of {
                 self.ask_name(corners, window, cx);
@@ -166,12 +183,41 @@ impl Floors {
         self.focus.focus(window, cx);
         self.choose_room(Some(made.clone()), cx);
         let name = self.outline(&made).map(|o| self.room_name(o)).unwrap_or_default();
+        // What is said to be elsewhere is asked about once, for all of it.
+        self.ask_about(&settled.elsewhere);
+        let holds = match settled.here {
+            0 => String::new(),
+            1 => " 1 thing that stands there belongs to it.".into(),
+            n => format!(" {n} things that stand there belong to it."),
+        };
+        let left = self.waiting_for(&made);
+        let waits = match (left, settled.here) {
+            (0, _) => String::new(),
+            (1, 0) => " 1 thing belongs to it.".into(),
+            (n, 0) => format!(" {n} things belong to it."),
+            (n, _) => format!(" {n} more would be there."),
+        };
         // The tool stays, as whoever draws one room mostly draws the next.
         if new && self.tool == Tool::Room {
-            self.say_done(format!("{name} is drawn. Go on with the next one, or press Esc."), cx);
+            let next = if holds.is_empty() && waits.is_empty() {
+                " Go on with the next one, or press Esc."
+            } else {
+                ""
+            };
+            self.say_done(format!("{name} is drawn.{holds}{waits}{next}"), cx);
         } else {
-            self.say_done(format!("This is {name} now."), cx);
+            self.say_done(format!("This is {name} now.{holds}{waits}"), cx);
         }
+        if let Some(said) = self.said.as_mut().filter(|_| left > 0) {
+            said.then = Some(Then::PutAll);
+        }
+    }
+
+    /// How many things belong to the room of an outline and are on no floor yet.
+    pub(super) fn waiting_for(&self, outline: &Id) -> usize {
+        let Some(room) = self.outline(outline).and_then(|o| o.location_id.as_ref()) else { return 0 };
+        let homes = Homes::new(&self.doc);
+        self.waiting.iter().filter(|w| !w.nowhere && homes.belongs(&w.what, room)).count()
     }
 
     pub(super) fn naming_card(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
@@ -179,10 +225,7 @@ impl Floors {
         let theme = cx.theme();
         let (muted, hover, ring) = (theme.muted_foreground, theme.accent, theme.ring);
         let lines = self.lines(cx);
-        let drawn = match &naming.of {
-            Of::New(corners) => corners.clone(),
-            Of::Drawn(id) => self.outline(id).map(|o| o.corners.clone()).unwrap_or_default(),
-        };
+        let drawn = self.walls(naming);
         let rows = lines.into_iter().enumerate().map(|(i, line)| {
             let (glyph, title, about) = match &line {
                 Line::Room(choice) => {

@@ -52,10 +52,11 @@ pub use lesson::Step as LessonStep;
 #[cfg(test)]
 pub(crate) use library::GROUPS as DEVICE_GROUPS;
 pub(crate) use library::look;
-pub use library::{Kind, described, device_icon, device_looks, device_types};
+pub use library::{Kind, choices, described, device_icon, device_looks, device_types};
 #[cfg(test)]
 pub(crate) use panels::SCORE_EXPLAINED;
 pub use panels::{Tab, already_here};
+pub use picker::{Choice as PickerChoice, Picker, PickerEvent};
 pub(crate) use pictures::preview as preview_picture;
 pub(crate) use review::route_round;
 pub use room::with_room;

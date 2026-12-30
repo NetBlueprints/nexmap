@@ -61,18 +61,7 @@ What runs on your machines, once you have [written it down](services.md). It is 
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/exportfloor-dark.webp"><img src="images/exportfloor-light.webp" alt="The export window with a floor on paper: its name and the day at the top, and a scale bar and a legend under it"></picture>
 
-| Choice | Values |
-| --- | --- |
-| **File type** | PDF, PNG or SVG. A PDF has a page for each floor, turned whichever way makes it larger. A picture has one floor. |
-| **Floor** | All of them, or one. It begins with the one that is open. NexMap says which floors are not in the file, and **Take all floors** changes that. |
-| **Names** | Off, each thing says only what kind it is, and rooms and floors have no names |
-| **The plan under it** | The page or drawing under the floor. Only the part that the floor shows is in the file. What is written there can be read, also without **Names**. |
-| **Paper** | A4, A3 or Letter, for a PDF |
-| **Size** | 1 to 4 times, for a PNG |
-
-Where things stand so close together that their names have no room, NexMap says how many. A larger paper has room for more. A floor without a scale says **Not to scale**.
-
-> Measure with the scale bar. Many plans name a scale such as 1:50, and that holds for the paper they were drawn for. In the exported file the plan has another size, so the bar is what counts, and the file says so under it.
+Choose which floors, and what is on them: everything, or only the access points and cameras for an electrician. All choices are under [Give a floor to somebody](floor-plans.md#give-a-floor-to-somebody).
 
 ## Document
 
