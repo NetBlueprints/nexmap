@@ -1718,10 +1718,10 @@ fn three_answers() {
     in_every_group(false);
 }
 
-/// The same, and whether people without needs notice, and what is cut off later or perhaps.
+/// The same, and the parts a network falls into.
 #[test]
 #[ignore = "until the parts are told"]
-fn who_notices_and_what_is_cut_off_later() {
+fn and_the_parts() {
     in_every_group(true);
 }
 
@@ -1809,11 +1809,7 @@ fn in_every_group(all: bool) {
             continue;
         }
         let (asked, answers, _, mut found) = compare(has, rounds(400), seed());
-        let is_later = |what: &str| {
-            ["notices", "cut later", "cut off or not", "parts", "without internet"]
-                .iter()
-                .any(|k| what.starts_with(k))
-        };
+        let is_later = |what: &str| what.starts_with("parts");
         found.retain(|what, _| all || !is_later(what));
         let wrong: usize = found.values().map(|f| f.0).sum();
         bad += wrong;
