@@ -206,9 +206,10 @@ impl AddToDiagram {
     pub fn add(&mut self, cx: &mut Context<Self>) {
         let Some(plan) = self.chosen().filter(|p| !p.is_empty()) else { return };
         let label = "Add rack gear to the diagram";
+        let mut came = (0, 0);
         let done = self.session.update(cx, |session, cx| {
             session.edit(label, cx, |document| {
-                plan.apply(document);
+                came = plan.apply(document);
             })
         });
         // A rule may have taken it back, and the session has said which.
@@ -219,7 +220,7 @@ impl AddToDiagram {
             } else {
                 plan.places.iter().map(|(id, _)| id.clone()).collect()
             };
-            self.session.update(cx, |session, cx| session.notice(plan.summary(), cx));
+            self.session.update(cx, |session, cx| session.notice(DiagramPlan::summary(came), cx));
             cx.emit(Added(ids));
         } else {
             cx.emit(Dismissed);

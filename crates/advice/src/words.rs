@@ -420,13 +420,14 @@ fn power_notes(sums: &Sums, alone: bool, last: bool, notes: &mut Vec<String>) {
         .filter(|d| !says_its_supplies(d))
         .collect();
     // A transfer switch with one input helps nobody until the other is in, and that is no new part.
-    let halves: Vec<&str> = sums
-        .racks
-        .iter()
-        .flat_map(|r| r.power.inputs.values())
-        .filter(|(_, on)| on[0] != on[1])
-        .map(|(name, _)| name.as_str())
-        .collect();
+    let of = |full: bool| -> Vec<&str> {
+        let all = sums.racks.iter().flat_map(|r| {
+            let one = r.power.inputs.iter().filter(|(_, (_, on))| on[0] != on[1]);
+            one.filter(move |(id, _)| r.power.waits_on(id).is_empty() != full)
+        });
+        all.map(|(_, (name, _))| name.as_str()).collect()
+    };
+    let (halves, full) = (of(false), of(true));
     if waits > 0 && last {
         // Nothing is promised of a feed that nobody has drawn.
         let (goes, their) = if lost.len() == 1 { ("goes", "its") } else { ("go", "their") };
@@ -457,6 +458,11 @@ fn power_notes(sums: &Sums, alone: bool, last: bool, notes: &mut Vec<String>) {
             "{} transfer switches have only one input in use. Plug the second one into the other feed, and what hangs on them stays on.",
             more.len()
         )),
+    }
+    if !full.is_empty() {
+        let (has, its) = if full.len() == 1 { ("has", "its") } else { ("have", "their") };
+        let them: Vec<&str> = full;
+        notes.push(format!("{} {has} no free outlet for {its} second input.", names(&them)));
     }
     match silent.as_slice() {
         [] => {}

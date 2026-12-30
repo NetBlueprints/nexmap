@@ -138,7 +138,7 @@ impl Health {
         let score = if faultless { 1. } else { parts.iter().map(|p| p.score).sum::<f64>() / 3. };
         // What is dark takes from the whole, so that every device with power again is seen.
         let dark = power.dark_now().len();
-        let score = score * (1. - DARK * dark as f64 / power.powered().max(1) as f64);
+        let score = score * (1. - DARK * (dark as f64 / power.powered().max(1) as f64).min(1.));
         Self {
             score: power.weighed.then(|| whole(score)),
             dark: (dark > 0).then(|| no_power(dark)),
@@ -233,7 +233,8 @@ fn redundancy(gear: &[&Device], power: &RackPower) -> (f64, String) {
     }
     let dark: usize = reasons.values().sum();
     let imbalance = power.balance(gear).imbalance();
-    let share = |count: usize| count as f64 / power.powered().max(1) as f64;
+    // A transfer switch may be dark beside the gear, and is not counted with it.
+    let share = |count: usize| (count as f64 / power.powered().max(1) as f64).min(1.);
     // What a strip or a UPS takes with it when it gives out is weighed as that, further down.
     let gives = |reason: &DarkReason| matches!(reason, DarkReason::UpsOverload | DarkReason::StripTrips);
     let given: usize = reasons.iter().filter(|(reason, _)| gives(reason)).map(|(_, count)| count).sum();
@@ -271,6 +272,8 @@ fn redundancy(gear: &[&Device], power: &RackPower) -> (f64, String) {
                     Some(switch) => format!("{who} {has} no outlet in {switch}."),
                     None => format!("{who} on one power feed."),
                 },
+                DarkReason::OneInput if count == 1 => "A transfer switch has power on one input only.".into(),
+                DarkReason::OneInput => format!("{count} transfer switches have power on one input only."),
                 DarkReason::TooFewSupplies => format!("{who} {needs} more supplies than one feed leaves."),
                 DarkReason::NoStrip => format!("{who} {has} no PDU on the other feed."),
                 DarkReason::NoOutlet => format!("{who} {has} no free outlet on the other feed."),
@@ -644,6 +647,15 @@ mod tests {
                 keep_feeds(&before, &mut doc);
                 let now = judge(&doc);
                 steps += 1;
+                // Like gear, a transfer switch asks for outlets. Without one that finds none, no less is on.
+                if what == "strip ats" && now.score > was.score {
+                    let leads = crate::power::leads(&before);
+                    let gear: Vec<&Device> = before.devices.iter().collect();
+                    let power = RackPower::with_leads(before.racks.iter().next().unwrap(), &gear, &leads);
+                    assert_ne!(power.inputs[&strip].1, [true; 2], "{case}: {was:?} {now:?}");
+                    was = now;
+                    continue;
+                }
                 fell += usize::from(now.score < was.score);
                 assert!(now.score <= was.score, "{case} {what}: {was:?} {now:?}");
                 was = now;

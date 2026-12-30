@@ -277,8 +277,53 @@ fn agree(document: &Document, what: &str) {
                 assert!(!both || stays, "{what}: with both inputs in, either is enough");
                 assert!(!one || own.plug.is_none() || !stays, "{what}: the only input that gives power");
             }
+            // One that has no power, or that goes with a feed, is told everywhere as gear is.
+            let waits = report.power.waits_on(&device.id);
+            assert!(waits.is_empty() || !both, "{what}: {} waits and has both", device.name);
+            for (feed, failure) in Feed::BOTH.into_iter().zip(&all.failures) {
+                let goes = !both && !report.power.is_open() && !on[feed.other() as usize];
+                let goes = goes && (on[feed as usize] || dark.contains(&device.id));
+                assert_eq!(failure.dark.contains_key(&device.id), goes, "{what}: {}", device.name);
+                let fate = report.power.fate(&device.id, failure).unwrap();
+                assert!(!goes || fate.loses_power, "{what}: {} {}", device.name, fate.text);
+                assert!(!goes || report.health.score != Some(100), "{what}: the score");
+            }
         }
         assert_eq!(report.power.drawn, drawn, "{what}: the cords that are drawn");
+    }
+
+    // No list has a cord planned in nothing.
+    let rows = nexmap_rack::schedules::power_cord_rows(document, nexmap_rack::schedules::Scope::All);
+    for row in &rows {
+        assert!(row.cord != "planned" || !row.outlet.is_empty(), "{what}: {row:?}");
+    }
+    // An outlet that is planned for one thing is never offered to another, and none is where the
+    // lists say that there is no free one.
+    for cable in document.rack_cables.iter() {
+        for (from, to) in following(document, &cable.a_end, &cable.b_end) {
+            let [from, to] = if leads(document).inputs_of(&to.device_id).is_empty()
+                && document.devices.get(to.device_id.as_str()).is_some_and(|d| !is_pdu(d) && !is_rack_ups(d))
+            {
+                [to, from]
+            } else {
+                [from, to]
+            };
+            for power in all.racks.iter().map(|r| &r.power) {
+                for cord in power.cords.iter().chain(power.into_switches()) {
+                    let own = cord.device == from.device_id;
+                    let there =
+                        |p: &nexmap_rack::power::Plug| p.strip == to.device_id && p.port == to.iface_id;
+                    assert!(own || !cord.plug.as_ref().is_some_and(there), "{what}: {to:?} is planned");
+                    let unit = document.devices.get(cord.device.as_str()).unwrap();
+                    let is_it = own
+                        && cord
+                            .supply
+                            .as_ref()
+                            .is_some_and(|s| unit.ports_of(s).any(|p| p.id == from.iface_id));
+                    assert!(!is_it || !power.finds_no_outlet(cord), "{what}: {from:?} finds none");
+                }
+            }
+        }
     }
 
     // A cord that nobody has drawn yet is planned where the cable tool offers it.
@@ -649,4 +694,141 @@ fn the_next_cord_goes_on_the_other_feed() {
         }
         assert!(asked > 0, "{name}");
     }
+}
+
+/// Servers with two supplies and a transfer switch, on two strips with so many outlets.
+fn crowded(servers: i32, outlets: [usize; 2]) -> (Document, Id) {
+    use nexmap_rack::{catalogue::gear, placement::mount_new};
+    let mut document = Document::new("Crowded");
+    let rack = nexmap_model::Rack::new("R1", 42);
+    let rack_id = rack.id.clone();
+    document.racks.insert(rack);
+    let mut add = |key: &str, ru, name: String, feed: nexmap_model::PowerFeed| {
+        let made = gear(key).unwrap();
+        let id = mount_new(&mut document, made, rack_id.as_str(), &made.slot(ru, 1)).unwrap();
+        document.devices.update(id.as_str(), |d| (d.name, d.power_feed) = (name, Some(feed)));
+        id
+    };
+    use nexmap_model::PowerFeed::{A, B, Both};
+    let strips = [add("pdu-1u", 1, "PA".into(), A), add("pdu-1u", 2, "PB".into(), B)];
+    let switch = add("transfer", 3, "ATS".into(), Both);
+    for n in 0..servers {
+        add("server-1u", 4 + n, format!("S{}", n + 1), Both);
+    }
+    for (strip, count) in strips.iter().zip(outlets) {
+        document.devices.update(strip.as_str(), |d| {
+            let is_out: Vec<bool> =
+                d.interfaces.iter().map(|p| nexmap_rack::power::is_outlet(d, p)).collect();
+            let mut is_out = is_out.into_iter();
+            d.interfaces.retain(|_| is_out.next() == Some(false));
+            for n in 1..=count {
+                let kind = Some("C13 outlet".into());
+                d.interfaces.push(nexmap_model::Interface {
+                    kind,
+                    ..nexmap_model::Interface::new(format!("C13-{n}"))
+                });
+            }
+        });
+    }
+    (document, switch)
+}
+
+/// The rows of a unit in the list of cords: feed, strip, outlet and whether it is drawn.
+fn cords_of(document: &Document, name: &str) -> Vec<String> {
+    let rows = nexmap_rack::schedules::power_cord_rows(document, nexmap_rack::schedules::Scope::All);
+    let own = rows.into_iter().filter(|r| r.device == name);
+    let mut out: Vec<_> =
+        own.map(|r| [&r.feed, &r.strip, &r.outlet, r.cord].join(" ").trim().to_owned()).collect();
+    out.sort();
+    out
+}
+
+/// With all outlets taken by servers, its inputs were planned in nothing, and it was said to go on.
+#[test]
+fn a_transfer_switch_that_finds_no_outlet_is_said_to_have_none() {
+    let none = |feed| format!("{feed} no free outlet");
+    // The outlets of the strips, the rows of the switch, and what it does when either feed fails.
+    for (outlets, rows, fates) in [
+        ([9, 9], ["A PA C13-9 planned".into(), "B PB C13-9 planned".into()], ["goes on", "goes on"]),
+        ([8, 8], [none("A"), none("B")], ["no power now", "no power now"]),
+        ([9, 8], ["A PA C13-9 planned".into(), none("B")], ["no free outlet on feed B", "carries"]),
+        ([8, 9], [none("A"), "B PB C13-9 planned".into()], ["carries", "no free outlet on feed A"]),
+    ] {
+        let (document, switch) = crowded(8, outlets);
+        let what = format!("{outlets:?}");
+        in_every_state(&document, &what);
+        assert_eq!(cords_of(&document, "ATS"), rows, "{what}");
+        let all = analyse(&document, Focus::default());
+        let report = &all.racks[0];
+        for (failure, says) in all.failures.iter().zip(fates) {
+            let fate = report.power.fate(&switch, failure).unwrap();
+            assert!(fate.text.contains(says), "{what}: {}", fate.text);
+        }
+        let well = outlets == [9, 9];
+        assert_eq!(report.health.score == Some(100), well, "{what}");
+        assert_eq!(report.health.biggest_risk().contains("No risks"), well, "{what}");
+        for (feed, count) in Feed::BOTH.into_iter().zip(outlets) {
+            let id = format!("pdu-outlets-{}-{feed}", report.rack);
+            assert_eq!(all.suggestions.iter().any(|s| s.id == id), count == 8, "{what}: {id}");
+            let strip = &report.power.strips.iter().find(|s| s.load.feed == feed && s.name != "ATS").unwrap();
+            assert_eq!((strip.outlets_used, strip.outlets), (count, count), "{what}");
+        }
+        let helps = look(&document, Scope::Racks, &|| false, &mut |_| {}).unwrap();
+        let said = format!("{:?} {:?}", helps.lines, helps.notes);
+        assert_eq!(said.contains("Nothing goes dark here"), well, "{what}: {said}");
+    }
+    // One input is drawn, and the strip of the other is full.
+    for (strip, rows) in
+        [("PA", ["A PA C13-1 drawn".into(), none("B")]), ("PB", [none("A"), "B PB C13-1 drawn".into()])]
+    {
+        let (mut document, switch) = crowded(8, [9, 9]);
+        let taken = if strip == "PA" { "PB" } else { "PA" };
+        let id = document.devices.iter().find(|d| d.name == taken).unwrap().id.clone();
+        document.devices.update(id.as_str(), |d| drop(d.interfaces.pop()));
+        let end = |name: &str, out: bool| {
+            let device = document.devices.iter().find(|d| d.name == name).unwrap();
+            let is = |p: &&nexmap_model::Interface| nexmap_rack::power::is_outlet(device, p) == out;
+            let port = device.interfaces.iter().find(is).unwrap();
+            nexmap_model::PortRef { device_id: device.id.clone(), iface_id: port.id.clone() }
+        };
+        let (from, to) = (end("ATS", false), end(strip, true));
+        connect(&mut document, from.clone(), to.clone(), "#2563eb", Default::default()).unwrap();
+        in_every_state(&document, strip);
+        assert_eq!(cords_of(&document, "ATS"), rows, "{strip}");
+        assert_eq!(following(&document, &from, &to), [], "{strip}");
+        let left = nexmap_rack::cabling::left_without(&document, &from, &to).unwrap();
+        assert_eq!((left.0.device_id, left.1.to_string()), (switch, taken[1..].into()));
+        // With an outlet free it is only not plugged in yet, and that is offered.
+        document.devices.update(id.as_str(), |d| {
+            d.interfaces.push(nexmap_model::Interface {
+                kind: Some("C13 outlet".into()),
+                ..nexmap_model::Interface::new("C13-9")
+            });
+        });
+        assert!(cords_of(&document, "ATS").iter().any(|r| r.contains("not plugged in")), "{strip}");
+        assert_eq!(following(&document, &from, &to).len(), 1, "{strip}");
+    }
+}
+
+/// Nine servers on strips of eight: the last one has no outlet, and was offered that of another.
+#[test]
+fn nothing_is_offered_where_the_list_says_that_no_outlet_is_free() {
+    let (document, switch) = crowded(9, [8, 8]);
+    let document = without(&document, |d| d.id == switch);
+    in_every_state(&document, "nine");
+    assert_eq!(cords_of(&document, "S1"), ["A no free outlet", "B no free outlet"]);
+    let server = document.devices.iter().find(|d| d.name == "S1").unwrap();
+    let inlet = server.ports_of(&supplies_of(server)[0].part.id).next().unwrap().id.clone();
+    let strip = document.devices.iter().find(|d| d.name == "PA").unwrap();
+    let outlet =
+        strip.interfaces.iter().find(|p| nexmap_rack::power::is_outlet(strip, p)).unwrap().id.clone();
+    let from = nexmap_model::PortRef { device_id: server.id.clone(), iface_id: inlet };
+    let to = nexmap_model::PortRef { device_id: strip.id.clone(), iface_id: outlet };
+    let mut document = document.clone();
+    connect(&mut document, from.clone(), to.clone(), "#2563eb", Default::default()).unwrap();
+    agree(&document, "nine, one drawn");
+    assert_eq!(cords_of(&document, "S1"), ["A PA C13-1 drawn", "B no free outlet"]);
+    assert_eq!(following(&document, &from, &to), []);
+    let left = nexmap_rack::cabling::left_without(&document, &from, &to).unwrap();
+    assert_eq!((left.0.device_id, left.1), (from.device_id, Feed::B));
 }

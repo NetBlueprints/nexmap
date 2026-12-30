@@ -618,7 +618,7 @@ fn the_cable_tool_takes_the_power_port_that_fits_the_other_end(cx: &mut TestAppC
     };
     let (switch, strip, server) = (grip(8), grip(2), grip(5));
     for (from, to, ends) in [
-        (switch, strip, ["ats PSU 1", "pdu C13-2"]),
+        (switch, strip, ["ats PSU 1", "pdu C13-3"]),
         (switch, server, ["ats C13-1", "srv PSU 1"]),
         (server, strip, ["srv PSU 2", "pdu C13-1"]),
     ] {
@@ -1225,6 +1225,51 @@ fn the_cable_tool_takes_the_outlet_that_the_details_name(cx: &mut TestAppContext
     let mut all = document.clone();
     connect_all(&mut all, &plan, "#2563eb", Default::default()).unwrap();
     assert_eq!(planned(&all), plan);
+}
+
+/// The bar offered an outlet that is planned for other gear once the strip was full.
+#[gpui_kit::test]
+fn a_supply_that_no_outlet_is_free_for_is_offered_none(cx: &mut TestAppContext) {
+    use nexmap_model::{Interface, PowerFeed};
+    let mut document = Document::new("Full");
+    document.racks.insert(Rack { id: "r1".into(), ..Rack::new("r1", 24) });
+    for (id, ru, feed) in [("pa", 1, PowerFeed::A), ("pb", 2, PowerFeed::B)] {
+        device(&mut document, id, "pdu-1u", "r1", ru);
+        document.devices.update(id, |d| {
+            d.power_feed = Some(feed);
+            let outlet = |n| Interface {
+                id: format!("{id}-{n}").as_str().into(),
+                kind: Some("C13 outlet".into()),
+                ..Interface::new(format!("C13-{}", n + 1))
+            };
+            d.interfaces = (0..8).map(outlet).collect();
+        });
+    }
+    for n in 1..=9 {
+        device(&mut document, &format!("s{n}"), "server-1u", "r1", 3 + n);
+        document.devices.update(&format!("s{n}"), |d| d.power_feed = Some(PowerFeed::Both));
+    }
+    let last = document.devices.get("s1").unwrap();
+    let inlets: Vec<PortRef> = nexmap_rack::parts::supplies_of(last)
+        .iter()
+        .map(|s| last.ports_of(&s.part.id).next().unwrap())
+        .map(|p| PortRef { device_id: last.id.clone(), iface_id: p.id.clone() })
+        .collect();
+    let (session, view, _, cx) = open(document, cx);
+    let cables = |cx: &mut VisualTestContext| session.read_with(cx, |s, _| s.document().rack_cables.len());
+    view.update(cx, |v, cx| v.connect(inlets[0].clone(), port("pa", 0), cx)).unwrap();
+    settle(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.run_left()), 0);
+    assert!(cx.debug_bounds("rack-run").is_some(), "it is said in words where the next one would be");
+    view.update(cx, |v, cx| v.continue_run(1, cx));
+    assert_eq!(cables(cx), 1);
+    let said = view.read_with(cx, |v, _| v.notice_words()).unwrap();
+    assert!(said.starts_with("No free outlet on feed B for "), "{said}");
+    // By hand any free outlet can be taken, and the plan makes room.
+    view.update(cx, |v, cx| v.connect(inlets[1].clone(), port("pb", 0), cx)).unwrap();
+    settle(cx);
+    assert_eq!(cables(cx), 2);
+    assert!(cx.debug_bounds("rack-run").is_none());
 }
 
 #[gpui_kit::test]

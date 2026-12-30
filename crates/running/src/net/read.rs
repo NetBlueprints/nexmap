@@ -79,6 +79,9 @@ impl Net {
                 if is_transfer_switch(device) {
                     // An input on each feed that there is, in what the racks have it in. With no
                     // strip in the rack both are in the wall.
+                    if dark.contains(&device.id) {
+                        continue;
+                    }
                     let on = power.inputs.get(&device.id).map_or([false; 2], |(_, on)| *on);
                     for feed in Feed::BOTH.into_iter().filter(|f| on == [false; 2] || on[*f as usize]) {
                         let planned = power.input_on(&device.id, feed).filter(|_| on[feed as usize]);

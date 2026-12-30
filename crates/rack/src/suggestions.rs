@@ -658,7 +658,10 @@ fn power(list: &mut List, fleet: &Fleet, report: &RackReport) {
                 n => format!("Only one of the {n} inputs of {own} has power"),
             },
             format!("{name}: it is on feed {there} alone, and goes dark with it."),
-            format!("Plug the second input of {} into feed {missing}", short(own)),
+            match power.waits_on(switch).contains(&missing) {
+                true => format!("Give the second input of {} an outlet on feed {missing}", short(own)),
+                false => format!("Plug the second input of {} into feed {missing}", short(own)),
+            },
         );
         (s.rack, s.objects) = (Some(id.clone()), vec![switch.clone()]);
     }

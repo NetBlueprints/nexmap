@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui_kit::{ClipboardItem, Context};
-use nexmap_rack::copy::Copied;
+use nexmap_rack::copy::{Copied, Stock};
 
 use super::view::RackDesigner;
 use crate::audio::{self, Sound};
@@ -90,13 +90,15 @@ impl RackDesigner {
         let Some(rack) = here else {
             return self.refuse("Add a rack first, then paste the gear into it.", cx);
         };
+        let before = Stock::of(self.document());
         let done = self.attempt(label, cx, |d| copied.paste_gear(d, rack.as_str()));
         if let Some(ids) = done {
             audio::play(Sound::Place, cx);
             self.edited(cx);
             self.session.update(cx, |s, cx| s.select(ids.into_iter().collect(), false, cx));
             let name = self.document().racks.get(rack.as_str()).map(|r| r.name.clone()).unwrap_or_default();
-            self.say_done(format!("Added {} to {name}.", copied.describe()), cx);
+            let came = Stock::of(self.document()).since(before);
+            self.say_done(format!("Added {came} to {name}."), cx);
         }
     }
 }

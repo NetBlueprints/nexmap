@@ -49,19 +49,29 @@ pub fn rating_label(strip: &Device) -> String {
 /// What a list says of a transfer switch, and of what is in it.
 pub const BOTH_FEEDS: &str = "A and B";
 
-/// What there is to say of the inputs of a transfer switch.
-pub fn inputs_words(on: Option<Reach>) -> &'static str {
-    match on {
-        Some([true, false]) => {
-            "Only an input on feed A has power. Plug the other one into feed B, or what is in it goes dark with feed A."
+/// What there is to say of the inputs of a transfer switch: the feeds that it has, and those on
+/// which it waits for an outlet.
+pub fn inputs_words(on: Reach, waits: &[Feed]) -> String {
+    let has = |feed: Feed| {
+        let (feed, other) = (feed, feed.other());
+        let to_do = match waits.contains(&other) {
+            true => format!("No free outlet is left on feed {other}, so"),
+            false => format!("Plug the other one into feed {other}, or"),
+        };
+        format!("Only an input on feed {feed} has power. {to_do} what is in it goes dark with feed {feed}.")
+    };
+    match (on, waits) {
+        ([true, false], _) => has(Feed::A),
+        ([false, true], _) => has(Feed::B),
+        ([true, true], _) => {
+            "It has an input on feed A and one on feed B. What is in it stays on when one of them fails."
+                .into()
         }
-        Some([false, true]) => {
-            "Only an input on feed B has power. Plug the other one into feed A, or what is in it goes dark with feed B."
+        (_, []) => {
+            "It takes an input on feed A and one on feed B. Nothing in this rack gives it power yet.".into()
         }
-        Some([false, false]) => {
-            "It takes an input on feed A and one on feed B. Nothing in this rack gives it power yet."
-        }
-        _ => "It has an input on feed A and one on feed B. What is in it stays on when one of them fails.",
+        (_, [one]) => format!("It has no power: no free outlet is left on feed {one}."),
+        _ => "It has no power: no free outlet is left on feed A, nor on feed B.".into(),
     }
 }
 
@@ -181,6 +191,11 @@ impl<'a> Outlets<'a> {
         self.take_at(self.nearest_fit(height, takes, |o| o.strip.id == *source)?)
     }
 
+    /// The free outlet nearest to a height that is on one of some sources.
+    fn take_among(&mut self, sources: &BTreeSet<Id>, height: f64, takes: Connector) -> Option<Plug> {
+        self.take_at(self.nearest_fit(height, takes, |o| sources.contains(&o.strip.id))?)
+    }
+
     fn nearest_fit(&self, height: f64, takes: Connector, is_one: impl Fn(&Outlet) -> bool) -> Option<usize> {
         let that = |fit| self.nearest_that(height, |o| is_one(o) && goes_in(o, takes, fit));
         that(is_alike)
@@ -268,6 +283,8 @@ pub struct Leads<'a> {
     inputs: Inputs<'a>,
     /// The feeds of every source in the design.
     reach: HashMap<&'a Id, Reach>,
+    /// Feeds on which an input of a transfer switch, that nobody has drawn, finds no outlet.
+    short: BTreeSet<(Id, Feed)>,
 }
 
 impl<'a> Leads<'a> {
@@ -319,7 +336,42 @@ pub fn leads(document: &Document) -> Leads<'_> {
         }
     }
     let sources: Vec<&Device> = document.devices.iter().filter(is_source).collect();
-    out.reach = reaches(&sources, &out.inputs);
+    out.reach = reaches(&sources, &out.inputs, &out.short);
+    let loose = |d: &&&Device| is_transfer_switch(d) && !out.inputs.contains_key(&d.id);
+    let racks: BTreeSet<&Id> = sources.iter().filter(loose).filter_map(|d| d.rack_id.as_ref()).collect();
+    if !racks.is_empty() {
+        let fleet = Fleet::new(document);
+        let gear: Vec<&[&Device]> = racks.iter().map(|rack| fleet.gear_in(rack.as_str())).collect();
+        settle(&sources, &gear, &mut out);
+    }
+    out
+}
+
+/// Takes the feeds off transfer switches on which the plan has no outlet left for their input. What
+/// was planned in such a switch goes elsewhere then, which may leave another one without.
+fn settle<'a>(sources: &[&'a Device], racks: &[&[&Device]], leads: &mut Leads<'a>) {
+    loop {
+        let short: Vec<(Id, Feed)> = racks.iter().flat_map(|gear| without_outlet(gear, leads)).collect();
+        if short.is_empty() {
+            return;
+        }
+        leads.short.extend(short);
+        leads.reach = reaches(sources, &leads.inputs, &leads.short);
+    }
+}
+
+/// The transfer switches of a rack that count as being on a feed, and have no outlet there.
+fn without_outlet(gear: &[&Device], leads: &Leads) -> Vec<(Id, Feed)> {
+    let sources = Sources::new(gear, leads);
+    let (_, inputs) = plan_cords(gear, leads, &sources);
+    let mut out = Vec::new();
+    for switch in gear.iter().filter(|d| is_transfer_switch(d) && leads.inputs_of(&d.id).is_empty()) {
+        for feed in Feed::BOTH.into_iter().filter(|f| leads.feeds_on(&switch.id)[*f as usize]) {
+            if !inputs.iter().any(|(id, on, _)| *id == switch.id && *on == feed) {
+                out.push((switch.id.clone(), feed));
+            }
+        }
+    }
     out
 }
 
@@ -483,8 +535,12 @@ pub fn keep_feeds(before: &Document, after: &mut Document) {
 /// The feeds that keep each source on. A strip or a UPS is on the feed it says, and on both
 /// where it is plugged into a transfer switch that is. The switch is on those of what it is
 /// plugged into. Until a cord of it is drawn, it counts as plugged in wherever its rack has
-/// something on a feed.
-fn reaches<'a>(sources: &[&'a Device], inputs: &Inputs) -> HashMap<&'a Id, Reach> {
+/// something on a feed, but for those in `short`.
+fn reaches<'a>(
+    sources: &[&'a Device],
+    inputs: &Inputs,
+    short: &BTreeSet<(Id, Feed)>,
+) -> HashMap<&'a Id, Reach> {
     let mut there: HashMap<&Option<Id>, (Reach, bool)> = HashMap::new();
     for source in sources.iter().filter(|d| d.rack_id.is_some() && !is_transfer_switch(d)) {
         // What is itself in a transfer switch cannot feed one.
@@ -508,7 +564,8 @@ fn reaches<'a>(sources: &[&'a Device], inputs: &Inputs) -> HashMap<&'a Id, Reach
         let open = named.is_empty() || named.len() < supplies_of(d).len();
         // With no strip in the rack its power is not drawn that far.
         let has = there.get(&d.rack_id).filter(|t| t.1).map_or([false; 2], |t| t.0);
-        Feed::BOTH.map(|feed| has[feed as usize] && (open || named.contains(&&feed.into())))
+        let finds = |feed: Feed| short.is_empty() || !short.contains(&(d.id.clone(), feed));
+        Feed::BOTH.map(|feed| has[feed as usize] && (open || named.contains(&&feed.into())) && finds(feed))
     };
     let mut out: HashMap<&Id, Reach> = sources.iter().map(|d| (&d.id, first(d))).collect();
     // Along the cords, which are few and may even go round.
@@ -576,8 +633,7 @@ impl<'a> Sources<'a> {
     fn new(gear: &[&'a Device], leads: &Leads) -> Self {
         let sources: Vec<&Device> =
             gear.iter().copied().filter(|d| d.device_type == DeviceType::Ups).collect();
-        let alone = leads.reach.is_empty().then(|| reaches(&sources, &leads.inputs));
-        let known = alone.as_ref().unwrap_or(&leads.reach);
+        let known = &leads.reach;
         // Those of the rack, and those elsewhere that something in it is plugged into.
         let ports = gear.iter().filter(|_| !leads.cords.is_empty()).flat_map(|d| {
             let named = d.interfaces.iter().filter(|p| p.part_id.is_some());
@@ -636,8 +692,8 @@ impl<'a> Sources<'a> {
         near(&self.strips).or_else(|| near(&self.batteries))
     }
 
-    /// Where the cords of strips and transfer switches are that nobody has drawn: in the UPS on
-    /// their feed, as far as there is one, and a switch on each feed that it has.
+    /// Where the cords of strips are that nobody has drawn: in the UPS on their feed, as far as
+    /// there is one.
     fn waiting(&self, leads: &Leads) -> Vec<(&'a Device, &'a Device)> {
         let loose = |d: &&Device| leads.inputs_of(&d.id).is_empty();
         let strips = self.strips.iter().filter(|(d, _)| !is_transfer_switch(d) && loose(d));
@@ -645,16 +701,7 @@ impl<'a> Sources<'a> {
             let fits = self.batteries.iter().filter(|(s, on)| *on == feed && self.free.contains(&s.id));
             fits.map(|(s, _)| *s).min_by_key(|s| s.ru.unwrap_or(1).abs_diff(d.ru.unwrap_or(1)))
         };
-        let mut out: Vec<(&Device, &Device)> =
-            strips.filter_map(|(d, feed)| Some((*d, near(*feed, d)?))).collect();
-        let one_sided = self.strips.iter().map(|(d, _)| *d).filter(|d| is_transfer_switch(d));
-        for switch in self.switches.iter().copied().chain(one_sided).filter(loose) {
-            let on = self.reach.get(&switch.id).copied().unwrap_or_default();
-            for feed in Feed::BOTH.into_iter().filter(|f| on[*f as usize]) {
-                out.extend(self.nearest(feed, switch).filter(|s| is_battery(s)).map(|s| (switch, s)));
-            }
-        }
-        out
+        strips.filter_map(|(d, feed)| Some((*d, near(*feed, d)?))).collect()
     }
 }
 
@@ -737,11 +784,17 @@ fn plan_cords(gear: &[&Device], leads: &Leads, sources: &Sources) -> (Vec<PowerC
     let mut cords = Vec::new();
     let mut inputs = Vec::new();
     for feed in Feed::BOTH {
-        let mut outlets = Outlets::new(strips.iter().filter(|s| s.1 == feed).map(|s| &s.0));
-        for plug in wanted.iter().filter_map(|(.., plug)| plug.as_ref()) {
-            outlets.take(&plug.strip, &plug.port);
-        }
-        chained.iter().for_each(|(source, port)| outlets.take(source, port));
+        let on = |halves: bool| {
+            let own = strips.iter().filter(move |s| s.1 == feed && is_transfer_switch(s.0) == halves);
+            let mut outlets = Outlets::new(own.map(|s| &s.0));
+            for plug in wanted.iter().filter_map(|(.., plug)| plug.as_ref()) {
+                outlets.take(&plug.strip, &plug.port);
+            }
+            chained.iter().for_each(|(source, port)| outlets.take(source, port));
+            outlets
+        };
+        // A transfer switch with one input has nothing over the strip that it is in, so it comes last.
+        let (mut outlets, mut halves) = (on(false), on(true));
         // What the strips have no outlet for goes into the UPS itself, where that has any left.
         let mut spare = Outlets::new(batteries.iter().filter(|s| s.1 == feed).map(|s| &s.0));
         for plug in wanted.iter().filter_map(|(.., plug)| plug.as_ref()) {
@@ -749,20 +802,32 @@ fn plan_cords(gear: &[&Device], leads: &Leads, sources: &Sources) -> (Vec<PowerC
         }
         chained.iter().for_each(|(source, port)| spare.take(source, port));
         for (taker, from) in waiting.iter().filter(|(_, from)| feed_of_source(from) == feed) {
-            let input = if is_transfer_switch(taker) { input_of(taker, feed) } else { None };
-            let takes = takes(taker, input);
-            let plug = spare
-                .take_on(&from.id, centre(taker), takes)
-                .or_else(|| spare.take_nearest(centre(taker), takes));
-            if is_transfer_switch(taker) {
-                inputs.extend(plug.map(|plug| (taker.id.clone(), feed, plug)));
+            let none = Connector::Unknown;
+            spare.take_on(&from.id, centre(taker), none).or_else(|| spare.take_nearest(centre(taker), none));
+        }
+        // The switches whose inputs are on this feed, where nobody has drawn them. With no strip there
+        // they go in a UPS, and before the gear.
+        let is_loose = |d: &&&Device| is_transfer_switch(d) && leads.inputs_of(&d.id).is_empty();
+        let is_on = |d: &&&Device| sources.reach.get(&d.id).is_some_and(|on| on[feed as usize]);
+        let loose: Vec<&Device> = gear.iter().filter(is_loose).filter(is_on).copied().collect();
+        let into_one = |outlets: &mut Outlets, switch: &Device| {
+            let takes = takes(switch, input_of(switch, feed));
+            let own = sources.nearest(feed, switch);
+            own.and_then(|s| outlets.take_on(&s.id, centre(switch), takes))
+                .or_else(|| outlets.take_among(&sources.free, centre(switch), takes))
+        };
+        let mut plugged: Vec<Input> = Vec::new();
+        for switch in &loose {
+            if sources.nearest(feed, switch).is_some_and(is_battery) {
+                plugged.extend(into_one(&mut spare, switch).map(|plug| (switch.id.clone(), feed, plug)));
             }
         }
         for (unit, supply, _, plug) in wanted.iter().filter(|(_, _, on, _)| *on == feed) {
             let mut plug = plug
                 .clone()
                 .or_else(|| outlets.take_nearest(centre(unit), into(unit, supply)))
-                .or_else(|| spare.take_nearest(centre(unit), into(unit, supply)));
+                .or_else(|| spare.take_nearest(centre(unit), into(unit, supply)))
+                .or_else(|| halves.take_nearest(centre(unit), into(unit, supply)));
             if !(strips.is_empty() && batteries.is_empty()) && !is_named(unit, supply) {
                 // Where its own feed has no outlet left, one of the switch is better than none.
                 plug = plug.or_else(|| switched.take_nearest(centre(unit), into(unit, supply)));
@@ -770,12 +835,13 @@ fn plan_cords(gear: &[&Device], leads: &Leads, sources: &Sources) -> (Vec<PowerC
             let drawn = supply.as_ref().is_some_and(|part| leads.in_supply(unit, part).is_some());
             cords.push(PowerCord { device: unit.id.clone(), supply: supply.clone(), feed, plug, drawn });
         }
-        for switch in gear.iter().filter(|d| is_transfer_switch(d) && leads.inputs_of(&d.id).is_empty()) {
-            let source = sources.nearest(feed, switch).filter(|s| !is_battery(s));
-            let takes = takes(switch, input_of(switch, feed));
-            let plug = source.and_then(|s| outlets.take_on(&s.id, centre(switch), takes));
-            inputs.extend(plug.map(|plug| (switch.id.clone(), feed, plug)));
+        for switch in loose {
+            if !plugged.iter().any(|(id, ..)| *id == switch.id) {
+                let plug = into_one(&mut outlets, switch).or_else(|| into_one(&mut spare, switch));
+                plugged.extend(plug.map(|plug| (switch.id.clone(), feed, plug)));
+            }
         }
+        inputs.extend(plugged);
     }
     (cords, inputs)
 }
@@ -798,9 +864,17 @@ struct Carried {
 
 /// Puts what is on a source on what that is plugged into as well, so that a strip knows of the
 /// load of a transfer switch.
-fn pass_on(gear: &[&Device], leads: &Leads, sources: &Sources, carried: &mut HashMap<Id, Carried>) {
-    for (_, source) in sources.waiting(leads) {
-        carried.entry(source.id.clone()).or_default().used += 1;
+fn pass_on(
+    gear: &[&Device],
+    leads: &Leads,
+    sources: &Sources,
+    planned: &[Input],
+    carried: &mut HashMap<Id, Carried>,
+) {
+    let waiting = sources.waiting(leads);
+    let into = waiting.iter().map(|(_, source)| &source.id);
+    for source in into.chain(planned.iter().map(|(.., plug)| &plug.strip)) {
+        carried.entry(source.clone()).or_default().used += 1;
     }
     let own = carried.clone();
     for device in gear.iter().filter(|d| d.device_type == DeviceType::Ups) {
@@ -808,7 +882,6 @@ fn pass_on(gear: &[&Device], leads: &Leads, sources: &Sources, carried: &mut Has
         let mut on = vec![(&device.id, load)];
         let mut seen = BTreeSet::from([&device.id]);
         while let Some((at, load)) = on.pop() {
-            // Where nobody has drawn it, a switch counts as being in the nearest strip of a feed.
             let mut inputs: Vec<(&Id, Reach)> = Vec::new();
             for (source, _) in leads.inputs_of(at) {
                 inputs.push((&source.id, sources.reach.get(&source.id).copied().unwrap_or_default()));
@@ -816,15 +889,8 @@ fn pass_on(gear: &[&Device], leads: &Leads, sources: &Sources, carried: &mut Has
                     carried.entry(source.id.clone()).or_default().used += 1;
                 }
             }
-            let planned = sources.switches.iter().find(|d| d.id == *at);
-            if let Some(switch) = planned.filter(|_| inputs.is_empty()) {
-                for feed in
-                    Feed::BOTH.into_iter().filter(|f| sources.reach.get(at).is_some_and(|on| on[*f as usize]))
-                {
-                    if let Some(strip) = sources.nearest(feed, switch) {
-                        inputs.push((&strip.id, Feed::BOTH.map(|f| f == feed)));
-                    }
-                }
+            for (_, feed, plug) in planned.iter().filter(|(id, ..)| id == at) {
+                inputs.push((&plug.strip, Feed::BOTH.map(|f| f == *feed)));
             }
             for (i, (source, _)) in inputs.iter().enumerate() {
                 // The first input has it, and the next one that is on takes over.
@@ -975,6 +1041,8 @@ pub struct RackPower {
     pub inputs: BTreeMap<Id, (String, Reach)>,
     /// The cords of the inputs of transfer switches. One without a plug has no power.
     input_cords: Vec<PowerCord>,
+    /// The feeds on which an input that nobody has drawn finds no outlet, by the switch.
+    short: HashMap<Id, Vec<Feed>>,
     /// Whether the feeds could carry all that is meant to be on them, with an outlet or without:
     /// so gear that loses its outlet is no relief.
     pub overbooked: bool,
@@ -992,6 +1060,16 @@ impl RackPower {
 
     /// The same, with the cords that are recorded: see [`leads`].
     pub fn with_leads(rack: &Rack, gear: &[&Device], leads: &Leads) -> Self {
+        let mut alone = Leads::new();
+        let leads = if leads.reach.is_empty() {
+            let own: Vec<&Device> =
+                gear.iter().copied().filter(|d| d.device_type == DeviceType::Ups).collect();
+            alone.reach = reaches(&own, &alone.inputs, &alone.short);
+            settle(&own, &[gear], &mut alone);
+            &alone
+        } else {
+            leads
+        };
         let sources = Sources::new(gear, leads);
         let (cords, planned) = plan_cords(gear, leads, &sources);
         let mut by_device: HashMap<Id, Vec<usize>> = HashMap::new();
@@ -1081,7 +1159,7 @@ impl RackPower {
                 }
             }
         }
-        pass_on(gear, leads, &sources, &mut carried);
+        pass_on(gear, leads, &sources, &planned, &mut carried);
         for strip in &mut strips {
             let Some(own) = carried.get(&strip.strip) else { continue };
             strip.outlets_used = own.used;
@@ -1117,10 +1195,14 @@ impl RackPower {
         for switch in gear.iter().filter(|d| is_transfer_switch(d)) {
             let supplies = supplies_of(switch);
             let on = sources.reach.get(&switch.id).copied().unwrap_or_default();
-            let nearest = |feed: Feed| sources.nearest(feed, switch).map(|s| s.id.clone());
-            let cabled = leads.inputs.contains_key(&switch.id);
-            // Those that nobody has drawn are one on each feed that is there.
-            let mut open = Feed::BOTH.into_iter().filter(|f| on[*f as usize]);
+            let cabled = leads.inputs_of(&switch.id).first();
+            // The first input is for A, unless both are meant to be on B. Beside one that is drawn the
+            // others are for the other feed.
+            let is_b = |i: usize| supplies.get(i).is_some_and(|s| s.part.feed == Some(PowerFeed::B));
+            let first = match cabled {
+                None if on == [false, true] && (supplies.len() == 1 || is_b(0)) => Feed::B,
+                _ => Feed::A,
+            };
             for (i, supply) in supplies.iter().enumerate() {
                 let lead = leads.in_supply(switch, &supply.part.id);
                 let of = |source: &Device| {
@@ -1135,19 +1217,12 @@ impl RackPower {
                         let plug = Plug { strip: source.id.clone(), port: port.clone(), outlet };
                         (feed, (on != [false; 2]).then_some(plug))
                     }
-                    None if cabled => (Feed::BOTH[i % 2], None),
-                    None => match open.next() {
-                        Some(feed) => {
-                            let own = planned.iter().find(|(id, on, _)| *id == switch.id && *on == feed);
-                            // One that is full, or none that anybody has drawn, is still where it is.
-                            let bare = || {
-                                let strip = nearest(feed).unwrap_or_else(|| switch.id.clone());
-                                Plug { strip, port: switch.id.clone(), outlet: String::new() }
-                            };
-                            (feed, Some(own.map_or_else(bare, |(.., plug)| plug.clone())))
-                        }
-                        None => (Feed::BOTH[i % 2], None),
-                    },
+                    None if cabled.is_some() => (if on == [false, true] { Feed::A } else { Feed::B }, None),
+                    None => {
+                        let feed = if i % 2 == 0 { first } else { first.other() };
+                        let own = planned.iter().find(|(id, on, _)| *id == switch.id && *on == feed);
+                        (feed, own.filter(|_| i < 2).map(|(.., plug)| plug.clone()))
+                    }
                 };
                 let supply = Some(supply.part.id.clone());
                 input_cords.push(PowerCord {
@@ -1166,6 +1241,10 @@ impl RackPower {
             drawn.0 += usize::from(cord.drawn);
             drawn.1 += usize::from(cord.drawn || cord.plug.is_some());
         }
+        let mut short: HashMap<Id, Vec<Feed>> = HashMap::new();
+        for (switch, feed) in &leads.short {
+            short.entry(switch.clone()).or_default().push(*feed);
+        }
         let inputs = gear.iter().filter(|d| is_transfer_switch(d)).map(|d| {
             let on = sources.reach.get(&d.id).copied().unwrap_or_default();
             (d.id.clone(), (d.name.clone(), on))
@@ -1176,6 +1255,7 @@ impl RackPower {
             drawn,
             inputs: inputs.collect(),
             input_cords,
+            short,
             overbooked,
             cords,
             strips,
@@ -1205,7 +1285,7 @@ impl RackPower {
     /// What the input of a transfer switch on a feed is in.
     pub fn input_on(&self, switch: &Id, feed: Feed) -> Option<&Id> {
         let mut own = self.input_cords.iter().filter(|c| c.device == *switch && c.feed == feed);
-        own.find_map(|c| c.plug.as_ref()).map(|p| &p.strip).filter(|id| *id != switch)
+        own.find_map(|c| c.plug.as_ref()).map(|p| &p.strip)
     }
 
     /// The gear that has no power now, with both feeds there.
@@ -1321,6 +1401,49 @@ impl RackPower {
         self.strips.iter().any(|s| s.load.feed == feed)
     }
 
+    /// Whether an input of a transfer switch still finds an outlet on a feed: one behind a transfer
+    /// switch is none for it.
+    fn has_room(&self, feed: Feed) -> bool {
+        let own = self.strips.iter().filter(|s| s.load.feed == feed && !self.is_switched_source(&s.strip));
+        own.into_iter().any(|s| s.outlets > s.outlets_used)
+    }
+
+    fn is_switched_source(&self, source: &Id) -> bool {
+        self.kept.contains(source) || self.inputs.contains_key(source)
+    }
+
+    /// Whether a cord has no outlet because its feed has none left.
+    pub fn finds_no_outlet(&self, cord: &PowerCord) -> bool {
+        if cord.plug.is_some() || !self.has_strip(cord.feed) {
+            return false;
+        }
+        !self.inputs.contains_key(&cord.device)
+            || self.short.get(&cord.device).is_some_and(|on| on.contains(&cord.feed))
+            || !self.has_room(cord.feed)
+    }
+
+    /// The feeds on which a transfer switch waits for an outlet.
+    pub fn waits_on(&self, switch: &Id) -> Vec<Feed> {
+        let own = self.input_cords.iter().filter(|c| c.device == *switch && self.finds_no_outlet(c));
+        let on: BTreeSet<Feed> = own.map(|c| c.feed).collect();
+        on.into_iter().collect()
+    }
+
+    /// Where a cord is plugged in. The strip is named where its feed has several.
+    pub fn outlet_words(&self, cord: &PowerCord) -> Option<String> {
+        let plug = cord.plug.as_ref().filter(|p| !p.outlet.is_empty())?;
+        let is_switched = self.kept.contains(&plug.strip);
+        let mut others = self.strips_and_switches().filter(|s| match self.kept.contains(&s.strip) {
+            true => is_switched,
+            false => !is_switched && s.load.feed == cord.feed,
+        });
+        let own = self.strips_and_switches().find(|s| s.strip == plug.strip);
+        Some(match own.filter(|own| others.any(|s| s.strip != own.strip)) {
+            Some(own) => format!("{} {}", own.name, plug.outlet),
+            None => plug.outlet.clone(),
+        })
+    }
+
     /// Outlets still free on a feed.
     pub fn free_outlets(&self, feed: Feed) -> usize {
         self.strips
@@ -1371,6 +1494,10 @@ impl RackPower {
                 units.push(cord.device.clone());
             }
         }
+        for (switch, _) in self.short.iter().filter(|(_, on)| on.contains(&feed)) {
+            cords += 1;
+            units.push(switch.clone());
+        }
         FeedCoverage { feed, strips, outlets, cords, units }
     }
 
@@ -1411,8 +1538,13 @@ impl RackPower {
             let failover = strip.load.failover;
             if strip.load.feed == failed && !self.is_kept(device) {
                 // A strip has the one feed. A transfer switch is there to stay on.
+                let why = match failure.dark.get(device) {
+                    Some(DarkReason::NoOutlet) => format!(": no free outlet on feed {other}"),
+                    Some(DarkReason::NoStrip) => format!(": no PDU on feed {other}"),
+                    _ => String::new(),
+                };
                 let loses_power = self.inputs.contains_key(device);
-                return Some(Fate { text: "goes down with it".into(), loses_power });
+                return Some(Fate { text: format!("goes down with it{why}"), loses_power });
             }
             if !overloaded.is_empty() {
                 return fail(format!("goes down: {}", overloads(&overloaded)));
@@ -1429,10 +1561,12 @@ impl RackPower {
         if let Some(switch) = self.switches.iter().find(|s| s.strip.strip == *device) {
             let load = switch.when_fails[failed as usize];
             if self.dead.contains(device) {
-                return fail("has no power now either".into());
+                let why = if self.waits_on(device).is_empty() { "" } else { ": no free outlet" };
+                return fail(format!("has no power now either{why}"));
             }
             if failure.dead_sources.contains(device) && overloaded.is_empty() {
-                return hold("goes down with it".into());
+                let loses_power = failure.dark.contains_key(device);
+                return Some(Fate { text: "goes down with it".into(), loses_power });
             }
             if !overloaded.is_empty() {
                 return fail(format!("goes down: {}", overloads(&overloaded)));
@@ -1466,6 +1600,7 @@ impl RackPower {
         fail(match reason {
             DarkReason::Unpowered => "no power even now: none of its cords reaches an outlet".into(),
             DarkReason::OneFeed => format!("loses power: all its cords are on feed {failed}"),
+            DarkReason::OneInput => format!("loses power: its only input is on feed {failed}"),
             DarkReason::SingleCorded => format!("loses power: its only cord is on feed {failed}"),
             DarkReason::TooFewSupplies => {
                 let needed = self.needs.get(device).copied().unwrap_or(1);
@@ -1502,6 +1637,8 @@ pub enum DarkReason {
     SingleCorded,
     /// It has several cords, and all of them are on the feed that fails.
     OneFeed,
+    /// A transfer switch with nothing in its other input.
+    OneInput,
     /// Some of its supplies are left, and it needs more.
     TooFewSupplies,
     NoStrip,
@@ -1631,6 +1768,22 @@ impl FeedFailure {
                 }
             }
         }
+        // A transfer switch is there to stay on, so one that does not is among what goes dark.
+        for (switch, (_, on)) in &power.inputs {
+            let other = failed.other();
+            let reason = if power.dead.contains(switch) {
+                DarkReason::Unpowered
+            } else if on[other as usize] || !on[failed as usize] {
+                continue;
+            } else if !power.has_strip(other) {
+                DarkReason::NoStrip
+            } else if power.waits_on(switch).contains(&other) {
+                DarkReason::NoOutlet
+            } else {
+                DarkReason::OneInput
+            };
+            self.dark.insert(switch.clone(), reason);
+        }
     }
 
     /// "If feed A fails: 3 units lose power (2 single-corded, 1 on a tripped
@@ -1652,6 +1805,7 @@ impl FeedFailure {
                 .map(|(reason, n)| match reason {
                     DarkReason::SingleCorded => format!("{n} single-corded"),
                     DarkReason::OneFeed => format!("{n} with all cords on feed {}", self.failed),
+                    DarkReason::OneInput => format!("{n} with one input"),
                     DarkReason::TooFewSupplies => format!("{n} left with too few supplies"),
                     DarkReason::NoStrip => format!("{n} no PDU on feed {}", self.failed.other()),
                     DarkReason::NoOutlet => format!("{n} no free outlet"),
@@ -2026,7 +2180,8 @@ mod tests {
         assert_eq!(power.strips.iter().map(|s| s.load.normal).sum::<f64>(), 200., "pc, and pa behind it");
         // Behind one with one input only, it is on that.
         let power = judged(&cabled(&gear, &["pa ats", "ats pc", "pc s"]));
-        assert_eq!(power.at_risk().len(), 1);
+        let of = [("ats".into(), DarkReason::OneInput), ("s".into(), DarkReason::SingleCorded)];
+        assert_eq!(power.at_risk(), of.into());
     }
 
     fn dark(failure: &FeedFailure) -> Vec<(&str, DarkReason)> {

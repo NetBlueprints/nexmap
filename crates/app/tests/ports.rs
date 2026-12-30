@@ -675,7 +675,7 @@ fn what_is_made_of_parts_belongs_where_it_did_and_goes_on_the_diagram_as_it_is_c
     assert_eq!(belongs(&document, "ups"), Belongs::Both);
 
     let plan = onto_diagram::plan(&document);
-    assert_eq!(plan.apply(&mut document), 4);
+    assert_eq!(plan.apply(&mut document), (4, plan.links.len() + plan.between.len()));
     // The stack, the server and the management port. No power cord, and no console cable.
     let ends: Vec<(&str, &str)> =
         document.links.iter().map(|l| (l.source_id.as_str(), l.target_id.as_str())).collect();

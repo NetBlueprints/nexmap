@@ -2115,16 +2115,14 @@ pub(super) fn supply_facts(
         let cord = power.and_then(|p| p.cord_in(&device.id, &supply.part.id));
         let feed = cord.and_then(|c| Some(power?.feed_label(c))).unwrap_or(supply.feed.to_string());
         // The outlet of a cord that nobody has drawn is only where the plan has it.
-        let outlet = |drawn: bool| {
-            let plug = cord.filter(|c| c.drawn == drawn).and_then(|c| c.plug.as_ref());
-            plug.map(|p| p.outlet.clone()).filter(|name| !name.is_empty())
-        };
+        let outlet = |drawn: bool| cord.filter(|c| c.drawn == drawn).and_then(|c| power?.outlet_words(c));
         let load = power.and_then(|p| p.supply_load(device, &supply.part.id));
         let is_switch = nexmap_rack::gear::is_transfer_switch(device);
         // Nothing gives it power there, so it is on no feed.
         let lost = cord.filter(|c| !c.drawn && c.plug.is_none() && power.is_some_and(|p| !p.is_live(c)));
+        let full = lost.is_some_and(|c| power.is_some_and(|p| p.finds_no_outlet(c)));
         let mut value = vec![if lost.is_some() {
-            if is_switch { "no cord" } else { "no outlet" }.into()
+            if is_switch && !full { "no cord" } else { "no outlet" }.into()
         } else {
             format!("feed {feed}")
         }];
@@ -2135,7 +2133,7 @@ pub(super) fn supply_facts(
         }));
         let stays = power.is_none_or(|p| p.survives_without(&device.id, &supply.part.id));
         let plugged = match cord {
-            Some(_) if lost.is_some() && is_switch => {
+            Some(_) if lost.is_some() && is_switch && !full => {
                 Some("No cord is drawn, so nothing comes in here.".into())
             }
             Some(cord) if lost.is_some() => Some(match power.is_some_and(|p| p.has_strip(cord.feed)) {
@@ -2175,12 +2173,18 @@ pub(super) fn supply_facts(
             .children(plugged.map(|plugged| div().text_xs().text_color(muted).child(plugged)))
             .child(div().text_xs().text_color(muted).child(words))
     });
-    Some(
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .children(rows)
-            .child(div().text_xs().child(parts::redundancy_words(device))),
-    )
+    let cords = supplies.iter().filter_map(|s| power?.cord_in(&device.id, &s.part.id));
+    let without = cords.filter(|c| c.plug.is_none() && power.is_some_and(|p| !p.is_live(c))).count();
+    let what = if nexmap_rack::gear::is_transfer_switch(device) { "inputs" } else { "supplies" };
+    // How many it can do without says nothing true while some give nothing.
+    let spare = match supplies.len() {
+        n if without == 0 || n == 1 => parts::redundancy_words(device),
+        n if without == n => format!("None of its {n} {what} has power"),
+        n => format!(
+            "{} of its {n} {what} {} power",
+            n - without,
+            if n - without == 1 { "has" } else { "have" }
+        ),
+    };
+    Some(div().flex().flex_col().gap_2().children(rows).child(div().text_xs().child(spare)))
 }

@@ -19,7 +19,7 @@ use nexmap_plan::places;
 use nexmap_rack::{
     areas::{self, Fate, Holds, NOWHERE},
     budget::{power_words, rack_budget, weight_words},
-    copy::{Copied, Goes},
+    copy::{Copied, Goes, Stock},
     layout::Shown,
     mounting::on_wall,
     placement::remove_rack,
@@ -1715,6 +1715,7 @@ impl RackDesigner {
             false => self.rack.clone().filter(in_room),
         };
         let mut made = Vec::new();
+        let before = Stock::of(self.document());
         if !self.edit(label, cx, |d| {
             let to = if beside { Goes::Same } else { Goes::Room(room.as_ref()) };
             made = copied.paste_racks(d, &to, after.as_ref());
@@ -1729,12 +1730,13 @@ impl RackDesigner {
         let d = self.document();
         let place = d.racks.get(first.as_str()).and_then(|r| areas::area_of(d, r));
         let to = place.map_or(String::new(), |l| format!(" to {}", areas::name(d, Some(&l.id))));
+        let came = Stock::of(d).since(before);
         let text = match made.as_slice() {
             [one] => {
                 let name = d.racks.get(one.as_str()).map(|r| r.name.clone()).unwrap_or_default();
-                format!("Added {name}{to}, with {}.", copied.describe())
+                format!("Added {name}{to}, with {came}.")
             }
-            _ => format!("Added {}{to}.", copied.describe()),
+            _ => format!("Added {came}{to}."),
         };
         self.say_done(text, cx);
     }

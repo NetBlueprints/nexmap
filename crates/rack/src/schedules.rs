@@ -255,7 +255,7 @@ pub struct PowerCordRow {
     pub device: String,
     pub units: String,
     pub feed: String,
-    /// The strip, or "no free outlet", or "no strip on feed B" where there is none to have one.
+    /// The strip, or "no free outlet", "not plugged in" for the second input of a transfer switch, or "no strip on feed B" where there is none to have one.
     pub strip: String,
     pub outlet: String,
     /// "drawn", or "planned" where nobody has drawn it and the outlet is the one it counts as in.
@@ -293,14 +293,16 @@ pub fn power_cord_rows(document: &Document, scope: Scope) -> Vec<PowerCordRow> {
         };
         let sources: Vec<PowerCord> =
             fleet.gear_in(rack.id.as_str()).iter().copied().filter(source).flat_map(into_source).collect();
-        let into_switches = power.into_switches().iter().filter(|c| !c.drawn && c.plug.is_some());
+        let into_switches = power.into_switches().iter().filter(|c| !c.drawn);
         for cord in power.cords.iter().chain(into_switches).chain(&sources) {
             let Some(device) = fleet.device(&cord.device) else { continue };
             let (strip, outlet) = match &cord.plug {
                 Some(plug) => (fleet.name(&plug.strip).to_owned(), plug.outlet.clone()),
                 // Nothing says where it goes, with only a transfer switch drawn.
                 None if power.strips.is_empty() => continue,
-                None if power.has_strip(cord.feed) => ("no free outlet".to_owned(), String::new()),
+                None if power.finds_no_outlet(cord) => ("no free outlet".to_owned(), String::new()),
+                // Beside an input that is drawn, one that is not counts as nothing.
+                None if power.has_strip(cord.feed) => ("not plugged in".to_owned(), String::new()),
                 None => (format!("no strip on feed {}", cord.feed), String::new()),
             };
             rows.push(PowerCordRow {
