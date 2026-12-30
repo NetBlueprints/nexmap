@@ -17,6 +17,7 @@
 mod anew;
 mod check;
 mod open;
+pub mod pdf;
 mod raster;
 mod svg;
 mod tone;
@@ -138,7 +139,7 @@ fn limits() -> image::Limits {
 }
 
 /// Reads no more of a file than a picture may have.
-fn read(path: &Path) -> Result<Vec<u8>, ImageError> {
+fn read(path: &Path, most: usize) -> Result<Vec<u8>, ImageError> {
     let failed = |error: std::io::Error| {
         ImageError::File(match error.kind() {
             std::io::ErrorKind::NotFound => "That file is not there any more.".to_owned(),
@@ -156,13 +157,13 @@ fn read(path: &Path) -> Result<Vec<u8>, ImageError> {
     if !about.is_file() {
         return Err(ImageError::File("That is not an ordinary file, so it was not read.".into()));
     }
-    if about.len() > MAX_BYTES as u64 {
+    if about.len() > most as u64 {
         return Err(ImageError::TooManyBytes);
     }
     let mut bytes = Vec::with_capacity(about.len() as usize);
     // It may have grown since it was measured.
     fs::File::open(path)
-        .and_then(|file| file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .and_then(|file| file.take(most as u64 + 1).read_to_end(&mut bytes))
         .map_err(failed)?;
     Ok(bytes)
 }
@@ -171,7 +172,7 @@ fn read(path: &Path) -> Result<Vec<u8>, ImageError> {
 pub fn take_in(source: Source, cancel: &Cancel) -> Result<Picture, ImageError> {
     let bytes = match source {
         Source::File(path) => {
-            let bytes = read(&path)?;
+            let bytes = read(&path, MAX_BYTES)?;
             if bytes.len() <= MAX_BYTES && bitmap::is_bitmap(&bytes) {
                 return Err(ImageError::OtherKind(check::BMP));
             }

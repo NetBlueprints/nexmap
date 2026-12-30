@@ -17,9 +17,10 @@ use std::{
 
 use nexmap_picture::limit;
 
-use crate::{Cancel, ImageError, MAX_BITMAP, MOST_KEPT, Made, PATIENCE, check::Kind, make as here};
+use crate::{Cancel, ImageError, MAX_BITMAP, MOST_KEPT, Made, PATIENCE, check::Kind, make as here, pdf};
 
-/// The one argument that makes this program read a picture and end.
+/// The argument that makes this program read a picture and end. After it may come what is wanted of
+/// a PDF.
 pub const ASKED: &str = "--read-picture";
 const GLANCE: Duration = Duration::from_millis(4);
 /// Before a picture is tried once more, so that whatever stopped it can pass.
@@ -28,6 +29,10 @@ const PAUSE: Duration = Duration::from_millis(400);
 const MEMORY: u64 = 1536 * 1024 * 1024;
 /// More than an answer ever has.
 const ANSWER: u64 = MOST_KEPT as u64 + 64 * 1024;
+/// The same for pages of a PDF, with their small pictures.
+const PAGES: u64 = 32 * 1024 * 1024;
+/// A PDF may nest deeply, and reading it follows it down.
+const STACK: usize = 64 * 1024 * 1024;
 
 static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
 
@@ -54,18 +59,47 @@ pub fn use_this_program() {
 /// anything else.
 pub fn answer(arguments: impl IntoIterator<Item = OsString>) -> bool {
     let mut arguments = arguments.into_iter().skip(1);
-    if arguments.next().is_none_or(|asked| asked != ASKED) || arguments.next().is_some() {
+    if arguments.next().is_none_or(|asked| asked != ASKED) {
         return false;
     }
+    let about: Vec<OsString> = arguments.collect();
     limit::has_started();
     limit::this_process(MEMORY);
     // What goes wrong is told to the one that asked, and nobody else.
     std::panic::set_hook(Box::new(|_| {}));
+    let most = if about.is_empty() { MAX_BITMAP } else { pdf::MAX_BYTES };
     let mut bytes = Vec::new();
-    if io::stdin().lock().take(MAX_BITMAP as u64 + 1).read_to_end(&mut bytes).is_ok() {
-        let _ = io::stdout().lock().write_all(&written(&here(&bytes)));
+    if io::stdin().lock().take(most as u64 + 1).read_to_end(&mut bytes).is_err() {
+        return true;
     }
+    let say = |answer: &[u8]| {
+        let _ = io::stdout().lock().write_all(answer);
+    };
+    if about.is_empty() {
+        say(&written(&here(&bytes)));
+        return true;
+    }
+    let read = move || pdf::answer(&about, bytes).iter().for_each(|answer| say(answer));
+    let _ = thread::Builder::new().stack_size(STACK).spawn(read).map(thread::JoinHandle::join);
     true
+}
+
+/// Asks the process about a PDF. It is not read any other way.
+pub(crate) fn ask(
+    words: &[&str],
+    bytes: Arc<Vec<u8>>,
+    cancel: &Cancel,
+    patience: Duration,
+) -> Result<Vec<u8>, pdf::PdfError> {
+    let program = PROGRAM.get().ok_or(pdf::PdfError::NoProcess)?;
+    let ask = || in_process(program, words, bytes.clone(), cancel, patience);
+    let first = ask().ok_or(pdf::PdfError::NoProcess)?;
+    if !first.as_ref().is_ok_and(Vec::is_empty) || cancel.is_stopped() {
+        return Ok(first?);
+    }
+    // As with pictures: it need not be the fault of the file.
+    thread::sleep(PAUSE);
+    Ok(ask().ok_or(pdf::PdfError::NoProcess)??)
 }
 
 pub(crate) fn make(bytes: Vec<u8>, cancel: &Cancel) -> Result<Made, ImageError> {
@@ -127,33 +161,39 @@ fn twice(
     cancel: &Cancel,
     patience: Duration,
 ) -> Result<Vec<u8>, ImageError> {
-    let answer = in_process(program, bytes.clone(), cancel, patience);
+    // It is safer in a process, and still safe without: every other check holds.
+    let ask = || {
+        in_process(program, &[], bytes.clone(), cancel, patience)
+            .unwrap_or_else(|| on_thread(bytes.to_vec(), cancel, patience))
+    };
+    let answer = ask();
     let ended = answer.as_ref().is_ok_and(Vec::is_empty);
     if !ended || cancel.is_stopped() {
         return answer;
     }
     thread::sleep(PAUSE);
-    in_process(program, bytes, cancel, patience)
+    ask()
 }
 
+/// `None` when it cannot be started.
 fn in_process(
     program: &Path,
+    words: &[&str],
     bytes: Arc<Vec<u8>>,
     cancel: &Cancel,
     patience: Duration,
-) -> Result<Vec<u8>, ImageError> {
-    let started = Command::new(program)
+) -> Option<Result<Vec<u8>, ImageError>> {
+    let child = Command::new(program)
         .arg(ASKED)
+        .args(words)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn();
-    // It is safer in a process, and still safe without: every other check holds.
-    let Ok(child) = started else { return on_thread(bytes.to_vec(), cancel, patience) };
+        .spawn()
+        .ok()?;
     let mut child = Ended(child);
-    let (Some(mut stdin), Some(stdout)) = (child.0.stdin.take(), child.0.stdout.take()) else {
-        return Err(ImageError::Damaged);
-    };
+    let (mut stdin, stdout) = (child.0.stdin.take()?, child.0.stdout.take()?);
+    let most = if words.is_empty() { ANSWER } else { PAGES };
     let (tell, told) = mpsc::channel();
     // Both end by themselves once the process has.
     thread::spawn(move || {
@@ -161,14 +201,17 @@ fn in_process(
     });
     thread::spawn(move || {
         let mut answer = Vec::new();
-        if stdout.take(ANSWER).read_to_end(&mut answer).is_ok() {
+        if stdout.take(most).read_to_end(&mut answer).is_ok() {
             let _ = tell.send(answer);
         }
     });
-    let answer = wait(&told, cancel, patience, || Ok(()))?;
+    let answer = match wait(&told, cancel, patience, || Ok(())) {
+        Ok(answer) => answer,
+        Err(why) => return Some(Err(why)),
+    };
     // It ends by itself when it has asked for too much memory, with nothing said.
     let mut over = || child.0.wait().is_ok_and(|how| how.code() == Some(limit::OVER));
-    if answer.is_empty() && over() { Err(ImageError::TooComplicated) } else { Ok(answer) }
+    Some(if answer.is_empty() && over() { Err(ImageError::TooComplicated) } else { Ok(answer) })
 }
 
 /// An answer as bytes: how it went, the size, the notes and the picture.
@@ -237,7 +280,8 @@ mod tests {
         std::fs::write(&program, text).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
         let ended = |asked: Cancel, patience| {
-            let why = in_process(&program, vec![1; 9_000_000].into(), &asked, patience).unwrap_err();
+            let why =
+                in_process(&program, &[], vec![1; 9_000_000].into(), &asked, patience).unwrap().unwrap_err();
             let id = std::fs::read_to_string(&says).unwrap();
             assert!(!Path::new("/proc").join(id.trim()).join("cmdline").exists(), "it still runs");
             why

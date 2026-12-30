@@ -1,6 +1,7 @@
 # The same bytes on every system: tests compare files exactly.
 * text=auto eol=lf
 *.ico binary
+*.pdf binary
 *.png binary
 *.ttf binary
 *.vsdx binary
