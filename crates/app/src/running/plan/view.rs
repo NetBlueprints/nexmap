@@ -530,7 +530,8 @@ impl Plan {
         match self.weights.all.first() {
             Some(own) => self.ask(own.thing, cx),
             None => {
-                self.say("Nothing here hangs on anything yet. Say what runs where first.", Tone::Info, cx)
+                let words = "Choose a machine first, and then ask what stops without it.";
+                self.say(words, Tone::Info, cx)
             }
         }
     }

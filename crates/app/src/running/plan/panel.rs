@@ -1711,9 +1711,12 @@ impl Plan {
         let open = self.is_open("unsaid");
         let title = format!("Not known, {}", ask.unknown.len() + ask.perhaps.len());
         Some(self.section("unsaid", title, cx).when(open, |el| {
-            el.child(Self::quiet("They may stop or go on. Something about them is not written down.", cx))
-                .children(rows)
-                .children(more)
+            el.child(Self::quiet(
+                "They may stop, be cut off or go on. Something about them is not written down.",
+                cx,
+            ))
+            .children(rows)
+            .children(more)
         }))
     }
 

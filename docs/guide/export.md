@@ -114,7 +114,7 @@ The page also has the [sheet](sheet.md) in one column, and shows it first on a p
 
 ### Documentation
 
-The design as built: the [sheet](#sheet) as a drawing, inventory, what runs here and in which order to start it after a power cut, addresses, ports, racks, rules and findings. As a web page, which also prints well, or as Markdown for a wiki.
+The design as built: the [sheet](#sheet) as a drawing, inventory, what runs here, what stops the most and into which parts the network falls, in which order to start it after a power cut, addresses, ports, racks, rules and findings. As a web page, which also prints well, or as Markdown for a wiki.
 
 ### Install packet
 

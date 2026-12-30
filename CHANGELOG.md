@@ -51,8 +51,38 @@ Where everything stands: your floor plans, with your devices and racks on them.
 
 ### Lifelines: what stops
 
-Some answers to "What stops?" were wrong. Look at yours again if you rely on them.
+Some answers to "What stops if…?" in 0.7.3 were wrong. If you rely on yours, ask again.
 
+These were wrong, and are right now:
+
+- **Devices that only lose the internet** were called cut off, although they still reached each other. Now they are
+  **Without internet**, and **Cut off** is only what has also lost most of the others.
+- **When the network falls into parts**, only the smaller part was told of, as cut off. Now NexMap says into how many parts it
+  falls, how large they are, and which devices are in each.
+- **When the only router fails and no internet line is drawn**, everything behind it was called cut off. Now it says that
+  these devices no longer reach a router, and that nobody can know what that means for the internet.
+- **Devices and cords that are only planned** counted as if they were there already, so a second switch that you had not
+  bought yet kept everything going. Now they keep nothing going, and are not counted as stopping either.
+- **A service whose needs have no machine yet** was said to go on, whatever failed. Now it says that this is not known.
+- **A UPS without a size** got one that NexMap had guessed, and showed minutes that nobody had measured. Now it says that the
+  time is not known.
+- **A device whose watts are not written down** counted as drawing nothing, so a battery seemed to last longer than it does.
+  Now NexMap says "at most", or that the time is not known.
+- **A UPS or a power strip that gets too much to carry** when another one fails went on in the answer. Now it gives out, and
+  what hangs on it stops.
+- **A cloud and all else that stands at a provider** was counted among your devices that are cut off. Now it is not, and
+  NexMap says which services run there and are out of reach.
+- **Cables that are only in the racks** were left out when it said who is cut off. Now they count. Health still goes by the
+  diagram, and says so beside its number if your racks have more.
+- **The order after a power cut** did not say that some services need each other all round if one of them had gone on.
+
+And this is new:
+
+- **Not known** is an answer of its own. It names what is missing, such as a cable, a machine or a number of watts, and leads
+  to the place where you fill it in. What a device draws can now be written down in Lifelines too.
+- **The Plan, the Sheet, Rooms and what you print give the same answer.**
+- **Large designs answer quickly.** The list of what carries the most takes about a second for 5,000 devices, does not hold up
+  your work, and an export can be stopped while it is made.
 - **A need stays when what filled it is deleted.** It went without a word before, unless its kind was known, and after that
   nothing depended on it. Now it says "Licence server (gone)", with **Choose another** and **It no longer needs it**.
 - **A machine keeps its other cords when you plug one in elsewhere.** One that was on a UPS and in the wall was on the new

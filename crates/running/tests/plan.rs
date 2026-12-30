@@ -745,6 +745,20 @@ fn a_router_without_a_line_says_that_the_internet_is_not_drawn() {
     assert!(!said("a").contains("internet"), "{}", said("a"));
 }
 
+/// What runs on a cloud goes on when our line fails, and nobody here reaches it. The cloud is none of
+/// our devices.
+#[test]
+fn what_runs_on_a_cloud_goes_on_out_of_reach() {
+    let mut document = typed("Internet\nr: router\nc: cloud\n  Mail: service\na: server");
+    for cloud in ["Internet", "r"] {
+        link(&mut document, &[("Internet", "r"), (cloud, "c"), ("r", "a")]);
+        let design = Design::new(&document);
+        let ask = Ask::new(&design, &[key(&design, "Internet")]).unwrap();
+        assert_eq!(ask.sentence(&design), "Nothing stops, but 2 devices are without internet.");
+        assert_eq!(ask.notes(&design), ["Mail runs, but nobody here reaches it."]);
+    }
+}
+
 /// Where the network falls apart, that tells who has lost whom, also when it was the only router.
 #[test]
 fn a_router_in_the_middle_is_told_by_the_parts_alone() {

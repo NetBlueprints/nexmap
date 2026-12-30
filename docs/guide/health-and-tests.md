@@ -34,6 +34,8 @@ So your only firewall costs far more than a switch with two desks on it.
 
 A **single point of failure** is a device whose loss cuts others off from every way out, as the stress test measures it. The rule **No single point of failure**, the marks on an export and **Add a backup** go by the same list. Your provider and other clouds are not on it, because they are outside your design: a second provider is a decision, not a drawing. The stress test shows what happens without one.
 
+Health looks at the diagram only. If your racks have a cable between two devices that no link joins on the diagram, it says *as drawn on the diagram* beside the number, because less may be cut off in truth. **What stops if…?** in [Lifelines](what-stops.md) looks at both.
+
 | Score | Word |
 | --- | --- |
 | 80 to 100 | Sound |
