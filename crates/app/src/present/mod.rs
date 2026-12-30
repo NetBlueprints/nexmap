@@ -244,6 +244,13 @@ impl Presentation {
         }
     }
 
+    /// Shows the plans of floors at once, as they are drawn for the screen already.
+    pub fn begin_like(&mut self, open: &Entity<Floors>, cx: &mut Context<Self>) {
+        if let Some(own) = &self.floors {
+            own.update(cx, |own, cx| own.begin_like(open.read(cx)));
+        }
+    }
+
     fn show(&mut self, cx: &mut Context<Self>) {
         let view = match self.step() {
             Some(Step::Diagram) => Some((self.plain.clone(), true)),

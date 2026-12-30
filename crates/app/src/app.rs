@@ -632,6 +632,9 @@ impl Shell {
         };
         let begin = begin.unwrap_or_default();
         let view = cx.new(|cx| Presentation::new(&document, projection, Some(seen), &begin, window, cx));
+        if let Some(floors) = &design.floors {
+            view.update(cx, |view, cx| view.begin_like(floors, cx));
+        }
         let left = cx.subscribe_in(&view, window, |this, _, _: &Left, window, cx| {
             this.stop_presenting(window, cx);
         });

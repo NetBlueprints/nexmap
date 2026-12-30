@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use nexmap_app::{
     editor,
-    ground::{Floors, Tool},
+    ground::{Floors, Look, Tool},
     home,
     present::Step,
     rack,
@@ -1028,4 +1028,22 @@ fn several_things_are_lined_up_and_changed_together(cx: &mut TestAppContext) {
     press(cx, "delete");
     let doc = bench.document(cx);
     assert!(doc.spot_of(&SpotThing::rack("rack-1".into())).is_none() && doc.racks.contains("rack-1"));
+}
+
+#[gpui_kit::test]
+fn a_plan_is_there_from_the_first_moment_it_is_presented(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, samples::drawn());
+    let floors = bench.floors(cx);
+    wait_for(cx, "the picture", |cx| floors.read_with(cx, |f, cx| f.below(cx) == Some(Look::Shown)));
+    let shell = bench.shell.clone();
+    let session = shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).session.clone());
+    cx.update(|window, cx| {
+        let other = cx.new(|cx| Floors::to_show(session, window, cx));
+        other.update(cx, |other, cx| {
+            other.present(&"plan".into(), cx);
+            assert_eq!(other.below(cx), Some(Look::Coming));
+            other.begin_like(floors.read(cx));
+            assert_eq!(other.below(cx), Some(Look::Shown));
+        });
+    });
 }

@@ -201,6 +201,18 @@ impl Floors {
         below.meet(key, &picture, before);
     }
 
+    /// Shows the pictures that another view has, until its own are ready.
+    pub fn begin_like(&mut self, other: &Self) {
+        let mut below = self.below.borrow_mut();
+        for known in &other.below.borrow().known {
+            let State::Ready(pieces) = &known.state else { continue };
+            let Some(picture) = self.doc.picture_or_drawing(&known.key.id) else { continue };
+            if below.of(&known.key).is_none() {
+                below.meet(known.key.clone(), &picture, pieces.first().cloned());
+            }
+        }
+    }
+
     fn key(&self, lies: &PlanPicture, cx: &App) -> Key {
         let paper = bytes_of(cx.theme().popover);
         let turn = lies.turn.unwrap_or(0.);
