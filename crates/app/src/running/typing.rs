@@ -76,6 +76,8 @@ pub struct TypedView {
     secrets: Vec<Row>,
     /// The lines that are taken all the same, by what stands in them.
     kept: HashSet<String>,
+    /// The lines whose needs are added to those that are there, by what stands in them.
+    beside: HashSet<String>,
     /// It was here from the last time.
     again: bool,
     _events: Subscription,
@@ -121,6 +123,16 @@ fn looked_through(text: &str, kept: &HashSet<String>) -> (String, Vec<Row>) {
     (blanked(text, &out), rows)
 }
 
+/// Where these lines are.
+fn places(text: &str, of: &HashSet<String>) -> HashSet<usize> {
+    let all = text.split('\n').enumerate();
+    if of.is_empty() {
+        HashSet::new()
+    } else {
+        all.filter(|(_, l)| of.contains(l.trim())).map(|(at, _)| at).collect()
+    }
+}
+
 impl TypedView {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text = cx.new(|cx| TextareaState::new(window, cx).placeholder(EXAMPLE));
@@ -150,6 +162,7 @@ impl TypedView {
             leaves: false,
             secrets: Vec::new(),
             kept: HashSet::new(),
+            beside: HashSet::new(),
             again: false,
             _events: events,
         };
@@ -275,17 +288,19 @@ impl TypedView {
         // Not for each letter of somebody who types fast.
         let wait = cx.background_executor().timer(Duration::from_millis(90));
         let kept = self.kept.clone();
+        let beside = places(&text, &self.beside);
         let work = cx.background_spawn(async move {
             wait.await;
             guard(|| {
                 let before = document.clone();
                 let (clean, rows) = looked_through(&text, &kept);
-                let mut told = typed::enter(&mut document, &clean);
+                let mut told = typed::enter_beside(&mut document, &clean, &beside);
                 // A line that is kept comes in as it is, and is shown without it.
                 for own in &mut told {
                     own.name = hidden(&own.name);
                     let words = own.said.iter_mut().chain(&mut own.unclear).chain(&mut own.kept);
                     words.for_each(|w| *w = hidden(w));
+                    own.changed.iter_mut().for_each(|(was, now)| (*was, *now) = (hidden(was), hidden(now)));
                 }
                 Ok::<_, String>((told, document != before, rows))
             })
@@ -310,6 +325,19 @@ impl TypedView {
         self.look(cx);
     }
 
+    /// Adds what a line needs to what was needed before, or puts it in the place of that.
+    pub fn add_beside(&mut self, line: usize, beside: bool, cx: &mut Context<Self>) {
+        let text = self.text.read(cx).value().to_string();
+        let own = text.split('\n').nth(line).unwrap_or_default().trim().to_owned();
+        if beside {
+            self.beside.insert(own);
+        } else {
+            self.beside.remove(&own);
+        }
+        audio::play(Sound::Toggle, cx);
+        self.look(cx);
+    }
+
     /// What is left out, and may be kept.
     pub fn withheld(&self) -> &[Row] {
         &self.secrets
@@ -321,11 +349,12 @@ impl TypedView {
         if text.trim().is_empty() {
             return;
         }
+        let beside = places(&text, &self.beside);
         let (text, _) = looked_through(&text, &self.kept);
         let done = self.session.update(cx, |session, cx| {
             session.edit_large(VersionReason::BeforeImport, "Type in a list", cx, |document| {
                 let blank = document.devices.is_empty();
-                drop(typed::enter(document, &text));
+                drop(typed::enter_beside(document, &text, &beside));
                 if blank {
                     nexmap_plan::layout::auto_layout(document, None);
                 }
@@ -340,7 +369,31 @@ impl TypedView {
         }
     }
 
-    fn line(told: &Told, writing: bool, cx: &App) -> Div {
+    /// What a line needed before, what it needs now, and the other way to take it.
+    fn changed(line: usize, was: &str, now: &str, beside: bool, cx: &Context<Self>) -> Div {
+        let (words, other) = match beside {
+            true => (format!("{was} stays, and {now} is added"), "Change it instead"),
+            false => (format!("Was: {was}. Now: {now}"), "Add instead"),
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_2()
+            .text_xs()
+            .line_height(px(16.))
+            .child(div().min_w_0().child(words))
+            .child(
+                Button::new(("typing-beside", line))
+                    .debug_selector(move || format!("typing-beside-{line}"))
+                    .outline()
+                    .xsmall()
+                    .label(other)
+                    .on_click(cx.listener(move |this, _, _, cx| this.add_beside(line, !beside, cx))),
+            )
+    }
+
+    fn line(told: &Told, writing: bool, beside: bool, cx: &Context<Self>) -> Div {
         let muted = cx.theme().muted_foreground;
         let warning = Signal::of(cx).warning;
         let shown: AnyElement = match &told.what {
@@ -382,6 +435,9 @@ impl TypedView {
                     .when(!said.is_empty(), |el| {
                         el.child(div().text_xs().line_height(px(16.)).text_color(muted).child(said))
                     })
+                    .children(
+                        told.changed.iter().map(|(was, now)| Self::changed(told.line, was, now, beside, cx)),
+                    )
                     .children(told.unclear.clone().filter(|_| !writing).map(|why| {
                         div()
                             .flex()
@@ -494,8 +550,9 @@ impl Render for TypedView {
                         "The list. Tab moves a line in. Escape, and then Tab goes to the next button.",
                     ),
             );
-        let rows: Vec<Div> =
-            self.told.iter().take(400).map(|t| Self::line(t, self.writing == Some(t.line), cx)).collect();
+        let beside = places(&self.text.read(cx).value(), &self.beside);
+        let row = |t: &Told| Self::line(t, self.writing == Some(t.line), beside.contains(&t.line), cx);
+        let rows: Vec<Div> = self.told.iter().take(400).map(row).collect();
         let is_there = !self.session.read(cx).document().devices.is_empty();
         let begin = div()
             .flex()
@@ -534,7 +591,7 @@ impl Render for TypedView {
                     ("Further in", "Under a switch, what is plugged into it. Under a server, what runs on it. Under a UPS, what it feeds."),
                     ("A > B > C", "Joined one to the next."),
                     ("A network", "A name, its VLAN and its range. Then “reaches” and other networks, or the internet."),
-                    ("A service", "“needs” another one, “open” or “inside”, “open through” a proxy."),
+                    ("A service", "“needs” another one, “needs 2 of a, b, c”, or “works better with” it. “open” or “inside”, “open through” a proxy."),
                 ]
                 .map(|(what, words)| {
                     div()

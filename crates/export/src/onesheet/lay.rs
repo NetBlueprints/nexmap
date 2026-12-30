@@ -354,8 +354,8 @@ impl<'a> Lay<'a> {
         let battery = &self.f.batteries[at];
         let own = &self.f.gear[battery.gear];
         let me = own.thing;
-        let mut b = Block::sized(w, 46.);
-        b.card(rect(0., 0., w, 46.), me);
+        let mut b = Block::sized(w, 0.);
+        b.card(rect(0., 0., w, 0.), me);
         b.mark(Shape::Model { look: own.look, at: pt(10., 5.), side: 36. }, me);
         let room = (w - 70.) * 0.48;
         let used = b.text(56., 19., &own.name, room, NAME, me);
@@ -375,16 +375,22 @@ impl<'a> Lay<'a> {
             .collect();
         let feeds =
             if feeds.is_empty() { "nothing is written down as being on it".into() } else { feeds.join(", ") };
-        b.text(56., 34., &feeds, room, if battery.feeds.is_empty() { QUIET } else { BODY }, None);
+        let style = if battery.feeds.is_empty() { QUIET } else { BODY };
+        let under = b.lines((56., 34.), &feeds, room, 6, style, None);
         let words = cut_words(self.f, at);
         let x = 56. + room + 14.;
-        let lines = broken(&words, w - x - 12., 3, BODY);
-        let y = 23. + 3.5 - (lines.len() as f64 - 1.) * 6.;
+        // What a power cut does is said to the end.
+        let lines = broken(&words, w - x - 12., 12, BODY);
+        b.h = f64::max(34. + under, lines.len() as f64 * 12. + 10.).max(46.);
+        if let Some(Shape::Rect { rect, .. }) = b.marks.first_mut().map(|m| &mut m.shape) {
+            rect.height = b.h;
+        }
+        let y = b.h / 2. + 3.5 - (lines.len() as f64 - 1.) * 6.;
         for (n, line) in lines.iter().enumerate() {
             b.text(x, y + n as f64 * 12., line, w - x - 12., BODY, None);
         }
         let say = format!("{}, UPS, {feeds}. {words}", own.name);
-        b.spot(rect(0., 0., w, 46.), What::Thing(me.unwrap_or(0)), say);
+        b.spot(rect(0., 0., w, b.h), What::Thing(me.unwrap_or(0)), say);
         b
     }
 
@@ -1444,9 +1450,11 @@ impl<'a> Lay<'a> {
         let name = f.design.document.as_ref().map(|d| names::short(&d.project.name, 80)).unwrap_or_default();
         let _ = o;
         let used = b.text(MARGIN, MARGIN + 14., title, w * 0.5, Style { size: 18., ..plain(BIG) }, None);
-        let used = used + 12. + b.text(MARGIN + used + 12., MARGIN + 14., &name, w * 0.25, QUIET, None);
+        let nets = (2..=12).contains(&f.nets.len());
+        let room = if nets { w * 0.25 } else { w - used - 12. };
+        let used = used + 12. + b.text(MARGIN + used + 12., MARGIN + 14., &name, room, QUIET, None);
         // As many of the networks as go there.
-        if (2..=12).contains(&f.nets.len()) {
+        if nets {
             let wide: f64 = f.nets.iter().map(|n| 14. + BODY.width(&n.name) + 12.).sum();
             if used + wide + 20. < w {
                 let mut x = MARGIN + w - wide + 12.;
@@ -1537,6 +1545,8 @@ const NAMED: f64 = 24.;
 const APART: f64 = 10.;
 /// How large a page of a large design may get.
 const LARGER: std::ops::Range<usize> = 5..13;
+/// And one that follows it, so that a page with little on it does not shout beside the others.
+const FOLLOWING: std::ops::Range<usize> = 8..13;
 
 impl Lay<'_> {
     /// Everything that the overview does not show whole, a place at a time.
@@ -1790,7 +1800,7 @@ impl Lay<'_> {
                     out.push((page, 1.));
                     continue;
                 }
-                let mut scales = SCALES[..LARGER.end].iter().filter(|_| draft.used < room * 0.8);
+                let mut scales = SCALES[FOLLOWING].iter().filter(|_| draft.used < room * 0.8);
                 let found = scales.find_map(|s| {
                     let page = (w / s - 2. * MARGIN, h / s - MARGIN - FOOT - TOP);
                     Some((self.larger(&draft, &sources, page)?, *s))
@@ -2097,8 +2107,7 @@ impl Lay<'_> {
         let design = &self.f.design;
         let things =
             gear.iter().filter(|g| self.f.gear[**g].services > 0).filter_map(|g| self.f.gear[*g].thing);
-        let mut all: Vec<usize> =
-            things.flat_map(|t| self.sections(t)).flat_map(|s| s.entries).map(|e| e.thing).collect();
+        let mut all: Vec<usize> = things.flat_map(|t| self.listed_on(t)).collect();
         if all.is_empty() {
             return y - 4.;
         }
@@ -2116,7 +2125,7 @@ impl Lay<'_> {
             let (x, y) = (11. + (n % columns) as f64 * cw, y + (n / columns) as f64 * 17.);
             if n == shown {
                 let words = match shown {
-                    0 => names::plural(all.len(), "service"),
+                    0 => names::plural(gear.iter().map(|g| self.f.gear[*g].services).sum(), "service"),
                     n => format!("and {} more", all.len() - n),
                 };
                 b.text(x, y + 11.5, &words, cw - 10., QUIET, None);

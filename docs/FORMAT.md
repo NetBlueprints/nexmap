@@ -56,7 +56,7 @@ A project with a password is an envelope around that object, encrypted:
 | 11 | On the project `logo`: `light` and `dark`, each the id of a picture in `assets`, and `organisation`. All may be absent. |
 | 12 | `services`, `people` and `plugs`, and `batteryWh` on a UPS. All may be absent. |
 | 13 | On a device `hostname`, `system`, `hardware`, `pools` and `wifi`. On a port `taggedVlans`. On a link `poe`, `speedDown` and `speedUp`. On a VLAN and a subnet `mayReach`. On a service `publicName`, `reach`, `throughId`, `poolId` and `size`. A subnet whose `cidr` is empty. All may be absent. |
-| 14 | `floorPlans`, `roomOutlines` and `spots`. On a cable `estimatedFt` and `givenFt`: the length that NexMap estimated, or the one that somebody gave. Either counts only while `lengthFt` says the same, as an older version may change that and keep these. With neither, nobody knows which it is. All may be absent, and a file with nothing else of format 14 is written in an older one, which opens with the two and keeps them. |
+| 14 | `floorPlans`, `roomOutlines` and `spots`. On a cable `estimatedFt` and `givenFt`: the length that NexMap estimated, or the one that somebody gave. Either counts only while `lengthFt` says the same, as an older version may change that and keep these. With neither, nobody knows which it is. On a service `project` and `container`: what a Compose file called them. All may be absent, and a file with nothing else of format 14 is written in an older one, which opens with these fields and keeps them. |
 
 The id of a picture is `sha256-` and the hash of its bytes in hexadecimal. A picture whose hash is another is not shown. Whatever
 shows a picture refers to its id, and is named in `pictures_shown` in [`pictures.rs`](../crates/model/src/pictures.rs):
@@ -107,6 +107,9 @@ Of format 14:
   spot at most, and the first of several counts. It is not the place on the diagram, and says nothing about `locationId`
   of the thing: which room it stands in follows from the outlines. A spot of a device that is in a rack waits until the
   device is taken out again.
+- `project` and `container` of a **service** are what its Compose file says as `name` and `container_name`, and what somebody
+  wrote there since. Nothing is worked out for them, so absent means that nobody has said. Two services of one name with
+  another project or container are two. A copy of a service has neither.
 - All turns are in degrees clockwise. The turn of a spot says which way its front looks: 0 is down the
   sheet, 90 is to the left. Without it, nobody has said.
 

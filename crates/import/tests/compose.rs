@@ -4,7 +4,7 @@
 
 use std::{collections::HashSet, time::Instant};
 
-use nexmap_import::{Compose, ImportError, looks_like_compose, read_compose};
+use nexmap_import::{Compose, ImportError, There, looks_like_compose, read_compose};
 use nexmap_model::*;
 
 /// Everything here is invented.
@@ -150,9 +150,9 @@ fn what_is_no_compose_file_says_why() {
     assert_eq!(error("- a\n- b\n"), ImportError::NoServices);
     assert!(matches!(error("services:\n  a: [1\n  b: }"), ImportError::BadYaml { .. }));
     assert!(looks_like_compose(SHOP) && !looks_like_compose("our services: many"));
-    // Of what makes no sense, the rest is still read.
+    // Of what makes no sense, the rest is still read, but for what has no name.
     let odd = "services:\n  a: 7\n  b: [x]\n  c: {image: [1], ports: {a: b}, depends_on: 5, volumes: x}\n  ? {q: r}\n  : 1\n";
-    assert_eq!(read_compose(odd.as_bytes()).unwrap().services.len(), 4);
+    assert_eq!(read_compose(odd.as_bytes()).unwrap().services.len(), 3);
 }
 
 #[test]
@@ -369,7 +369,7 @@ fn the_same_file_again_doubles_nothing() {
     let mut doc = Document::new("Lab");
     assert_eq!(compose.apply(&mut doc, &all(&compose), None).len(), 16);
     let first = doc.clone();
-    assert_eq!(compose.there(&doc).iter().flatten().count(), 16);
+    assert_eq!(compose.there(&doc, None).iter().filter(|t| matches!(t, There::Same(_))).count(), 16);
     assert!(compose.apply(&mut doc, &all(&compose), None).is_empty());
     assert!(doc == first);
 }
@@ -465,4 +465,122 @@ fn a_folder_goes_by_the_name_of_its_variable() {
     let text = "services:\n  a:\n    image: redis\n    volumes:\n      - ${DATA:-hunter2}:/data\n      - ${ROOT:-/srv}/films:/films\n      - type: bind\n        source: ${BOX-hunter2}\n        target: /box\n";
     let compose = read_compose(text.as_bytes()).unwrap();
     assert_eq!(compose.services[0].folders, ["${DATA} → /data", "${ROOT}/films → /films", "${BOX} → /box"]);
+}
+
+/// What a file says, on a machine of its own.
+fn machine(doc: &mut Document, name: &str) -> Target {
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    let own = Device { name: name.into(), ..Device::new(DeviceType::Server, 0., 0., layer) };
+    let on = Target::device(own.id.clone());
+    doc.devices.insert(own);
+    on
+}
+
+/// Two of one name are the same only if nothing speaks against it, and where it cannot be known, a
+/// person says it.
+#[test]
+fn in_doubt_a_service_is_free_to_tick() {
+    let mut doc = Document::new("Lab");
+    let on = machine(&mut doc, "dock");
+    let read = |text: &str| read_compose(text.as_bytes()).unwrap();
+    let shop = "services:\n  web: { image: nginx, depends_on: [db] }\n  db: { image: 'postgres:16' }\n";
+    let wiki =
+        "services:\n  wiki: { image: requarks/wiki, depends_on: [db] }\n  db: { image: 'postgres:16' }\n";
+    read(shop).apply(&mut doc, &[0, 1].into(), Some(&on));
+    let there = read(wiki).there(&doc, Some(&on));
+    assert_eq!(there[0], There::New);
+    let There::Perhaps { id: first, another: true } = &there[1] else { panic!("{there:?}") };
+    // Left out, the one that is there is meant.
+    let mut one = doc.clone();
+    read(wiki).apply(&mut one, &[0].into(), Some(&on));
+    let own = one.services.iter().find(|s| s.name == "wiki").unwrap();
+    assert_eq!((one.services.len(), own.needs[0].any_of[0].service_id()), (3, Some(first)));
+    // Ticked, it is another one, and both files find their own again.
+    read(wiki).apply(&mut doc, &[0, 1].into(), Some(&on));
+    let two = doc.clone();
+    for text in [shop, wiki] {
+        read(text).apply(&mut doc, &[0, 1].into(), Some(&on));
+    }
+    assert!(doc == two);
+    // A newer version is most likely the same one.
+    let there = read("services:\n  web: { image: 'nginx:2' }\n").there(&doc, Some(&on));
+    assert!(matches!(there[0], There::Perhaps { another: false, .. }), "{there:?}");
+    // What somebody typed gets what the file knows.
+    let mut doc = Document::new("Lab");
+    let on = machine(&mut doc, "dock");
+    doc.services.insert(Service { runs_on: vec![on.clone()], ..Service::new("Web") });
+    assert!(matches!(read(shop).there(&doc, Some(&on))[0], There::Perhaps { another: false, .. }));
+}
+
+#[test]
+fn projects_and_containers_tell_them_apart() {
+    let mut doc = Document::new("Lab");
+    let on = machine(&mut doc, "dock");
+    let read = |text: &str| read_compose(text.as_bytes()).unwrap();
+    let file = |project: &str, container: &str| {
+        read(&format!(
+            "name: {project}\nservices:\n  db: {{ image: postgres, container_name: {container} }}\n"
+        ))
+    };
+    let first = file("shop", "shop-db").apply(&mut doc, &[0].into(), Some(&on));
+    let own = doc.services.get(first[0].as_str()).unwrap();
+    assert_eq!((own.project.as_deref(), own.container.as_deref()), (Some("shop"), Some("shop-db")));
+    let is = |project, container| file(project, container).there(&doc, Some(&on)).remove(0);
+    assert_eq!(is("shop", "shop-db"), There::Same(first[0].clone()));
+    assert_eq!(is("wiki", "wiki-db"), There::New);
+    assert!(matches!(is("shop", "other"), There::Perhaps { another: false, .. }));
+    // One that is only in a variable says nothing.
+    let unknown = file("'${PROJECT}'", "'${NAME}'");
+    assert_eq!((unknown.name.as_ref(), unknown.services[0].container.as_ref()), (None, None));
+}
+
+/// Each virtual machine has a proxy of its own, and Docker is no machine.
+#[test]
+fn a_virtual_machine_is_a_place_of_its_own() {
+    let mut doc = Document::new("Lab");
+    let host = machine(&mut doc, "host");
+    let mut add = |name: &str, kind: &str, on: &Target| {
+        let own = Service { kind: Some(kind.into()), runs_on: vec![on.clone()], ..Service::new(name) };
+        let id = own.id.clone();
+        doc.services.insert(own);
+        Target::service(id)
+    };
+    let (one, two) = (add("one", "virtual-machine", &host), add("two", "virtual-machine", &host));
+    let docker = add("Docker", "docker", &one);
+    let compose = read_compose(b"services:\n  traefik: { image: 'traefik:v3' }\n").unwrap();
+    compose.apply(&mut doc, &[0].into(), Some(&docker));
+    assert!(matches!(compose.there(&doc, Some(&one))[0], There::Same(_)));
+    assert_eq!(compose.there(&doc, Some(&two))[0], There::New);
+}
+
+/// Nothing of a file goes without a word.
+#[test]
+fn what_is_not_taken_from_a_file_is_said() {
+    let said = |text: &str| read_compose(text.as_bytes()).unwrap().left_out.join(" ");
+    assert!(said("services:\n  a: { image: x }\n---\nservices:\n  b: { image: y }\n").contains("---"));
+    assert_eq!(said("services:\n  a: { image: x }\n---\n"), said("services:\n  a: { image: x }\n"));
+    assert!(said("services:\n  a: { image: x, volumes_from: ['c:ro'] }\n").contains("folders of c"));
+    assert!(said("services:\n  a: { image: x, network_mode: 'container:vpn' }\n").contains("container vpn"));
+    assert!(
+        said("services:\n  a: { image: x }\n  a: { image: y }\n").contains("a is in the file more than once")
+    );
+    let odd =
+        read_compose(b"services:\n  '': { image: x }\n  a: { image: y, ports: ['99999:80'] }\n").unwrap();
+    assert_eq!((odd.services.len(), odd.services[0].ports.len(), odd.left_out.len()), (1, 0, 2));
+    // The network of a container that is in the file.
+    let own = "services:\n  v: { image: x, container_name: vpn }\n  a: { image: y, network_mode: 'container:vpn' }\n";
+    let own = read_compose(own.as_bytes()).unwrap();
+    assert_eq!((own.services[1].needs[0].on, own.left_out.len()), (0, 0));
+    // A file that changes a port of another one.
+    let mut doc = Document::new("Lab");
+    read_compose(b"services:\n  web: { image: nginx, ports: ['80:80'] }\n").unwrap().apply(
+        &mut doc,
+        &[0].into(),
+        None,
+    );
+    let more = read_compose(b"services:\n  web: { ports: ['8080:80'] }\n").unwrap();
+    let there = more.there(&doc, None);
+    let There::Same(id) = &there[0] else { panic!("{there:?}") };
+    let words = more.otherwise(&doc, &[Some(id.clone())]);
+    assert_eq!(words, ["web: the file has port 8080, and your design 80. Yours stays."]);
 }

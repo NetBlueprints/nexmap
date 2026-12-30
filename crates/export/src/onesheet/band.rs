@@ -692,9 +692,7 @@ impl Lay<'_> {
         let named = row.iter().any(|s| !s.ports.is_empty());
         let head = if top { 84. } else { 26. };
         let services: Vec<usize> = match thing.filter(|_| part.unwrap_or(0) == 0) {
-            Some(thing) => {
-                self.sections(thing).into_iter().flat_map(|s| s.entries).map(|e| e.thing).collect()
-            }
+            Some(thing) => self.listed_on(thing),
             None => Vec::new(),
         };
         let mut b = Block::sized(w, 0.);
@@ -782,9 +780,7 @@ impl Lay<'_> {
         let f = self.f;
         let own = &f.gear[host];
         let thing = own.thing;
-        let services: Vec<usize> = thing
-            .map(|t| self.sections(t).into_iter().flat_map(|s| s.entries).map(|e| e.thing).collect())
-            .unwrap_or_default();
+        let services: Vec<usize> = thing.map(|t| self.listed_on(t)).unwrap_or_default();
         let count = own.ports.len();
         // With nothing to show beside its name it is a line, and not a hall.
         let low = count == 0 && services.is_empty() && !f.bands.first().is_some_and(|b| *b == host);
@@ -1044,15 +1040,16 @@ impl Lay<'_> {
         }
         if let Some(thing) = me.filter(|_| own.services > 0) {
             y += 2.;
-            if self.brief || own.services > 4 {
+            let all = self.listed_on(thing);
+            if self.brief || all.len() > 4 {
                 b.text(8., y, &names::plural(own.services, "service"), room, BODY, None);
                 y += 12.5;
             } else {
-                for entry in self.sections(thing).into_iter().flat_map(|s| s.entries).take(4) {
-                    self.symbol(&mut b, entry.thing, 8., y - 9., 13.);
-                    b.text(25., y + 1., &self.name(entry.thing), room - 17., BODY, Some(entry.thing));
+                for own in all {
+                    self.symbol(&mut b, own, 8., y - 9., 13.);
+                    b.text(25., y + 1., &self.name(own), room - 17., BODY, Some(own));
                     let at = rect(6., y - 10., w - 12., 15.);
-                    b.spot(at, What::Thing(entry.thing), self.say(entry.thing));
+                    b.spot(at, What::Thing(own), self.say(own));
                     y += 15.5;
                 }
             }

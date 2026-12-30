@@ -105,6 +105,8 @@ pub enum Field {
     ServicePortName(Id),
     ServiceVersion,
     ServiceImage,
+    ServiceProject,
+    ServiceContainer,
     ServiceData,
     ServiceBackup,
     ServiceStart,
@@ -230,6 +232,8 @@ impl Field {
             Self::ServicePortName(_) | Self::NeedNotes(_) => "What it is for",
             Self::ServiceVersion => "Version",
             Self::ServiceImage => "Container image",
+            Self::ServiceProject => "Compose project",
+            Self::ServiceContainer => "Container name",
             Self::ServiceData => "Its data",
             Self::ServiceBackup => "How it is backed up",
             Self::ServiceStart => "To start it again",
@@ -272,6 +276,8 @@ impl Field {
             Self::ServicePortName(_) => "Web page",
             Self::ServiceVersion => "1.2.3",
             Self::ServiceImage => "library/postgres",
+            Self::ServiceProject => "photos",
+            Self::ServiceContainer => "photos-db",
             Self::ServiceData => "/srv/data",
             Self::ServiceBackup => "Every night at 01:00",
             Self::ServiceStart => "Write it down for a bad day",
@@ -329,6 +335,8 @@ impl Field {
                 | Self::ServicePort(_)
                 | Self::ServiceVersion
                 | Self::ServiceImage
+                | Self::ServiceProject
+                | Self::ServiceContainer
                 | Self::ServiceData
                 | Self::PersonSize
         )
@@ -352,6 +360,8 @@ impl Field {
             Self::ServicePortName(p) => some(&port(p)?.name),
             Self::ServiceVersion => some(&service()?.version),
             Self::ServiceImage => some(&service()?.image),
+            Self::ServiceProject => some(&service()?.project),
+            Self::ServiceContainer => some(&service()?.container),
             Self::ServiceData => some(&service()?.data),
             Self::ServiceBackup => some(&service()?.backup),
             Self::ServiceStart => some(&service()?.start),
@@ -506,6 +516,8 @@ impl Field {
             Self::ServicePortName(p) => service_port(document, id, p, |port| port.name = as_typed),
             Self::ServiceVersion => service(document, id, "version", |s| s.version = value),
             Self::ServiceImage => service(document, id, "image", |s| s.image = value),
+            Self::ServiceProject => service(document, id, "project", |s| s.project = value),
+            Self::ServiceContainer => service(document, id, "container", |s| s.container = value),
             Self::ServiceData => service(document, id, "data", |s| s.data = as_typed),
             Self::ServiceBackup => service(document, id, "backup", |s| s.backup = as_typed),
             Self::ServiceStart => service(document, id, "start", |s| s.start = as_typed),

@@ -1388,6 +1388,12 @@ pub struct Service {
     /// The container image it is made from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    /// The project of the Compose file it came from, and the name of its container, as that file
+    /// says them. They tell apart two of one name. Since format 14.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
     /// Absent means active.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<Lifecycle>,

@@ -828,6 +828,8 @@ fn compare_services(f: &mut Fields, b: &Service, a: &Service, (old, new): Sides)
     f.opt("start", "How to start it", &b.start, &a.start);
     f.opt("version", "Version", &b.version, &a.version);
     f.opt("image", "Image", &b.image, &a.image);
+    f.opt("project", "Compose project", &b.project, &a.project);
+    f.opt("container", "Container", &b.container, &a.container);
     let status = |s: &Service| s.status.clone().unwrap_or(Lifecycle::Active);
     f.value("status", "Status", Some(status(b)), Some(status(a)));
     f.notes(&b.notes, &a.notes);

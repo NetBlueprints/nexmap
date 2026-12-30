@@ -69,8 +69,9 @@ impl ServiceClip {
             let mut copy = original.clone();
             copy.id = new_ids.get(&original.id).cloned().unwrap_or_default();
             copy.name = next_free_name(&original.name, &mut taken);
-            // These belong to the one it was.
+            // These belong to the one it was, as do those that tell it from others.
             (copy.address, copy.public_name, copy.device_id) = (None, None, None);
+            (copy.project, copy.container) = (None, None);
             let through = copy.through_id.take().map(|id| new_ids.get(&id).cloned().unwrap_or(id));
             copy.picture_id = original.picture_id.clone().filter(own);
             copy.suggested.retain(|field| field != "address");
@@ -134,6 +135,8 @@ mod tests {
             needs: needs.iter().cloned().map(|t| Need::new([t])).collect(),
             address: Some("192.0.2.5".into()),
             kind: Some(name.to_lowercase()),
+            project: Some("films".into()),
+            container: Some(name.to_lowercase()),
             ..Service::new(name)
         };
         let id = made.id.clone();
@@ -170,6 +173,7 @@ mod tests {
         // The network storage is the same one.
         assert_eq!(films2.needs[1].any_of[0].kind, TargetKind::Device);
         assert_eq!(films2.address, None);
+        assert_eq!((&films2.project, &films2.container), (&None, &None), "a copy is another container");
         assert_ne!(films2.needs[0].id, by("Films").needs[0].id);
         assert!(Running::new(&doc).loose().is_empty());
     }

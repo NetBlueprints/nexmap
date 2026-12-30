@@ -997,6 +997,8 @@ pub fn table(document: &Document) -> Export {
         "how_to_start",
         "version",
         "image",
+        "compose_project",
+        "container",
         "status",
         "notes",
     ];
@@ -1035,6 +1037,8 @@ pub fn table(document: &Document) -> Export {
                 own(&s.start),
                 own(&s.version),
                 own(&s.image),
+                own(&s.project),
+                own(&s.container),
                 s.status.as_ref().map_or("active", |s| s.as_str()).to_owned(),
                 own(&s.notes),
             ]

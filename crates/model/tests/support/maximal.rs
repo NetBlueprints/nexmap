@@ -120,6 +120,8 @@ fn service(name: &str, runs_on: Vec<Target>, status: Lifecycle) -> Service {
         notes: text("Moved here in spring"),
         version: text("4.2"),
         image: text("registry.example.net/host:4.2"),
+        project: text("host"),
+        container: text("host-1"),
         status: Some(status),
         suggested: vec!["address".to_owned(), "a-later-field".to_owned()],
         order: Some(2.),

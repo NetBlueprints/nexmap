@@ -14,6 +14,8 @@ Close the window at any time. What you typed is there when you come back, until 
 
 It is one step for **Undo**. If something is in the design already, a line with its name adds to it, and is no second one. So you can type the names first and the rest another day.
 
+If a line names again what a service needs, in another way, it changes that need. The right side says "Was: DNS. Now: DNS or DC02", and **Add instead** keeps both.
+
 ## An example
 
 ```
@@ -39,7 +41,7 @@ UPS
 
 - **The name comes first.** An address may stand right after it.
 - **After a colon** is whatever is known, with commas between.
-- **Further in** means that it hangs on the line above. Under a switch it is plugged in, under a server it runs there, and under a UPS it takes its power from it.
+- **Further in** means that it hangs on the line above. Under a switch it is plugged in, under a server it runs there, and under a UPS it takes its power from it and has no cable to it.
 - `A > B > C` joins each to the next.
 - `#` begins a remark.
 - **`wifi: access point` is a thing called wifi.** Words such as `wifi`, `dns`, `gateway` and `storage` are said of the line above only with a value of their kind: `gateway: 10.0.20.1`, `storage: 4x 4 TB`. NexMap says which it took. Under an access point or a router, `wifi: Home, Home guests` gives the names of its Wi-Fi networks.
@@ -92,5 +94,11 @@ A few words help where a plain one would be read as something else:
 | `role`, `maker`, `model`, `system`, `note` | What follows is just that, as in `role media box` |
 | `also on core-2` | Joined to a second device as well |
 | `needs dns-1 or dns-2` | Either of the two will do |
+| `needs 2 of a, b, c` | Any two of the three will do |
+| `works better with cache` | It runs without, with less |
+| `needs Postgres on den` | The one on den, where several have that name |
+| `device` | A thing of its own, under a server where it would run on it |
+| `2nd of this name` | Another thing of the same name, and not the first one again |
+| `runs nowhere yet` | A service that nobody has placed, where others have its name |
 
 For the devices alone, and to change or remove them as text, there is [NexText](nextext.md).

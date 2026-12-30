@@ -149,6 +149,21 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - Undoing **Add rack gear to the diagram** clears the selection and goes back to what you saw before.
 - The guide says how to start NexMap from the `.tar.gz`, and that a rule about workstations stands beside one about PCs.
 - **A file dropped right after a key was pressed** is taken now. Before, nothing happened until the pointer had moved.
+- **Type in what there is does what it says.** A device under a UPS is plugged into it, and no longer joined to it with a
+  cable or left on a wall socket. "Mail gateway: mail server" under a server runs there. A name of the list goes before
+  a word with a meaning, so "needs DHCP" needs your DHCP. A need that you type again takes the place of the old one: "Was:
+  DNS. Now: DNS or DC02", with **Add instead** beside it.
+- **The typed list gives back what it was made of**: two things of one name, what only helps ("works better with cache"),
+  some of several ("needs 2 of a, b, c"), a service on a UPS, and names with odd characters. Such things came back
+  changed, or not at all. Of two services of one name, NexMap says which one is meant, and "Postgres on den" names it.
+- **Paste a Compose file** keeps the database of each stack and the proxy of each server apart. A second `db` was taken for
+  the first one, "There already", and what needs it pointed there. The names of project and container now stay with a
+  service, in its details, and without names in an export they are in no file. Where NexMap cannot know, you tick it. It
+  also says what it does not take from a file: a second part after `---`, `volumes_from`, the network of another
+  container, a name given twice, and a port or a version that is another one in your design.
+- **The Sheet leaves no machine out and cuts no sentence short.** On a design of several pages, a virtual machine that
+  runs something was missing from its host on the first page. What a power cut does to a UPS is said to the end, and a
+  page with little on it is no longer blown up.
 - In Lifelines, the name of what you drag from the list is beside the pointer. It could be far from it.
 - The buttons of the first start can be read on a computer that is set to light. **Skip** was black on black there.
 - After a click on the tab of a rack or a room, Ctrl+V and all other keys work at once. Before, one had to click the

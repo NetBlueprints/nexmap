@@ -779,6 +779,8 @@ const SERVICE: &[(&str, Rule)] = &[
     ("notes", Text),
     ("version", Text),
     ("image", Text),
+    ("project", Text),
+    ("container", Text),
     ("status", Text),
     ("order", ANY),
 ];

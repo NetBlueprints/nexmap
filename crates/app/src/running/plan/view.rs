@@ -1039,8 +1039,10 @@ impl Plan {
             } else {
                 let written = match &thing.key {
                     Key::Service(id) => document.services.get(id.as_str()).is_some_and(|s| {
+                        let compose = [&s.project, &s.container];
                         [&s.network, &s.data, &s.backup, &s.start, &s.notes, &s.version, &s.image]
                             .into_iter()
+                            .chain(compose)
                             .any(some)
                     }),
                     Key::Person(id) => document
