@@ -410,6 +410,12 @@ fn open_svg(bytes: &[u8]) -> Result<usvg::Tree, PictureError> {
     Ok(tree)
 }
 
+/// Whether a drawing may go into a design: it opens, and can be drawn in good time. This reads it
+/// where it is called, so call it only from a process that is there for that.
+pub fn opens(svg: &[u8]) -> bool {
+    open_svg(svg).is_ok()
+}
+
 fn check_depth(text: &str) -> Result<(), PictureError> {
     if depth(text) > MAX_DEPTH { Err(PictureError::TooDeep) } else { Ok(()) }
 }

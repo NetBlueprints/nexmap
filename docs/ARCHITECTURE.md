@@ -15,7 +15,7 @@ person has agreed.
 | `nexmap-rack` | Rack placement, power, cabling, gear catalogue, rack drawings | model, engine |
 | `nexmap-advice` | What helps most: the few single changes that keep most going when something fails | model, engine, plan, rack |
 | `nexmap-services` | The kinds of service that homes and offices run: names, ports and needs, and finding them. See [SERVICES.md](SERVICES.md) | model |
-| `nexmap-images` | The pipeline for pictures that people bring: taken in, drawn anew, read back | picture |
+| `nexmap-images` | The pipeline for pictures that people bring: taken in, drawn anew, read back; plans from PDF files | picture |
 | `nexmap-picture` | Floor plans and other pictures on the canvas, made safe to keep and to draw | nothing of ours |
 | `nexmap-import` | Reading other formats and command output | model, engine, picture, services |
 | `nexmap-export` | SVG, PDF, images, documents, the Sheet, CSV, device configs, labels | model, engine, plan, rack, art, images, picture, running, services |
@@ -91,6 +91,22 @@ code decodes, stores or draws such a picture.
 A new thing with a picture refers to it by id, and adds itself to `pictures_shown` in
 `crates/model/src/pictures.rs`. Floor plans on the canvas are older, are kept as drawings,
 and have a crate of their own, `nexmap-picture`.
+
+**A PDF is never kept.** `pdf` in `nexmap-images` reads one page of it and gives back a drawing
+that goes on like any other picture on the canvas. `PdfFile::pages` lists the pages with their
+size and a small picture, and `PdfFile::page` reads one. No window uses it yet.
+
+1. It all happens in the process of `--read-picture`, and there alone. Where none can be started
+   it says so: no thread does it, as the library has no limits of its own that would hold.
+2. The limits are 100 MB, 1,000 pages to choose from, two million objects, ten seconds and
+   1.5 GB, and paper from a centimetre to twenty metres. Each one that is met is said in words.
+3. `shapes.rs` writes an SVG with whole hundredths of a millimetre: lines, areas, letters as
+   outlines, hatches, runs of colour and small pictures. What an SVG cannot say in that way is not
+   left out. The page is then kept as pixels, as is a scan and what has more than 600,000 corners,
+   and the plan says why.
+4. The page in millimetres is on the plan. A scale that is written on it is only a suggestion.
+5. Nothing in the file is run, no link is kept, and nothing outside the file is looked for. For a
+   typeface that is not inside, one that is built in takes its place.
 
 **One place for motion.** [`motion.rs`](../crates/app/src/motion.rs) decides what moves, how
 long it takes and when a frame is asked for. A test fails when any other file makes an
