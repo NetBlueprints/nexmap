@@ -1,0 +1,1391 @@
+//! "What stops if…?" with its three answers, beside a calculation of its own.
+//!
+//! Written from the decisions alone (2026-12-30) and without a look at how the app does it. It
+//! has no steps: something runs while there is any way for it to run, so no order can matter.
+//! What is not recorded is tried both ways, the best and the worst. Where both say the same the
+//! answer is certain, and where they do not it is not known.
+
+#![allow(clippy::unwrap_used)]
+
+use nexmap_model::*;
+use nexmap_running::plan::{Ask, Design, Key};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum To {
+    Dev(usize),
+    Svc(usize),
+    Net,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum Status {
+    #[default]
+    Used,
+    Planned,
+    Out,
+}
+
+#[derive(Clone, Debug)]
+struct Dev {
+    kind: DeviceType,
+    /// A strip or a transfer switch, which has no battery.
+    strip: bool,
+    transfer: bool,
+    /// What the battery holds, for a UPS.
+    wh: Option<f64>,
+    watts: Option<f64>,
+    /// What it can carry, for a UPS or a strip.
+    rated: Option<f64>,
+    status: Status,
+}
+
+/// How two devices are joined.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum How {
+    Link,
+    Cable,
+    Both,
+    /// A cable over a patch panel, with a link that says the same or without.
+    Panel,
+    PanelAndLink,
+}
+
+#[derive(Clone, Debug)]
+struct Want {
+    any: Vec<To>,
+    least: usize,
+    optional: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Svc {
+    hosts: Vec<To>,
+    needs: Vec<Want>,
+    data: Vec<To>,
+    through: Option<usize>,
+    status: Status,
+}
+
+#[derive(Clone, Debug)]
+struct Who {
+    at: Vec<usize>,
+    needs: Vec<Want>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Plan {
+    devs: Vec<Dev>,
+    links: Vec<(usize, usize, bool, How)>,
+    plugs: Vec<(usize, Option<usize>)>,
+    svcs: Vec<Svc>,
+    who: Vec<Who>,
+}
+
+#[derive(Clone, Default, Debug)]
+struct Broken {
+    mains: bool,
+    net: bool,
+    dev: Vec<usize>,
+    svc: Vec<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum End {
+    GoesOn,
+    /// Stops after this many minutes.
+    Stops(f64),
+    /// Stops when a battery is empty, and nobody can say when that is.
+    Later,
+    NotKnown,
+    /// Did not run before either.
+    Off,
+}
+
+/// Which way everything goes that is not recorded.
+#[derive(Clone, Copy, Debug)]
+struct World {
+    /// All of it as well as it can be, or as badly.
+    kind: bool,
+    /// A battery of which the time is not known lasts long, or is empty at once.
+    lasts: bool,
+    /// Planned things take part.
+    planned: bool,
+}
+
+const NEVER: f64 = f64::INFINITY;
+const LONG: f64 = 1e9;
+
+fn is_ups(d: &Dev) -> bool {
+    d.kind == DeviceType::Ups && !d.strip
+}
+
+fn passes(d: &Dev) -> bool {
+    use DeviceType::*;
+    matches!(d.kind, Switch | Router | Firewall | AccessPoint | Isp)
+}
+
+fn own_power(d: &Dev) -> bool {
+    matches!(d.kind, DeviceType::Laptop | DeviceType::Mobile | DeviceType::Isp)
+}
+
+struct Calc<'a> {
+    p: &'a Plan,
+    w: World,
+    b: &'a Broken,
+    lines: Vec<usize>,
+    /// Which ways count in this world.
+    ways: Vec<(usize, usize)>,
+    /// At rest: what runs, and what is joined.
+    calm: Vec<bool>,
+    calm_g: Vec<usize>,
+}
+
+/// A place in the network: a device, the internet, or nobody has said.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Place {
+    Dev(usize),
+    Net,
+    Unknown,
+}
+
+fn has_cable(p: &Plan, d: usize) -> bool {
+    p.links.iter().any(|l| l.3 != How::Link && (l.0 == d || l.1 == d))
+}
+
+/// A link that is drawn while both of its ends are cabled in the racks to something else.
+fn is_doubtful(p: &Plan, l: &(usize, usize, bool, How)) -> bool {
+    l.3 == How::Link && has_cable(p, l.0) && has_cable(p, l.1)
+}
+
+fn sources(p: &Plan, d: usize) -> Vec<Option<usize>> {
+    let said: Vec<Option<usize>> = p.plugs.iter().filter(|c| c.0 == d).map(|c| c.1).collect();
+    if !said.is_empty() {
+        return said;
+    }
+    use DeviceType::*;
+    let mut out = Vec::new();
+    for (a, b, poe, _) in &p.links {
+        for (from, to) in [(*a, *b), (*b, *a)] {
+            let usual = matches!(p.devs[d].kind, AccessPoint | Camera) && p.devs[from].kind == Switch;
+            let core = |k: &DeviceType| matches!(k, Switch | Router | Firewall);
+            if to == d && (usual || *poe && core(&p.devs[from].kind) && !core(&p.devs[d].kind)) {
+                out.push(Some(from));
+            }
+        }
+    }
+    if out.is_empty() { vec![None] } else { out }
+}
+
+impl<'a> Calc<'a> {
+    fn new(p: &'a Plan, b: &'a Broken, w: World) -> Self {
+        let lines = (0..p.devs.len())
+            .filter(|i| p.devs[*i].kind == DeviceType::Isp && Self::counts(w, p.devs[*i].status))
+            .collect();
+        let ways = p.links.iter().filter(|l| w.kind || !is_doubtful(p, l)).map(|l| (l.0, l.1)).collect();
+        let mut own = Self { p, w, b, lines, ways, calm: vec![], calm_g: vec![] };
+        let none = vec![false; p.devs.len()];
+        own.calm = own.power(&Broken::default(), &none);
+        own.calm_g = own.groups(&own.calm);
+        own
+    }
+
+    fn counts(w: World, s: Status) -> bool {
+        s == Status::Used || s == Status::Planned && w.planned
+    }
+
+    fn live(&self, d: usize, up: &[bool], mains: bool) -> Vec<Option<usize>> {
+        sources(self.p, d).into_iter().filter(|s| s.map_or(!mains, |s| up[s])).collect()
+    }
+
+    /// What has power, when these have given out.
+    fn power(&self, b: &Broken, out: &[bool]) -> Vec<bool> {
+        let p = self.p;
+        let mut up: Vec<bool> = (0..p.devs.len())
+            .map(|i| {
+                !b.dev.contains(&i)
+                    && Self::counts(self.w, p.devs[i].status)
+                    && !(b.net && p.devs[i].kind == DeviceType::Isp)
+            })
+            .collect();
+        loop {
+            let next: Vec<bool> = (0..up.len())
+                .map(|i| {
+                    let d = &p.devs[i];
+                    let fed = || !self.live(i, &up, b.mains).is_empty();
+                    up[i] && if is_ups(d) { !out[i] } else { own_power(d) || fed() && !out[i] }
+                })
+                .collect();
+            if next == up {
+                return up;
+            }
+            up = next;
+        }
+    }
+
+    fn groups(&self, up: &[bool]) -> Vec<usize> {
+        let mut g: Vec<usize> = (0..up.len()).collect();
+        loop {
+            let before = g.clone();
+            for (a, b) in &self.ways {
+                if up[*a] && up[*b] {
+                    let low = g[*a].min(g[*b]);
+                    (g[*a], g[*b]) = (low, low);
+                }
+            }
+            if g == before {
+                return g;
+            }
+        }
+    }
+
+    /// The watts on each device that are known, and whether there are others.
+    fn loads(&self, up: &[bool], mains: bool) -> Vec<(f64, bool)> {
+        fn give(c: &Calc, d: usize, w: (f64, bool), up: &[bool], mains: bool, out: &mut Vec<(f64, bool)>) {
+            out[d] = (out[d].0 + w.0, out[d].1 || w.1);
+            let live = c.live(d, up, mains);
+            for s in live.iter().flatten() {
+                give(c, *s, (w.0 / live.len() as f64, w.1), up, mains, out);
+            }
+        }
+        let mut out = vec![(0., false); up.len()];
+        for (i, d) in self.p.devs.iter().enumerate() {
+            if up[i] && d.kind != DeviceType::Ups && d.kind != DeviceType::Isp {
+                give(self, i, (d.watts.unwrap_or(0.), d.watts.is_none()), up, mains, &mut out);
+            }
+        }
+        out
+    }
+
+    fn joined(&self, a: Place, b: Place, up: &[bool], g: &[usize]) -> bool {
+        // Something that passes the network on is gone, so what is not drawn may have hung on it.
+        let gone = || (0..up.len()).any(|i| self.calm[i] && !up[i] && passes(&self.p.devs[i]));
+        let maybe = |sure: bool| sure && (self.w.kind || !gone());
+        let line = || !self.b.net && (self.lines.is_empty() || self.lines.iter().any(|l| up[*l]));
+        match (a, b) {
+            (Place::Net, Place::Net) => true,
+            (Place::Dev(a), Place::Dev(b)) => g[a] == g[b] || self.calm_g[a] != self.calm_g[b] && maybe(true),
+            (Place::Dev(d), Place::Net) | (Place::Net, Place::Dev(d)) => {
+                let drawn = self.lines.iter().any(|l| self.calm[*l] && self.calm_g[*l] == self.calm_g[d]);
+                let now = self.lines.iter().any(|l| up[*l] && g[*l] == g[d]);
+                now && !self.b.net || !drawn && maybe(line())
+            }
+            (_, Place::Net) | (Place::Net, _) => maybe(line()),
+            (Place::Unknown, _) | (_, Place::Unknown) => maybe(true),
+        }
+    }
+
+    /// Everything that a service can do its work at. Largest set that holds together.
+    fn services(&self, up: &[bool], g: &[usize]) -> Vec<Vec<Place>> {
+        let p = self.p;
+        let machine_gone = (0..up.len())
+            .any(|i| self.calm[i] && !up[i] && !passes(&p.devs[i]) && p.devs[i].kind != DeviceType::Ups);
+        let mut at: Vec<Vec<Place>> = Vec::new();
+        for (i, s) in p.svcs.iter().enumerate() {
+            let mut own = Vec::new();
+            if !self.b.svc.contains(&i) && Self::counts(self.w, s.status) {
+                if s.hosts.is_empty() && (self.w.kind || !machine_gone) {
+                    own.push(Place::Unknown);
+                }
+                for h in &s.hosts {
+                    match h {
+                        To::Dev(d) if up[*d] => own.push(Place::Dev(*d)),
+                        To::Net if !self.b.net => own.push(Place::Net),
+                        // It runs on earlier ones only.
+                        To::Svc(o) => own.extend(at[*o].iter().copied()),
+                        _ => {}
+                    }
+                }
+            }
+            at.push(own);
+        }
+        loop {
+            let next: Vec<Vec<Place>> = (0..at.len())
+                .map(|i| {
+                    let s = &p.svcs[i];
+                    let on = |from: &Place| {
+                        s.hosts.is_empty()
+                            || s.hosts.iter().any(|h| match h {
+                                To::Dev(d) => *from == Place::Dev(*d),
+                                To::Net => *from == Place::Net,
+                                To::Svc(o) => at[*o].contains(from),
+                            })
+                    };
+                    let holds = |from: &Place| {
+                        on(from)
+                            && s.data.iter().all(|t| self.met(&[*from], *t, up, g, &at))
+                            && s.needs.iter().all(|n| self.has(&[*from], n, up, g, &at))
+                    };
+                    at[i].iter().copied().filter(holds).collect()
+                })
+                .collect();
+            if next == at {
+                return at;
+            }
+            at = next;
+        }
+    }
+
+    fn met(&self, from: &[Place], to: To, up: &[bool], g: &[usize], at: &[Vec<Place>]) -> bool {
+        let far: Vec<Place> = match to {
+            To::Dev(d) if up[d] => vec![Place::Dev(d)],
+            To::Dev(_) => vec![],
+            To::Svc(s) => at[s].clone(),
+            To::Net => return !self.b.net && from.iter().any(|a| self.joined(*a, Place::Net, up, g)),
+        };
+        from.iter().any(|a| far.iter().any(|b| self.joined(*a, *b, up, g)))
+    }
+
+    fn has(&self, from: &[Place], want: &Want, up: &[bool], g: &[usize], at: &[Vec<Place>]) -> bool {
+        // Nothing left of it is a gap in the design, which is named, and no reason to stop.
+        want.optional
+            || want.any.is_empty()
+            || want.any.iter().filter(|t| self.met(from, **t, up, g, at)).count()
+                >= want.least.clamp(1, want.any.len())
+    }
+
+    /// What runs: devices, services, and people who have what they need.
+    fn all(&self, b: &Broken, out: &[bool]) -> Now {
+        let up = self.power(b, out);
+        let g = self.groups(&up);
+        let at = self.services(&up, &g);
+        let p = self.p;
+        let door = |s: usize| match p.svcs[s].through {
+            Some(t) => at[s].iter().any(|a| at[t].iter().any(|b| self.joined(*a, *b, &up, &g))),
+            None => true,
+        };
+        let who = p.who.iter().map(|w| {
+            let mut from: Vec<Place> = w.at.iter().filter(|d| up[**d]).map(|d| Place::Dev(*d)).collect();
+            if w.at.is_empty() {
+                from.push(Place::Unknown);
+            }
+            // What nobody can open is no use to them.
+            let open = |n: &Want| {
+                let any = n
+                    .any
+                    .iter()
+                    .copied()
+                    .filter(|t| !matches!(t, To::Svc(s) if !door(*s)))
+                    .collect::<Vec<_>>();
+                let least = n.least.clamp(1, n.any.len().max(1));
+                n.optional
+                    || n.any.is_empty()
+                    || any.iter().filter(|t| self.met(&from, **t, &up, &g, &at)).count() >= least
+            };
+            !from.is_empty() && w.needs.iter().all(open)
+        });
+        // A way out that there was, and is not there now.
+        let out = |up: &[bool], g: &[usize], d: usize| self.lines.iter().any(|l| up[*l] && g[*l] == g[d]);
+        let cut =
+            (0..up.len()).map(|d| up[d] && out(&self.calm, &self.calm_g, d) && !out(&up, &g, d)).collect();
+        Now { who: who.collect(), svc: at.iter().map(|a| !a.is_empty()).collect(), dev: up, cut }
+    }
+}
+
+struct Now {
+    dev: Vec<bool>,
+    svc: Vec<bool>,
+    who: Vec<bool>,
+    cut: Vec<bool>,
+}
+
+struct Ends {
+    dev: Vec<End>,
+    svc: Vec<End>,
+    who: Vec<End>,
+    cut: Vec<End>,
+}
+
+/// When everything stops, in one world. `None` for what did not run before.
+fn when(p: &Plan, b: &Broken, w: World) -> [Vec<Option<f64>>; 4] {
+    let c = Calc::new(p, b, w);
+    let n = p.devs.len();
+    let none = Broken::default();
+    let rest = Calc::new(p, &none, w).all(&none, &vec![false; n]);
+    let calm_loads = c.loads(&rest.dev, false);
+    let mut out = vec![false; n];
+    let mut left: Vec<f64> = p.devs.iter().map(|d| d.wh.unwrap_or(0.)).collect();
+    let mut ends: [Vec<Option<f64>>; 4] = [&rest.dev, &rest.svc, &rest.who, &rest.dev]
+        .map(|r| r.iter().map(|up| up.then_some(NEVER)).collect());
+    let mut clock = 0.;
+    loop {
+        // What cannot carry what it gets now gives out, all of those at once, and again.
+        let (now, loads, used) = loop {
+            let now = c.all(b, &out);
+            let loads = c.loads(&now.dev, b.mains);
+            let on = |u: usize| is_ups(&p.devs[u]) && now.dev[u] && c.live(u, &now.dev, b.mains).is_empty();
+            let used: Vec<usize> = (0..n).filter(|u| on(*u) && (loads[*u].0 > 0. || loads[*u].1)).collect();
+            let gives = |i: usize| {
+                let Some(rated) = p.devs[i].rated.filter(|_| now.dev[i]) else { return false };
+                let more = loads[i].0 > calm_loads[i].0 + 1e-6 || used.contains(&i);
+                // More of an unknown load is on it: another device, or a bigger share.
+                let maybe = loads[i].1 && (more || c.gets_more(i, &rest.dev, &now.dev, b.mains));
+                more && loads[i].0 > rated + 1e-6 || maybe && !w.kind
+            };
+            let more: Vec<usize> = (0..n).filter(|i| !out[*i] && gives(*i)).collect();
+            if more.is_empty() {
+                break (now, loads, used);
+            }
+            more.into_iter().for_each(|i| out[i] = true);
+        };
+        for (ends, up) in ends.iter_mut().zip([&now.dev, &now.svc, &now.who]) {
+            for (end, up) in ends.iter_mut().zip(up) {
+                if *end == Some(NEVER) && !up {
+                    *end = Some(clock);
+                }
+            }
+        }
+        for (end, cut) in ends[3].iter_mut().zip(&now.cut) {
+            if *end == Some(NEVER) && *cut {
+                *end = Some(clock);
+            }
+        }
+        let lasts = |u: usize| match (p.devs[u].wh, loads[u].1) {
+            (Some(_), false) => left[u] / loads[u].0 * 60.,
+            _ if w.lasts => (LONG - clock).max(0.),
+            _ => 0.,
+        };
+        let Some(next) = used.iter().map(|u| lasts(*u)).reduce(f64::min) else { return ends };
+        let times: Vec<f64> = used.iter().map(|u| lasts(*u)).collect();
+        clock += next;
+        for (u, time) in used.into_iter().zip(times) {
+            left[u] -= loads[u].0 * next / 60.;
+            out[u] |= time - next < 0.1;
+        }
+    }
+}
+
+impl Calc<'_> {
+    /// Whether more of a load that nobody knows hangs on something than before.
+    fn gets_more(&self, i: usize, before: &[bool], now: &[bool], mains: bool) -> bool {
+        fn share(c: &Calc, d: usize, to: usize, up: &[bool], mains: bool) -> f64 {
+            if d == to {
+                return 1.;
+            }
+            let live = c.live(d, up, mains);
+            live.iter().flatten().map(|s| share(c, *s, to, up, mains)).sum::<f64>() / live.len().max(1) as f64
+        }
+        (0..now.len()).any(|d| {
+            let own = &self.p.devs[d];
+            own.watts.is_none()
+                && !matches!(own.kind, DeviceType::Ups | DeviceType::Isp)
+                && now[d]
+                && share(self, d, i, now, mains) > share(self, d, i, before, false) + 1e-6
+        })
+    }
+}
+
+fn truth(p: &Plan, b: &Broken) -> Ends {
+    // Planned things are asked about in a world where they are there, all others in one without.
+    let worlds = |planned: bool| -> Vec<[Vec<Option<f64>>; 4]> {
+        [(true, true), (true, false), (false, true), (false, false)]
+            .map(|(kind, lasts)| when(p, b, World { kind, lasts, planned }))
+            .into()
+    };
+    let (used, planned) = (worlds(false), worlds(true));
+    let join = |which: usize, i: usize, status: Status| {
+        let all = if status == Status::Planned { &planned } else { &used };
+        let ends: Vec<Option<f64>> = all.iter().map(|w| w[which][i]).collect();
+        // Whether it ran before is not known either: that is said of the design as it is.
+        let Some(ends) = ends.into_iter().collect::<Option<Vec<f64>>>() else { return End::Off };
+        if ends.iter().all(|e| *e == NEVER) {
+            End::GoesOn
+        } else if ends.contains(&NEVER) {
+            End::NotKnown
+        } else if ends.iter().all(|e| (e - ends[0]).abs() < 1e-6) && ends[0] < LONG {
+            End::Stops(ends[0])
+        } else {
+            End::Later
+        }
+    };
+    Ends {
+        dev: (0..p.devs.len()).map(|i| join(0, i, p.devs[i].status)).collect(),
+        svc: (0..p.svcs.len()).map(|i| join(1, i, p.svcs[i].status)).collect(),
+        who: (0..p.who.len()).map(|i| join(2, i, Status::Used)).collect(),
+        cut: (0..p.devs.len()).map(|i| join(3, i, p.devs[i].status)).collect(),
+    }
+}
+
+// ---- the same design for the app ----
+
+fn id(what: char, i: usize) -> Id {
+    format!("{what}{i}").as_str().into()
+}
+
+fn target(to: To) -> Target {
+    match to {
+        To::Dev(d) => Target::device(id('d', d)),
+        To::Svc(s) => Target::service(id('s', s)),
+        To::Net => Target::internet(),
+    }
+}
+
+fn document(p: &Plan) -> Document {
+    let mut doc = Document::new("Made up");
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    let state = |s: Status| match s {
+        Status::Used => None,
+        Status::Planned => Some(Lifecycle::Planned),
+        Status::Out => Some(Lifecycle::Decommissioned),
+    };
+    let ports = p.links.len();
+    for (i, d) in p.devs.iter().enumerate() {
+        let mut own = Device::new(d.kind.clone(), 0., 0., layer.clone());
+        (own.id, own.name, own.status) = (id('d', i), format!("d{i}"), state(d.status));
+        own.interfaces = Vec::new();
+        if d.kind == DeviceType::Ups {
+            if d.strip {
+                own.look = Some(if d.transfer { "transfer" } else { "strip" }.into());
+                (own.rated_amps, own.rated_volts) = (d.rated.map(|w| w / 100.), d.rated.map(|_| 100.));
+            } else {
+                (own.battery_wh, own.rated_watts) = (d.wh, d.rated);
+            }
+        } else {
+            own.watts = d.watts;
+            own.interfaces = (0..ports)
+                .map(|n| Interface {
+                    id: format!("d{i}p{n}").as_str().into(),
+                    ..Interface::new(format!("Port {n}"))
+                })
+                .collect();
+        }
+        doc.devices.insert(own);
+    }
+    let end =
+        |d: usize, n: usize| PortRef { device_id: id('d', d), iface_id: format!("d{d}p{n}").as_str().into() };
+    for (n, (a, b, poe, how)) in p.links.iter().enumerate() {
+        if matches!(how, How::Link | How::Both | How::PanelAndLink) {
+            let mut link = Link::new(id('d', *a), id('d', *b), layer.clone());
+            link.id = id('l', n);
+            link.poe = poe.then_some(true);
+            if *how != How::Link {
+                (link.source_iface_id, link.target_iface_id) =
+                    (Some(end(*a, n).iface_id), Some(end(*b, n).iface_id));
+            }
+            doc.links.insert(link);
+        }
+        match how {
+            How::Link => {}
+            How::Cable | How::Both => {
+                drop(doc.rack_cables.insert(RackCable::new(end(*a, n), end(*b, n), "#000000")))
+            }
+            How::Panel | How::PanelAndLink => {
+                let mut panel = Device::new(DeviceType::PatchPanel, 0., 0., layer.clone());
+                (panel.id, panel.name) = (id('q', n), format!("Panel {n}"));
+                let port = |own: &str, far: &str| Interface {
+                    id: own.into(),
+                    through_to: Some(far.into()),
+                    ..Interface::new(own)
+                };
+                panel.interfaces = vec![port("front", "back"), port("back", "front")];
+                let at = |face: &str| PortRef { device_id: id('q', n), iface_id: face.into() };
+                doc.devices.insert(panel);
+                doc.rack_cables.insert(RackCable::new(end(*a, n), at("front"), "#000000"));
+                doc.rack_cables.insert(RackCable::new(at("back"), end(*b, n), "#000000"));
+            }
+        }
+    }
+    for (n, (d, into)) in p.plugs.iter().enumerate() {
+        let mut plug = Plug::new(id('d', *d), into.map(|i| id('d', i)));
+        plug.id = id('c', n);
+        doc.plugs.insert(plug);
+    }
+    let needs = |all: &[Want]| -> Vec<Need> {
+        let one = |w: &Want| Need {
+            at_least: (w.least > 1).then_some(w.least as u32),
+            optional: w.optional.then_some(true),
+            role: w.any.is_empty().then(|| "something".into()),
+            ..Need::new(w.any.iter().map(|t| target(*t)))
+        };
+        all.iter().map(one).collect()
+    };
+    for (i, s) in p.svcs.iter().enumerate() {
+        doc.services.insert(Service {
+            id: id('s', i),
+            runs_on: s.hosts.iter().map(|t| target(*t)).collect(),
+            needs: needs(&s.needs),
+            data_on: s.data.iter().map(|t| target(*t)).collect(),
+            through_id: s.through.map(|t| id('s', t)),
+            reach: s.through.map(|_| Reach::Open),
+            status: state(s.status),
+            ..Service::new(format!("s{i}"))
+        });
+    }
+    for (i, w) in p.who.iter().enumerate() {
+        doc.people.insert(Person {
+            id: id('p', i),
+            devices: w.at.iter().map(|d| id('d', *d)).collect(),
+            needs: needs(&w.needs),
+            ..Person::new(format!("p{i}"), PersonKind::Person)
+        });
+    }
+    doc
+}
+
+fn keys(b: &Broken) -> Vec<Key> {
+    let mut out = Vec::new();
+    out.extend(b.mains.then_some(Key::Mains));
+    out.extend(b.net.then_some(Key::Internet));
+    out.extend(b.dev.iter().map(|d| Key::Device(id('d', *d))));
+    out.extend(b.svc.iter().map(|s| Key::Service(id('s', *s))));
+    out
+}
+
+/// What the app says. This is the one place to change when it has a third answer.
+fn app(p: &Plan, design: &Design, b: &Broken) -> Option<Ends> {
+    let ask = Ask::whole(design, &keys(b))?;
+    let end = |key: Key| match design.at(&key) {
+        Some(i) if design.is_dark(i) => End::Off,
+        Some(i) if ask.end(i).is_finite() => End::Stops(f64::from(ask.end(i))),
+        _ => End::GoesOn,
+    };
+    let cut = |i: usize| match design.at(&Key::Device(id('d', i))) {
+        Some(at) if ask.cut.contains(&at) => End::Stops(0.),
+        _ => End::GoesOn,
+    };
+    Some(Ends {
+        dev: (0..p.devs.len()).map(|i| end(Key::Device(id('d', i)))).collect(),
+        svc: (0..p.svcs.len()).map(|i| end(Key::Service(id('s', i)))).collect(),
+        who: (0..p.who.len()).map(|i| end(Key::Person(id('p', i)))).collect(),
+        cut: (0..p.devs.len()).map(cut).collect(),
+    })
+}
+
+/// What the random designs have besides the plain things.
+#[derive(Clone, Copy, Debug, Default)]
+struct Has {
+    cables: bool,
+    transfer: bool,
+    sites: bool,
+    ratings: bool,
+    unknown_watts: bool,
+    unknown_battery: bool,
+    status: bool,
+    through: bool,
+    data: bool,
+    gaps: bool,
+    /// Everything has its place and its cable.
+    placed: bool,
+}
+
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        ((self.0 >> 11) % sides.max(1) as u64) as usize
+    }
+
+    fn one_in(&mut self, n: usize) -> bool {
+        self.roll(n) == 0
+    }
+
+    fn pick<T: Clone>(&mut self, all: &[T]) -> T {
+        all[self.roll(all.len())].clone()
+    }
+}
+
+fn wants(dice: &mut Dice, all: &[To], has: Has) -> Vec<Want> {
+    (0..dice.roll(3))
+        .map(|_| {
+            let mut any: Vec<To> = Vec::new();
+            for _ in 0..1 + dice.roll(3) {
+                let one = dice.pick(all);
+                if !any.contains(&one) {
+                    any.push(one);
+                }
+            }
+            if has.gaps && dice.one_in(6) {
+                any.clear();
+            }
+            let least = if any.len() > 1 && dice.one_in(3) { 2 } else { 1 };
+            Want { any, least, optional: dice.one_in(6) }
+        })
+        .collect()
+}
+
+fn random(dice: &mut Dice, has: Has) -> Plan {
+    use DeviceType::*;
+    let mut p = Plan::default();
+    let kinds = [
+        Server,
+        Server,
+        Switch,
+        Switch,
+        Router,
+        Isp,
+        AccessPoint,
+        Laptop,
+        EndUser,
+        Nas,
+        Ups,
+        Ups,
+        Ups,
+        Firewall,
+    ];
+    let status = |dice: &mut Dice| match dice.roll(7) {
+        0 if has.status => Status::Planned,
+        1 if has.status => Status::Out,
+        _ => Status::Used,
+    };
+    for _ in 0..3 + dice.roll(8) {
+        let kind = dice.pick(&kinds);
+        let power = kind == Ups;
+        let strip = power && dice.one_in(2);
+        let transfer = strip && has.transfer && dice.one_in(2);
+        let known = !(has.unknown_battery && dice.one_in(2));
+        let watts = (!(has.unknown_watts && dice.one_in(3))).then(|| dice.pick(&[10., 50., 200.]));
+        p.devs.push(Dev {
+            strip,
+            transfer,
+            wh: (power && !strip && known).then(|| dice.pick(&[40., 100., 333.])),
+            watts: if power || kind == Isp { Some(0.) } else { watts },
+            rated: (power && has.ratings && !dice.one_in(3)).then(|| dice.pick(&[40., 150., 1000.])),
+            status: status(dice),
+            kind,
+        });
+    }
+    let n = p.devs.len();
+    let half = |d: usize| has.sites && d >= n / 2;
+    let can = |d: &Dev| d.kind != Ups;
+    let join = |p: &mut Plan, dice: &mut Dice, a: usize, b: usize| {
+        let there = p.links.iter().any(|l| (l.0, l.1) == (a, b) || (l.0, l.1) == (b, a));
+        if a != b && can(&p.devs[a]) && can(&p.devs[b]) && !there {
+            let how = match dice.roll(10) {
+                0 | 1 if has.cables => How::Cable,
+                2 | 3 if has.cables => How::Both,
+                4 if has.cables => How::Panel,
+                5 if has.cables => How::PanelAndLink,
+                _ => How::Link,
+            };
+            // Only a link says that it carries power.
+            let poe = matches!(how, How::Link | How::Both) && dice.one_in(8);
+            p.links.push((a, b, poe, how));
+        }
+    };
+    for _ in 0..dice.roll(2 * n) {
+        let (a, b) = (dice.roll(n), dice.roll(n));
+        if half(a) == half(b) || dice.one_in(12) {
+            join(&mut p, dice, a, b);
+        }
+    }
+    if has.placed {
+        if !p.devs.iter().any(|d| d.kind == Isp) {
+            p.devs.push(Dev {
+                kind: Isp,
+                strip: false,
+                transfer: false,
+                wh: None,
+                watts: Some(0.),
+                rated: None,
+                status: Status::Used,
+            });
+        }
+        let n = p.devs.len();
+        let net: Vec<usize> = (0..n).filter(|d| can(&p.devs[*d])).collect();
+        for two in net.windows(2) {
+            join(&mut p, dice, two[0], two[1]);
+        }
+    }
+    let n = p.devs.len();
+    for d in 1..n {
+        if p.devs[d].kind == Isp || dice.one_in(3) && !p.devs[d].transfer {
+            continue;
+        }
+        for _ in 0..if p.devs[d].transfer { 2 } else { 1 + dice.roll(2) } {
+            let into = dice.roll(d);
+            let into = (p.devs[into].kind == Ups).then_some(into);
+            if !p.plugs.contains(&(d, into)) {
+                p.plugs.push((d, into));
+            }
+        }
+    }
+    let count = dice.roll(8);
+    let mut all: Vec<To> = (0..n).filter(|d| can(&p.devs[*d])).map(To::Dev).collect();
+    let machines = all.clone();
+    all.extend((0..count).map(To::Svc));
+    all.extend([To::Net, To::Net]);
+    for i in 0..count {
+        let mut s = Svc { status: status(dice), ..Svc::default() };
+        for _ in 0..[usize::from(has.placed), 1, 1, 1, 1, 2][dice.roll(6)] {
+            let one = match dice.roll(5) {
+                0 => To::Net,
+                1 if i > 0 => To::Svc(dice.roll(i)),
+                _ if machines.is_empty() => To::Net,
+                _ => dice.pick(&machines),
+            };
+            if !s.hosts.contains(&one) {
+                s.hosts.push(one);
+            }
+        }
+        s.needs = wants(dice, &all, has);
+        for w in &mut s.needs {
+            let had = w.any.len();
+            w.any.retain(|t| *t != To::Svc(i));
+            if had > 0 && w.any.is_empty() {
+                w.optional = true;
+            }
+        }
+        s.needs.retain(|w| !(w.any.is_empty() && w.optional));
+        if has.data && dice.one_in(3) {
+            for _ in 0..1 + dice.roll(2) {
+                let one = dice.pick(&all);
+                if one != To::Svc(i) && one != To::Net && !s.data.contains(&one) {
+                    s.data.push(one);
+                }
+            }
+        }
+        if has.through && count > 1 && dice.one_in(3) {
+            s.through = Some(dice.roll(count)).filter(|t| *t != i);
+        }
+        if has.placed && s.hosts.is_empty() {
+            s.hosts.push(To::Net);
+        }
+        p.svcs.push(s);
+    }
+    for _ in 0..dice.roll(4) {
+        let mut at = Vec::new();
+        for _ in 0..usize::from(has.placed) + dice.roll(3) {
+            let d = dice.roll(n);
+            if can(&p.devs[d]) && !at.contains(&d) {
+                at.push(d);
+            }
+        }
+        if has.placed && at.is_empty() {
+            at.push(n - 1);
+            at.retain(|d| can(&p.devs[*d]));
+            if at.is_empty() {
+                continue;
+            }
+        }
+        p.who.push(Who { at, needs: wants(dice, &all, has) });
+    }
+    p
+}
+
+/// All the ways to make a design a little smaller.
+fn smaller(p: &Plan) -> Vec<Plan> {
+    let mut out = Vec::new();
+    let fix = |t: &To, gone: To| match (*t, gone) {
+        (t, g) if t == g => None,
+        (To::Dev(a), To::Dev(g)) if a > g => Some(To::Dev(a - 1)),
+        (To::Svc(a), To::Svc(g)) if a > g => Some(To::Svc(a - 1)),
+        (t, _) => Some(t),
+    };
+    let strip = |p: &mut Plan, gone: To| {
+        let list = |all: &Vec<To>| all.iter().filter_map(|t| fix(t, gone)).collect::<Vec<To>>();
+        let mend = |needs: &mut Vec<Want>| {
+            needs.retain_mut(|w| {
+                let had = w.any.len();
+                w.any = list(&w.any);
+                w.least = w.least.min(w.any.len().max(1));
+                had == 0 || !w.any.is_empty()
+            });
+        };
+        for s in &mut p.svcs {
+            (s.hosts, s.data) = (list(&s.hosts), list(&s.data));
+            mend(&mut s.needs);
+            s.through = s.through.and_then(|t| match fix(&To::Svc(t), gone) {
+                Some(To::Svc(t)) => Some(t),
+                _ => None,
+            });
+        }
+        p.who.iter_mut().for_each(|w| mend(&mut w.needs));
+    };
+    let mut with = |change: &dyn Fn(&mut Plan)| {
+        let mut q = p.clone();
+        change(&mut q);
+        out.push(q);
+    };
+    for d in 0..p.devs.len() {
+        with(&|q| {
+            q.devs.remove(d);
+            let to = |x: usize| if x > d { x - 1 } else { x };
+            q.links.retain(|l| l.0 != d && l.1 != d);
+            q.links.iter_mut().for_each(|l| (l.0, l.1) = (to(l.0), to(l.1)));
+            q.plugs.retain(|c| c.0 != d && c.1 != Some(d));
+            q.plugs.iter_mut().for_each(|c| *c = (to(c.0), c.1.map(to)));
+            q.who.iter_mut().for_each(|w| w.at = w.at.iter().filter(|x| **x != d).map(|x| to(*x)).collect());
+            strip(q, To::Dev(d));
+        });
+        if p.devs[d].status != Status::Used {
+            with(&|q| q.devs[d].status = Status::Used);
+        }
+        if p.devs[d].rated.is_some() {
+            with(&|q| q.devs[d].rated = None);
+        }
+    }
+    for s in 0..p.svcs.len() {
+        with(&|q| {
+            q.svcs.remove(s);
+            strip(q, To::Svc(s));
+        });
+        let own = &p.svcs[s];
+        if own.status != Status::Used {
+            with(&|q| q.svcs[s].status = Status::Used);
+        }
+        if own.through.is_some() {
+            with(&|q| q.svcs[s].through = None);
+        }
+        (0..own.hosts.len()).for_each(|h| {
+            with(&|q| {
+                let _ = q.svcs[s].hosts.remove(h);
+            })
+        });
+        (0..own.data.len()).for_each(|h| {
+            with(&|q| {
+                let _ = q.svcs[s].data.remove(h);
+            })
+        });
+        for n in 0..own.needs.len() {
+            with(&|q| {
+                let _ = q.svcs[s].needs.remove(n);
+            });
+            if own.needs[n].any.len() > 1 {
+                (0..own.needs[n].any.len()).for_each(|a| {
+                    with(&|q| {
+                        let _ = q.svcs[s].needs[n].any.remove(a);
+                    })
+                });
+            }
+        }
+    }
+    for i in 0..p.who.len() {
+        with(&|q| {
+            let _ = q.who.remove(i);
+        });
+        (0..p.who[i].at.len()).for_each(|h| {
+            with(&|q| {
+                let _ = q.who[i].at.remove(h);
+            })
+        });
+        (0..p.who[i].needs.len()).for_each(|h| {
+            with(&|q| {
+                let _ = q.who[i].needs.remove(h);
+            })
+        });
+    }
+    for i in 0..p.links.len() {
+        with(&|q| {
+            let _ = q.links.remove(i);
+        });
+        if p.links[i].3 != How::Link {
+            with(&|q| q.links[i].3 = How::Link);
+        }
+    }
+    (0..p.plugs.len()).for_each(|i| {
+        with(&|q| {
+            let _ = q.plugs.remove(i);
+        })
+    });
+    out
+}
+
+fn questions(p: &Plan, dice: &mut Dice) -> Vec<Broken> {
+    let none = Broken::default();
+    let mut out = vec![Broken { mains: true, ..none.clone() }, Broken { net: true, ..none.clone() }];
+    let is_there = |s: Status| s != Status::Out;
+    out.extend(
+        (0..p.devs.len())
+            .filter(|d| is_there(p.devs[*d].status))
+            .map(|d| Broken { dev: vec![d], ..none.clone() }),
+    );
+    out.extend(
+        (0..p.svcs.len())
+            .filter(|s| is_there(p.svcs[*s].status))
+            .map(|s| Broken { svc: vec![s], ..none.clone() }),
+    );
+    let (a, b) = (dice.roll(p.devs.len()), dice.roll(p.devs.len()));
+    if a != b {
+        out.push(Broken { dev: vec![a, b], ..none.clone() });
+    }
+    out.push(Broken { mains: true, dev: vec![a], ..none });
+    out
+}
+
+fn word(e: End) -> &'static str {
+    match e {
+        End::GoesOn => "goes on",
+        End::Stops(t) if t < 0.05 => "stops at once",
+        End::Stops(_) => "stops later",
+        End::Later => "stops, time unknown",
+        End::NotKnown => "not known",
+        End::Off => "off before",
+    }
+}
+
+fn is_same(a: End, b: End) -> bool {
+    match (a, b) {
+        (End::Stops(a), End::Stops(b)) => (a - b).abs() < 0.2 + 0.01 * a.max(b),
+        _ => word(a) == word(b),
+    }
+}
+
+/// All that differs: who, what the app says, and what is true.
+fn differ(p: &Plan, b: &Broken) -> Vec<(String, End, End)> {
+    let design = Design::new(&document(p));
+    let Some(said) = app(p, &design, b) else { return Vec::new() };
+    let own = truth(p, b);
+    let mut out = Vec::new();
+    let mut row = |what: &str, a: &[End], t: &[End], skip: &dyn Fn(usize) -> bool| {
+        for i in (0..a.len()).filter(|i| !skip(*i) && !is_same(a[*i], t[*i])) {
+            out.push((format!("{what}{i}"), a[i], t[i]));
+        }
+    };
+    let skip_d = |i: usize| b.dev.contains(&i) || b.net && p.devs[i].kind == DeviceType::Isp;
+    row("d", &said.dev, &own.dev, &skip_d);
+    row("s", &said.svc, &own.svc, &|i| {
+        b.svc.contains(&i) || b.net && p.svcs[i].hosts.first() == Some(&To::Net)
+    });
+    row("p", &said.who, &own.who, &|_| false);
+    // Cut off is said of the first moment only, for now.
+    let now = |e: End| matches!(e, End::Stops(t) if t < 0.05);
+    for i in (0..said.cut.len()).filter(|i| !skip_d(*i)) {
+        let is_there = p.devs[i].kind != DeviceType::Ups && !p.lines_gone_only(b, i);
+        if is_there
+            && now(said.cut[i]) != now(own.cut[i])
+            && own.cut[i] != End::NotKnown
+            && own.cut[i] != End::Off
+        {
+            out.push((format!("cut d{i}"), said.cut[i], own.cut[i]));
+        }
+    }
+    out
+}
+
+impl Plan {
+    /// Reserved for ways out that the stress test knows and this calculation does not.
+    fn lines_gone_only(&self, _: &Broken, _: usize) -> bool {
+        !self.devs.iter().any(|d| d.kind == DeviceType::Isp)
+    }
+}
+
+type Kinds = std::collections::BTreeMap<String, (usize, String)>;
+
+/// Whether everything has its place and its cable, and there is a way out.
+fn is_placed(p: &Plan) -> bool {
+    let none = Broken::default();
+    let w = World { kind: true, lasts: true, planned: true };
+    let c = Calc::new(p, &none, w);
+    let g = c.groups(&vec![true; p.devs.len()]);
+    let net: Vec<usize> = (0..p.devs.len()).filter(|d| p.devs[*d].kind != DeviceType::Ups).collect();
+    net.iter().any(|d| p.devs[*d].kind == DeviceType::Isp)
+        && net.iter().all(|d| g[*d] == g[net[0]])
+        && p.svcs.iter().all(|s| !s.hosts.is_empty())
+        && p.who.iter().all(|w| !w.at.is_empty())
+}
+
+/// Counts the differences by what they are, with the smallest design for each.
+fn compare(has: Has, rounds: usize, seed: u64) -> (usize, usize, usize, Kinds) {
+    let mut dice = Dice(seed);
+    let (mut asked, mut answers, mut wrong, mut kinds) = (0, 0, 0, Kinds::new());
+    let name = |(who, a, t): &(String, End, End)| {
+        let what = match who.as_str() {
+            w if w.starts_with("cut") => "cut",
+            w if w.starts_with('d') => "device",
+            w if w.starts_with('s') => "service",
+            _ => "person",
+        };
+        format!("{what}: app {}, plainly {}", word(*a), word(*t))
+    };
+    for _ in 0..rounds {
+        let p = random(&mut dice, has);
+        for b in questions(&p, &mut dice) {
+            asked += 1;
+            answers += p.devs.len() + p.svcs.len() + p.who.len();
+            for d in differ(&p, &b) {
+                wrong += 1;
+                let what = name(&d);
+                let new = !kinds.contains_key(&what);
+                let entry = kinds.entry(what.clone()).or_default();
+                entry.0 += 1;
+                if new {
+                    let bad = |q: &Plan| -> Option<(Broken, String)> {
+                        if q.devs.is_empty() || has.placed && !is_placed(q) {
+                            return None;
+                        }
+                        let mut same = Dice(5);
+                        questions(q, &mut same).into_iter().find_map(|b| {
+                            let d = differ(q, &b).into_iter().find(|d| name(d) == what)?;
+                            Some((b, format!("{} app {:?} plainly {:?}", d.0, d.1, d.2)))
+                        })
+                    };
+                    let mut q = p.clone();
+                    while let Some(next) = smaller(&q).into_iter().find(|q| bad(q).is_some()) {
+                        q = next;
+                    }
+                    if let Some((b, words)) = bad(&q) {
+                        entry.1 = format!("{words}, asked {:?}\n      {}", keys(&b), tell(&q));
+                    }
+                }
+            }
+        }
+    }
+    (asked, answers, wrong, kinds)
+}
+
+fn tell(p: &Plan) -> String {
+    let devs = p.devs.iter().enumerate().map(|(i, d)| {
+        let kind = if d.transfer {
+            "transfer switch".into()
+        } else if d.strip {
+            "strip".into()
+        } else {
+            d.kind.to_string()
+        };
+        format!(
+            "d{i}={kind}{}{}{}{}",
+            d.watts.map_or(" ?W".into(), |w| if w > 0. { format!(" {w}W") } else { String::new() }),
+            d.wh.map_or(String::new(), |w| format!(" {w}Wh")),
+            d.rated.map_or(String::new(), |w| format!(" rated {w}")),
+            if d.status == Status::Used { String::new() } else { format!(" {:?}", d.status) }
+        )
+    });
+    format!(
+        "{}\n      ways {:?} plugs {:?}\n      services {:?}\n      people {:?}",
+        devs.collect::<Vec<_>>().join(", "),
+        p.links,
+        p.plugs,
+        p.svcs,
+        p.who
+    )
+}
+
+fn rounds(usual: usize) -> usize {
+    std::env::var("ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(usual)
+}
+
+const PLAIN: Has = Has {
+    cables: false,
+    transfer: false,
+    sites: false,
+    ratings: false,
+    unknown_watts: false,
+    unknown_battery: false,
+    status: false,
+    through: false,
+    data: false,
+    gaps: false,
+    placed: true,
+};
+
+#[test]
+#[ignore = "the app has no third answer yet"]
+fn three_answers() {
+    let kinds = [
+        ("all recorded", PLAIN),
+        ("no place or cable", Has { placed: false, ..PLAIN }),
+        ("rack cables", Has { cables: true, ..PLAIN }),
+        ("transfer switches", Has { transfer: true, ..PLAIN }),
+        ("two sites", Has { sites: true, placed: false, ..PLAIN }),
+        ("ratings", Has { ratings: true, ..PLAIN }),
+        ("unknown loads", Has { unknown_watts: true, ..PLAIN }),
+        ("unknown loads and ratings", Has { unknown_watts: true, ratings: true, ..PLAIN }),
+        ("unknown batteries", Has { unknown_battery: true, ..PLAIN }),
+        ("planned and out of use", Has { status: true, ..PLAIN }),
+        ("open through", Has { through: true, ..PLAIN }),
+        ("data kept on", Has { data: true, ..PLAIN }),
+        ("gaps", Has { gaps: true, ..PLAIN }),
+        (
+            "everything",
+            Has {
+                cables: true,
+                transfer: true,
+                sites: true,
+                ratings: true,
+                unknown_watts: true,
+                unknown_battery: true,
+                status: true,
+                through: true,
+                data: true,
+                gaps: true,
+                placed: false,
+            },
+        ),
+    ];
+    let only = std::env::var("ONLY").ok();
+    let mut bad = 0;
+    for (name, has) in kinds {
+        if only.as_deref().is_some_and(|o| o != name) {
+            continue;
+        }
+        let (asked, answers, wrong, found) = compare(has, rounds(400), 0x9e37_79b9_7f4a_7c15);
+        bad += wrong;
+        println!("== {name}: {asked} questions, {answers} answers, {wrong} differ");
+        for (what, (n, shown)) in found {
+            println!("   {n} x {what}\n      {shown}");
+        }
+    }
+    assert_eq!(bad, 0);
+}
+
+/// How much the ready-made designs leave open that an answer could hang on.
+#[test]
+#[ignore = "prints"]
+fn what_is_left_open() {
+    let mut all: Vec<(&str, Document)> = nexmap_running::sizes::ALL.iter().map(|(n, m)| (*n, m())).collect();
+    all.push(("example office", nexmap_running::examples::office()));
+    all.push(("example home", nexmap_running::examples::home()));
+    all.push(("sample office", nexmap_running::samples::office()));
+    all.push(("sample home", nexmap_running::samples::home()));
+    for (name, d) in all {
+        let is_ups = |x: &Device| x.device_type == DeviceType::Ups;
+        let ups: Vec<&Device> = d.devices.iter().filter(|x| is_ups(x)).collect();
+        let gear: Vec<&Device> = d
+            .devices
+            .iter()
+            .filter(|x| {
+                !is_ups(x) && x.device_type != DeviceType::Isp && x.device_type != DeviceType::PatchPanel
+            })
+            .collect();
+        let joined = |x: &Device| {
+            d.links.iter().any(|l| l.touches(&x.id))
+                || d.rack_cables.iter().any(|c| c.a_end.device_id == x.id || c.b_end.device_id == x.id)
+        };
+        let design = Design::new(&d);
+        let mains = Ask::whole(&design, &[Key::Mains]).map(|a| a.sentence(&design));
+        println!(
+            "{name}: gear {}, without watts {}, without a cable {}; ups+strips {}, without a rating {}, without a battery size {}; services {}, without needs {}, without a place {}; both a link and a rack cable: {}; open {}, through {}, data on {}; planned {}; power cut: {:?}",
+            gear.len(),
+            gear.iter().filter(|x| x.watts.is_none()).count(),
+            gear.iter().filter(|x| !joined(x)).count(),
+            ups.len(),
+            ups.iter().filter(|x| x.rated_watts.is_none() && x.rated_amps.is_none()).count(),
+            ups.iter().filter(|x| x.battery_wh.is_none()).count(),
+            d.services.len(),
+            d.services.iter().filter(|s| s.needs.is_empty()).count(),
+            d.services.iter().filter(|s| s.runs_on.is_empty()).count(),
+            !d.links.is_empty() && !d.rack_cables.is_empty(),
+            d.services.iter().filter(|s| s.reach == Some(Reach::Open)).count(),
+            d.services.iter().filter(|s| s.through_id.is_some()).count(),
+            d.services.iter().filter(|s| !s.data_on.is_empty()).count(),
+            d.devices.iter().filter(|x| x.status == Some(Lifecycle::Planned)).count(),
+            mains
+        );
+    }
+}
+
+/// Each decision once, by hand: what the calculation above has to say.
+#[test]
+fn the_calculation_follows_the_decisions() {
+    use DeviceType::*;
+    let dev = |kind: DeviceType| Dev {
+        strip: false,
+        transfer: false,
+        wh: None,
+        watts: if matches!(kind, Ups | Isp) { Some(0.) } else { Some(100.) },
+        rated: None,
+        status: Status::Used,
+        kind,
+    };
+    let need = |any: &[To]| Want { any: any.to_vec(), least: 1, optional: false };
+    let on = |d: usize| Svc { hosts: vec![To::Dev(d)], ..Svc::default() };
+    let link = |a, b| (a, b, false, How::Link);
+    let mains = Broken { mains: true, ..Broken::default() };
+    let gone = |d: usize| Broken { dev: vec![d], ..Broken::default() };
+
+    // 1. Overload: 2 UPS, 4 hosts on both; one fails. A rating that nobody wrote is no answer.
+    let mut p = Plan { devs: vec![dev(Ups), dev(Ups)], ..Plan::default() };
+    for n in 2..6 {
+        p.devs.push(Dev { watts: Some(400.), ..dev(Server) });
+        p.plugs.extend([(n, Some(0)), (n, Some(1))]);
+    }
+    assert_eq!(truth(&p, &gone(0)).dev[2], End::GoesOn);
+    p.devs[0].rated = Some(1000.);
+    p.devs[1].rated = Some(1000.);
+    assert_eq!(truth(&p, &gone(0)).dev[2], End::Stops(0.));
+    p.devs[2].watts = None;
+    p.devs[1].rated = Some(1300.);
+    assert_eq!(truth(&p, &gone(0)).dev[2], End::NotKnown);
+    // Something else that fails puts nothing more on it.
+    assert_eq!(truth(&p, &gone(5)).dev[2], End::GoesOn);
+
+    // 2. A power cut with an unknown load or battery stops it, at some time.
+    let mut p = Plan {
+        devs: vec![Dev { wh: Some(100.), ..dev(Ups) }, dev(Server)],
+        plugs: vec![(1, Some(0))],
+        ..Plan::default()
+    };
+    assert_eq!(truth(&p, &mains).dev[1], End::Stops(60.));
+    p.devs[1].watts = None;
+    assert_eq!(truth(&p, &mains).dev[1], End::Later);
+
+    // 3. Without a cable: a printer does not matter, a switch may, and the last line surely does.
+    let mut p = Plan {
+        devs: vec![dev(Isp), dev(Switch), dev(EndUser), dev(Server)],
+        links: vec![link(0, 1), link(1, 2)],
+        ..Plan::default()
+    };
+    p.svcs.push(Svc { needs: vec![need(&[To::Net])], ..on(3) });
+    assert_eq!(truth(&p, &gone(2)).svc[0], End::GoesOn);
+    assert_eq!(truth(&p, &gone(1)).svc[0], End::NotKnown);
+    assert_eq!(truth(&p, &gone(0)).svc[0], End::Stops(0.));
+    p.who.push(Who { at: vec![], needs: vec![need(&[To::Net])] });
+    assert_eq!(truth(&p, &gone(0)).who[0], End::Stops(0.));
+
+    // 4. A need of which nothing is left makes nothing uncertain.
+    p.svcs[0].needs = vec![need(&[])];
+    assert_eq!(truth(&p, &gone(1)).svc[0], End::GoesOn);
+
+    // 5. What is in use does not count on what is planned; planned things count on both.
+    let mut p = Plan {
+        devs: vec![dev(Server), Dev { status: Status::Planned, ..dev(Server) }],
+        links: vec![link(0, 1)],
+        ..Plan::default()
+    };
+    p.svcs = vec![
+        Svc { hosts: vec![To::Dev(0), To::Dev(1)], ..Svc::default() },
+        Svc { needs: vec![need(&[To::Svc(0)])], status: Status::Planned, ..on(1) },
+    ];
+    let ends = truth(&p, &gone(0));
+    assert_eq!((ends.svc[0], ends.svc[1]), (End::Stops(0.), End::GoesOn));
+    p.devs[1].status = Status::Out;
+    assert_eq!(truth(&p, &gone(0)).dev[1], End::Off);
+
+    // 6. All that its data is on.
+    let mut p = Plan {
+        devs: vec![dev(Server), dev(Nas), dev(Nas)],
+        links: vec![link(0, 1), link(1, 2)],
+        ..Plan::default()
+    };
+    p.svcs = vec![Svc { data: vec![To::Dev(1), To::Dev(2)], ..on(0) }];
+    assert_eq!(truth(&p, &gone(2)).svc[0], End::Stops(0.));
+
+    // 7. A link whose two ends are cabled elsewhere is a question, one with a single cabled end is not.
+    let mut p = Plan { devs: vec![dev(Server), dev(Switch), dev(Switch), dev(Nas)], ..Plan::default() };
+    p.svcs = vec![Svc { needs: vec![need(&[To::Dev(3)])], ..on(0) }];
+    p.links =
+        vec![link(0, 1), (0, 2, false, How::Cable), (1, 3, false, How::Cable), (2, 3, false, How::Cable)];
+    assert_eq!(truth(&p, &gone(2)).svc[0], End::NotKnown);
+    assert_eq!(truth(&p, &gone(1)).svc[0], End::GoesOn);
+    p.links[1].3 = How::Link;
+    assert_eq!(truth(&p, &gone(2)).svc[0], End::GoesOn);
+
+    // 8. A host that is up but cut off gives way to one that is not.
+    let mut p = Plan {
+        devs: vec![dev(Server), dev(Switch), dev(Server), dev(Nas)],
+        links: vec![link(0, 1), link(1, 3), link(2, 3)],
+        ..Plan::default()
+    };
+    p.svcs =
+        vec![Svc { hosts: vec![To::Dev(0), To::Dev(2)], needs: vec![need(&[To::Dev(3)])], ..Svc::default() }];
+    assert_eq!(truth(&p, &gone(1)).svc[0], End::GoesOn);
+
+    // Open through a proxy: it runs, and nobody can open it.
+    let mut p = Plan { devs: vec![dev(Server), dev(Laptop)], links: vec![link(0, 1)], ..Plan::default() };
+    p.svcs = vec![on(0), Svc { through: Some(0), ..on(0) }];
+    p.who = vec![Who { at: vec![1], needs: vec![need(&[To::Svc(1)])] }];
+    let ends = truth(&p, &Broken { svc: vec![0], ..Broken::default() });
+    assert_eq!((ends.svc[1], ends.who[0]), (End::GoesOn, End::Stops(0.)));
+
+    // A transfer switch, and somebody at two devices.
+    let mut p = Plan {
+        devs: vec![dev(Ups), dev(Ups), Dev { strip: true, transfer: true, ..dev(Ups) }, dev(Server)],
+        ..Plan::default()
+    };
+    p.plugs = vec![(2, Some(0)), (2, Some(1)), (3, Some(2))];
+    p.who = vec![Who { at: vec![0, 3], needs: vec![] }];
+    let ends = truth(&p, &gone(0));
+    assert_eq!((ends.dev[3], ends.who[0]), (End::GoesOn, End::GoesOn));
+}
