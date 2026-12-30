@@ -232,6 +232,12 @@ pub fn shots() -> Vec<Shot> {
         }
     });
     add("safe-copy", WIDE, harbour, Plain, |t, w, cx| open(Kind::SafeCopy, t, w, cx));
+    let floors = nexmap_ground::samples::drawn as fn() -> Document;
+    add("safe-copy-floors", WIDE, floors, Plain, |t, w, cx| open(Kind::SafeCopy, t, w, cx));
+    add("safe-copy-pictures", WIDE, floors, Plain, |t, w, cx| {
+        open(Kind::SafeCopy, t, w, cx);
+        choose(t, cx, |c| (c.keep_floors, c.keep_floor_pictures) = (true, true));
+    });
     add("empty", WIDE, || Document::new("Untitled"), Nowhere, |t, w, cx| open(Kind::Diagram, t, w, cx));
     add("no-racks", WIDE, office, Nowhere, |t, w, cx| t.export(from_racks(None, None), w, cx));
     add("nothing-selected", WIDE, office, Nowhere, |t, w, cx| {

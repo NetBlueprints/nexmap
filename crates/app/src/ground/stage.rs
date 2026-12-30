@@ -129,12 +129,10 @@ impl Floors {
         let (w, h) = (f64::from(self.size.0), f64::from(self.size.1));
         let Some(plan) = self.open_plan() else { return Eye::default() };
         let all = plans::bounds(&self.doc, plan);
-        // Clear of the tools and what a task says, and of what is said under the drawing. In a
-        // low window a drawing that can be aimed at counts for more.
-        let (gap, tools, foot) = (28., 66., 62.);
-        let more = if self.tool == Tool::Scale { self.scales_named().saturating_sub(1) } else { 0 };
-        let said = if self.tool.is_task() { 132. + 34. * more as f64 } else { 0. };
-        let top = tools + said.min(h - tools - foot - 200.).max(0.);
+        // Clear of the tools and what a task says, and of what is said under the drawing.
+        let (gap, foot) = (28., 62.);
+        let card = if self.tool.is_task() { f64::from(self.card_ends) + 12. } else { 0. };
+        let top = card.max(66.);
         let room = ((w - gap * 2.).max(40.), (h - top - foot).max(40.));
         let (least, most) = self.limits();
         let scale = (room.0 / all.width.max(1.)).min(room.1 / all.height.max(1.)).clamp(least, most);
@@ -276,6 +274,7 @@ impl Floors {
 
     fn point_at(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.pointer = Some(at);
+        self.cross = None;
         if self.drag.is_none() {
             let aim = self.aim(at);
             if aim != self.hover {
@@ -296,7 +295,7 @@ impl Floors {
 
     // ---- snapping -------------------------------------------------------------------
 
-    fn snap(&self, at: Place) -> Snapped {
+    pub(super) fn snap(&self, at: Place) -> Snapped {
         let corners = self.draft.corners();
         let n = corners.len();
         self.snap_with(Aim {
@@ -332,6 +331,7 @@ impl Floors {
         if self.naming.is_some() {
             return;
         }
+        self.cross = None;
         let pan = event.button == MouseButton::Middle || self.hand.is_some();
         let on = self.aim(event.position).filter(|_| !pan && self.tool == Tool::Select);
         let extend = event.modifiers.shift || event.modifiers.secondary(cx);
@@ -452,7 +452,7 @@ impl Floors {
             }
         }
         self.drag = drag;
-        self.pointer = Some(at);
+        (self.pointer, self.cross) = (Some(at), None);
         cx.notify();
     }
 
@@ -480,24 +480,7 @@ impl Floors {
                 spots.extend(found.into_iter().filter(|id| !self.picked.contains(id)));
                 self.choose(spots, cx);
             }
-            Some(Drag::Box { from, to }) if self.tool == Tool::Crop => {
-                if let Some(area) = self.part_of_page(from, to) {
-                    self.crop(area, cx);
-                }
-            }
-            Some(Drag::Box { from, to }) => {
-                let area = around(from, to);
-                let corners = [
-                    (area.x, area.y),
-                    (area.x + area.width, area.y),
-                    (area.x + area.width, area.y + area.height),
-                    (area.x, area.y + area.height),
-                ];
-                if area.width.min(area.height) * self.eye.scale >= 8. {
-                    let corners = corners.map(|(x, y)| Place { x, y }).to_vec();
-                    self.ask_name(corners, window, cx);
-                }
-            }
+            Some(Drag::Box { from, to }) => self.boxed(from, to, window, cx),
             Some(Drag::Bending { room, corners, .. }) => {
                 let label = "Change the walls of a room";
                 let done = self.change(label, cx, |doc| outlines::set_corners(doc, &room, corners));
@@ -510,7 +493,27 @@ impl Floors {
         cx.notify();
     }
 
-    fn clicked(
+    /// Something was drawn round from one corner to the other.
+    pub(super) fn boxed(&mut self, from: Place, to: Place, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tool == Tool::Crop {
+            if let Some(area) = self.part_of_page(from, to) {
+                self.crop(area, cx);
+            }
+            return;
+        }
+        let area = around(from, to);
+        let corners = [
+            (area.x, area.y),
+            (area.x + area.width, area.y),
+            (area.x + area.width, area.y + area.height),
+            (area.x, area.y + area.height),
+        ];
+        if area.width.min(area.height) * self.eye.scale >= 8. {
+            self.ask_name(corners.map(|(x, y)| Place { x, y }).to_vec(), window, cx);
+        }
+    }
+
+    pub(super) fn clicked(
         &mut self,
         at: Place,
         on: Option<On>,
@@ -598,7 +601,7 @@ impl Floors {
     /// Takes the corner under the pointer away, or the last one of a draft, or what is chosen.
     pub(super) fn back(&mut self, cx: &mut Context<Self>) {
         if self.tool.is_task() {
-            if self.measured.pop().is_some() {
+            if self.drag.take().is_some() || self.measured.pop().is_some() {
                 audio::play(Sound::Undo, cx);
                 cx.notify();
             }
@@ -631,6 +634,20 @@ impl Floors {
             let room = self.doc.outline_at(&plan.id, hand.at).map(|o| self.room_name(o));
             let room = room.map_or_else(|| "in no room".into(), |r| format!("in {r}"));
             return format!("Placing {name}, {room}. The arrow keys move it, Enter puts it down.").into();
+        }
+        if self.tool != Tool::Select {
+            let what = match self.tool {
+                Tool::Room if self.draft.corners().len() > 2 => {
+                    "Enter sets a corner, and there once more ends the room."
+                }
+                Tool::Room => "Enter sets a corner.",
+                Tool::Crop if self.drag.is_some() => "Enter sets the other corner.",
+                Tool::Crop => "Enter sets the first corner.",
+                _ => "Enter sets a point.",
+            };
+            let at = self.cross_seen().map(|at| self.cross_spoken(at, cx));
+            let at = at.unwrap_or_else(|| "The arrow keys move a cross".into());
+            return format!("{at}. {what}").into();
         }
         if let Some(id) = self.picked.last().filter(|_| self.picked.len() == 1)
             && let Some(spot) = self.spot(id)
@@ -741,6 +758,7 @@ impl Floors {
                                         if std::mem::take(&mut this.follow) {
                                             this.bring_into_sight();
                                         }
+                                        this.follow_cross();
                                         this.lay_out(window, cx);
                                         this.look_below(window, cx);
                                     });
@@ -775,7 +793,7 @@ impl Floors {
             }))
             .when(has_floor, |el| el.child(self.tools(window, cx)).child(self.corner(cx)))
             .children(self.foot(cx))
-            .children(self.task_card(cx))
+            .children(self.task_card(window, cx))
             .children(self.naming_card(window, cx))
             .children(self.first_card(cx))
             .children(self.adding_card(cx))
@@ -809,7 +827,12 @@ impl Floors {
             return Some((at, room.map_or_else(|| name.clone(), |r| format!("{name} in {r}"))));
         }
         if self.tool == Tool::Room && self.draft.is_empty() && self.drag.is_none() {
-            return Some((at, "Click corner by corner, or drag from one corner to the other".into()));
+            let words = if self.cross.is_some() {
+                "Enter sets a corner, and the arrow keys go to the next"
+            } else {
+                "Click corner by corner, or drag from one corner to the other"
+            };
+            return Some((at, words.into()));
         }
         if self.drag.is_some() || self.tool != Tool::Select {
             return None;

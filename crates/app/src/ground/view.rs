@@ -122,6 +122,11 @@ pub struct Floors {
     pub(super) room: Option<Id>,
     pub(super) hover: Option<On>,
     pub(super) pointer: Option<Point<Pixels>>,
+    /// Where the arrow keys have brought the cross that Enter clicks with. The pointer takes its
+    /// place as soon as it moves.
+    pub(super) cross: Option<Place>,
+    /// How far down the words of a task reach over the drawing.
+    pub(super) card_ends: f32,
     pub(super) drag: Option<Drag>,
     pub(super) draft: Draft,
     pub(super) snapped: Option<Snapped>,
@@ -263,6 +268,8 @@ impl Floors {
             room: None,
             hover: None,
             pointer: None,
+            cross: None,
+            card_ends: 0.,
             drag: None,
             draft: Draft::default(),
             snapped: None,
@@ -402,7 +409,7 @@ impl Floors {
 
     /// Puts away whatever was under way on the floor that was open.
     fn forget(&mut self) {
-        (self.draft, self.snapped, self.naming) = (Draft::default(), None, None);
+        (self.draft, self.snapped, self.naming, self.cross) = (Draft::default(), None, None, None);
         self.measured.clear();
         self.picked.clear();
         self.strong = None;
@@ -940,6 +947,9 @@ impl Floors {
             self.pointer = None;
             return cx.notify();
         }
+        if self.tool != Tool::Select {
+            return self.move_cross(by, further, cx);
+        }
         if !self.picked.is_empty() {
             return self.move_picked(by, cx);
         }
@@ -1024,6 +1034,10 @@ impl Floors {
         }
         self.tool = tool;
         (self.draft, self.snapped, self.naming, self.hand) = (Draft::default(), None, None, None);
+        self.cross = None;
+        if self.drag.is_some() {
+            self.drag = None;
+        }
         self.measured.clear();
         if tool.is_task() {
             // What was typed for another wall would be taken for this one.
@@ -1063,7 +1077,7 @@ impl Floors {
             return cx.notify();
         }
         if self.tool != Tool::Select {
-            self.tool = Tool::Select;
+            (self.tool, self.cross) = (Tool::Select, None);
             return cx.notify();
         }
         self.choose(Vec::new(), cx);
@@ -1082,8 +1096,11 @@ impl Floors {
         if let Some(at) = self.hand.as_ref().map(|h| h.at) {
             return self.put_down(at, cx);
         }
-        if self.tool == Tool::Room && !self.draft.is_empty() {
+        if self.tool == Tool::Room && !self.draft.is_empty() && self.cross.is_none() {
             return self.close_draft(window, cx);
+        }
+        if self.tool != Tool::Select {
+            return self.click_with_keys(window, cx);
         }
         if self.room.is_some() {
             self.rename_room(window, cx);
@@ -1126,6 +1143,11 @@ impl Floors {
 
     pub fn chosen_room(&self) -> Option<&Id> {
         self.room.as_ref()
+    }
+
+    /// Where the arrow keys have brought the cross.
+    pub fn cross(&self) -> Option<Place> {
+        self.cross
     }
 
     pub fn tool(&self) -> Tool {

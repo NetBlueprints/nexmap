@@ -14,7 +14,7 @@ use nexmap_images::{
     pdf::{Drawing, MAX_PAGES, Pages, PdfError, PdfFile, Plan, SMALL_AT_ONCE, is_pdf},
     worker,
 };
-use nexmap_picture::Use;
+use nexmap_picture::{Lying, Part, Pixels, Use};
 
 const CAIRO: &[u8] = include_bytes!("plans/cairo-a3.pdf");
 const QT: &[u8] = include_bytes!("plans/qt-a2.pdf");
@@ -392,4 +392,44 @@ fn damage_anywhere_does_no_harm() {
         }
     }
     assert!(whole > 20 && refused > 5, "{whole} and {refused}");
+}
+
+/// A floor of a page goes to others without the rest of the page. It has to look as it did.
+#[test]
+fn a_part_of_a_page_is_cut_without_a_change_to_be_seen() {
+    for bytes in [CAIRO, QT, OFFICE, HATCH] {
+        let plan = page(bytes, 1).unwrap();
+        let whole = shapes(&plan);
+        for [x, y, w, h] in [[0.06, 0.08, 0.5, 0.55], [0.4, 0.3, 0.35, 0.6]] {
+            let high = plan.height_mm / plan.width_mm;
+            let corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(|[x, y]| [x, y * high]);
+            let (cut, place) = nexmap_picture::cut(whole.as_bytes(), Part { corners }).unwrap().unwrap();
+            assert!(cut.href.starts_with("data:image/svg+xml"));
+            let left = nexmap_picture::embedded(&cut.href).unwrap();
+            assert!(left.len() < whole.len() * 5 / 4, "{} of {}", left.len(), whole.len());
+            assert!((place.width - 1.).abs() < 1e-3 && place.x.abs() < 1e-3, "{place:?}");
+            let wide = 1600.;
+            let width = (w * wide) as u32;
+            let height = (cut.height / cut.width * w * wide) as u32;
+            let high = y * high * wide;
+            let before = Lying { turn: 0., wide, x: -x * wide, y: -high, width, height };
+            let after = Lying { wide: w * wide, x: 0., y: 0., ..before };
+            let before = nexmap_picture::to_lie(whole.as_bytes(), before).unwrap();
+            let after = nexmap_picture::to_lie(&left, after).unwrap();
+            // Within a pixel, as a line that is drawn from another beginning is rounded another way.
+            let at = |of: &Pixels, x: u32, y: u32| {
+                let n = ((y * width + x) * 4) as usize;
+                [0, 1, 2].map(|c| of.rgba[n + c])
+            };
+            let same = |x: u32, y: u32| {
+                let one = at(&before, x, y);
+                let near = (y - 1..=y + 1).flat_map(|y| (x - 1..=x + 1).map(move |x| (x, y)));
+                near.map(|(x, y)| at(&after, x, y))
+                    .any(|b| one.iter().zip(b).all(|(a, b)| a.abs_diff(b) < 40))
+            };
+            let inner = (3..height - 3).flat_map(|y| (3..width - 3).map(move |x| (x, y)));
+            let off = inner.filter(|(x, y)| !same(*x, *y)).count() as u32;
+            assert!(off * 10_000 < width * height, "{off} of {}", width * height);
+        }
+    }
 }

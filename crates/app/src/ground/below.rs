@@ -62,6 +62,11 @@ struct Known {
     /// Whether the page itself is dark, with light lines on it.
     dark: bool,
     near: Option<Piece>,
+    /// Somebody is at work on it.
+    begun: bool,
+    /// What is shown until it is ready: the same picture as it was before a turn or in other
+    /// colours. A sheet is never empty for that.
+    before: Option<Piece>,
 }
 
 /// What there is to say about the picture of the open floor.
@@ -92,7 +97,45 @@ impl Below {
         if let State::Ready(pieces) = known.state {
             self.gone.extend(pieces.into_iter().map(|p| p.image));
         }
-        self.gone.extend(known.near.map(|p| p.image));
+        self.gone.extend(known.near.into_iter().chain(known.before).map(|p| p.image));
+    }
+
+    /// Makes a place for another one, and lets go of the oldest.
+    fn meet(&mut self, key: Key, picture: &Picture, before: Option<Piece>) {
+        while self.known.len() >= KEPT {
+            let oldest = self.known.remove(0);
+            self.let_go(oldest);
+        }
+        self.known.push(Known {
+            key,
+            bytes: Arc::default(),
+            wide: picture.width.into(),
+            closer: picture.is_drawing(),
+            state: State::Coming,
+            dark: false,
+            near: None,
+            begun: false,
+            before,
+        });
+    }
+
+    /// What there is of the same picture, turned as is wanted now.
+    fn before(&self, key: &Key, picture: &Picture) -> Option<Piece> {
+        let same = self.known.iter().rev().filter(|k| k.key.id == key.id);
+        let mut all = same.filter_map(|k| match &k.state {
+            State::Ready(pieces) => {
+                // Large enough for a moment, and small enough to be turned at once.
+                let small = pieces.iter().rev().find(|p| p.at.width.max(p.at.height) * p.fine >= 1000.);
+                Some((k.key.turn, pieces.first()?, small.or(pieces.first())?))
+            }
+            _ => k.before.as_ref().map(|p| (k.key.turn, p, p)),
+        });
+        let (turn, large, small) = all.next()?;
+        if turn == key.turn {
+            return Some(large.clone());
+        }
+        let at = turned(key.turn, picture.width.into(), picture.height.into());
+        turn_piece(small, key.turn - turn, at, key.paper)
     }
 
     pub fn clear(&mut self, cx: &mut App) {
@@ -131,6 +174,33 @@ fn window_onto(turn: f64, own: f64, at: Rect, fine: f64) -> Lying {
 }
 
 impl Floors {
+    /// Shows the picture that was there, in its place, until the one that came for it is ready. It
+    /// was cut out of that one, so nobody sees a change.
+    pub(super) fn stands_in(&mut self, was: &PlanPicture, cx: &App) {
+        let Some(lies) = self.open_plan().and_then(|p| p.picture.clone()) else { return };
+        let Some(picture) = self.doc.picture_or_drawing(&lies.picture_id) else { return };
+        let (old, key) = (self.key(was, cx), self.key(&lies, cx));
+        let mut below = self.below.borrow_mut();
+        if lies.turn.is_some() || below.of(&key).is_some() {
+            return;
+        }
+        let first = below.of(&old).and_then(|k| match &k.state {
+            State::Ready(pieces) => pieces.first().cloned(),
+            _ => None,
+        });
+        let before = first.map(|p| {
+            let by = was.scale / lies.scale;
+            let at = Rect {
+                x: (was.x - lies.x) / lies.scale + p.at.x * by,
+                y: (was.y - lies.y) / lies.scale + p.at.y * by,
+                width: p.at.width * by,
+                height: p.at.height * by,
+            };
+            Piece { at, fine: p.fine / by, ..p }
+        });
+        below.meet(key, &picture, before);
+    }
+
     fn key(&self, lies: &PlanPicture, cx: &App) -> Key {
         let paper = bytes_of(cx.theme().popover);
         let turn = lies.turn.unwrap_or(0.);
@@ -144,6 +214,9 @@ impl Floors {
         Some(match known.of(&self.key(lies, cx)).map(|k| &k.state) {
             Some(State::Ready(_)) => Look::Shown,
             Some(State::Refused(why)) => Look::Missing(why.to_string().into()),
+            Some(State::Coming) if known.of(&self.key(lies, cx)).is_some_and(|k| k.before.is_some()) => {
+                Look::Shown
+            }
             _ if self.doc.picture_or_drawing(&lies.picture_id).is_none() => {
                 Look::Missing("It is not in this project any more, or not one that NexMap can show.".into())
             }
@@ -163,17 +236,21 @@ impl Floors {
         gone.into_iter().for_each(|image| cx.drop_image(image, None));
         let Some(lies) = self.open_plan().and_then(|p| p.picture.clone()) else { return };
         let key = self.key(&lies, cx);
-        if self.below.borrow().looking {
-            return;
-        }
-        let at = self.below.borrow().known.iter().position(|k| k.key == key);
-        let Some(at) = at else {
-            if let Some(picture) = self.doc.picture_or_drawing(&lies.picture_id) {
+        let mut below = self.below.borrow_mut();
+        let at = below.known.iter().position(|k| k.key == key);
+        if at.is_none_or(|at| !below.known[at].begun) {
+            let Some(picture) = self.doc.picture_or_drawing(&lies.picture_id) else { return };
+            if at.is_none() {
+                let before = below.before(&key, &picture);
+                below.meet(key.clone(), &picture, before);
+            }
+            if !below.looking {
+                drop(below);
                 self.make_below(key, picture, cx);
             }
             return;
-        };
-        let mut below = self.below.borrow_mut();
+        }
+        let (Some(at), false) = (at, below.looking) else { return };
         let known = below.known.remove(at);
         let wants = self.wants(&lies, &known, window.scale_factor()).is_some();
         below.known.push(known);
@@ -188,19 +265,9 @@ impl Floors {
         {
             let mut below = self.below.borrow_mut();
             below.looking = true;
-            while below.known.len() >= KEPT {
-                let oldest = below.known.remove(0);
-                below.let_go(oldest);
+            if let Some(known) = below.known.iter_mut().find(|k| k.key == key) {
+                known.begun = true;
             }
-            below.known.push(Known {
-                key: key.clone(),
-                bytes: Arc::default(),
-                wide: picture.width.into(),
-                closer: picture.is_drawing(),
-                state: State::Coming,
-                dark: false,
-                near: None,
-            });
         }
         let own = key.clone();
         let work = cx.background_spawn(async move { whole(&own, &picture) });
@@ -209,7 +276,9 @@ impl Floors {
             let _ = this.update(cx, |this, cx| {
                 let mut below = this.below.borrow_mut();
                 below.looking = false;
+                let mut before = None;
                 if let Some(known) = below.known.iter_mut().find(|k| k.key == key) {
+                    before = known.before.take();
                     match made {
                         Ok((bytes, pieces, dark)) => {
                             (known.bytes, known.dark) = (bytes, dark);
@@ -218,6 +287,7 @@ impl Floors {
                         Err(why) => known.state = State::Refused(why),
                     }
                 }
+                below.gone.extend(before.map(|p| p.image));
                 drop(below);
                 cx.notify();
             });
@@ -287,15 +357,14 @@ impl Floors {
                 let mut old = None;
                 let known = below.known.iter_mut().find(|k| k.key == key);
                 match known.zip(made) {
-                    Some((known, Ok(made))) => {
-                        old = known.near.replace(made);
-                        cx.notify();
-                    }
+                    Some((known, Ok(made))) => old = known.near.replace(made),
                     // What there is has to do then. It would go wrong again each time.
                     Some((known, Err(_))) => known.closer = false,
                     None => {}
                 }
                 below.gone.extend(old.map(|p| p.image));
+                // Another one may be waiting for its turn as well.
+                cx.notify();
             });
         })
         .detach();
@@ -312,7 +381,11 @@ impl Floors {
         let Some(lies) = self.open_plan().and_then(|p| p.picture.as_ref()) else { return false };
         let below = self.below.borrow();
         let Some(known) = below.of(&self.key(lies, cx)) else { return false };
-        let State::Ready(pieces) = &known.state else { return false };
+        let pieces = match (&known.state, &known.before) {
+            (State::Ready(pieces), _) => pieces.as_slice(),
+            (State::Coming, Some(before)) => std::slice::from_ref(before),
+            _ => return false,
+        };
         let need = self.eye.scale * lies.scale * f64::from(window.scale_factor());
         let fits = pieces.iter().rev().find(|p| p.fine >= need * 0.98).or(pieces.first());
         // The sharp one lies over the other, which is still there beside it.
@@ -335,6 +408,39 @@ impl Floors {
         });
         true
     }
+}
+
+/// A piece turned about the corner of its picture by so many degrees. It takes a few thousandths of
+/// a second, and what is not known there is paper.
+fn turn_piece(piece: &Piece, by: f64, at: Rect, paper: [u8; 3]) -> Option<Piece> {
+    let (sin, cos) = match by.rem_euclid(360.) {
+        90. => (1., 0.),
+        180. => (0., -1.),
+        270. => (-1., 0.),
+        turn => turn.to_radians().sin_cos(),
+    };
+    let from = piece.image.as_bytes(0)?.as_chunks::<4>().0;
+    let own = piece.image.size(0);
+    let (wide, high) = (i64::from(own.width.0), i64::from(own.height.0));
+    let side = |n: f64| (n * piece.fine).round().clamp(1., 8192.) as u32;
+    let (width, height) = (side(at.width), side(at.height));
+    let ground = [paper[2], paper[1], paper[0], 255];
+    let mut out = Vec::with_capacity(width as usize * height as usize * 4);
+    for y in 0..height {
+        // Where the middle of the first pixel of the row was, and how far each next one is from it.
+        let (px, py) = (at.x * piece.fine + 0.5, at.y * piece.fine + f64::from(y) + 0.5);
+        let u = px * cos + py * sin - piece.at.x * piece.fine;
+        let v = py * cos - px * sin - piece.at.y * piece.fine;
+        for x in 0..width {
+            let (u, v) = (u + f64::from(x) * cos, v - f64::from(x) * sin);
+            let (u, v) = (u.floor() as i64, v.floor() as i64);
+            let there = (0..wide).contains(&u) && (0..high).contains(&v);
+            let seen = if there { from.get((v * wide + u) as usize) } else { None };
+            out.extend(seen.unwrap_or(&ground));
+        }
+    }
+    let pixels = RgbaImage::from_raw(width, height, out)?;
+    Some(Piece { image: Arc::new(RenderImage::new(vec![Frame::new(pixels)])), at, fine: piece.fine })
 }
 
 /// All of a picture, in several sizes, with its bytes for looking closer later.
@@ -472,6 +578,29 @@ mod tests {
         assert_eq!((of(&night, 0), of(&night, 1), of(&night, 3)), ([20, 22, 25], [255; 3], [20, 22, 25]));
         let red = of(&night, 2);
         assert!(red[0] > red[1] + 100 && red[1] == red[2].min(red[1]), "red stays red: {red:?}");
+    }
+
+    #[test]
+    fn what_was_there_is_turned_as_the_picture_will_be() {
+        use std::sync::Arc;
+
+        use gpui_kit::RenderImage;
+        use image::{Frame, RgbaImage};
+        use nexmap_model::Rect;
+
+        // Four by two, each pixel another colour.
+        let own = RgbaImage::from_fn(4, 2, |x, y| image::Rgba([x as u8, y as u8, 9, 255]));
+        let image = Arc::new(RenderImage::new(vec![Frame::new(own)]));
+        let piece = super::Piece { image, at: Rect { x: 0., y: 0., width: 4., height: 2. }, fine: 1. };
+        for (by, first, last) in [(90., [0, 1], [3, 0]), (180., [3, 1], [0, 0]), (270., [3, 0], [0, 1])] {
+            let at = turned(by, 4., 2.);
+            let made = super::turn_piece(&piece, by, at, [1, 2, 3]).unwrap();
+            let bytes = made.image.as_bytes(0).unwrap();
+            assert_eq!((bytes.len(), &bytes[..2], &bytes[28..30]), (32, &first[..], &last[..]), "{by}");
+        }
+        // A little askew there are corners of which nothing is known.
+        let made = super::turn_piece(&piece, 30., turned(30., 4., 2.), [1, 2, 3]).unwrap();
+        assert_eq!(made.image.as_bytes(0).unwrap()[..4], [3, 2, 1, 255]);
     }
 
     #[test]

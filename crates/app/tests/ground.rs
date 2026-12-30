@@ -629,3 +629,117 @@ fn a_pdf_on_the_diagram_asks_before_it_goes_to_the_floors(cx: &mut TestAppContex
     assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Floors));
     wait_to_see(cx, "plan-page-1");
 }
+
+#[gpui_kit::test]
+fn a_scale_and_a_room_need_no_pointer(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, undrawn());
+    drop_on(cx, PAGES);
+    wait_to_see(cx, "plan-page-1");
+    click(cx, "plan-page-1");
+    wait_to_see(cx, "floor-task");
+    let floors = bench.floors(cx);
+    // The pointer is somewhere else altogether.
+    cx.simulate_mouse_move(gpui_kit::point(px(4.), px(4.)), None, Modifiers::default());
+    let cross = |cx: &mut VisualTestContext| floors.read_with(cx, |f, _| f.cross());
+    assert_eq!(cross(cx), None);
+    press(cx, "right");
+    let first = cross(cx).expect("a cross");
+    press(cx, "enter");
+    press(cx, "shift-right shift-right shift-right shift-right enter");
+    let second = cross(cx).unwrap();
+    assert!(second.x > first.x + 40. && second.y == first.y, "{first:?} {second:?}");
+    assert!(bounds(cx, "scale-length").is_some());
+    type_in(cx, "4 m");
+    press(cx, "enter");
+    let plan = plan_of(&bench.document(cx), 0);
+    let metres = plan.metres_per_unit.expect("a scale") * (second.x - first.x);
+    assert!((metres - 4.).abs() < 0.01, "{metres}");
+    assert!(bounds(cx, "floor-task").is_none());
+
+    // A room, its last corner twice.
+    press(cx, "r");
+    press(cx, "down enter");
+    press(cx, "shift-right shift-right shift-right enter");
+    press(cx, "shift-down shift-down enter");
+    press(cx, "shift-left shift-left shift-left enter");
+    press(cx, "enter");
+    assert!(bounds(cx, "room-naming").is_some());
+    type_in(cx, "Store");
+    press(cx, "enter");
+    let doc = bench.document(cx);
+    assert_eq!(doc.room_outlines.len(), 1);
+    assert_eq!(doc.room_outlines.at(0).unwrap().corners.len(), 4);
+    // Escape takes the cross away with the tool.
+    press(cx, "escape");
+    press(cx, "m right");
+    assert!(cross(cx).is_some());
+    press(cx, "escape");
+    assert_eq!((cross(cx), floors.read_with(cx, |f, _| f.tool())), (None, Tool::Select));
+}
+
+#[gpui_kit::test]
+fn a_part_is_cut_out_with_the_keyboard_and_the_rest_thrown_away(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, samples::drawn());
+    let start = bench.document(cx);
+    click(cx, "floor-crop");
+    // From near the corner to the middle.
+    press(cx, "right");
+    for _ in 0..12 {
+        press(cx, "shift-left shift-up");
+    }
+    press(cx, "enter");
+    for _ in 0..8 {
+        press(cx, "shift-right shift-down");
+    }
+    press(cx, "enter");
+    let cropped = bench.document(cx);
+    let (was, now) = (plan_of(&start, 0), plan_of(&cropped, 0));
+    assert!(now.width < was.width * 0.95 && now.height < was.height * 0.95, "{now:?}");
+    let picture = |doc: &Document| plan_of(doc, 0).picture.unwrap().picture_id;
+    assert_eq!(picture(&cropped), picture(&start));
+    let bytes = |doc: &Document| {
+        nexmap_picture::embedded(&doc.picture_or_drawing(&picture(doc)).unwrap().href).unwrap().to_vec()
+    };
+    let said = |doc: &Document| String::from_utf8_lossy(&bytes(doc)).into_owned();
+
+    // Asked first, and nothing happens when it is not wanted.
+    click(cx, "floor-only");
+    press(cx, "escape");
+    assert_eq!(bench.document(cx), cropped);
+    click(cx, "floor-only");
+    click(cx, "confirm-go");
+    wait_for(cx, "the cut", |cx| picture(&bench.document(cx)) != picture(&start));
+    let cut = bench.document(cx);
+    let page = |doc: &Document| doc.picture_or_drawing(&picture(doc)).unwrap();
+    assert!(page(&cut).width < page(&start).width, "the page is smaller");
+    assert!(!plan_of(&cut, 0).hides_some((page(&cut).width.into(), page(&cut).height.into())));
+    // The title in the corner is words in the page, and in what is left of it there is no word.
+    assert!(said(&start).contains("Ground floor") && !said(&cut).contains("Ground floor"));
+    assert_eq!((plan_of(&cut, 0).width, &cut.spots), (now.width, &cropped.spots));
+    settle(cx);
+    assert!(bounds(cx, "floor-only").is_none() && bounds(cx, "floor-whole").is_none());
+    bench.undo(cx);
+    assert_eq!(bench.document(cx), cropped);
+}
+
+#[gpui_kit::test]
+fn a_plan_lies_clear_of_what_a_task_says(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, samples::drawn());
+    // As large as the smallest window looks at 125 %.
+    cx.simulate_resize(size(px(880.), px(600.)));
+    settle(cx);
+    for task in ["floor-scale", "floor-crop", "floor-straighten"] {
+        if bounds(cx, task).is_none() {
+            click(cx, "floors-right");
+        }
+        cx.update(|window, cx| window.click(task, cx));
+        settle(cx);
+        settle(cx);
+        let card = bounds(cx, "floor-task").unwrap_or_else(|| panic!("{task}"));
+        let plan = plan_of(&bench.document(cx), 0);
+        let (top, end) = (bench.at(cx, 0., 0.), bench.at(cx, plan.width, plan.height));
+        assert!(top.y >= card.bottom(), "{task}: {top:?} under {card:?}");
+        assert!(end.y < px(600.) && end.y - top.y > px(110.), "{task}: {top:?} {end:?}");
+        press(cx, "escape");
+    }
+}

@@ -162,7 +162,7 @@ pub fn take_away(doc: &mut Document, spots: &HashSet<Id>) {
 }
 
 /// What stands over those at the end of the list: they are nothing one can walk up to.
-pub const NOWHERE: &str = "Usually stands nowhere";
+pub const NOWHERE: &str = "Not on a floor";
 
 /// Something that is on no plan yet.
 #[derive(Clone, Debug, PartialEq)]

@@ -627,6 +627,16 @@ impl Floors {
             }
             pen.dot(pen.at(*first), 8., spark);
         }
+        if let Some(at) = self.cross_seen().filter(|_| self.tool != Tool::Select) {
+            let at = pen.at(at);
+            // On paper of its own, so that it is seen over any picture.
+            for (wide, colour) in [(5., pen.paper.opacity(0.9)), (1.5, pen.ink)] {
+                for (x, y) in [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)] {
+                    let part = |n: f32| at + point(px(x * n), px(y * n));
+                    pen.line(&[part(5.), part(17.)], false, wide, colour);
+                }
+            }
+        }
         if let Some(hand) = &self.hand {
             let drawn = match lay::footprint(&self.doc, sheet.plan, &hand.what) {
                 Some((wide, deep)) if wide.min(deep) * pen.scale >= 9. => {

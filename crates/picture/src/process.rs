@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Ask, Done, Lying, MAX_PIXELS, Made, PictureError, Pixels, Use, aside, limit, work};
+use crate::{Ask, Done, Lying, MAX_PIXELS, Made, Part, PictureError, Pixels, Place, Use, aside, limit, work};
 
 /// The one argument that makes the app read pictures and nothing else.
 pub const ASKED: &str = "--read-pictures";
@@ -269,10 +269,20 @@ fn lay(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
     out.write_all(bytes)
 }
 
+/// What asks for a part.
+const CUT: u8 = 6;
+
 impl Ask {
     /// What is wanted, and how many bytes of picture follow.
     fn written(&self, length: u64) -> Vec<u8> {
+        if let Self::Cut(Part { corners }) = self {
+            let mut out = vec![CUT];
+            out.extend(length.to_le_bytes());
+            corners.iter().flatten().for_each(|n| out.extend(n.to_le_bytes()));
+            return out;
+        }
         let (kind, sizes, most) = match *self {
+            Self::Cut(_) => (CUT, [0.; 4], 0),
             Self::Read => (0u8, [0.; 4], 0),
             Self::Look => (1, [0.; 4], 0),
             Self::Fit { place, most } => (2, place, most),
@@ -291,6 +301,14 @@ impl Ask {
 
     fn read(from: &mut impl Read) -> io::Result<(Self, u64)> {
         let kind = byte(from)?;
+        if kind == CUT {
+            let length = number(from)?;
+            let mut corners = [[0.; 2]; 4];
+            for n in corners.iter_mut().flatten() {
+                *n = f64::from_bits(number(from)?);
+            }
+            return Ok((Self::Cut(Part { corners }), length));
+        }
         let mut sizes = [0.; 4];
         for n in &mut sizes {
             *n = f64::from_bits(number(from)?);
@@ -325,7 +343,7 @@ impl Ask {
     /// The most pixels that may come back. Rounding to whole ones may add a few.
     fn most(&self) -> u64 {
         match self {
-            Self::Read | Self::Look => 0,
+            Self::Read | Self::Look | Self::Cut(_) => 0,
             Self::Fit { most, .. } | Self::Draw { most, .. } => (most + most / 8 + 4096).min(2 * MAX_PIXELS),
             Self::Lie(lying) => u64::from(lying.width) * u64::from(lying.height),
         }
@@ -344,15 +362,46 @@ const REASONS: [PictureError; 8] = [
 ];
 const KINDS: [&str; 3] = ["image/jpeg", "image/png", "image/svg+xml"];
 
+impl Made {
+    fn tell(&self, out: &mut impl Write) -> io::Result<()> {
+        let kind = KINDS.iter().position(|kind| *kind == self.kind).unwrap_or(1);
+        out.write_all(&[kind as u8])?;
+        out.write_all(&self.width.to_le_bytes())?;
+        out.write_all(&self.height.to_le_bytes())?;
+        lay(out, self.notes.join("\n").as_bytes())?;
+        lay(out, &self.bytes)
+    }
+
+    fn hear(from: &mut impl Read) -> io::Result<Self> {
+        let wrong = || io::Error::from(io::ErrorKind::InvalidData);
+        let kind = *KINDS.get(usize::from(byte(from)?)).ok_or_else(wrong)?;
+        let (width, height) = (f64::from_bits(number(from)?), f64::from_bits(number(from)?));
+        let mut list = |most: u64| {
+            let length = number(from)?;
+            if length > most { Err(wrong()) } else { piece(from, length) }
+        };
+        let notes = String::from_utf8(list(1 << 16)?).map_err(|_| wrong())?;
+        let bytes = list(LARGEST)?;
+        if !(width.is_finite() && height.is_finite() && width > 0. && height > 0.) {
+            return Err(wrong());
+        }
+        Ok(Self { kind, bytes, width, height, notes: notes.lines().map(str::to_owned).collect() })
+    }
+}
+
 fn tell(out: &mut impl Write, done: &Result<Done, PictureError>) -> io::Result<()> {
     match done {
         Ok(Done::Made(made)) => {
-            let kind = KINDS.iter().position(|kind| *kind == made.kind).unwrap_or(1);
-            out.write_all(&[0, kind as u8])?;
-            out.write_all(&made.width.to_le_bytes())?;
-            out.write_all(&made.height.to_le_bytes())?;
-            lay(out, made.notes.join("\n").as_bytes())?;
-            lay(out, &made.bytes)
+            out.write_all(&[0])?;
+            made.tell(out)
+        }
+        Ok(Done::Cut(None)) => out.write_all(&[6]),
+        Ok(Done::Cut(Some((made, place)))) => {
+            out.write_all(&[5])?;
+            [place.x, place.y, place.width, place.height]
+                .iter()
+                .try_for_each(|n| out.write_all(&n.to_le_bytes()))?;
+            made.tell(out)
         }
         Ok(Done::Pixels(pixels)) => {
             out.write_all(&[1])?;
@@ -378,26 +427,20 @@ fn answered(from: &mut impl Read, ask: &Ask) -> io::Result<Result<Done, PictureE
     let wrong = || io::Error::from(io::ErrorKind::InvalidData);
     let side = |n: u64| u32::try_from(n).map_err(|_| wrong());
     Ok(match (byte(from)?, ask) {
-        (0, Ask::Read) => {
-            let kind = *KINDS.get(usize::from(byte(from)?)).ok_or_else(wrong)?;
-            let (width, height) = (f64::from_bits(number(from)?), f64::from_bits(number(from)?));
-            let mut list = |most: u64| {
-                let length = number(from)?;
-                if length > most { Err(wrong()) } else { piece(from, length) }
-            };
-            let notes = String::from_utf8(list(1 << 16)?).map_err(|_| wrong())?;
-            let bytes = list(LARGEST)?;
-            if !(width.is_finite() && height.is_finite() && width > 0. && height > 0.) {
+        (0, Ask::Read) => Ok(Done::Made(Made::hear(from)?)),
+        (5, Ask::Cut(_)) => {
+            let mut place = [0.; 4];
+            for n in &mut place {
+                *n = f64::from_bits(number(from)?);
+            }
+            // Within the part, but for whole pixels.
+            if place.iter().any(|n| !(-1. ..=2.).contains(n)) || place[2] <= 0. || place[3] <= 0. {
                 return Err(wrong());
             }
-            Ok(Done::Made(Made {
-                kind,
-                bytes,
-                width,
-                height,
-                notes: notes.lines().map(str::to_owned).collect(),
-            }))
+            let [x, y, width, height] = place;
+            Ok(Done::Cut(Some((Made::hear(from)?, Place { x, y, width, height }))))
         }
+        (6, Ask::Cut(_)) => Ok(Done::Cut(None)),
         (1, Ask::Fit { .. } | Ask::Draw { .. } | Ask::Lie(_)) => {
             let (width, height) = (side(number(from)?)?, side(number(from)?)?);
             let count = u64::from(width) * u64::from(height);

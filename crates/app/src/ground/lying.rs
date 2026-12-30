@@ -136,7 +136,7 @@ impl Floors {
                 self.use_tool(Tool::Scale, cx);
             }
             self.say_done(
-                format!("Only this part is shown. The page is still whole in the project.{next}"),
+                format!("Only this part is shown. The rest of the page stays in the project.{next}"),
                 cx,
             );
         }
@@ -192,12 +192,6 @@ impl Floors {
     }
 
     // ---- the scale --------------------------------------------------------------------
-
-    /// How many scales the page under the floor names, of those that are offered.
-    pub(super) fn scales_named(&self) -> usize {
-        let paper = self.open_plan().and_then(|p| self.papers.get(&p.picture.as_ref()?.picture_id));
-        paper.map_or(0, |p| p.scales.len().min(4))
-    }
 
     fn offers(&self, cx: &App) -> Vec<Offer> {
         let Some(plan) = self.open_plan() else { return Vec::new() };
@@ -275,7 +269,7 @@ impl Floors {
     // ---- what is said while it is done --------------------------------------------------
 
     /// What to do now, over the drawing.
-    pub(super) fn task_card(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn task_card(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         if !self.tool.is_task() || self.adding.is_some() || self.open_plan().is_none() {
             return None;
         }
@@ -301,7 +295,20 @@ impl Floors {
             Tool::LineUp => "Line up the picture",
             _ => "Only a part of the page",
         };
-        let body = if self.tool == Tool::Scale { Some(self.scale_body(cx)) } else { None };
+        let body = match self.tool {
+            Tool::Scale => Some(self.scale_body(cx)),
+            Tool::Crop => Some(div().child(quiet(
+                "The rest of the page stays in the project. It is not in a safe copy, and you can throw it away afterwards.",
+                cx,
+            ))),
+            _ => None,
+        };
+        let keys = window.last_input_was_keyboard().then(|| {
+            quiet(
+                "The arrow keys move a cross, with Shift further. Enter sets a point, and + comes closer.",
+                cx,
+            )
+        });
         // Nothing is lost without a scale, so the way past it is always there.
         let skip = if self.tool == Tool::Scale && !self.has_scale() { "Skip for now" } else { "Cancel" };
         let card = afloat(cx)
@@ -346,7 +353,31 @@ impl Floors {
                             })),
                     ),
             )
-            .children(body);
+            .children(body)
+            .children(keys)
+            // The drawing keeps clear of it, however much it says.
+            .child(
+                canvas(
+                    {
+                        let this = cx.entity().downgrade();
+                        move |bounds, _, cx| {
+                            let again = this.clone();
+                            let _ = this.update(cx, |this, cx| {
+                                let ends = f32::from(bounds.bottom() - this.origin.y);
+                                if (ends - this.card_ends).abs() > 0.5 {
+                                    this.card_ends = ends;
+                                    cx.defer(move |cx| {
+                                        let _ = again.update(cx, |_, cx| cx.notify());
+                                    });
+                                }
+                            });
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
         // Under the tools.
         Some(div().absolute().top(px(56.)).left_0().right_0().flex().justify_center().child(card))
     }
@@ -560,6 +591,17 @@ impl Floors {
                                 "Bring back what was left out",
                             )
                             .on_click(cx.listener(|this, _, _, cx| this.whole_page(cx))),
+                        ),
+                    )
+                    .child(
+                        row().child(
+                            button(
+                                "floor-only",
+                                Icon::Trash,
+                                "Throw the rest away",
+                                "Keep only the part that is shown, for good",
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| this.ask_to_cut(window, cx))),
                         ),
                     )
                     .child(

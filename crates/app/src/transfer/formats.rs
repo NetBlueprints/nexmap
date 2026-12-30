@@ -33,7 +33,7 @@ use nexmap_export::{
 use nexmap_model::{Care, Document, Id, Logos, Projection, to_json};
 use nexmap_plan::{
     colour::ColourBy,
-    redact::{Dropped, RedactOptions, redact},
+    redact::{Dropped, RedactOptions, Redacted, redact},
 };
 use nexmap_rack::{Fleet, joining::Colours, schedules::Scope as RackScope};
 use nexmap_running::plan::Arranged;
@@ -362,6 +362,9 @@ pub struct Choices {
     pub syntaxes: HashMap<Id, Syntax>,
     pub label: LabelChoices,
     pub keep_hardware: bool,
+    /// Floor plans in a safe copy, and the pictures under them. Neither unless it is asked for.
+    pub keep_floors: bool,
+    pub keep_floor_pictures: bool,
     pub sealed: Sealed,
     /// `YYYY-MM-DD`, where the person is.
     pub date: String,
@@ -421,6 +424,8 @@ impl Default for Choices {
                 page: 0,
             },
             keep_hardware: true,
+            keep_floors: false,
+            keep_floor_pictures: false,
             sealed: Sealed::Plain,
             date: Timestamp::now().to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d").to_string(),
             author: String::new(),
@@ -654,7 +659,9 @@ impl Choices {
                 ))
             }
             Kind::Diagram | Kind::Pdf | Kind::Viewer | Kind::Inventory | Kind::SafeCopy
-                if design.devices.is_empty() && design.objects.is_empty() =>
+                if design.devices.is_empty()
+                    && design.objects.is_empty()
+                    && (self.kind != Kind::SafeCopy || design.floor_plans.is_empty()) =>
             {
                 Some(("The design is empty", "Draw something first, or import a file."))
             }
@@ -681,6 +688,17 @@ pub(super) fn racked(reach: &Reach) -> RackScope<'_> {
         Reach::Area(place) => RackScope::Area(place.as_ref().map(Id::as_str)),
         _ => RackScope::All,
     }
+}
+
+/// The design without its identity. Of a page under a floor only what is shown goes along.
+fn safe(design: &Document, choices: &Choices) -> Redacted {
+    let pictures = choices.keep_floors && choices.keep_floor_pictures;
+    let options = RedactOptions {
+        keep_hardware: choices.keep_hardware,
+        keep_floor_plans: choices.keep_floors,
+        keep_floor_pictures: pictures,
+    };
+    if pictures { redact(&crate::ground::only_shown(design), options) } else { redact(design, options) }
 }
 
 /// Makes the finished file.
@@ -773,9 +791,7 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
             package::handoff(design, &options).map_err(words)?
         }
         Kind::SafeCopy => {
-            let copy =
-                redact(design, RedactOptions { keep_hardware: choices.keep_hardware, ..Default::default() })
-                    .document;
+            let copy = safe(design, choices).document;
             Export {
                 file_name: file_name(&copy.project.name, "nexmap"),
                 media_type: "application/json",
@@ -1102,8 +1118,7 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
         }
         Kind::Package => View::Files(contents(design, choices)),
         Kind::SafeCopy => {
-            let copy =
-                redact(design, RedactOptions { keep_hardware: choices.keep_hardware, ..Default::default() });
+            let copy = safe(design, choices);
             let became = design.devices.iter().take(200).filter_map(|d| {
                 let name = copy.names.get(&d.id)?;
                 Some((SharedString::from(display_name(d).to_owned()), name.clone().into()))

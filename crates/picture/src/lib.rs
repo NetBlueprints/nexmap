@@ -6,6 +6,7 @@
 mod aside;
 pub mod bitmap;
 mod cost;
+mod cut;
 mod gif;
 pub mod limit;
 mod look;
@@ -35,6 +36,7 @@ use resvg::{tiny_skia, usvg};
 use bitmap::{Bitmap, NoBitmap};
 
 pub use cost::is_fair;
+pub use cut::{Part, Place};
 pub use lying::Lying;
 
 /// Pixels in a picture, which decide how much memory it takes to open.
@@ -175,12 +177,16 @@ enum Ask {
     },
     /// As it lies somewhere, or a part of that.
     Lie(Lying),
+    /// Only a part of it, made afresh.
+    Cut(Part),
 }
 
 /// What came of it.
 #[derive(Debug, PartialEq)]
 enum Done {
     Made(Made),
+    /// And where it is, or that there is nothing.
+    Cut(Option<(Made, Place)>),
     /// Whether it is one that moves.
     Moves(bool),
     Pixels(Pixels),
@@ -210,6 +216,7 @@ fn work(ask: Ask, bytes: &[u8]) -> Result<Done, PictureError> {
             Some(format) => read_pixels(bytes, format)?,
             None => redraw(bytes)?,
         }),
+        Ask::Cut(part) => Done::Cut(cut::cut(bytes, format, &part)?),
         Ask::Look => Done::Moves(match format {
             Some(format) => looked(bytes, format)?,
             None => {
@@ -246,6 +253,16 @@ pub fn read(bytes: &[u8]) -> Result<Picture, PictureError> {
     }
     match ask(Ask::Read, bytes)? {
         Done::Made(made) => Ok(made.into_picture()),
+        _ => Err(PictureError::Damaged),
+    }
+}
+
+/// Cuts a picture of a design to a part of it, made afresh: nothing that is outside is still in it.
+/// Also says where it is in the part. `None` when there is nothing of the picture there. It may take a
+/// while.
+pub fn cut(bytes: &[u8], part: Part) -> Result<Option<(Picture, Place)>, PictureError> {
+    match ask(Ask::Cut(part), bytes)? {
+        Done::Cut(cut) => Ok(cut.map(|(made, place)| (made.into_picture(), place))),
         _ => Err(PictureError::Damaged),
     }
 }

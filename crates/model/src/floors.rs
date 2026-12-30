@@ -33,6 +33,27 @@ impl PlanPicture {
         let (u, v) = (p.x * self.scale, p.y * self.scale);
         Point { x: self.x + u * cos - v * sin, y: self.y + u * sin + v * cos }
     }
+
+    /// Where a point of the plan is on the picture.
+    pub fn from_plan(&self, p: Point) -> Point {
+        let (sin, cos) = self.turn.unwrap_or(0.).to_radians().sin_cos();
+        let (x, y) = (p.x - self.x, p.y - self.y);
+        Point { x: (x * cos + y * sin) / self.scale, y: (y * cos - x * sin) / self.scale }
+    }
+}
+
+impl FloorPlan {
+    /// Whether some of its picture, which is so wide and high, lies beside the sheet. That is not
+    /// shown, but it is there.
+    pub fn hides_some(&self, (width, height): (f64, f64)) -> bool {
+        let Some(lies) = &self.picture else { return false };
+        // Less than a thousandth is rounding, and so is a pixel.
+        let edge = (self.width.max(self.height) / 1000.).max(lies.scale * 1.01);
+        let corners = [(0., 0.), (width, 0.), (width, height), (0., height)];
+        corners.map(|(x, y)| lies.onto_plan(Point { x, y })).iter().any(|p| {
+            !(-edge..=self.width + edge).contains(&p.x) || !(-edge..=self.height + edge).contains(&p.y)
+        })
+    }
 }
 
 impl RoomOutline {

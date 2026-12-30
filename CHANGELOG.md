@@ -11,6 +11,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - **Floor plans come from a PDF or a picture**: choose the page, and click two points to say how large it is, or take the
   scale the page names. Straighten a crooked scan, keep only a part of the page, and choose how strongly it shows. When
   the plan is drawn anew, replace it, and everything on it stays where it is.
+- **A safe copy leaves floor plans out** unless you want them in it, and their pictures unless you want those too. Then
+  only the part that a floor shows goes along, cut out and not just hidden. **Throw the rest away** does the same in
+  your own project.
+- **Draw, measure and set a scale without a mouse**: on a floor, the arrow keys move a cross and Enter sets a point.
 - **A file dropped right after a key was pressed** is taken now. Before, nothing happened until the pointer had moved.
 
 ## 0.7.2

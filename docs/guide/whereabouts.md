@@ -44,11 +44,16 @@ These are at the right under **Picture**, when nothing on the floor is chosen. E
 | Make a crooked scan straight | **Straighten**, then click the two ends of a wall that should be level or upright |
 | Leave out the title, or a second floor on the same page | **Crop**, then drag round what is this floor |
 | Have the rest of the page back | **Show the whole page** |
+| Keep only what is shown, for good | **Throw the rest away** |
 | Make a floor of another part of the page | **Another floor on this page** |
 
 The commands for these are **Turn the floor**, **Straighten the floor** and **Show only a part of the page**. **Turn** and **Straighten** turn the rooms and things as well, so that all of it still fits. In dark mode, a white plan is shown dark, with its colours kept.
 
-> **Crop** leaves the rest out of sight. The whole page is still in the project, and goes along when you pass the project on. If something on it is not for others, remove it from the file before you add it.
+> **Crop** leaves the rest out of sight. The whole page is still in the project, and goes along when you pass the project file on. **Throw the rest away** takes it out: NexMap asks first, and it is one step to undo. A [safe copy](passwords.md#save-a-safe-copy) never has more than the part that is shown.
+
+### With the keyboard
+
+Wherever you click points, for a scale, a room, a crop or a distance, the arrow keys move a cross instead, and with <kbd>Shift</kbd> further. <kbd>Enter</kbd> sets a point there. For a room, <kbd>Enter</kbd> once more on the last corner ends it. <kbd>+</kbd> comes closer for a more exact one.
 
 ### When the plan is drawn anew
 
@@ -78,7 +83,7 @@ At the left, under **Not placed yet**, is everything that is on no floor. What b
 
 If you put something in a room that is not written down as its room, NexMap offers to set that. It never does so by itself.
 
-The Internet line, cloud services and virtual machines are at the end of the list, under **Usually stands nowhere**. They are not counted as missing, and can be placed all the same.
+The Internet line, cloud services and virtual machines are at the end of the list, under **Not on a floor**. They are not counted as missing, and can be placed all the same.
 
 What is mounted in a rack is not in the list, as it stands where its rack does.
 

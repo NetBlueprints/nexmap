@@ -29,6 +29,10 @@ To join devices without a mouse, select them, open the menu and choose **Join in
 
 <kbd>Left</kbd> and <kbd>Right</kbd> go from rack to rack, and <kbd>Up</kbd> and <kbd>Down</kbd> from device to device. <kbd>Alt</kbd> with up or down moves gear. When you have picked gear from the library, the arrow keys go from one free slot to the next, and <kbd>Enter</kbd> puts it in. <kbd>P</kbd> connects ports from lists, so that you need not aim at small sockets.
 
+### Work on a floor
+
+In [Whereabouts](whereabouts.md), <kbd>Ctrl</kbd>+<kbd>F</kbd> goes to what is not placed yet. <kbd>Enter</kbd> takes a thing up, the arrow keys move it, and <kbd>Enter</kbd> puts it down. To draw a room (<kbd>R</kbd>), to set the scale or to measure (<kbd>M</kbd>), the arrow keys move a cross and <kbd>Enter</kbd> sets a point. A screen reader hears how far it is from the edges, and in which room.
+
 ### Work in the library
 
 Arrow keys go from project to project. <kbd>Enter</kbd> opens one, and <kbd>Space</kbd> shows its details. <kbd>Shift</kbd> with the arrows selects several.

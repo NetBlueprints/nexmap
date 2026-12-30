@@ -786,6 +786,7 @@ impl ExportWindow {
             (dropped.hosts, "host", "hosts"),
             (dropped.people, "person or team", "people and teams"),
             (dropped.floor_plans, "floor plan", "floor plans"),
+            (dropped.floor_pictures, "picture of a floor", "pictures of floors"),
             (dropped.unknown, "object from a newer NexMap", "objects from a newer NexMap"),
         ] {
             if n > 0 {
@@ -804,6 +805,24 @@ impl ExportWindow {
             vec!["The layout and the cabling".to_owned(), "Port names, VLAN numbers and speeds".to_owned()];
         if self.choices.keep_hardware {
             stays.push("Makers and models".into());
+        }
+        if self.choices.keep_floors {
+            let of = |n: usize| {
+                count(n, "floor plan, and where things stand", "floor plans, and where things stand")
+            };
+            let all = self.design.floor_plans.len();
+            if all > 0 {
+                stays.push(of(all));
+            }
+            let pictures = self.design.floor_plans.iter().filter(|p| p.picture.is_some()).count();
+            let kept = pictures.saturating_sub(dropped.floor_pictures);
+            if self.choices.keep_floor_pictures && kept > 0 {
+                stays.push(count(
+                    kept,
+                    "picture of a floor, only what is shown",
+                    "pictures of floors, only what is shown",
+                ));
+            }
         }
         let list = |title: &'static str, glyph: Icon, tone: Tone, lines: Vec<String>| {
             div().flex_1().min_w(px(150.)).flex().flex_col().gap_2().child(eyebrow(title, cx)).children(

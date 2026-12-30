@@ -304,6 +304,7 @@ impl ExportWindow {
                     )
                     .into_any_element(),
                 );
+                self.floor_options(&mut out, cx);
                 out.push(
                     remark(
                         Tone::Warning,
@@ -523,6 +524,38 @@ impl ExportWindow {
         );
     }
 
+    /// Where things stand is left out of a safe copy unless somebody says otherwise.
+    fn floor_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
+        let c = &self.choices;
+        if self.design.floor_plans.is_empty() {
+            return;
+        }
+        let pictures = self.design.floor_plans.iter().any(|p| p.picture.is_some());
+        let own = div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(toggle(
+                "keep-floors",
+                "Floor plans",
+                c.keep_floors,
+                cx,
+                Self::pick(cx, |c, v| c.keep_floors = v),
+            ))
+            .child(quiet("The shape of the rooms, and where things stand. That shows where cameras and doors are, too.", cx))
+            .when(c.keep_floors && pictures, |el| {
+                let choose = Self::pick(cx, |c, v| c.keep_floor_pictures = v);
+                el.child(div().pl_3().flex().flex_col().gap_1p5()
+                    .child(toggle("keep-floor-pictures", "Their pictures too", c.keep_floor_pictures, cx, choose))
+                    .when(c.keep_floor_pictures, |el| el.child(remark(
+                        Tone::Warning,
+                        "What is written on a plan can be read, such as a name or an address. Only the part that a floor shows goes along.",
+                        cx,
+                    ))))
+            });
+        out.push(own.into_any_element());
+    }
+
     fn package_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
         let c = &self.choices;
         out.push(
@@ -541,6 +574,10 @@ impl ExportWindow {
             .into_any_element(),
             Sealed::Unread(why) => remark(Tone::Bad, why.clone(), cx).into_any_element(),
         });
+        if self.design.floor_plans.iter().any(|p| p.picture.is_some()) {
+            let words = "The project file in it has the floor plans with their whole pages, also what a floor does not show.";
+            out.push(quiet(words, cx).into_any_element());
+        }
     }
 
     fn config_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {

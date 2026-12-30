@@ -7,6 +7,7 @@
 //! why in words, and has changed nothing.
 //!
 //! * [`plans`]: adding them, their order, scale and picture
+//! * [`part`]: only what a plan shows of its picture, for others
 //! * [`outlines`]: drawing rooms and changing them
 //! * [`placing`]: putting things down, moving them, and what is not placed yet
 //! * [`sheet`]: what is under the pointer, and what it snaps to
@@ -17,6 +18,7 @@
 pub mod find;
 pub mod lay;
 pub mod outlines;
+pub mod part;
 pub mod picture;
 pub mod placing;
 pub mod plans;

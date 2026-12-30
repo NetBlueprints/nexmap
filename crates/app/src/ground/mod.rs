@@ -3,14 +3,17 @@
 //! What a floor holds and how it is laid out is in [`nexmap_ground`]. This is the screen:
 //! [`view`] knows what is chosen and does what is asked, [`stage`] hears the pointer, `paint`
 //! draws, and `shelf`, `panel` and `naming` are what stands beside the drawing. The picture under
-//! a floor is brought in by `adding`, laid right by `lying`, and made for the screen by `below`.
+//! a floor is brought in by `adding`, laid right by `lying`, cut for others by
+//! `part`, and made for the screen by `below`.
 
 mod adding;
 mod below;
+mod cross;
 mod lying;
 mod naming;
 mod paint;
 mod panel;
+mod part;
 mod screen;
 mod shelf;
 #[cfg(feature = "frames")]
@@ -22,6 +25,7 @@ pub use adding::Goal;
 pub use below::Look;
 use gpui_kit::{App, actions};
 use nexmap_library::Side;
+pub use part::only_shown;
 #[cfg(feature = "frames")]
 pub use shots::shots;
 pub use view::{Floors, FloorsEvent, Tool};

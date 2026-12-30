@@ -42,10 +42,13 @@ Want to ask a vendor or a forum about your network, without telling them whose i
 | The project's name | The [logo](logo.md) and the organisation, serial numbers, asset tags, owners | The layout and the cabling |
 | Names of devices, racks, places and zones | Circuit numbers, VLAN names, descriptions, notes | Port names, VLAN numbers, speeds |
 | Every address. What shared a subnet still does | Pictures, rules and prices | Makers and models, if you like |
+| | [Floor plans](whereabouts.md), unless you want them in it | |
 
 You see what each name becomes before you save. The new addresses are random each time, so nobody can work out the real ones.
 
 **Keep makers and models** is on at first, because a vendor may need them. They also say which known faults your gear has. Turn it off for a public place.
+
+**Floor plans** is off at first, as they show where cameras and doors are. Turn it on, and the copy has the shape of the rooms and where things stand. **Their pictures too** adds the drawings under them. Only the part that a floor shows goes along, really cut out and not just hidden. What is written in that part can be read, so look at it first.
 
 > [!NOTE]
 > Someone who already knows your network may still recognise its shape. Look at the copy before you send it.

@@ -639,6 +639,45 @@ fn a_safe_copy_holds_no_name_or_address_of_the_original(cx: &mut TestAppContext)
     assert!(nexmap_model::load(text.as_bytes()).is_ok());
 }
 
+#[gpui_kit::test]
+fn a_safe_copy_has_floors_only_when_asked_for_and_of_a_page_only_what_is_shown(cx: &mut TestAppContext) {
+    let mut design = nexmap_ground::samples::drawn();
+    // The page has its title in a corner that the floor does not show.
+    let page = nexmap_model::Rect { x: 60., y: 60., width: 1300., height: 1100. };
+    nexmap_ground::plans::crop(&mut design, &"plan".into(), page).unwrap();
+    let title = |doc: &Document| {
+        let plan = doc.floor_plans.at(0).unwrap();
+        let page = doc.picture_or_drawing(&plan.picture.as_ref().unwrap().picture_id).unwrap();
+        String::from_utf8_lossy(&nexmap_picture::embedded(&page.href).unwrap()).contains("Ground floor")
+    };
+    assert!(title(&design));
+    let (bench, cx) = open(cx, design);
+    nexmap_images::worker::use_program(env!("CARGO_BIN_EXE_nexmap").into());
+    cx.executor().allow_parking();
+    press(cx, "secondary-e");
+    let save = |bench: &Bench, cx: &mut VisualTestContext, name: &str| {
+        button(cx, "export-save");
+        bench.answer(cx, name);
+        nexmap_model::load(fs::read_to_string(bench.out(name)).unwrap().as_bytes()).unwrap().document
+    };
+    bench.choose(cx, Kind::SafeCopy);
+    let none = save(&bench, cx, "None.nexmap");
+    assert!(none.floor_plans.is_empty() && none.spots.is_empty() && none.assets.is_empty());
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::SafeCopy);
+    view.update(cx, |v, cx| v.set(cx, |c| c.keep_floors = true));
+    settle(cx);
+    let plans = save(&bench, cx, "Plans.nexmap");
+    assert!(plans.floor_plans.len() == 1 && !plans.spots.is_empty() && plans.assets.is_empty());
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::SafeCopy);
+    view.update(cx, |v, cx| v.set(cx, |c| (c.keep_floors, c.keep_floor_pictures) = (true, true)));
+    settle(cx);
+    let all = save(&bench, cx, "All.nexmap");
+    assert_eq!(all.assets.len(), 1);
+    assert!(!title(&all));
+}
+
 /// The smallest picture there is, with these words beside it.
 fn picture_and(words: &str) -> ClipboardItem {
     let mut png = std::io::Cursor::new(Vec::new());

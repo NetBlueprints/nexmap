@@ -29,7 +29,9 @@ pub struct RedactOptions {
     /// Keep plans of floors, without their pictures: the shape of the rooms, and where
     /// things stand. That shows where the cameras are, and where they are not.
     pub keep_floor_plans: bool,
-    /// Keep the pictures under them as well. They may have names and addresses drawn in.
+    /// Keep the pictures under them as well. They may have names and addresses drawn in. One
+    /// that reaches over the edge of its plan is left out all the same, as nobody sees what is
+    /// there: cut it first.
     pub keep_floor_pictures: bool,
 }
 
@@ -468,8 +470,9 @@ fn floor_plans(doc: &Document, out: &mut Document, ids: &mut Ids, pictures: bool
     let mut lost = 0;
     for p in doc.floor_plans.iter() {
         let own = p.picture.as_ref().and_then(|lies| Some((lies, doc.picture_or_drawing(&lies.picture_id)?)));
-        lost += usize::from(p.picture.is_some() && !(pictures && own.is_some()));
-        let picture = own.filter(|_| pictures).map(|(lies, picture)| {
+        let own = own.filter(|(_, own)| pictures && !p.hides_some((own.width.into(), own.height.into())));
+        lost += usize::from(p.picture.is_some() && own.is_none());
+        let picture = own.map(|(lies, picture)| {
             out.add_picture(&picture);
             PlanPicture {
                 x: lies.x,

@@ -216,6 +216,20 @@ pub fn shots() -> Vec<Shot> {
                 to: Place { x: 2040., y: 1330. },
             });
         }),
+        ("39-cropped", drawn, WIDE, |f, _, cx| {
+            f.use_tool(Tool::Crop, cx);
+            f.crop(nexmap_model::Rect { x: 60., y: 60., width: 1200., height: 1000. }, cx);
+        }),
+        ("40-by-keys", traced, SMALL, |f, _, cx| {
+            f.use_tool(Tool::Room, cx);
+            let _ = f.draft.go(Place { x: 110., y: 110. }, 1.);
+            let _ = f.draft.go(Place { x: 700., y: 110. }, 1.);
+            f.cross = Some(Place { x: 700., y: 610. });
+        }),
+        ("41-scale-small", traced, SMALL, |f, _, cx| {
+            f.use_tool(Tool::Scale, cx);
+            f.cross = Some(Place { x: 700., y: 610. });
+        }),
         ("34-line-up", drawn, WIDE, |f, _, cx| {
             f.use_tool(Tool::LineUp, cx);
             f.measured = vec![Place { x: 700., y: 1290. }, Place { x: 690., y: 1290. }];
