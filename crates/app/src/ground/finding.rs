@@ -14,7 +14,6 @@ use nexmap_ground::{
     placing,
 };
 use nexmap_model::{Id, Rect, SpotKind, SpotThing};
-use nexmap_plan::text::plural;
 
 use super::{
     shelf::{ROW, WIDE},
@@ -399,7 +398,7 @@ impl Floors {
             _ => 0,
         };
         let n: usize = self.lines.iter().map(of).sum();
-        (n > 0).then(|| if n >= find::MOST_FOUND { format!("The first {n}") } else { plural(n, "answer") })
+        (n > 0).then(|| if n >= find::MOST_FOUND { format!("The first {n}") } else { format!("{n} found") })
     }
 
     /// What answers what is typed, for tests: the names in the order of the list.

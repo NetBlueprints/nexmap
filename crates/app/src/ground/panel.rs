@@ -99,8 +99,9 @@ impl Floors {
                 .child(self.standing(spot, cx).flex_none().border_b_1().border_color(cx.theme().border))
                 .child(div().flex_1().min_h_0().child(self.inspector.clone()));
         }
-        if self.picked.len() > 1 && self.session.read(cx).selection().len() > 1 {
-            // What the diagram lets one change for several devices, under what is done here.
+        if self.picked.len() > 1 && !self.session.read(cx).selection().is_empty() {
+            // What the diagram lets one change for several devices, under what is done here. For a
+            // single one among racks these are its own details.
             return frame
                 .child(self.about_several(cx).flex_none().border_b_1().border_color(cx.theme().border))
                 .child(div().flex_1().min_h_0().child(self.inspector.clone()));
@@ -145,7 +146,7 @@ impl Floors {
             .gap_2()
             .child(div().flex().items_center().gap_1().child(eyebrow("On the plan", cx)))
             .child(fact("Stands in", room.unwrap_or_else(|| "No drawn room".into()), cx))
-            .child(self.turning(spot.turn.or(rack.then_some(0.)), cx))
+            .child(self.turning(spot, cx))
             .when(self.points(spot), |el| {
                 el.child(quiet("The blue shape shows which way it looks, not what it sees.", cx))
             })
@@ -200,14 +201,23 @@ impl Floors {
         matches!(front, Some(lay::Front::Cone { .. }))
     }
 
-    fn turning(&self, turn: Option<f64>, cx: &mut Context<Self>) -> Div {
-        let now = turn.map_or("Not said", faces);
+    fn turning(&self, spot: &Spot, cx: &mut Context<Self>) -> Div {
+        let rack = spot.what.kind == SpotKind::Rack;
+        let device = self.doc.devices.get(spot.what.id.as_str()).filter(|_| !rack);
+        // What hangs on a ceiling looks nowhere. Whoever turns it all the same is told how it is.
+        let round = spot.turn.is_none() && device.is_some_and(|d| lay::front(d, 0., 1.).is_none());
+        let label = if round { "No direction" } else { "Its front looks" };
+        let now = match spot.turn.or(rack.then_some(0.)) {
+            Some(turn) => faces(turn),
+            None if round => "",
+            None => "Not said",
+        };
         div()
             .flex()
             .items_center()
             .gap_1()
             .text_sm()
-            .child(div().flex_1().text_color(cx.theme().muted_foreground).child("Its front looks"))
+            .child(div().flex_1().text_color(cx.theme().muted_foreground).child(label))
             .child(now)
             .child(
                 icon_button("turn-left", Icon::Undo, "Turn to the left (Shift T)")

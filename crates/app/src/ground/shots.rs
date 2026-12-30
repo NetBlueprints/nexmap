@@ -291,6 +291,7 @@ pub fn shots() -> Vec<Shot> {
             f.panel_open = Some(true);
         }),
         ("48-several-racks", office, WIDE, |f, _, cx| several(f, &["rack-1", "rack-2", "printer"], cx)),
+        ("49-names", drawn, WIDE, |f, _, cx| several(f, &["ap"], cx)),
         ("21-measured", office, WIDE, |f, _, cx| {
             f.use_tool(Tool::Measure, cx);
             f.measured = vec![Place { x: 640., y: 1000. }, Place { x: 1420., y: 1000. }];

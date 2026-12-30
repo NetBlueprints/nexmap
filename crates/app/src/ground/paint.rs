@@ -498,7 +498,7 @@ impl Floors {
                 continue;
             }
             if pictured {
-                let ground = pen.paper.opacity(0.86);
+                let ground = pen.paper;
                 pen.window.paint_quad(fill(area.dilate(px(3.)), ground).corner_radii(px(3.)));
             }
             let wide = pen.write(&name.text, area.origin, Words::Room, pen.ink.opacity(0.88));
@@ -524,8 +524,7 @@ impl Floors {
                 continue;
             }
             if pictured || name.over || (chosen && dragged.is_some()) {
-                pen.window
-                    .paint_quad(fill(area.dilate(px(2.)), pen.paper.opacity(0.92)).corner_radii(px(3.)));
+                pen.window.paint_quad(fill(area.dilate(px(2.)), pen.paper).corner_radii(px(3.)));
             }
             let colour = if chosen { pen.ink } else { pen.ink.opacity(0.78) };
             pen.write(&name.text, area.origin, Words::Thing, colour);

@@ -412,6 +412,7 @@ impl Floors {
                 self.say_done(format!("This is the plan of {name} now.{notes}"), cx);
             }
             Goal::Under(id) => {
+                let first = self.doc.floor_plans.get(id.as_str()).is_none_or(|p| p.picture.is_none());
                 let done = self.change("Change the picture of a floor", cx, |doc| {
                     plans::set_picture(doc, &id, &picture)
                 });
@@ -426,6 +427,9 @@ impl Floors {
                     Lies::Whole => "The picture is under this floor now.",
                     Lies::Same => {
                         "The new picture lies exactly where the one before was. Everything on it stayed."
+                    }
+                    Lies::Check if first => {
+                        "The plan is under your rooms now. See whether it fits them. Everything on the floor stayed."
                     }
                     Lies::Check => {
                         "The new picture has another shape, so see whether it lies right. Everything on it stayed."

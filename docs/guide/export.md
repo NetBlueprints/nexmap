@@ -66,6 +66,8 @@ What runs on your machines, once you have [written it down](services.md). It is 
 
 Where things stand so close together that their names have no room, NexMap says how many. A larger paper has room for more. A floor without a scale says **Not to scale**.
 
+> Measure with the scale bar. Many plans name a scale such as 1:50, and that holds for the paper they were drawn for. In the exported file the plan has another size, so the bar is what counts, and the file says so under it.
+
 ## Document
 
 ### Sheet
@@ -163,7 +165,7 @@ A cell that a spreadsheet would run as a formula gets a quote mark in front, so 
 Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the [sheet](#sheet) as PDF, the documentation, the lists, and a report of the checks. If something runs on your machines, it adds the plan as SVG and PDF and the list of services. For racks it adds the drawing, the install packet, the rack lists and a list of the [rooms](rack-areas.md). If things stand on [floors](whereabouts.md), it adds a PDF of all floors, and the project file has only the part of each page that a floor shows. **Starter configs** can be left out.
 
 > [!WARNING]
-> Anyone with the package can open everything in it. If your project has a password, only the project file in it stays protected. That one goes along as it is, with the whole page under each floor.
+> Anyone with the package can open everything in it. If your project has a password, only the project file in it stays protected. That one goes along as it is, with the whole page under each floor, also what you cropped away. The window says so before you save, and **Make a safe copy instead** is beside it.
 
 ### Safe copy
 

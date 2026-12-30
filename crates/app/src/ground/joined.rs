@@ -38,7 +38,11 @@ fn words(one: &Joined) -> (&'static str, String) {
         How::Cable => ("Cable", format!("{from}{to}{over}, by cable.")),
         How::Halfway => ("Ends here", format!("{from}{to}{over}. Nobody said where it goes on from there.")),
         How::Air => ("Wi-Fi", format!("{from}{to}, by Wi-Fi.")),
-        How::Line => ("Line", format!("{from}{to}. It is a line on the diagram, and no cable is known yet.")),
+        How::Line if one.port => {
+            ("On the diagram", format!("{from}{to}. It is drawn on the diagram, and no cable is known yet."))
+        }
+        // The row under it says so.
+        How::Line => ("", format!("To {to}. It is drawn on the diagram, and nobody said at which port.")),
         How::Seen => ("Seen", format!("{from}{to}. It was seen in the network, and nobody drew it.")),
         How::Power => ("Power", format!("{from}{to}{over}, for power.")),
     }
@@ -121,13 +125,14 @@ impl Floors {
             How::Power => Icon::Power,
         };
         let far = one.far.clone();
+        let bare = one.how == How::Line && !one.port;
         div()
             .id(("joined", i))
             .debug_selector(move || format!("joined-{i}"))
             .role(Role::ListItem)
             .aria_label(sentence.clone())
             .tab_index(0)
-            .h(px(24.))
+            .h(px(if bare { 38. } else { 24. }))
             .flex_none()
             .flex()
             .items_center()
@@ -142,7 +147,15 @@ impl Floors {
             .focus_visible(move |el| el.border_color(ring))
             .tooltip(tip(format!("{sentence} Click to go there.")))
             .child(icon(glyph).size(px(13.)).text_color(muted))
-            .child(div().flex_1().min_w_0().truncate().text_sm().child(one.to.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().text_sm().child(one.to.clone()))
+                    .when(bare, |el| {
+                        el.child(quiet("Drawn on the diagram, no port yet", cx).text_xs().truncate())
+                    }),
+            )
             .child(div().flex_none().text_xs().text_color(muted).child(word))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.reveal(&Target::Thing(SpotThing::device(far.clone())), window, cx);

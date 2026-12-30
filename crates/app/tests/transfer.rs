@@ -1152,6 +1152,30 @@ fn the_project_in_a_package_keeps_its_password(cx: &mut TestAppContext) {
     assert_eq!(unpacked, sealed);
 }
 
+/// The page under a floor goes along whole with the password, which is said before anything is
+/// saved, with the way out beside it.
+#[gpui_kit::test]
+fn a_package_with_a_password_says_first_that_whole_pages_go_along(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, nexmap_ground::samples::drawn());
+    press(cx, "secondary-e");
+    bench.choose(cx, Kind::Package);
+    settle(cx);
+    assert!(cx.debug_bounds("package-whole-pages").is_none(), "without one, only what is shown is in it");
+    press(cx, "escape");
+    set_password(&bench, cx);
+    press(cx, "secondary-e");
+    bench.choose(cx, Kind::Package);
+    settle(cx);
+    // Also in a small window it is there without scrolling.
+    cx.simulate_resize(size(px(880.), px(600.)));
+    settle(cx);
+    let said = cx.debug_bounds("package-whole-pages").unwrap();
+    let save = cx.update(|window, _| window.find("export-save").bounds());
+    assert!(said.bottom() < save.top(), "{said:?} and {save:?}");
+    click(cx, "package-safe-copy");
+    assert_eq!(bench.exporting(cx).read_with(cx, |v, _| v.choices().kind), Kind::SafeCopy);
+}
+
 /// Takes one file out of a ZIP.
 fn unpack(zip: &[u8], name: &str) -> Vec<u8> {
     use std::io::Read as _;

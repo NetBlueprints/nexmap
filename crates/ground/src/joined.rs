@@ -35,6 +35,8 @@ pub struct Joined {
     pub to: String,
     /// The panels on the way, with their ports.
     pub over: Vec<String>,
+    /// Whether somebody said which port it is at, there or here.
+    pub port: bool,
 }
 
 /// A device and a port of it, as one says it.
@@ -86,7 +88,7 @@ pub fn joined(doc: &Document, device: &Device) -> Vec<Joined> {
             };
             known.push((port.id.clone(), last.port.device_id.clone()));
             let far = last.port.device_id.clone();
-            out.push(Joined { how, own: own(port), far, to: named(&last.port), over });
+            out.push(Joined { how, own: own(port), far, to: named(&last.port), over, port: true });
         }
     }
     for link in doc.links.iter() {
@@ -114,19 +116,16 @@ pub fn joined(doc: &Document, device: &Device) -> Vec<Joined> {
         } else {
             (&link.target_interface, &link.source_interface)
         };
-        let to = at(&name(far), words(far_id, far, far_word).as_deref());
+        let far_port = words(far_id, far, far_word);
+        let own = words(own_id, &device.id, own_word);
+        let port = far_port.is_some() || own.is_some();
+        let to = at(&name(far), far_port.as_deref());
         let how = match () {
             () if link.inferred == Some(true) => How::Seen,
             () if is_wireless(link) => How::Air,
             () => How::Line,
         };
-        out.push(Joined {
-            how,
-            own: words(own_id, &device.id, own_word),
-            far: far.clone(),
-            to,
-            over: Vec::new(),
-        });
+        out.push(Joined { how, own, far: far.clone(), to, over: Vec::new(), port });
     }
     out.sort_by_key(|j| j.how);
     out

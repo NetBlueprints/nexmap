@@ -573,8 +573,6 @@ impl Floors {
             [one] => device(one).into_iter().collect(),
             many => many.iter().filter_map(device).collect(),
         };
-        // One device among racks is not all that is chosen, so the details are not of that.
-        let next = if self.picked.len() > 1 && next.len() < 2 { HashSet::new() } else { next };
         self.session.update(cx, |session, cx| {
             session.finish_typing(cx);
             session.choose_only(next, cx);

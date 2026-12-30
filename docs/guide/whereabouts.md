@@ -109,14 +109,15 @@ After following such a link, **Back to** beside the name of the project returns 
 Choose a device, and **Joined to** at the right says where its cables go, such as `Switch 1 port 7`. Cables are followed through patch panels. Click one to go to the device at the other end.
 
 - **Cable** is a cable drawn in the racks. **Ends here** is one that leads to this port, where nobody said how it goes on.
-- **Wi-Fi** and **Line** are lines on the diagram, and **Power** is a power cord.
+- **On the diagram** is a link of the diagram without a cable yet. Where nobody said the port either, it says **Drawn on the diagram, no port yet**.
+- **Wi-Fi** is a wireless link, and **Power** is a power cord.
 - **No cable known yet** means that nobody has drawn one. NexMap does not guess.
 
 ## Move, turn and take away
 
 **Choose and move things** (<kbd>V</kbd>) is the tool for all of this. Drag what you want to move, or use the arrow keys: a short step each, and a longer one with <kbd>Shift</kbd>. Hold <kbd>Shift</kbd> and click to choose several, or hold it and drag a frame round them.
 
-**Turn to the right** (<kbd>T</kbd>) and **Turn to the left** (<kbd>Shift</kbd>+<kbd>T</kbd>) say which way the front looks. It is shown for what has a direction, such as a camera, a screen or a rack.
+**Turn to the right** (<kbd>T</kbd>) and **Turn to the left** (<kbd>Shift</kbd>+<kbd>T</kbd>) say which way the front looks. It is shown for what has a direction, such as a camera, a screen or a rack. What hangs on a ceiling, such as an access point, has **No direction** until you turn it.
 
 The blue shape in front of a camera is only its direction. It does not show how far or how wide the camera sees.
 
@@ -124,7 +125,7 @@ With several chosen, the details at the right say how many there are and offer:
 
 - **Align** at the left, the centre, the right, the top, the middle or the bottom, and **Space evenly** across or down, which needs three or more. Racks go by their sides, everything else by its middle. The menu of a right click has the same.
 - **Turn left** and **Turn right**, for all of them.
-- **Change all**: the kind, the status, the room, the owner and more, for all the devices among them. What you leave alone stays as it is.
+- **Change all**: the kind, the status, the room, the owner and more, for all the devices among them. What you leave alone stays as it is. If only one device is among racks, these are its own details.
 - **Take them off the plan**.
 
 Each of these is one step, so one undo takes it back.

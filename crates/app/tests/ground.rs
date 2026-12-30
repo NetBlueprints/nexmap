@@ -832,6 +832,13 @@ fn a_device_says_what_it_is_joined_to(cx: &mut TestAppContext) {
     assert!(joined(cx).is_empty() && bounds(cx, "no-cable").is_some());
     choose(cx, "spot-camera");
     assert!(bounds(cx, "no-cable").is_some() && bounds(cx, "joined-0").is_some(), "a line is no cable");
+    // Nobody said at which port, and the line says that under the name.
+    let bare = |cx: &mut VisualTestContext, row: &str| f64::from(bounds(cx, row).unwrap().size.height) > 30.;
+    assert!(!bare(cx, "joined-0"), "the switch has a port for it");
+    choose(cx, "spot-ap");
+    assert!(!bare(cx, "joined-0") && bare(cx, "joined-1"), "after what is by Wi-Fi");
+    choose(cx, "spot-desk-1");
+    assert!(!bare(cx, "joined-0"));
 }
 
 /// The office with a service on a device, and somebody in the kitchen.
@@ -1025,6 +1032,14 @@ fn several_things_are_lined_up_and_changed_together(cx: &mut TestAppContext) {
     floors.update(cx, |f, cx| f.choose(spots(&["rack-1", "rack-2"]), cx));
     settle(cx);
     assert!(bounds(cx, "align-top").is_some() && bounds(cx, "field-Owner").is_none());
+    // The only device among racks has its own details.
+    floors.update(cx, |f, cx| f.choose(spots(&["rack-1", "rack-2", "ap"]), cx));
+    settle(cx);
+    assert!(bounds(cx, "align-top").is_some() && bounds(cx, "field-Name").is_some());
+    let session = bench.shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).session.clone());
+    session.read_with(cx, |s, _| assert_eq!(*s.selection(), std::collections::HashSet::from(["ap".into()])));
+    floors.update(cx, |f, cx| f.choose(spots(&["rack-1", "rack-2"]), cx));
+    settle(cx);
     press(cx, "delete");
     let doc = bench.document(cx);
     assert!(doc.spot_of(&SpotThing::rack("rack-1".into())).is_none() && doc.racks.contains("rack-1"));

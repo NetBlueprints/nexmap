@@ -95,6 +95,7 @@ impl ExportWindow {
                 );
             out.push(field("What is in it", own, cx).into_any_element());
         }
+        self.whole_pages(&mut out, cx);
         if self.is_example {
             let words = "The addresses in it are those of the example, and not yours.";
             let own = div()
@@ -686,14 +687,39 @@ impl ExportWindow {
             .into_any_element(),
             Sealed::Unread(why) => remark(Tone::Bad, why.clone(), cx).into_any_element(),
         });
-        if self.design.floor_plans.iter().any(|p| p.picture.is_some()) {
-            let words = if matches!(c.sealed, Sealed::Protected(_)) {
-                "The project file in it has the floor plans with their whole pages, also what a floor does not show."
-            } else {
-                "Of the page under a floor, only the part that is shown goes along."
-            };
+        if !matches!(c.sealed, Sealed::Protected(_)) && self.has_pages() {
+            let words = "Of the page under a floor, only the part that is shown goes along.";
             out.push(quiet(words, cx).into_any_element());
         }
+    }
+
+    fn has_pages(&self) -> bool {
+        self.design.floor_plans.iter().any(|p| p.picture.is_some())
+    }
+
+    /// A project with a password goes along as it was saved, so nothing can be cut out of its pages.
+    fn whole_pages(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
+        let sealed = matches!(self.choices.sealed, Sealed::Protected(_));
+        if self.choices.kind != Kind::Package || !sealed || !self.has_pages() {
+            return;
+        }
+        let words = "Whoever has the password sees the whole pages of your floor plans, also what you cropped away, such as names and addresses.";
+        let own = div()
+            .debug_selector(|| "package-whole-pages".into())
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_1p5()
+            .child(remark(Tone::Warning, words, cx).w_full())
+            .child(
+                Button::new("package-safe-copy")
+                    .debug_selector(|| "package-safe-copy".into())
+                    .outline()
+                    .small()
+                    .label("Make a safe copy instead")
+                    .on_click(cx.listener(|this, _, _, cx| this.choose(Kind::SafeCopy, cx))),
+            );
+        out.push(field("Floor plans", own, cx).into_any_element());
     }
 
     fn config_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {

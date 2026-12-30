@@ -254,6 +254,8 @@ pub fn shots() -> Vec<Shot> {
         );
         choose(t, cx, |c| c.labels = false);
     });
+    add("package-floors", WIDE, floors, Protected, |t, w, cx| open(Kind::Package, t, w, cx));
+    add("package-floors-small", SMALL, floors, Protected, |t, w, cx| open(Kind::Package, t, w, cx));
     add("sheet-floors", WIDE, floors, Plain, |t, w, cx| open(Kind::Sheet, t, w, cx));
     add("safe-copy-floors", WIDE, floors, Plain, |t, w, cx| open(Kind::SafeCopy, t, w, cx));
     add("safe-copy-pictures", WIDE, floors, Plain, |t, w, cx| {

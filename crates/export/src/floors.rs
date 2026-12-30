@@ -73,6 +73,8 @@ const LEAST: f64 = 720.;
 const PADDING: f64 = 28.;
 /// Between a floor and what is under it.
 const GAP: f64 = 18.;
+/// Said under the bar when the picture of a plan is on the paper.
+const FOREIGN: [&str; 2] = ["Measure with this bar. A scale written", "on the plan is for its own paper."];
 /// The part of the foot that says how large everything is.
 const RULER: f64 = 230.;
 const COLUMN: f64 = 178.;
@@ -164,7 +166,8 @@ impl Pen<'_> {
     fn words(&mut self, words: Words, text: &str, area: lay::Area, colour: Rgb, plate: bool) -> f64 {
         let (x, y) = (self.zero.0 + area[0], self.zero.1 + area[1]);
         if plate {
-            let paint = Paint::tint(WHITE, 0.9);
+            // Nothing shines through, or what the plan says there is read with it.
+            let paint = Paint::fill(WHITE);
             self.items.push(Item::rect(x - 2.5, y - 1.5, area[2] + 5., area[3] + 3., 3., paint));
         }
         let (font, size) = font(words);
@@ -331,6 +334,13 @@ impl Pen<'_> {
 
     /// How large everything is, and where north is.
     fn ruler(&mut self, x: f64, y: f64) {
+        if self.pictured {
+            // A plan often names its scale, which only holds on paper of its own size.
+            for (n, words) in FOREIGN.into_iter().enumerate() {
+                let y = y + 40. + 12. * n as f64;
+                self.text(Text::new(x, y, 9.5, words).colour(MUTED));
+            }
+        }
         let small = |x: f64, text: String| Text::new(x, y + 25., 10.5, text).font(Font::Mono).colour(MUTED);
         let mut end = x;
         match bar(self.plan, self.scale, self.options.unit) {
@@ -426,16 +436,26 @@ fn nameless(document: &Document) -> Document {
     out
 }
 
+/// How high the foot is at least, for the bar and what is under it.
+fn least(pictured: bool) -> f64 {
+    if pictured { 56. } else { 34. }
+}
+
+/// Whether the picture of a plan is on the paper.
+fn has_picture(plan: &FloorPlan, options: &FloorOptions) -> bool {
+    options.picture && plan.picture.is_some()
+}
+
 fn columns(wide: f64) -> usize {
     (((wide - RULER) / COLUMN).floor() as usize).max(1)
 }
 
 /// How wide the drawing is, and how large a unit of the floor. Both follow from how many kinds
 /// the foot has to explain.
-fn measures(all: Rect, kinds: usize, room: Room) -> (f64, f64) {
+fn measures(all: Rect, kinds: usize, pictured: bool, room: Room) -> (f64, f64) {
     let (pw, ph) = (all.width.max(1e-6), all.height.max(1e-6));
     // One more line may be needed for what is only a dot.
-    let foot = |wide: f64| ((kinds + 1).div_ceil(columns(wide)) as f64 * ROW).max(34.);
+    let foot = |wide: f64| ((kinds + 1).div_ceil(columns(wide)) as f64 * ROW).max(least(pictured));
     match room {
         Room::Side(side) => {
             let scale = side / pw.max(ph);
@@ -457,7 +477,7 @@ fn draw_in(
     let kinds = kinds(document, &sheet);
     // Rooms may reach over the edge.
     let all = plans::bounds(document, plan);
-    let (wide, scale) = measures(all, kinds.len(), room);
+    let (wide, scale) = measures(all, kinds.len(), has_picture(plan, options), room);
     let measure = |text: &str, words: Words| {
         let (font, size) = font(words);
         fonts::width(font, text, size)
@@ -501,7 +521,7 @@ fn draw_in(
     let columns = columns(wide);
     pen.legend(&kinds, small, if wide > RULER + COLUMN { RULER } else { 0. }, under, columns);
     let rows = (kinds.len() + usize::from(small > 0)).div_ceil(columns) as f64;
-    let high = under + (rows * ROW).max(34.);
+    let high = under + (rows * ROW).max(least(has_picture(plan, options)));
     let symbols = pen.models.iter().map(|(name, look)| (*name, Rc::new(model_items(*look, Theme::Light))));
     let drawing = Drawing {
         view: Rect { x: 0., y: 0., width: wide, height: high },
@@ -643,7 +663,7 @@ fn page(document: &Document, plan: &FloorPlan, options: &FloorOptions, head: &He
     let on = Sheet::new(document, &plan.id)?;
     let (all, kinds) = (plans::bounds(document, plan), kinds(document, &on).len());
     // Whichever way round it is larger.
-    let size = |page: Page| measures(all, kinds, within(page, POINTS[0])).1;
+    let size = |page: Page| measures(all, kinds, has_picture(plan, options), within(page, POINTS[0])).1;
     let page = if size(sides[1]) > size(sides[0]) * 1.02 { sides[1] } else { sides[0] };
     let made = best(document, plan, options, POINTS.map(|k| within(page, k)))?;
     let title = title(document, plan, options);
@@ -809,6 +829,23 @@ mod tests {
         }
         let feet = picture(&doc, &FloorOptions { unit: LengthUnit::Feet, ..options }).unwrap().0;
         assert!(words(&feet).iter().any(|t| t.ends_with(" ft")));
+    }
+
+    /// A plan often says what scale it has, and that holds for its own paper only.
+    #[test]
+    fn a_plan_that_may_name_a_scale_is_measured_with_the_bar() {
+        let doc = samples::drawn();
+        let said = |options: &FloorOptions| {
+            let drawing = draw(&doc, options);
+            let v = drawing.view;
+            let low = drawing.items.iter().filter_map(Item::bounds).map(|b| b.y + b.height);
+            assert!(low.fold(0., f64::max) <= v.y + v.height, "all of it is on the paper");
+            let all = words(&drawing);
+            assert!(!all.iter().any(|t| t.contains("1:")), "no scale of our own: {all:?}");
+            FOREIGN.iter().all(|line| has(&all, line))
+        };
+        assert!(said(&FloorOptions::default()));
+        assert!(!said(&FloorOptions { picture: false, ..Default::default() }));
     }
 
     #[test]
