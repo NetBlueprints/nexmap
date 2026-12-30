@@ -190,7 +190,8 @@ impl RackDesigner {
                     });
                 }
                 let thrift = if moving { eye.thrift.max(1.) } else { 1. };
-                (floor, work, room, look, eye.now.frame(w, h), moving, thrift)
+                let frame = room.veiled(eye.now.frame(w, h), |i| look.shows(&floor, i), panels);
+                (floor, work, room, look, frame, moving, thrift)
             },
             move |bounds, (floor, work, room, look, frame, moving, thrift), window, cx| {
                 let scene = Scene {
@@ -292,22 +293,14 @@ impl RackDesigner {
         if !self.space.on {
             return;
         }
-        // From where it is going, so that quick presses add up.
-        let mut to = self.space.eye.borrow().to;
-        to.turn(turn, tilt);
-        self.fly(to, false, cx);
+        self.go_on(cx, |camera, _| camera.turn(turn, tilt));
     }
 
     fn slide_by_key(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
         if !self.space.on {
             return;
         }
-        let (mut to, height) = {
-            let eye = self.space.eye.borrow();
-            (eye.to, eye.size.1)
-        };
-        to.slide(dx, dy, height);
-        self.fly(to, false, cx);
+        self.go_on(cx, |camera, size| camera.slide(dx, dy, size.1));
     }
 
     /// Views and what can be taken off switch the room on if need be.

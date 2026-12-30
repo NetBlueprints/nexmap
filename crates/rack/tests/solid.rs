@@ -519,6 +519,74 @@ fn no_panel_or_roof_takes_most_of_the_picture_while_the_camera_turns() {
     }
 }
 
+/// None of them took half of the picture, and the roofs of four racks with the side of the first
+/// were most of it all the same.
+#[test]
+fn roofs_sides_and_bases_together_do_not_fill_the_picture_either() {
+    let ready = |key| nexmap_rack::rooms::room(key).unwrap().document(LengthUnit::Feet);
+    for key in ["data-centre-row", "office-wall", "edge-site"] {
+        let room = Room::new(&ready(key), None);
+        let last = room.racks.len() - 1;
+        let (mut most, mut before, mut veiled) = (0f32, 0f32, 0);
+        for (only, near) in [(None, 0), (None, last), (Some(0), 0)] {
+            for size in [(1365., 910.), (725., 630.)] {
+                for (place, factor) in [(0.05, 0.85), (0.5, 0.5), (0.95, 0.15)]
+                    .into_iter()
+                    .flat_map(|place| [1.3, 1.8, 2.5, 4., 60.].map(|factor| (place, factor)))
+                {
+                    for i in 0..32 * 4 {
+                        let (yaw, pitch) = ((i / 4) as f32 * 0.2, [0.1, 0.3, 0.6, 1.][i % 4]);
+                        let camera = zoomed(&room, only, near, size, place, factor);
+                        let bare = turned(&room, only, camera, yaw, pitch).frame(size.0, size.1);
+                        let frame = room.veiled(bare, |i| only.is_none_or(|o| o == i), true);
+                        // From above all of it, a row is roofs.
+                        let hull = only.map_or(room.bounds().unwrap(), |i| room.racks[i].bounds);
+                        if frame.share(&hull).1 > 0.8 {
+                            continue;
+                        }
+                        let (grey, was) = (grey(&room, &frame, only), grey(&room, &bare, only));
+                        (most, before) = (most.max(grey), before.max(was));
+                        veiled += usize::from(was > grey);
+                        // One small cabinet, nearly all of it in the picture, is what one looks at.
+                        let limit = if frame.share(&hull).1 > 0.65 { 0.85 } else { 0.55 };
+                        assert!(
+                            grey < limit,
+                            "{key} {only:?} {place:?} {factor} {yaw} {pitch}: {was} {grey}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(before > 0.9 && most > 0.45 && veiled > 1000, "{key}: {before} {most} {veiled}");
+    }
+}
+
+/// How much of the picture is the outside of a roof, a base or a side panel, whichever, as far as it
+/// is not see-through.
+fn grey(room: &Room, frame: &Frame, only: Option<usize>) -> f32 {
+    let racks = room.racks.iter().enumerate().filter(|(i, _)| only.is_none_or(|o| o == *i));
+    let racks: Vec<_> = racks
+        .map(|(_, rack)| {
+            let own = rack.frame(frame);
+            let part = |(stuff, part): &(Stuff, Box3)| (*part, !rack.is_open(*stuff, part, &own));
+            (rack, rack.plain.iter().map(part).collect::<Vec<_>>())
+        })
+        .collect();
+    let hits = (0..24 * 24).filter(|i| {
+        let place = |i: i32, size: f32| size * (i as f32 + 0.5) / 24.;
+        let along = frame.ray(place(i % 24, frame.width), place(i / 24, frame.height)).unit();
+        let first = racks.iter().filter_map(|(rack, parts)| {
+            let (eye, along) = rack.sight(frame.eye, along);
+            let enters = rack.own.meets(eye, along)?;
+            let part = parts.iter().find(|(b, _)| b.meets(eye, along).is_some_and(|far| far < enters + 40.));
+            // Through one that has gone there may be another rack behind.
+            part.is_none_or(|(_, solid)| *solid).then_some((enters, part.is_some()))
+        });
+        first.min_by(|a, b| a.0.total_cmp(&b.0)).is_some_and(|(_, plain)| plain)
+    });
+    hits.count() as f32 / 576.
+}
+
 /// The same tour in very small steps: a panel fades, and neither jumps nor flickers.
 #[test]
 fn panels_come_and_go_little_by_little() {
@@ -531,20 +599,30 @@ fn panels_come_and_go_little_by_little() {
             let camera = zoomed(&room, Some(0), 0, size, (across, 0.85), factor);
             let solid = |i: i32| -> Vec<f32> {
                 let camera = turned(&room, Some(0), camera, i as f32 * 0.005, 0.2);
-                let own = room.racks[0].frame(&camera.frame(size.0, size.1));
+                let frame = room.veiled(camera.frame(size.0, size.1), |i| i == 0, true);
+                let own = room.racks[0].frame(&frame);
                 sheets.iter().map(|(_, stuff, part)| room.racks[0].solidity(*stuff, part, &own)).collect()
             };
             let mut before = solid(0);
             let mut turns = vec![0; before.len()];
             let mut ways = vec![0f32; before.len()];
+            let mut back = ways.clone();
             for i in 1..=1257 {
                 let now = solid(i);
                 for (n, (a, b)) in before.iter().zip(&now).enumerate() {
                     let step = b - a;
                     assert!(step.abs() < 0.15, "{step} at once, {:?}", sheets[n]);
-                    if step != 0. && step * ways[n] <= 0. {
-                        turns[n] += 1;
-                        ways[n] = step;
+                    // Counted at some hundred places, it may tremble by less than anybody sees.
+                    if turns[n] == 0 || step * ways[n] >= 0. {
+                        turns[n] += usize::from(turns[n] == 0 && step != 0.);
+                        ways[n] = if step == 0. { ways[n] } else { step };
+                        back[n] = 0.;
+                    } else {
+                        back[n] += step;
+                        if back[n].abs() > 0.05 {
+                            turns[n] += 1;
+                            (ways[n], back[n]) = (back[n], 0.);
+                        }
                     }
                 }
                 before = now;

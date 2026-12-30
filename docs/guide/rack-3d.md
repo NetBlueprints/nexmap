@@ -29,7 +29,7 @@ The compass at the top right shows where you stand. Click a mark on it to go the
 
 ## Open a cabinet
 
-**Sides** and **Doors** under the compass put the panels on or take them off. The commands are **Side panels on or off** (<kbd>S</kbd>) and **Doors on or off** (<kbd>D</kbd>). They are off at first, so that you can see in. A panel or roof that would take about half of the picture or more fades away as you turn or zoom, as it would only fill the picture with grey. It stays while you see all of it, and it is back when you go farther off.
+**Sides** and **Doors** under the compass put the panels on or take them off. The commands are **Side panels on or off** (<kbd>S</kbd>) and **Doors on or off** (<kbd>D</kbd>). They are off at first, so that you can see in. A panel or roof that would take about half of the picture or more fades away as you turn or zoom, as it would only fill the picture with grey. So do roofs, sides and bases that only fill it together, as at an upper corner. What you see all of stays, and so do the roofs of a row from above. The rest is back when you go farther off. Turn close by, and the camera backs off before a side, where there is only metal. Turn on to the front or the rear, and it is as near as before.
 
 **Row** shows all the racks, and **One** only the one you are working on.
 

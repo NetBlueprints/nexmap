@@ -376,6 +376,8 @@ pub struct RackSolid {
     /// What hides everything behind it, as it is built.
     pub fronts: Vec<Cover>,
     pub sides: Vec<Cover>,
+    /// Its roof, its base and its side panels, as it is built.
+    pub plain: Vec<(Stuff, Box3)>,
     pub order: Order<Thing>,
     /// Its units in [`Room::units`].
     pub units: std::ops::Range<u32>,
@@ -413,29 +415,39 @@ impl RackSolid {
     /// with grey is left out, and it goes by what it takes of the picture: the same panel is in
     /// the way from farther off when the camera looks at the other side of the rack. In between
     /// it is see-through, so nothing jumps while the camera turns. One that is in the picture as
-    /// a whole hides nothing that a step aside would not show, so it stays. The frame is the
+    /// a whole hides nothing that a step aside would not show, so it stays. What is left is taken
+    /// away by the [veil](Room::veil) of the picture, the large parts first. The frame is the
     /// rack's [own](Self::frame).
     pub fn solidity(&self, stuff: Stuff, part: &Box3, frame: &Frame) -> f32 {
         const FADES: (f32, f32) = (0.34, 0.52);
-        const CUT_OFF: (f32, f32) = (0.88, 1.);
         if !matches!(stuff, Stuff::Panel | Stuff::Frame) {
             return 1.;
         }
         // Most are far too small, whichever way they are turned.
         let size = part.max - part.min;
         let largest = (size.x * size.y).max(size.y * size.z).max(size.z * size.x);
-        if 3. * largest * frame.nearest_scale(part).powi(2) < FADES.0 * frame.width * frame.height {
+        let least = if frame.veil > 0. { VEILED.0 } else { FADES.0 };
+        if 3. * largest * frame.nearest_scale(part).powi(2) < least * frame.width * frame.height {
             return 1.;
         }
         let (share, seen) = frame.share(part);
-        let along = |at: f32, (from, to): (f32, f32)| ((at - from) / (to - from)).clamp(0., 1.);
-        (1. - along(share, FADES)).max(along(seen, CUT_OFF))
+        let alone = (1. - along(share, FADES)).max(along(seen, CUT_OFF));
+        alone.min(1. - frame.veil * along(share, VEILED))
     }
 
     /// Whether a part of the rack is so faint that the pointer goes through it.
     pub fn is_open(&self, stuff: Stuff, part: &Box3, frame: &Frame) -> bool {
         self.solidity(stuff, part, frame) < 0.5
     }
+}
+
+/// How much of a part, or of several, has to be in the picture for them to count as seen whole.
+const CUT_OFF: (f32, f32) = (0.88, 1.);
+/// From which share of the picture on a part goes with the others that fill it.
+const VEILED: (f32, f32) = (0.03, 0.1);
+
+fn along(at: f32, (from, to): (f32, f32)) -> f32 {
+    ((at - from) / (to - from)).clamp(0., 1.)
 }
 
 /// A flat part of a rack that nobody sees through: the fronts of gear without a gap between
@@ -876,6 +888,7 @@ impl Room {
             height: height_of(plan.rack),
             fronts: fronts(&units),
             sides: things.iter().filter_map(side_cover).collect(),
+            plain: things.iter().filter_map(plain_part).collect(),
             order: Order::default(),
             units: first..first + units.len() as u32,
         });
@@ -1042,6 +1055,70 @@ impl Room {
         self.look_among(eye, along, |rack| only.is_none_or(|only| only == rack), panels, picture)
     }
 
+    /// The picture with its [veil](Self::veil).
+    pub fn veiled(&self, frame: Frame, shows: impl Fn(usize) -> bool, panels: bool) -> Frame {
+        let veil = self.veil(&frame, shows, panels);
+        frame.with_veil(veil)
+    }
+
+    /// How far the roofs, bases and side panels are taken away, from 0 to 1, because together they
+    /// would be most of the picture, though none of them is alone. Counted at places spread evenly,
+    /// by what is met first there. Where all of them are in the picture as a whole they stay: from
+    /// above, a row is roofs.
+    pub fn veil(&self, frame: &Frame, shows: impl Fn(usize) -> bool, panels: bool) -> f32 {
+        const FADES: (f32, f32) = (0.42, 0.56);
+        const PLACES: usize = 600;
+        struct Near<'a> {
+            rack: &'a RackSolid,
+            own: Frame,
+            parts: Vec<(&'a Box3, bool)>,
+        }
+        let all = frame.width * frame.height;
+        // Those that are far off take next to nothing.
+        let is_near = |rack: &RackSolid| {
+            let size = rack.bounds.max - rack.bounds.min;
+            let largest = (size.x * size.y).max(size.y * size.z).max(size.z * size.x);
+            3. * largest * frame.nearest_scale(&rack.bounds).powi(2) > 0.01 * all
+        };
+        let near = self.racks.iter().enumerate().filter(|(i, rack)| shows(*i) && is_near(rack));
+        let mut near: Vec<Near> = near
+            .map(|(_, rack)| {
+                let parts = rack.plain.iter().filter(|(stuff, _)| panels || *stuff != Stuff::Panel);
+                let parts = parts.map(|(_, part)| (part, false)).collect();
+                Near { rack, own: rack.frame(frame), parts }
+            })
+            .collect();
+        let mut met = 0;
+        for i in 0..PLACES {
+            // A sequence that leaves no gaps and has no rows, so an edge is crossed bit by bit.
+            let spread = |step: f64| (0.5 + i as f64 * step).fract() as f32;
+            let (x, y) = (spread(0.754_877_666), spread(0.569_840_291));
+            let ray = frame.ray(x * frame.width, y * frame.height).unit();
+            let first = near.iter_mut().filter_map(|n| {
+                let (eye, way) = n.rack.sight(frame.eye, ray);
+                Some((n.rack.own.meets(eye, way)?, eye, way, n))
+            });
+            let Some((far, eye, way, first)) = first.min_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
+            // Behind the front there is gear, and the panel only behind that.
+            let is_met = |part: &Box3| part.meets(eye, way).is_some_and(|at| at < far + 40.);
+            if let Some(part) = first.parts.iter_mut().find(|(part, _)| is_met(part)) {
+                part.1 = true;
+                met += 1;
+            }
+        }
+        let share = met as f32 / PLACES as f32;
+        if share <= FADES.0 {
+            return 0.;
+        }
+        let (mut inside, mut whole) = (0., 0.);
+        for (part, own) in near.iter().flat_map(|n| n.parts.iter().filter(|p| p.1).map(|p| (p.0, &n.own))) {
+            let (share, seen) = own.share(part);
+            inside += share;
+            whole += share / seen.max(1e-3);
+        }
+        along(share, FADES) * (1. - along(inside / f32::max(whole, 1e-6), CUT_OFF))
+    }
+
     /// The same among the racks that `shows` lets through.
     pub fn look_among(
         &self,
@@ -1159,6 +1236,17 @@ fn fronts(units: &[Unit]) -> Vec<Cover> {
         }
     }
     out
+}
+
+/// A part of the cabinet that is large and shows nothing.
+fn plain_part(thing: &Thing) -> Option<(Stuff, Box3)> {
+    let large = |b: &Box3| (0..3).filter(|a| b.max.on(*a) - b.min.on(*a) > 100.).count() > 1;
+    match thing {
+        Thing::Block(b) if matches!(b.stuff, Stuff::Panel | Stuff::Frame) && large(&b.bounds) => {
+            Some((b.stuff, b.bounds))
+        }
+        _ => None,
+    }
 }
 
 fn side_cover(thing: &Thing) -> Option<Cover> {
