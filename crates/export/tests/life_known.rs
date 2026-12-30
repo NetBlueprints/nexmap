@@ -1171,8 +1171,14 @@ fn is_same(a: End, b: End) -> bool {
 /// All that differs: who, what the app says, and what is true.
 fn differ(p: &Plan, b: &Broken) -> Vec<(String, End, End)> {
     let design = Design::new(&document(p));
-    let Some(said) = app(p, &design, b) else { return Vec::new() };
-    let own = truth(p, b);
+    match app(p, &design, b) {
+        Some(said) => against(p, b, &said, &truth(p, b)),
+        None => Vec::new(),
+    }
+}
+
+/// The same for an answer and what is true.
+fn against(p: &Plan, b: &Broken, said: &Ends, own: &Ends) -> Vec<(String, End, End)> {
     let mut out = Vec::new();
     let mut row = |what: &str, a: &[End], t: &[End], skip: &dyn Fn(usize) -> bool| {
         for i in (0..a.len()).filter(|i| !skip(*i) && !is_same(a[*i], t[*i])) {
@@ -1204,8 +1210,14 @@ fn differ(p: &Plan, b: &Broken) -> Vec<(String, End, End)> {
     }
     // Cut off or not, by a link that is drawn and not cabled: that has to be said.
     for i in (0..said.cut.len()).filter(|i| !skip_d(*i) && own.dev[*i] == End::GoesOn) {
-        if own.cut[i] == End::NotKnown && p.devs[i].kind != DeviceType::Ups && said.dev[i] != End::NotKnown {
+        if own.cut[i] == End::NotKnown && p.devs[i].kind != DeviceType::Ups && said.cut[i] != End::NotKnown {
             out.push((format!("open d{i}"), said.cut[i], own.cut[i]));
+        }
+    }
+    // Nor may it be left open where it is known.
+    for i in (0..said.cut.len()).filter(|i| !skip_d(*i) && said.cut[*i] == End::NotKnown) {
+        if !matches!(own.cut[i], End::NotKnown | End::Off) {
+            out.push((format!("unsure d{i}"), said.cut[i], own.cut[i]));
         }
     }
     // Cut off at the first moment.
@@ -1246,6 +1258,7 @@ fn compare(has: Has, rounds: usize, seed: u64) -> (usize, usize, usize, Kinds) {
             w if w.starts_with("cut") => "cut",
             w if w.starts_with("open") => "cut off or not",
             w if w.starts_with("later") => "cut later",
+            w if w.starts_with("unsure") => "needlessly not sure what is cut off",
             w if w.starts_with("notices") => "notices",
             w if w.starts_with('d') => "device",
             w if w.starts_with('s') => "service",
@@ -1730,11 +1743,9 @@ fn a_planned_seat_is_no_seat() {
 }
 
 /// Two switches with a rack cable each to the first, and between them a link that has no cable.
-#[test]
-#[ignore = "a link that is drawn and not cabled keeps a device joined, and nobody says so (cut_off in net/solve.rs)"]
-fn a_link_without_a_cable_leaves_cut_off_open() {
+fn half_cabled() -> Plan {
     use DeviceType::*;
-    let p = Plan {
+    Plan {
         devs: vec![own(Isp), own(Switch), own(Switch), own(Server)],
         links: vec![
             link(0, 1),
@@ -1744,8 +1755,40 @@ fn a_link_without_a_cable_leaves_cut_off_open() {
             (0, 2, false, How::Both),
         ],
         ..Plan::default()
-    };
-    agrees("cable", &p, &Broken { dev: vec![1], ..Broken::default() });
+    }
+}
+
+#[test]
+#[ignore = "a link that is drawn and not cabled keeps a device joined, and nobody says so (cut_off in net/solve.rs)"]
+fn a_link_without_a_cable_leaves_cut_off_open() {
+    agrees("cable", &half_cabled(), &Broken { dev: vec![1], ..Broken::default() });
+}
+
+/// The comparison itself: "not known" is asked for where it is so, and nowhere else.
+#[test]
+fn cut_off_or_not_is_held_against_both_ways() {
+    let (p, b) = (half_cabled(), Broken { dev: vec![1], ..Broken::default() });
+    let own = truth(&p, &b);
+    assert_eq!((own.dev[3], own.cut[2], own.cut[3]), (End::GoesOn, End::GoesOn, End::NotKnown));
+    let what = |said: &Ends| against(&p, &b, said, &own).into_iter().map(|d| d.0).collect::<Vec<_>>();
+    // The right answer, one that is too sure, and one that is never sure.
+    let mut said = truth(&p, &b);
+    assert_eq!(what(&said), [""; 0]);
+    said.cut[3] = End::GoesOn;
+    assert_eq!(what(&said), ["open d3"]);
+    said.cut[3] = End::Stops(0.);
+    assert_eq!(what(&said), ["open d3"]);
+    said.cut = vec![End::NotKnown; 4];
+    assert_eq!(what(&said), ["unsure d0", "unsure d2"]);
+    // Where it is cut off for certain, "not known" is no answer either.
+    let mut p = p;
+    p.links.retain(|l| (l.0, l.1) != (2, 3));
+    let own = truth(&p, &b);
+    assert_eq!(own.cut[3], End::Stops(0.));
+    let mut said = truth(&p, &b);
+    said.cut[3] = End::NotKnown;
+    let found = against(&p, &b, &said, &own);
+    assert!(found.iter().any(|d| d.0 == "unsure d3"), "{found:?}");
 }
 
 /// Our own line fails. Somebody else's service on the internet is as reachable as before.
