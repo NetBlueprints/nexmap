@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 use nexmap_engine::topology::display_name;
-use nexmap_model::{Document, Id};
+use nexmap_model::{DeviceType, Document, Id};
 use nexmap_rack::{
     Side,
     catalogue::{GEAR, Gear, Group},
@@ -53,7 +53,14 @@ fn picture(gear: &'static Gear) -> Rc<Plan> {
 
 fn matches(gear: &Gear, wanted: &str) -> bool {
     let look = gear.look.and_then(|key| gear.device_type.look(key)).map_or("", |look| look.label);
-    let text = format!("{} {} {} {look}", gear.label, gear.group.label(), gear.device_type.label());
+    // What most people call one, flat in the rack or upright on its rail.
+    let is_strip = *gear.device_type == DeviceType::Ups && gear.label.contains("PDU");
+    let also = match (is_strip, gear.rail) {
+        (true, true) => "upright power strip",
+        (true, false) => "power strip",
+        _ => "",
+    };
+    let text = format!("{} {} {} {look} {also}", gear.label, gear.group.label(), gear.device_type.label());
     let text = text.to_lowercase();
     wanted.split_whitespace().all(|word| text.contains(word))
 }
@@ -342,4 +349,23 @@ fn heading(text: impl Into<SharedString>, cx: &App) -> Div {
 
 pub(super) fn element_name(id: &Id) -> SharedString {
     id.as_str().to_owned().into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GEAR, matches};
+
+    #[test]
+    fn a_strip_is_found_by_that_name_upright_or_flat() {
+        let found = |wanted: &str| -> Vec<&str> {
+            GEAR.iter().filter(|g| matches(g, wanted)).map(|g| g.label).collect()
+        };
+        for wanted in ["strip", "power strip", "pdu"] {
+            let all = found(wanted);
+            assert!(all.contains(&"PDU (0U rail)") && all.contains(&"PDU, full height (0U)"), "{all:?}");
+            assert!(all.iter().any(|label| !label.contains("0U")), "{all:?}");
+        }
+        let upright = found("upright strip");
+        assert!(!upright.is_empty() && upright.iter().all(|label| label.contains("0U")), "{upright:?}");
+    }
 }

@@ -609,9 +609,10 @@ impl MountPlan {
         self.units.len() - self.placed()
     }
 
-    /// "Mounted 7 devices. 1 did not fit. 2 lines were not recognised."
-    pub fn summary(&self) -> String {
-        let mut out = match self.placed() {
+    /// "Mounted 7 devices. 1 did not fit. 2 lines were not recognised.", where `mounted` is how
+    /// many there are now.
+    pub fn summary(&self, mounted: usize) -> String {
+        let mut out = match mounted {
             0 => "Nothing was mounted.".to_owned(),
             n => format!("Mounted {}.", plural(n, "device")),
         };
@@ -961,6 +962,21 @@ mod tests {
     }
 
     #[test]
+    fn an_x_alone_is_listed_and_one_beside_a_number_counts() {
+        let said = |text: &str| one(text).remark();
+        let used = Some("Not used: X".to_owned());
+        assert_eq!((one("X").gear.is_none(), one("X").text), (true, "X".to_owned()));
+        assert_eq!((said("Server\tX"), said("Server X")), (used.clone(), used.clone()));
+        assert_eq!(
+            (said("X 24-port switch"), said("x 1U server")),
+            (used.clone(), Some("Not used: x".into()))
+        );
+        assert_eq!((said("2 x 24-port switch"), said("2x 24-port switch")), (None, None));
+        assert_eq!((said("Server\t2\tX"), said("2 x Server")), (used, None));
+        assert_eq!((said("Server x2"), said("Server x 2")), (None, None));
+    }
+
+    #[test]
     fn what_is_not_understood_is_said() {
         for (text, quantity, remark) in [
             ("patch panel, 24", 1, ""),
@@ -1069,14 +1085,14 @@ mod tests {
             ("Patch panel (24)", "U8"),
         ];
         assert_eq!(at, expected.map(|(a, b)| (a.to_owned(), b.to_owned())));
-        assert_eq!(plan.summary(), "Mounted 7 devices.");
+        assert_eq!(plan.summary(7), "Mounted 7 devices.");
     }
 
     #[test]
     fn it_fills_around_what_is_there_and_says_what_does_not_fit() {
         let (at, plan) = placed(4, &[racked("o", Server, 1, 2)], "3x R650\nwidget");
         assert_eq!(at.iter().map(|(_, at)| at.as_str()).collect::<Vec<_>>(), ["U3", "U4", "No room"]);
-        assert_eq!(plan.summary(), "Mounted 2 devices. 1 did not fit. 1 line was not recognised.");
+        assert_eq!(plan.summary(2), "Mounted 2 devices. 1 did not fit. 1 line was not recognised.");
     }
 
     #[test]

@@ -604,6 +604,66 @@ fn a_drawn_device_is_not_deleted_from_the_racks_without_a_word(cx: &mut TestAppC
     assert_eq!(now(&bench, cx).links, before.links);
 }
 
+#[gpui_kit::test]
+fn gear_from_the_racks_is_in_sight_on_a_diagram_that_was_never_shown(cx: &mut TestAppContext) {
+    let mut design = server_room();
+    let layer = design.layers.at(0).unwrap().id.clone();
+    design.devices.insert(Device::new(DeviceType::Isp, 0., 0., layer));
+    let rack = design.racks.at(0).unwrap().id.clone();
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, design));
+    bench.go(&id, Then::Select(rack), cx);
+    assert_eq!(bench.showing(cx), Some(Side::Racks));
+    let parked = |d: &Document| -> Vec<Id> {
+        let devices = d.devices.iter().filter(|d| nexmap_engine::topology::is_parked(d));
+        devices.map(|d| d.id.clone()).collect()
+    };
+    let before = parked(&bench.document(cx));
+    bench.shell.update_in(cx, |shell, window, cx| shell.add_rack_gear(window, cx));
+    settle(cx);
+    button(cx, "onto-add");
+    settle(cx);
+    assert_eq!(bench.showing(cx), Some(Side::Diagram));
+    let after = parked(&bench.document(cx));
+    let came: Vec<Id> = before.into_iter().filter(|id| !after.contains(id)).collect();
+    assert!(came.len() > 2);
+    let diagram = bench.shell.read_with(cx, |shell, _| shell.diagram()).unwrap();
+    let document = bench.document(cx);
+    diagram.read_with(cx, |diagram, cx| {
+        let canvas = diagram.canvas().read(cx);
+        let (width, height) = canvas.window_size();
+        let shown = canvas.viewport().visible(width, height);
+        assert!(canvas.scale() > 0.2, "{}", canvas.scale());
+        for device in came.iter().filter_map(|id| document.devices.get(id.as_str())) {
+            let at = nexmap_model::Point { x: device.x, y: device.y };
+            assert!(shown.contains(at), "{} at {at:?} is not in {shown:?}", device.name);
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn undoing_gear_put_on_the_diagram_takes_its_note_along(cx: &mut TestAppContext) {
+    let mut design = server_room();
+    let layer = design.layers.at(0).unwrap().id.clone();
+    design.devices.insert(Device::new(DeviceType::Isp, 0., 0., layer));
+    let gear = nexmap_rack::onto_diagram::plan(&design).places[0].0.clone();
+    let rack = design.racks.at(0).unwrap().id.clone();
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, design));
+    bench.go(&id, Then::Select(rack), cx);
+    bench.session(cx).update(cx, |session, cx| session.select([gear].into(), false, cx));
+    settle(cx);
+    // Tall enough to show all of the details, down to the button.
+    cx.simulate_resize(size(px(1440.), px(3000.)));
+    settle(cx);
+    let said = |cx: &mut VisualTestContext| bench.racks(cx).read_with(cx, |r, _| r.notice_words());
+    button(cx, "rack-put-diagram");
+    assert!(said(cx).is_some());
+    bench.session(cx).update(cx, |session, cx| session.undo(cx));
+    settle(cx);
+    assert_eq!(said(cx), None);
+}
+
 // ---------- standing alone ----------
 
 #[gpui_kit::test]
@@ -665,6 +725,68 @@ fn a_network_diagram_says_nothing_of_racks_until_they_are_asked_for(cx: &mut Tes
     assert!(shown(cx, "rack-template-home-lab-6u"));
     click(cx, "side-diagram");
     assert_eq!(bench.showing(cx), Some(Side::Diagram));
+}
+
+/// The start page for racks came up with the keys, and nothing on it led back.
+#[gpui_kit::test]
+fn from_the_empty_racks_the_title_bar_and_escape_lead_back(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, office()));
+    bench.go(&id, Then::Show, cx);
+    press(cx, "secondary-shift-r");
+    assert_eq!(bench.showing(cx), Some(Side::Racks));
+    click(cx, "side-diagram");
+    assert_eq!((bench.showing(cx), bench.alone(cx)), (Some(Side::Diagram), Some(Side::Diagram)));
+    press(cx, "secondary-shift-r");
+    press(cx, "escape");
+    assert_eq!((bench.showing(cx), bench.alone(cx)), (Some(Side::Diagram), Some(Side::Diagram)));
+    assert!(!shown(cx, "side-racks"), "just looking is no reason to speak of racks from now on");
+}
+
+/// With nothing drawn yet the racks took themselves for all there is, and Esc did nothing.
+#[gpui_kit::test]
+fn from_the_empty_racks_of_a_new_project_escape_leads_back_to_its_diagram(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    button(cx, "new-project");
+    click(cx, "make-network");
+    click(cx, "start-blank");
+    assert_eq!((bench.showing(cx), bench.alone(cx)), (Some(Side::Diagram), Some(Side::Diagram)));
+    press(cx, "secondary-shift-r");
+    assert_eq!(bench.showing(cx), Some(Side::Racks));
+    assert!(shown(cx, "side-diagram"), "the title bar leads back as well");
+    press(cx, "escape");
+    assert_eq!((bench.showing(cx), bench.alone(cx)), (Some(Side::Diagram), Some(Side::Diagram)));
+}
+
+#[gpui_kit::test]
+fn a_project_begun_with_racks_has_no_diagram_to_go_back_to(cx: &mut TestAppContext) {
+    let mut empty = Document::new("Racks");
+    empty.racks.insert(nexmap_model::Rack::new("Rack 1", 24));
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, empty));
+    bench.go(&id, Then::Show, cx);
+    bench.session(cx).update(cx, |s, cx| s.edit("Delete rack", cx, |d| d.racks = Default::default()));
+    settle(cx);
+    assert_eq!((bench.showing(cx), bench.alone(cx)), (Some(Side::Racks), Some(Side::Racks)));
+    press(cx, "escape");
+    assert_eq!(bench.showing(cx), Some(Side::Racks));
+}
+
+/// Two cells of a spreadsheet ran into one word: "ItemQty".
+#[gpui_kit::test]
+fn cells_pasted_in_a_field_of_one_line_keep_a_space_between_them(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, server_room()));
+    bench.go(&id, Then::Show, cx);
+    press(cx, "secondary-f");
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("Item\tQty\r\n".into()));
+    cx.dispatch_action(gpui_kit::component::input::Paste);
+    settle(cx);
+    let field = cx.update(gpui_kit::component::WindowExt::focused_input).unwrap();
+    let gpui_kit::component::input::AnyInputState::Input(field) = field else {
+        panic!("a field of one line")
+    };
+    assert_eq!(field.read_with(cx, |field, _| field.value().to_string()), "Item Qty");
 }
 
 #[gpui_kit::test]

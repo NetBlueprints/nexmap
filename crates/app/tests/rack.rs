@@ -618,9 +618,9 @@ fn the_cable_tool_takes_the_power_port_that_fits_the_other_end(cx: &mut TestAppC
     };
     let (switch, strip, server) = (grip(8), grip(2), grip(5));
     for (from, to, ends) in [
-        (switch, strip, ["ats PSU 1", "pdu C13-1"]),
+        (switch, strip, ["ats PSU 1", "pdu C13-3"]),
         (switch, server, ["ats C13-1", "srv PSU 1"]),
-        (server, strip, ["srv PSU 2", "pdu C13-2"]),
+        (server, strip, ["srv PSU 2", "pdu C13-1"]),
     ] {
         drag(cx, from, to);
         drop_at(cx, to);
@@ -1143,6 +1143,133 @@ fn a_cable_to_gear_without_ports_gives_it_the_usual_ones_in_one_step(cx: &mut Te
         assert_eq!(session.read_with(cx, |s, _| s.document().rack_cables.len()), 0);
         assert_eq!((ports("web", cx), ports("fw", cx)), (0, 0), "one step takes all of it back");
     }
+}
+
+/// The details said that a supply counts in one outlet, and the cable tool took another.
+/// It offered the outlet that the lists have the first server in, which then went elsewhere.
+#[test]
+fn the_next_cord_leaves_the_outlets_where_other_gear_is_planned() {
+    use nexmap_model::PowerFeed;
+    use nexmap_rack::{cabling::following, schedules::Scope};
+    let mut document = design();
+    for (id, key, ru, feed) in [
+        ("pa", "pdu-1u", 11, PowerFeed::A),
+        ("pb", "pdu-1u", 1, PowerFeed::B),
+        ("ats", "transfer", 8, PowerFeed::Both),
+    ] {
+        device(&mut document, id, key, "r1", ru);
+        document.devices.update(id, |d| d.power_feed = Some(feed));
+    }
+    document.devices.update("srv", |d| d.power_feed = Some(PowerFeed::Both));
+    let rows = nexmap_rack::schedules::power_cord_rows(&document, Scope::All);
+    let planned: Vec<_> = rows.iter().filter(|r| r.device == "srv").map(|r| (&r.strip, &r.outlet)).collect();
+    let ats = document.devices.get("ats").unwrap();
+    let inlet = ats.interfaces.iter().find(|p| !nexmap_rack::power::is_outlet(ats, p)).unwrap();
+    let from = PortRef { device_id: ats.id.clone(), iface_id: inlet.id.clone() };
+    let next = following(&document, &from, &port("pa", 7));
+    let [(_, to)] = next.as_slice() else { panic!("{next:?}") };
+    let strip = document.devices.get(to.device_id.as_str()).unwrap();
+    let outlet = &strip.interface(to.iface_id.as_str()).unwrap().name;
+    assert_eq!(strip.id.as_str(), "pb");
+    assert!(!planned.contains(&(&strip.name, outlet)), "{outlet} {planned:?}");
+}
+
+#[gpui_kit::test]
+fn the_cable_tool_takes_the_outlet_that_the_details_name(cx: &mut TestAppContext) {
+    use nexmap_model::PowerFeed;
+    use nexmap_rack::{
+        cabling::connect_all,
+        power::{RackPower, leads},
+    };
+    let mut document = design();
+    for (id, ru, feed) in [("pa", 11, PowerFeed::A), ("pb", 1, PowerFeed::B)] {
+        device(&mut document, id, "pdu-1u", "r1", ru);
+        document.devices.update(id, |d| d.power_feed = Some(feed));
+    }
+    document.devices.update("srv", |d| d.power_feed = Some(PowerFeed::Both));
+    let planned = |document: &Document| -> Vec<(PortRef, PortRef)> {
+        let fleet = nexmap_rack::Fleet::new(document);
+        let rack = document.racks.get("r1").unwrap();
+        let power = RackPower::with_leads(rack, fleet.gear_in("r1"), &leads(document));
+        let server = document.devices.get("srv").unwrap();
+        let pair = |c: &nexmap_rack::power::PowerCord| {
+            let (inlet, plug) = (server.ports_of(c.supply.as_ref()?).next()?, c.plug.as_ref()?);
+            let end = |device: &Id, port: &Id| PortRef { device_id: device.clone(), iface_id: port.clone() };
+            Some((end(&server.id, &inlet.id), end(&plug.strip, &plug.port)))
+        };
+        power.cords_of(&server.id).map(|c| pair(c).unwrap()).collect()
+    };
+    let plan = planned(&document);
+    assert_eq!(plan.len(), 2);
+    // From the server or from the strip, and to either strip.
+    for (from, to, first) in [("srv", "pa", 0), ("srv", "pb", 1), ("pa", "srv", 0), ("pb", "srv", 1)] {
+        let (session, view, _, cx) = open(document.clone(), cx);
+        view.update(cx, |v, cx| v.use_cable_tool(true, cx));
+        let [a, b] = [from, to].map(|id| {
+            let ru = slot(&session, id, cx).1;
+            // Beside the ports, as a press on one asks for that one.
+            let at = view.read_with(cx, |v, _| v.unit_point("r1", ru)).unwrap();
+            on_floor(&view, Point { x: at.x - 225., ..at }, cx)
+        });
+        drag(cx, a, b);
+        drop_at(cx, b);
+        view.update(cx, |v, cx| v.continue_run(usize::MAX, cx));
+        settle(cx);
+        let drawn: HashSet<PortRef> = session.read_with(cx, |s, _| {
+            s.document().rack_cables.iter().flat_map(|c| [c.a_end.clone(), c.b_end.clone()]).collect()
+        });
+        let wanted = plan.iter().flat_map(|(a, b)| [a.clone(), b.clone()]).collect();
+        assert_eq!(drawn, wanted, "{from} to {to}, supply {first} first");
+    }
+    // Drawn as planned, nothing moves.
+    let mut all = document.clone();
+    connect_all(&mut all, &plan, "#2563eb", Default::default()).unwrap();
+    assert_eq!(planned(&all), plan);
+}
+
+/// The bar offered an outlet that is planned for other gear once the strip was full.
+#[gpui_kit::test]
+fn a_supply_that_no_outlet_is_free_for_is_offered_none(cx: &mut TestAppContext) {
+    use nexmap_model::{Interface, PowerFeed};
+    let mut document = Document::new("Full");
+    document.racks.insert(Rack { id: "r1".into(), ..Rack::new("r1", 24) });
+    for (id, ru, feed) in [("pa", 1, PowerFeed::A), ("pb", 2, PowerFeed::B)] {
+        device(&mut document, id, "pdu-1u", "r1", ru);
+        document.devices.update(id, |d| {
+            d.power_feed = Some(feed);
+            let outlet = |n| Interface {
+                id: format!("{id}-{n}").as_str().into(),
+                kind: Some("C13 outlet".into()),
+                ..Interface::new(format!("C13-{}", n + 1))
+            };
+            d.interfaces = (0..8).map(outlet).collect();
+        });
+    }
+    for n in 1..=9 {
+        device(&mut document, &format!("s{n}"), "server-1u", "r1", 3 + n);
+        document.devices.update(&format!("s{n}"), |d| d.power_feed = Some(PowerFeed::Both));
+    }
+    let last = document.devices.get("s1").unwrap();
+    let inlets: Vec<PortRef> = nexmap_rack::parts::supplies_of(last)
+        .iter()
+        .map(|s| last.ports_of(&s.part.id).next().unwrap())
+        .map(|p| PortRef { device_id: last.id.clone(), iface_id: p.id.clone() })
+        .collect();
+    let (session, view, _, cx) = open(document, cx);
+    let cables = |cx: &mut VisualTestContext| session.read_with(cx, |s, _| s.document().rack_cables.len());
+    view.update(cx, |v, cx| v.connect(inlets[0].clone(), port("pa", 0), cx)).unwrap();
+    settle(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.run_left()), 0);
+    assert!(cx.debug_bounds("rack-run").is_some(), "it is said in words where the next one would be");
+    view.update(cx, |v, cx| v.continue_run(1, cx));
+    assert_eq!(cables(cx), 1);
+    let said = view.read_with(cx, |v, _| v.notice_words()).unwrap();
+    assert!(said.starts_with("No free outlet on feed B for "), "{said}");
+    // By hand any free outlet can be taken, and the plan makes room.
+    view.update(cx, |v, cx| v.connect(inlets[1].clone(), port("pb", 0), cx)).unwrap();
+    settle(cx);
+    assert_eq!(cables(cx), 2);
+    assert!(cx.debug_bounds("rack-run").is_none());
 }
 
 #[gpui_kit::test]

@@ -315,7 +315,7 @@ fn a_wheel_zooms_and_two_fingers_turn(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn turning_by_key_while_near_backs_off_from_the_sides(cx: &mut TestAppContext) {
+fn turning_while_near_backs_off_from_the_sides_and_comes_back(cx: &mut TestAppContext) {
     let (_, view, cx) = open(design(), cx);
     cx.simulate_keystrokes("6");
     let (position, delta) = (point(px(700.), px(450.)), ScrollDelta::Lines(point(0., 5.)));
@@ -326,6 +326,21 @@ fn turning_by_key_while_near_backs_off_from_the_sides(cx: &mut TestAppContext) {
     settle(cx);
     let beside = view.read_with(cx, |v, _| v.room_scale());
     assert!(beside < near * 0.6, "{near} {beside}: plain metal would fill the view");
+    // Once round, it stayed that far off before the front as well.
+    (0..21).for_each(|_| cx.simulate_keystrokes("secondary-right"));
+    settle(cx);
+    let round = view.read_with(cx, |v, _| v.room_scale());
+    assert!((round / near - 1.).abs() < 0.01, "{near} {round}: turned on, it is as near as before");
+    // Somebody who zooms out beside it means that.
+    (0..6).for_each(|_| cx.simulate_keystrokes("secondary-right"));
+    let away = ScrollEvent { position, delta: ScrollDelta::Lines(point(0., -5.)), ..Default::default() };
+    cx.simulate_event(away);
+    settle(cx);
+    let out = view.read_with(cx, |v, _| v.room_scale());
+    (0..18).for_each(|_| cx.simulate_keystrokes("secondary-right"));
+    settle(cx);
+    let front = view.read_with(cx, |v, _| v.room_scale());
+    assert!((front / out - 1.).abs() < 0.01, "{out} {front}");
 }
 
 #[gpui_kit::test]

@@ -9,6 +9,8 @@ mod rules;
 mod tables;
 mod text;
 
+pub use rules::{already_here, declare as declare_rule};
+
 use std::rc::Rc;
 
 #[cfg(test)]

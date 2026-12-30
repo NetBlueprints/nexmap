@@ -141,6 +141,8 @@ pub struct Transfer {
     before: Option<FocusHandle>,
     cards: Vec<(usize, Card)>,
     next: usize,
+    /// Whether the design is still as the import on its card left it.
+    whole: bool,
     /// Files to import once the one being looked at is done with.
     queue: VecDeque<Input>,
     _edits: Option<Subscription>,
@@ -158,6 +160,7 @@ impl Transfer {
             before: None,
             cards: Vec::new(),
             next: 0,
+            whole: false,
             queue: VecDeque::new(),
             _edits: None,
         }
@@ -178,6 +181,7 @@ impl Transfer {
         // Whether a card can still offer it depends on what is done to the design.
         self._edits = Some(cx.subscribe(&session, |this, _, event: &Event, cx| {
             if matches!(event, Event::Edited) && !this.cards.is_empty() {
+                this.drop_undone(cx);
                 cx.notify();
             }
         }));
@@ -413,6 +417,7 @@ impl Transfer {
                     let now = place.session.read(cx).document().clone();
                     audio::play(Sound::Success, cx);
                     let detail = words.replace("Adds", "Added").replace("Makes", "Made");
+                    this.whole = true;
                     this.say(
                         Card::Said {
                             title: "Imported".into(),
@@ -729,6 +734,18 @@ impl Transfer {
             let editor = place.session.read(cx).editor();
             editor.document() == left && editor.undo_label() == Some("Import")
         })
+    }
+
+    /// An import that has been taken back, from wherever, has nothing left to say.
+    fn drop_undone(&mut self, cx: &mut Context<Self>) {
+        let is_whole =
+            |card: &Card| matches!(card, Card::Said { undo: Some(left), .. } if self.can_undo(left, cx));
+        let whole = self.cards.iter().any(|(_, card)| is_whole(card));
+        let step = self.place.as_ref().and_then(|p| p.session.read(cx).editor().redo_label());
+        if self.whole && !whole && step == Some("Import") {
+            self.cards.retain(|(_, card)| !matches!(card, Card::Said { undo: Some(_), .. }));
+        }
+        self.whole = whole;
     }
 
     fn undo_import(&mut self, id: usize, cx: &mut Context<Self>) {

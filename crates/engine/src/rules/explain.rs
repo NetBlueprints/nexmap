@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 
 use nexmap_model::{CustomRule, Document, Id, RuleKind};
 
-use super::{BuiltIn, Facts, Violation, minimum, normal, vlan_target};
+use super::{BuiltIn, Facts, Violation, minimum, term::Term, vlan_target};
 use crate::{
     health::single_points_in,
     ip::{Cidr, parse_host, strip_prefix},
@@ -92,7 +92,7 @@ impl<'a, 'f> Reasons<'a, 'f> {
             }
             Self::Custom(facts, rule) => match rule.kind {
                 RuleKind::Connectivity => {
-                    let count = facts.neighbours_playing(position, &normal(&rule.to_role));
+                    let count = facts.neighbours_playing(position, &Term::new(&rule.to_role));
                     let wanted = minimum(rule).unwrap_or(0);
                     Some(format!("links to {count} “{}”, not {wanted}", rule.to_role.trim()))
                 }
@@ -154,7 +154,7 @@ fn address_reason(facts: &Facts, rule: &CustomRule, position: usize) -> Option<S
 fn route_reason(facts: &Facts, rule: &CustomRule, position: usize) -> String {
     let role = rule.to_role.trim();
     let name = |i: &usize| display_name(facts.device(*i));
-    match isolation_path(facts, &normal(role), position).as_deref() {
+    match isolation_path(facts, &Term::new(role), position).as_deref() {
         Some([_, end]) => format!("reaches “{role}” {} directly", name(end)),
         Some([_, via @ .., end]) if via.len() <= 3 => {
             let via = via.iter().map(name).collect::<Vec<_>>().join(", ");
@@ -165,7 +165,7 @@ fn route_reason(facts: &Facts, rule: &CustomRule, position: usize) -> String {
     }
 }
 
-pub(super) fn isolation_path(facts: &Facts, role: &str, from: usize) -> Option<Vec<usize>> {
+pub(super) fn isolation_path(facts: &Facts, role: &Term, from: usize) -> Option<Vec<usize>> {
     let mut previous = vec![usize::MAX; facts.graph.devices().len()];
     previous[from] = from;
     let mut queue = VecDeque::from([from]);

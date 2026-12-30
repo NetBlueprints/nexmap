@@ -264,18 +264,38 @@ impl Copied {
         ids
     }
 
-    /// "3 devices and 2 cables"
+    /// "3 devices and 2 cables", or "2 racks with 9 devices".
     pub fn describe(&self) -> String {
-        use crate::gear::plural;
-        let mut out = plural(self.devices.len(), "device");
-        if self.racks.len() > 1 {
-            out = format!("{} with {out}", plural(self.racks.len(), "rack"));
-        }
-        if !self.cables.is_empty() {
-            out += &format!(" and {}", plural(self.cables.len(), "cable"));
-        }
-        out
+        words(self.racks.len(), self.devices.len(), self.cables.len())
     }
+}
+
+/// How much a design holds, to tell what a paste has brought.
+#[derive(Clone, Copy, Debug)]
+pub struct Stock([usize; 3]);
+
+impl Stock {
+    pub fn of(document: &Document) -> Self {
+        Self([document.racks.len(), document.devices.len(), document.rack_cables.len()])
+    }
+
+    /// What has come since, in the words of [`Copied::describe`].
+    pub fn since(self, before: Self) -> String {
+        let [racks, devices, cables] = std::array::from_fn(|i| self.0[i].saturating_sub(before.0[i]));
+        words(racks, devices, cables)
+    }
+}
+
+fn words(racks: usize, devices: usize, cables: usize) -> String {
+    use crate::gear::plural;
+    let mut out = plural(devices, "device");
+    if racks > 1 {
+        out = format!("{} with {out}", plural(racks, "rack"));
+    }
+    if cables > 0 {
+        out += &format!(" and {}", plural(cables, "cable"));
+    }
+    out
 }
 
 fn cables_among(document: &Document, devices: &[Device]) -> Vec<RackCable> {

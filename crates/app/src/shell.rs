@@ -105,6 +105,8 @@ pub(crate) struct Design {
     pub showing: Side,
     /// The sides that links led away from, the last one last.
     pub(crate) came: Vec<crate::between::Left>,
+    /// The racks were gone to from the diagram, so there is a way back even while both are empty.
+    from_diagram: bool,
     filing: Filing,
     /// The design as it was when the person chose to leave without keeping it. Anything
     /// drawn after that is asked about again.
@@ -1415,6 +1417,7 @@ impl Shell {
             with_floors: false,
             showing: Side::Diagram,
             came: Vec::new(),
+            from_diagram: false,
             filing: Filing::default(),
             given_up: None,
             logo: Box::default(),
@@ -1425,6 +1428,10 @@ impl Shell {
         }));
         self.put_away();
         self.turn_to(side, window, cx);
+        if let Stage::Design(design) = &mut self.stage {
+            design.from_diagram = false;
+        }
+        self.tell_sides(cx);
         match project {
             Some(project) => self.give_file(project, window, cx),
             None => self.show_state(window, cx),
@@ -1446,6 +1453,7 @@ impl Shell {
         if side != design.showing {
             design.came.clear();
         }
+        design.from_diagram |= side == Side::Racks && design.showing == Side::Diagram;
         design.showing = side;
         match side {
             Side::Diagram => {
@@ -1485,6 +1493,7 @@ impl Shell {
                             |this, _, event: &RackEvent, window, cx| match event {
                                 RackEvent::GoHome => this.go_home(window, cx),
                                 RackEvent::Save => this.save(&Save, window, cx),
+                                RackEvent::GoBack => this.turn_to(Side::Diagram, window, cx),
                                 RackEvent::ShowOnDiagram(id) => this.led(window, cx, |this, window, cx| {
                                     this.turn_to(Side::Diagram, window, cx);
                                     if let Stage::Design(design) = &this.stage {
@@ -1695,9 +1704,11 @@ impl Shell {
         let (network, racks) = (Shape::has_network(document), Shape::has_racks(document));
         match (network, racks) {
             (true, true) => None,
-            (true, false) => Some(Side::Diagram),
-            (false, true) => Some(Side::Racks),
-            (false, false) => Some(if design.showing == Side::Racks { Side::Racks } else { Side::Diagram }),
+            // Looking at the empty side is a reason to show the way back.
+            (true, false) => (design.showing != Side::Racks).then_some(Side::Diagram),
+            (false, true) => (design.showing != Side::Diagram).then_some(Side::Racks),
+            (false, false) if design.showing != Side::Racks => Some(Side::Diagram),
+            (false, false) => (!design.from_diagram).then_some(Side::Racks),
         }
     }
 

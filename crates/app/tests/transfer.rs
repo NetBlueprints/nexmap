@@ -714,7 +714,7 @@ fn rows_pasted_on_the_canvas_are_shown_first_and_undone_in_one_step(cx: &mut Tes
     view.read_with(cx, |view, _| {
         let review = view.review().unwrap();
         assert_eq!((review.totals.devices, review.skipped), (10, 1));
-        assert!(review.notes.iter().any(|n| n.contains("Row 7 has no name")));
+        assert!(review.notes.iter().any(|n| n.contains("Row 8 has no name")));
     });
     press(cx, "secondary-enter");
     assert!(!bench.is_open(cx));
@@ -722,6 +722,53 @@ fn rows_pasted_on_the_canvas_are_shown_first_and_undone_in_one_step(cx: &mut Tes
     assert!(bench.news(cx).contains("Added 10 devices."));
     bench.undo(cx);
     assert_eq!(bench.design(cx).devices, before.devices);
+}
+
+const PARTS: &str = "Item\tQty\nAccess point\t3\nSwitch\t2\nServer\t1.5\nLaptop\t0\n";
+
+/// Goes through the window that shows them, and counts what stands in the design afterwards.
+fn parts_are_all_there(bench: &Bench, cx: &mut VisualTestContext, before: &Document) {
+    let view = bench.importing(cx);
+    view.read_with(cx, |view, _| {
+        let review = view.review().unwrap();
+        assert_eq!((review.totals.devices, review.skipped, review.amounts), (6, 1, 2));
+        let last = review.rows.last().unwrap();
+        assert_eq!(last.amount.as_deref(), Some("1.5 is not a whole number, one is added"));
+        assert_eq!(review.doubles(), None);
+    });
+    // Without the second access point.
+    click(cx, "import-row-Access point 2");
+    button(cx, "import-apply");
+    assert!(!bench.is_open(cx));
+    let after = bench.design(cx);
+    let new: Vec<_> = after.devices.iter().filter(|d| !before.devices.contains(d.id.as_str())).collect();
+    let names: Vec<_> = new.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names, ["Access point 1", "Access point 3", "Switch 1", "Switch 2", "Server"]);
+    let places: std::collections::HashSet<_> = new.iter().map(|d| (d.x as i64, d.y as i64)).collect();
+    assert_eq!(places.len(), new.len(), "each has a place of its own");
+    let news = bench.news(cx);
+    assert!(news.contains("Added 5 devices."), "{news}");
+    bench.undo(cx);
+    assert_eq!(bench.design(cx).devices, before.devices, "one step");
+}
+
+#[gpui_kit::test]
+fn a_pasted_list_with_quantities_brings_as_many_as_it_says(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    let before = bench.design(cx);
+    copy(cx, PARTS);
+    press(cx, "secondary-v");
+    parts_are_all_there(&bench, cx, &before);
+}
+
+#[gpui_kit::test]
+fn a_file_with_quantities_brings_as_many_as_it_says(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    let before = bench.design(cx);
+    let file = bench.out("parts.csv");
+    fs::write(&file, PARTS.replace('\t', ",")).unwrap();
+    bench.import(cx, Input::File(file));
+    parts_are_all_there(&bench, cx, &before);
 }
 
 #[gpui_kit::test]
@@ -1214,6 +1261,16 @@ fn the_undo_of_an_import_takes_back_that_import_and_nothing_else(cx: &mut TestAp
     cx.update(|window, cx| window.click(("card-undo", 1usize), cx));
     settle(cx);
     assert_eq!(bench.design(cx).devices, before.devices);
+
+    // Taken back with the keys, also after another edit was, it says no longer that it is there.
+    import(cx);
+    assert!(cx.debug_bounds("transfer-card").is_some());
+    bench.edit(cx, |design| design.project.name = "Renamed since".into());
+    bench.undo(cx);
+    assert!(cx.debug_bounds("transfer-card").is_some());
+    bench.undo(cx);
+    assert_eq!(bench.design(cx).devices, before.devices);
+    assert!(cx.debug_bounds("transfer-card").is_none());
 }
 
 #[gpui_kit::test]

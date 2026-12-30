@@ -53,7 +53,11 @@ pub(super) fn words(name: &str, beside: &[String], line: &Line) -> Vec<String> {
         let words: Vec<&str> = left.split([' ', '\t', ';', '|']).filter(|w| !w.is_empty()).collect();
         // "Patch panel, 24" gives its ports. A cell with only a number in it does not.
         let is_ports = |w: &str| w.parse() == Ok(gear.ports);
-        let is_unknown = |w: &&str| w.contains(char::is_alphanumeric) && !is_known(w, &label) && !is_ports(w);
+        // An "x" is a times sign beside a number, and says something of its own without one.
+        let is_mark = |w: &str| w.eq_ignore_ascii_case("x") && !is_times(text);
+        let is_unknown = |w: &&str| {
+            w.contains(char::is_alphanumeric) && (is_mark(w) || !is_known(w, &label)) && !is_ports(w)
+        };
         if i > 0 {
             if cells::count(text).is_some() || words.iter().any(is_unknown) {
                 out.push(trim(text));
@@ -64,6 +68,17 @@ pub(super) fn words(name: &str, beside: &[String], line: &Line) -> Vec<String> {
         out.extend(runs.map(|run| trim(&run.join(" "))));
     }
     out
+}
+
+/// Whether an "x" stands for times: after a figure, or before a number. In "X 24-port switch" it
+/// is a word.
+fn is_times(text: &str) -> bool {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let digit = |c: char| c.is_ascii_digit();
+    let is_number = |w: &str| w.trim_end_matches([',', ';', '.']).chars().all(digit) && w.starts_with(digit);
+    (0..words.len()).filter(|&i| words[i].eq_ignore_ascii_case("x")).any(|i| {
+        i > 0 && words[i - 1].starts_with(digit) || words.get(i + 1).is_some_and(|next| is_number(next))
+    })
 }
 
 fn trim(text: &str) -> String {

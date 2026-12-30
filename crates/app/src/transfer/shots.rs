@@ -285,6 +285,11 @@ pub fn shots() -> Vec<Shot> {
     add("import-table-small", SMALL, harbour, Nowhere, |t, w, cx| {
         t.import(Some(Input::Text(CSV.into())), w, cx);
     });
+    add("import-quantities", (1280., 800.), harbour, Nowhere, |t, w, cx| {
+        let table =
+            "Item\tQty\nAccess point\t3\nSwitch\t2\nServer\t1.5\nCamera\t-3\nPrinter\ttwo\nLaptop\t0\n";
+        t.import(Some(Input::Text(table.into())), w, cx);
+    });
     add("import-columns", WIDE, harbour, Nowhere, |t, w, cx| {
         t.import(Some(Input::Text(CSV.replace("Hostname", "Label on the box"))), w, cx);
     });

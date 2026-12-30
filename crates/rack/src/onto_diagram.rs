@@ -128,8 +128,8 @@ impl DiagramPlan {
         self.places.is_empty() && self.links.is_empty() && self.between.is_empty()
     }
 
-    /// Makes the change. Returns how many devices were added to the diagram.
-    pub fn apply(&self, document: &mut Document) -> usize {
+    /// Makes the change. Returns how many devices and links the diagram has gained.
+    pub fn apply(&self, document: &mut Document) -> (usize, usize) {
         let layer = home_layer(document);
         let mut count = 0;
         for (id, place) in &self.places {
@@ -141,15 +141,16 @@ impl DiagramPlan {
             });
             count += usize::from(found.is_some());
         }
+        let before = document.links.len();
         let links = self.links.iter().chain(&self.between);
         document.links.extend(links.map(|l| Link { layer_id: layer.clone(), ..l.clone() }));
-        count
+        (count, document.links.len() - before)
     }
 
-    pub fn summary(&self) -> String {
-        let devices = plural(self.places.len(), "device");
-        let links = plural(self.links.len() + self.between.len(), "connection");
-        match (self.places.len(), self.links.len() + self.between.len()) {
+    /// What was added, by what [`Self::apply`] returned.
+    pub fn summary((added, joined): (usize, usize)) -> String {
+        let (devices, links) = (plural(added, "device"), plural(joined, "connection"));
+        match (added, joined) {
             (0, 0) => "Everything in your racks that belongs on the diagram is on it.".into(),
             (_, 0) => format!("Added {devices}."),
             (0, _) => format!("Added {links}."),
@@ -327,8 +328,9 @@ mod tests {
         let mut doc = doc(vec![cable("1", ("fw", "fw-0"), ("sw", "sw-1"))]);
         assert_eq!(waiting(&doc).map(|d| d.name.as_str()).collect::<Vec<_>>(), ["fw", "sw"]);
         let plan = plan(&doc);
-        assert_eq!(plan.summary(), "Added 2 devices and 1 connection.");
-        assert_eq!(plan.apply(&mut doc), 2);
+        let came = plan.apply(&mut doc);
+        assert_eq!((came, doc.links.len()), ((2, 1), 1));
+        assert_eq!(DiagramPlan::summary(came), "Added 2 devices and 1 connection.");
         let l = doc.links.at(0).unwrap();
         assert_eq!(
             (l.source_interface.as_deref(), l.target_interface.as_deref()),
@@ -365,7 +367,7 @@ mod tests {
         doc.rack_cables.insert(cable("1", ("fw", "fw-0"), ("sw", "sw-1")));
         let plan = plan(&doc);
         assert_eq!((plan.places.len(), plan.links.len(), plan.between.len()), (0, 0, 1));
-        assert_eq!((plan.apply(&mut doc), plan.summary().as_str()), (0, "Added 1 connection."));
+        assert_eq!(DiagramPlan::summary(plan.apply(&mut doc)), "Added 1 connection.");
         assert!(super::plan(&doc).is_empty() && doc.links.len() == 1);
     }
 

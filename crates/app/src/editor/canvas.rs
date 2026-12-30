@@ -208,6 +208,13 @@ impl Focusable for Canvas {
     }
 }
 
+/// An area with some of what is around it: one device alone would fill the window.
+fn roomy(area: Rect) -> Rect {
+    let spare = |length: f64, least: f64| ((least - length) / 2.).max(0.);
+    let (dx, dy) = (spare(area.width, 560.), spare(area.height, 320.));
+    Rect { x: area.x - dx, y: area.y - dy, width: area.width + 2. * dx, height: area.height + 2. * dy }
+}
+
 impl Canvas {
     pub fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
         let events = cx.subscribe(&session, |this, _, event: &Event, cx| {
@@ -501,15 +508,7 @@ impl Canvas {
             let all = near.into_iter().chain(self.scene.area_of(&shown.saved)).reduce(|a, b| a.union(&b));
             let all = all.filter(|area| self.fitted(*area).scale >= READABLE);
             if let Some(area) = all.or(near).filter(|area| !self.is_in_view(*area)) {
-                // One device alone would fill the window.
-                let spare = |length: f64, least: f64| ((least - length) / 2.).max(0.);
-                let (dx, dy) = (spare(area.width, 560.), spare(area.height, 320.));
-                let area = Rect {
-                    x: area.x - dx,
-                    y: area.y - dy,
-                    width: area.width + 2. * dx,
-                    height: area.height + 2. * dy,
-                };
+                let area = roomy(area);
                 self.glide_to(self.fitted(area), cx);
                 // The list may still be opening, and then there is less room for it.
                 self.fitted_to = Some(area);
@@ -534,6 +533,12 @@ impl Canvas {
     /// Brings a part of the drawing into view, moving no more than needed.
     fn bring(&mut self, area: Rect, cx: &mut Context<Self>) {
         let (width, height) = self.window_size();
+        if width <= 0. || height <= 0. {
+            // Not drawn yet, as in a project that opened in its racks. It is fitted once the
+            // room is known.
+            (self.glide, self.filled, self.fitted_to) = (None, None, Some(roomy(area)));
+            return cx.notify();
+        }
         let shown = self.viewport.visible(width, height);
         let margin = 60. / self.viewport.scale;
         let room = widen(shown, -margin);

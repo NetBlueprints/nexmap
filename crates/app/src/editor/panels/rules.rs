@@ -15,7 +15,7 @@ use nexmap_engine::rules::{
     BuiltIn, Offender, Suggested, Violation, find_restated, has_minimum, has_rules, is_checkable, parse_rule,
     rule_label,
 };
-use nexmap_model::{Document, Id};
+use nexmap_model::{CustomRule, Document, Id};
 
 use super::{Panel, bar};
 use crate::{
@@ -25,6 +25,7 @@ use crate::{
         actions::{LoadRules, SaveRules},
         fields::icon_button,
         review::Ask,
+        session::{Notice, Session},
     },
     ui::{Tone, badge, eyebrow},
     watch::{self, Wish},
@@ -34,6 +35,7 @@ pub struct State {
     typed: Entity<InputState>,
     /// The rule whose reasons are shown.
     opened: Option<String>,
+    list: ScrollHandle,
     _typing: Subscription,
 }
 
@@ -45,13 +47,20 @@ impl State {
             InputEvent::PressEnter { .. } => this.add_typed_rule(window, cx),
             _ => {}
         });
-        Self { typed, opened: None, _typing: typing }
+        Self { typed, opened: None, list: ScrollHandle::new(), _typing: typing }
     }
 }
 
 /// Whether breaking the rule is refused.
 fn is_enforced(document: &Document, id: &str) -> bool {
     document.enforced_rules.as_ref().is_some_and(|r| r.iter().any(|r| r == id))
+}
+
+/// Which row of the list a rule has.
+fn place_of(document: &Document, id: &str) -> Option<usize> {
+    let own = || document.custom_rules.iter().position(|r| r.id.as_str() == id);
+    let built_in = BuiltIn::ALL.iter().position(|r| r.id() == id);
+    built_in.or_else(|| own().map(|at| BuiltIn::ALL.len() + at))
 }
 
 fn enforce(document: &mut Document, id: &str, on: bool) {
@@ -65,21 +74,53 @@ fn enforce(document: &mut Document, id: &str, on: bool) {
     }
 }
 
+/// What becomes of a rule that is there already, and by which name when it has another.
+pub fn already_here(document: &Document, rule: &CustomRule) -> Option<String> {
+    let same = find_restated(document, rule)?;
+    let now = rule_label(&CustomRule { min: rule.min, ..same.clone() });
+    Some(match (same.min == rule.min, now == rule_label(rule)) {
+        (true, true) => "Already a rule here".into(),
+        (true, false) => format!("Already here as: {now}"),
+        (false, true) => "Changes the rule you have".into(),
+        (false, false) => format!("Changes the rule you have to: {now}"),
+    })
+}
+
+/// Adds a rule and says so. Said again with another number, it changes the rule that is there
+/// already, and one that is there under another name is named. Nothing when a rule refused it,
+/// which has been said.
+pub fn declare(session: &mut Session, rule: CustomRule, cx: &mut Context<Session>) -> Option<Notice> {
+    let label = rule_label(&rule);
+    let Some(same) = find_restated(session.document(), &rule).cloned() else {
+        let added = session.edit("Add rule", cx, |document| drop(document.custom_rules.insert(rule)));
+        return added.then(|| Notice::done(format!("Added: {label}")));
+    };
+    let now = rule_label(&CustomRule { min: rule.min, ..same.clone() });
+    if has_minimum(&rule.kind) && same.min != rule.min {
+        let change = |document: &mut Document| {
+            document.custom_rules.update(same.id.as_str(), |r| r.min = rule.min);
+        };
+        return session.edit("Change rule", cx, change).then(|| Notice::done(format!("Changed to: {now}")));
+    }
+    Some(Notice::remark(match now == label {
+        true => "That rule is already here.".to_owned(),
+        false => format!("That rule is already here as: {now}"),
+    }))
+}
+
 impl Panel {
     fn add_typed_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.rules.typed.read(cx).value();
         let document = self.session.read(cx).document();
         let Some(rule) = parse_rule(document, &text) else { return };
-        let same = find_restated(document, &rule).map(|r| r.id.clone());
-        self.edit("Add rule", cx, |document| {
-            // Said again with another number, it changes the rule already there.
-            match same {
-                Some(id) => drop(document.custom_rules.update(id.as_str(), |r| r.min = rule.min)),
-                None => drop(document.custom_rules.insert(rule)),
-            }
+        // A new one is seen in the list. What became of one that was there needs words.
+        let is_new = find_restated(document, &rule).is_none();
+        self.session.update(cx, |session, cx| match declare(session, rule, cx) {
+            Some(_) if is_new => audio::play(Sound::Success, cx),
+            Some(notice) => session.tell(notice, cx),
+            None => {}
         });
         self.rules.typed.update(cx, |input, cx| input.set_value("", window, cx));
-        audio::play(Sound::Success, cx);
     }
 
     /// One rule: whether it is kept, what breaks it, and whether it is enforced.
@@ -142,6 +183,11 @@ impl Panel {
                         .label(if opened { "Hide" } else { "Why" })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.rules.opened = (!opened).then(|| key.clone());
+                            // What it says stands below the row, which may be the last one in view.
+                            if !opened {
+                                let own = place_of(this.session.read(cx).document(), &key);
+                                own.into_iter().for_each(|row| this.rules.list.scroll_to_item(row));
+                            }
                             cx.notify();
                         })),
                 )
@@ -383,7 +429,9 @@ impl Panel {
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let echo = match (&read, typed.trim().is_empty()) {
-            (Some(rule), _) => format!("Adds: {}", rule_label(rule)),
+            (Some(rule), _) => {
+                already_here(&document, rule).unwrap_or_else(|| format!("Adds: {}", rule_label(rule)))
+            }
             (_, true) => "Name devices by role, or by type when they have no role.".into(),
             _ => "Try: every access switch connects to at least 2 core switches.".into(),
         };
@@ -475,6 +523,7 @@ impl Panel {
                         .min_w_0()
                         .h_full()
                         .overflow_y_scroll()
+                        .track_scroll(&self.rules.list)
                         .children(rows),
                 )
                 .child(
@@ -497,7 +546,7 @@ impl Panel {
                             div()
                                 .flex()
                                 .gap_2()
-                                .child(div().flex_1().child(
+                                .child(div().flex_1().debug_selector(|| "rule-typed".into()).child(
                                     Input::new(&self.rules.typed).small().aria_label("A rule in plain words"),
                                 ))
                                 .child(

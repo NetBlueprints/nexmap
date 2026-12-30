@@ -36,8 +36,8 @@ A device can have [power supplies as parts](rack-ports.md#power-supplies), each 
 - Each supply has a cord and an outlet of its own. **Power cords** lists them one by one.
 - The device's draw is shared by the supplies that have power.
 - If a feed fails, the device stays up as long as enough supplies are left: one less with **N+1**, half with **N+N**. If the ones that are left cannot carry its draw, it goes dark, and NexMap says so.
-- A cable you draw from an outlet to an inlet decides which strip and feed that supply is on. The others follow the plan: on a device set to **A and B**, a supply without a cord counts on the feed that the drawn cords do not use yet, unless you chose a **Feed** for that supply. Each supply says whether its cord is drawn. If not, it says in which outlet it counts as plugged in, or that no outlet is left for it.
-- After the first cord, NexMap offers the next supply an outlet on the other feed. If the rack has none there, it offers nothing, as two cords on one strip go dark together.
+- A cable you draw from an outlet to an inlet decides which strip and feed that supply is on. The others follow the plan: on a device set to **A and B**, a supply without a cord counts on the feed that the drawn cords do not use yet, unless you chose a **Feed** for that supply. Each supply says whether its cord is drawn. If not, it says in which outlet it counts as plugged in, that no outlet is left for it, or that the feed has no strip. The details, the lists, the export and the cable tool all name the same outlet.
+- After the first cord, NexMap offers the next supply an outlet on the other feed, and never one where other gear is planned. If none is free there, it says so and offers nothing, as two cords on one strip go dark together. You can still draw a cord to any free outlet yourself, and the plan makes room.
 
 ## Power strips
 
@@ -47,7 +47,7 @@ NexMap then shows **Load now**, **If the other feed fails** and how many **Outle
 
 ### A transfer switch
 
-A **Transfer switch** from the library has two inputs, one on feed A and one on feed B, and gives power from whichever is there. So gear with one power supply stays on in it when a feed fails. It has no feed to choose.
+A **Transfer switch** from the library has two inputs, one on feed A and one on feed B, and gives power from whichever is there. So gear with one power supply stays on in it when a feed fails. It has no feed to choose. Each input needs an outlet on a strip of its feed, like a power supply. If none is free, the details, the lists and the score say so.
 
 As long as you draw no cord to it, NexMap counts both inputs as plugged in where the rack has a strip or a UPS on that feed. Draw a cord to one input, and only what you drew counts. If a single input has power, or both hang on the same feed, the switch is as good as a strip on that feed: the score, the feed test and the suggestions say so. What it gives goes on through a UPS or a power strip that is plugged into it, and its load counts on the strips that feed it.
 

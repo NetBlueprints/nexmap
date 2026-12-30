@@ -194,8 +194,9 @@ impl RackDesigner {
         if mounted {
             audio::play(Sound::Place, cx);
             self.edited(cx);
+            let there = ids.iter().filter(|id| self.document().devices.contains(id.as_str())).count();
             self.session.update(cx, |s, cx| s.select(ids.into_iter().collect(), false, cx));
-            self.say_done(list.plan.summary(), cx);
+            self.say_done(list.plan.summary(there), cx);
         }
     }
 
@@ -234,7 +235,7 @@ impl RackDesigner {
         let made = self.attempt("Patch from the diagram", cx, |d| {
             fit_out(d, &outfits, plan.patches.iter().flat_map(|p| [&p.a, &p.b]));
             let before: std::collections::HashSet<_> = d.rack_cables.ids().cloned().collect();
-            plan.apply(d);
+            let patched = plan.apply(d);
             let new: Vec<_> = d.rack_cables.ids().filter(|id| !before.contains(*id)).cloned().collect();
             for id in &new {
                 let Some(between) = d.rack_cables.get(id.as_str()).and_then(|c| unsettled(d, c)) else {
@@ -252,11 +253,11 @@ impl RackDesigner {
                 let new: Vec<_> = d.rack_cables.ids().filter(|id| !before.contains(*id)).cloned().collect();
                 colour_by_kind(d, &new, colours);
             }
-            Ok::<_, nexmap_rack::cabling::ConnectError>(())
+            Ok::<_, nexmap_rack::cabling::ConnectError>(patched)
         });
-        if made.is_some() {
+        if let Some(patched) = made {
             audio::play(Sound::Connect, cx);
-            self.say_done(plan.summary(), cx);
+            self.say_done(plan.summary(patched), cx);
         }
     }
 
@@ -793,7 +794,7 @@ impl RackDesigner {
                     }),
                 ))
             })
-            .when(plan.patches.is_empty(), |el| el.child(div().text_sm().child(plan.summary())))
+            .when(plan.patches.is_empty(), |el| el.child(div().text_sm().child(plan.summary(0))))
             .when(!notes.is_empty(), |el| {
                 el.child(div().flex().flex_col().child(eyebrow("Also", cx)).children(
                     notes.into_iter().map(|note| line().text_color(muted).child(div().min_w_0().child(note))),

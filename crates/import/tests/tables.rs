@@ -39,8 +39,15 @@ fn devices_keep_every_field_and_odd_rows_are_explained() {
     assert_eq!(router.notes.as_deref(), Some("primary uplink"));
     assert_eq!(named(&doc, "Widget").device_type, DeviceType::Generic);
     assert_eq!(preview.skipped, 1);
-    assert!(said(&preview, "Row 2: \"frobnicator\" is not a type"));
-    assert!(said(&preview, "Row 3 has no name"));
+    assert!(said(&preview, "Row 3: \"frobnicator\" is not a type"));
+    assert!(said(&preview, "Row 4 has no name"));
+}
+
+#[test]
+fn a_row_is_named_by_its_number_in_the_sheet() {
+    let csv = "Our kit;;\n\nName;Type;Notes\nsw-1;switch;\"two\nlines\"\n;;\n;switch;\n";
+    let (_, preview) = import_file(csv.as_bytes(), "devices.csv", &empty());
+    assert!(said(&preview, "Row 6 has no name"), "{:?}", preview.notes);
 }
 
 /// The names decide which device a list of links or cables means, so two of one name matter.
@@ -129,7 +136,7 @@ fn a_mode_or_column_that_cannot_be_used_is_named() {
     assert_eq!(
         preview.notes,
         [
-            "Row 1: mode \"routed\" is not access or trunk, so it was left blank.",
+            "Row 2: mode \"routed\" is not access or trunk, so it was left blank.",
             "The column \"Cable length\" is not matched to a field, so is left out.",
         ]
     );
@@ -140,8 +147,8 @@ fn a_link_to_an_unknown_device_is_skipped() {
     let doc = design(vec![switch("R1", &[]), switch("SW1", &[])], vec![], vec![]);
     let (after, preview) = import("source,target\nR1,SW1\nR1,Ghost\n,SW1", &doc);
     assert_eq!((after.links.len(), preview.skipped), (1, 2));
-    assert_eq!(preview.notes[0], "Row 2: there is no device called Ghost, so the link was skipped.");
-    assert_eq!(preview.notes[1], "Row 3: there is no device called (blank source), so the link was skipped.");
+    assert_eq!(preview.notes[0], "Row 3: there is no device called Ghost, so the link was skipped.");
+    assert_eq!(preview.notes[1], "Row 4: there is no device called (blank source), so the link was skipped.");
 }
 
 #[test]
@@ -153,7 +160,7 @@ fn a_name_that_two_devices_share_is_never_guessed_at() {
     for _ in 0..2 {
         let (after, preview) = import(csv, &design(devices.clone(), vec![], vec![]));
         assert_eq!(after.links.len(), 0);
-        assert!(preview.notes[0].starts_with("Row 1: \"core\" matches 2 devices: "), "{}", preview.notes[0]);
+        assert!(preview.notes[0].starts_with("Row 2: \"core\" matches 2 devices: "), "{}", preview.notes[0]);
         assert!(preview.notes[0].contains("core (Router, HQ)"));
         assert!(preview.notes[0].contains("core (Switch, 10.9.0.2)"));
         assert!(preview.notes[0].ends_with("Give those devices different names and try again."));
@@ -180,7 +187,7 @@ fn subnets_are_read_with_or_without_a_usable_vlan() {
     let first = doc.subnets.at(0).unwrap();
     assert_eq!((first.gateway.as_deref(), first.name.as_deref()), (Some("10.0.0.1"), Some("Servers")));
     assert_eq!(preview.skipped, 1);
-    assert!(said(&preview, "Row 2: VLAN \"VLAN-ten\" is not a number, so 10.0.1.0/24 is added without one."));
+    assert!(said(&preview, "Row 3: VLAN \"VLAN-ten\" is not a number, so 10.0.1.0/24 is added without one."));
 }
 
 #[test]
@@ -513,10 +520,12 @@ fn a_workbook_as_excel_writes_it_is_read() {
                 <row r="1"><c r="A1" t="inlineStr"><is><t>Our kit, 2026</t></is></c></row>
                 <row r="3"><c r="A3" t="s"><v>0</v></c><c r="C3" t="s"><v>1</v></c><c r="D3" t="s"><v>2</v></c></row>
                 <row r="4"><c r="A4" t="s"><v>3</v></c><c r="B4" t="e"><v>#N/A</v></c><c r="C4"><v>40017</v></c><c r="D4" s="1"><f>TODAY()</f><v>46383</v></c></row>
+                <row r="7"><c r="C7"><v>40018</v></c></row>
                 </sheetData></worksheet>"#.as_slice(),
         ),
     ]);
     let (doc, preview) = import_file(&file, "kit.xlsx", &empty());
+    assert!(said(&preview, "Row 7 has no name"), "{:?}", preview.notes);
     let nas = named(&doc, "nas-1");
     let fields = [&nas.serial, &nas.warranty_expiry].map(Option::as_deref);
     assert_eq!(fields, [Some("40017"), Some("2026-12-27")]);
@@ -593,7 +602,7 @@ fn what_looks_like_a_password_stays_out_until_it_is_ticked() {
     let csv = "Name;Type;Password;Notes\nsw-3;switch;hunter2;up\nsw-4;switch;hunter2;Hall, admin pw: hunter2\nsw-5;switch;;Password: ask Robin\n";
     let mut preview = read(csv.as_bytes(), Some("a.csv"), &empty()).unwrap();
     let told: Vec<&str> = preview.withheld.iter().map(|w| w.words.as_str()).collect();
-    assert_eq!(told, ["Row 2, notes: admin pw: …"]);
+    assert_eq!(told, ["Row 3, notes: admin pw: …"]);
     let notes = |preview: &Preview, name: &str| {
         let mut doc = empty();
         preview.apply(&mut doc);
@@ -634,7 +643,7 @@ fn a_row_that_is_a_password_stays_out_as_a_whole() {
     let csv = "Name,Type,Notes\nsw-1,switch,up\nWi-Fi password,other,hunter2\nAdmin password,,sunflower\nPassword safe,server,on vault-01\n";
     let mut preview = read(csv.as_bytes(), Some("a.csv"), &empty()).unwrap();
     let told: Vec<&str> = preview.withheld.iter().map(|w| w.words.as_str()).collect();
-    assert_eq!(told, ["Row 2, Wi-Fi password: …", "Row 3, Admin password: …"]);
+    assert_eq!(told, ["Row 3, Wi-Fi password: …", "Row 4, Admin password: …"]);
     let made = |preview: &Preview| {
         let mut doc = empty();
         preview.apply(&mut doc);

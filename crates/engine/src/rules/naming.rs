@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use nexmap_model::{DeviceType, Document, RuleKind};
 
-use super::normal;
+use super::{normal, term::Term};
 
 /// Longer templates and names never match. Both can come from a file, and a
 /// megabyte of each would freeze every check.
@@ -71,9 +71,10 @@ pub fn standard_name(
 ) -> Option<String> {
     let role = normal(role.unwrap_or_default());
     let template = document.custom_rules.iter().find_map(|rule| {
-        let term = normal(&rule.from_role);
-        let covers =
-            rule.kind == RuleKind::Naming && !term.is_empty() && (term == role || term == kind.as_str());
+        let covers = rule.kind == RuleKind::Naming && {
+            let term = Term::new(&rule.from_role);
+            !term.word.is_empty() && (term.is_role(&role) || term.covers(kind))
+        };
         let template = NameTemplate::new(rule.pattern.as_deref()?)?;
         (covers && template.can_generate()).then_some(template)
     })?;

@@ -1,7 +1,7 @@
 //! Rules a design promises to keep.
 //!
 //! Built-in rules are switched on by id. Custom rules name devices by role; a
-//! device without a role goes by its type, so "every switch connects to 2
+//! device without a role goes by its type, under any of its usual names, so "every switch connects to 2
 //! routers" works before any role is filled in.
 
 mod explain;
@@ -10,6 +10,7 @@ mod parse;
 mod repair;
 mod stakes;
 mod suggest;
+mod term;
 mod unmatched;
 
 use std::{cell::OnceCell, collections::HashSet};
@@ -28,6 +29,8 @@ pub use stakes::{
 };
 pub use suggest::{Suggested, Suggestion, suggest_rules};
 pub use unmatched::{Unmatched, all_checked, unmatched};
+
+use term::Term;
 
 use crate::{
     graph::Graph,
@@ -160,13 +163,14 @@ pub fn rule_label(rule: &CustomRule) -> String {
 /// The rule already declared that `rule` says again, at most with a different
 /// minimum. Change that one instead of adding a second.
 pub fn find_restated<'a>(document: &'a Document, rule: &CustomRule) -> Option<&'a CustomRule> {
-    let same = |a: &str, b: &str| normal(a) == normal(b);
+    let same = |a: &str, b: &str| Term::new(a).same(&Term::new(b));
+    let same_text = |a: &str, b: &str| normal(a) == normal(b);
     let text = |t: &Option<String>| t.clone().unwrap_or_default();
     document.custom_rules.iter().find(|other| {
         other.kind == rule.kind
             && same(&other.from_role, &rule.from_role)
             && same(&other.to_role, &rule.to_role)
-            && same(&text(&other.subnet), &text(&rule.subnet))
+            && same_text(&text(&other.subnet), &text(&rule.subnet))
             // "FW-#" and "fw-#" are different naming standards.
             && text(&other.pattern).trim() == text(&rule.pattern).trim()
     })
@@ -307,23 +311,20 @@ impl<'a> Facts<'a> {
         self.graph.devices()[position]
     }
 
-    /// Whether a normalised word names the device: its role, or without one its type.
-    fn plays(&self, position: usize, word: &str) -> bool {
-        match self.roles[position].as_str() {
-            "" => self.device(position).device_type.as_str() == word,
-            role => role == word,
-        }
+    /// Whether a word names the device: its role, or without one its type.
+    fn plays(&self, position: usize, term: &Term) -> bool {
+        term.names(self.device(position), &self.roles[position])
     }
 
-    fn players(&self, word: &str) -> Vec<usize> {
-        (0..self.roles.len()).filter(|&i| self.plays(i, word)).collect()
+    fn players(&self, term: &Term) -> Vec<usize> {
+        (0..self.roles.len()).filter(|&i| self.plays(i, term)).collect()
     }
 
-    /// Devices that count as `word` by role or by type. "Two firewalls" is about
+    /// Devices that count as a word by role or by type. "Two firewalls" is about
     /// the kind of box, whatever role it plays.
-    fn counted(&self, word: &str) -> Vec<usize> {
+    fn counted(&self, term: &Term) -> Vec<usize> {
         (0..self.roles.len())
-            .filter(|&i| self.roles[i] == word || self.device(i).device_type.as_str() == word)
+            .filter(|&i| term.is_role(&self.roles[i]) || term.is_kind(self.device(i)))
             .collect()
     }
 
@@ -331,8 +332,8 @@ impl<'a> Facts<'a> {
         self.components.get_or_init(|| self.graph.components())
     }
 
-    fn neighbours_playing(&self, position: usize, word: &str) -> usize {
-        self.graph.neighbours(position).into_iter().filter(|&n| self.plays(n, word)).count()
+    fn neighbours_playing(&self, position: usize, term: &Term) -> usize {
+        self.graph.neighbours(position).into_iter().filter(|&n| self.plays(n, term)).count()
     }
 
     /// The subnets a placement rule accepts: by name, exact range, or VLAN.
@@ -380,7 +381,7 @@ impl<'a> Facts<'a> {
         if !is_checkable(rule) {
             return None;
         }
-        let (from, to) = (normal(&rule.from_role), normal(&rule.to_role));
+        let (from, to) = (Term::new(&rule.from_role), Term::new(&rule.to_role));
         let mut shortfall = None;
         let offenders: Vec<usize> = match &rule.kind {
             RuleKind::Count => {
@@ -401,9 +402,8 @@ impl<'a> Facts<'a> {
                     targets[components[i]] += 1;
                 }
                 // A device does not reach itself, for "no core may reach a core".
-                let own = usize::from(from == to);
                 let mut players = self.players(&from);
-                players.retain(|&i| targets[components[i]] > own);
+                players.retain(|&i| targets[components[i]] > usize::from(self.plays(i, &to)));
                 players
             }
             RuleKind::Placement => {

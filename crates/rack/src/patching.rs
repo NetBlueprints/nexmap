@@ -243,17 +243,19 @@ pub fn plan_patches(document: &Document, unit: LengthUnit) -> PatchPlan {
 impl PatchPlan {
     /// Adds the planned cables. Returns how many.
     pub fn apply(&self, document: &mut Document) -> usize {
+        let before = document.rack_cables.len();
         document.rack_cables.extend(self.patches.iter().map(|p| RackCable {
             label: Some(p.label.clone()),
             length_ft: p.length_ft,
             ..RackCable::new(p.a.clone(), p.b.clone(), DEFAULT_COLOUR)
         }));
-        self.patches.len()
+        document.rack_cables.len() - before
     }
 
-    /// "Patched 3 links. 1 link names a port that is in use." and so on.
-    pub fn summary(&self) -> String {
-        let mut out = match self.patches.len() {
+    /// "Patched 3 links. 1 link names a port that is in use." and so on, where `patched` is
+    /// how many cables were made.
+    pub fn summary(&self, patched: usize) -> String {
+        let mut out = match patched {
             0 if self.already_patched > 0 => "Every link that can be patched already is.".to_owned(),
             0 => "There is nothing to patch.".to_owned(),
             n => format!("Patched {}.", plural(n, "link")),
@@ -340,7 +342,7 @@ mod tests {
         assert_eq!(ends("any"), ("srv-1".into(), "far-0".into()));
         assert_eq!(ends("fibre"), ("srv-2".into(), "far-1".into()));
         assert_eq!(plan.misfits.iter().map(|(link, _)| link.as_str()).collect::<Vec<_>>(), ["bad"]);
-        assert!(plan.summary().contains("1 link names ports that do not fit."), "{}", plan.summary());
+        assert!(plan.summary(0).contains("1 link names ports that do not fit."), "{}", plan.summary(0));
         let mut patched = doc.clone();
         plan.apply(&mut patched);
         assert!(crate::checks::cabling_findings(&patched).iter().all(|f| f.code != crate::checks::MISFIT));
@@ -419,7 +421,7 @@ mod tests {
         ];
         let plan = pair(twice, vec![]);
         assert_eq!((plan.patches.len(), plan.conflicts[0].held_by.as_deref()), (1, Some("P-001")));
-        assert_eq!(plan.summary(), "Patched 1 link. 1 link names a port that is in use.");
+        assert_eq!(plan.summary(1), "Patched 1 link. 1 link names a port that is in use.");
     }
 
     #[test]

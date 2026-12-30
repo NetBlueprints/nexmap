@@ -3,7 +3,7 @@
 
 use nexmap_model::{CustomRule, Document, RuleKind};
 
-use super::{BuiltIn, Facts, is_checkable, normal};
+use super::{BuiltIn, Facts, is_checkable, term::Term};
 use crate::topology::{display_name, is_addressable};
 
 /// A declared rule with nothing in the design to check.
@@ -65,19 +65,19 @@ impl Facts<'_> {
         if !is_checkable(rule) {
             return None;
         }
-        let nobody = |role: &str| self.players(&normal(role)).is_empty().then(|| self.absence(role));
+        let nobody = |role: &str| self.players(&Term::new(role)).is_empty().then(|| self.absence(role));
         let why = match rule.kind {
             // None at all is too few, so a count always has an answer.
             RuleKind::Count | RuleKind::Other(_) => None,
             RuleKind::Connectivity => nobody(&rule.from_role),
             RuleKind::Isolation => nobody(&rule.from_role).or_else(|| nobody(&rule.to_role)),
             RuleKind::Placement => nobody(&rule.from_role).or_else(|| {
-                let mut players = self.players(&normal(&rule.from_role)).into_iter();
+                let mut players = self.players(&Term::new(&rule.from_role)).into_iter();
                 let any = players.any(|i| is_addressable(&self.device(i).device_type));
                 (!any).then(|| format!("No “{}” can have an address of its own.", rule.from_role.trim()))
             }),
             RuleKind::Naming => {
-                self.counted(&normal(&rule.from_role)).is_empty().then(|| self.absence(&rule.from_role))
+                self.counted(&Term::new(&rule.from_role)).is_empty().then(|| self.absence(&rule.from_role))
             }
         }?;
         Some(Unmatched { rule: rule.id.to_string(), word: NO_DEVICE, why })
@@ -86,8 +86,8 @@ impl Facts<'_> {
     /// Why no device goes by this word. Those that are of the type but have a role go by the
     /// role, which is easily missed.
     fn absence(&self, role: &str) -> String {
-        let word = normal(role);
-        let mut others = (0..self.roles.len()).filter(|&i| self.device(i).device_type.as_str() == word);
+        let term = Term::new(role);
+        let mut others = (0..self.roles.len()).filter(|&i| term.is_kind(self.device(i)));
         let Some(first) = others.next().map(|i| self.device(i)) else {
             return format!("This design has no “{}”.", role.trim());
         };

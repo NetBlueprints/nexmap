@@ -423,7 +423,8 @@ fn a_rule_that_matches_no_device_does_not_say_it_is_kept(cx: &mut TestAppContext
     });
     settle(cx);
     bench.press("Why", cx);
-    assert!(sees("rule-why-doors", cx));
+    let (why, list) = (cx.debug_bounds("rule-why-doors").unwrap(), cx.debug_bounds("rule-list").unwrap());
+    assert!(why.bottom() <= list.bottom() && why.top() >= list.top(), "{why:?} in {list:?}");
 
     // Given its type back, it is a server again, and at its place it keeps the rule.
     bench.session.update(cx, |s, cx| {
@@ -436,4 +437,55 @@ fn a_rule_that_matches_no_device_does_not_say_it_is_kept(cx: &mut TestAppContext
     assert!(sees("rules-say-Every rule is kept.", cx));
     run(FixRules, cx);
     assert_eq!(bench.view.read_with(cx, |b, _| b.notice_words()).unwrap(), "Every rule is kept.");
+}
+
+/// "This design has no desktop", said of a design with a PC in it.
+#[gpui_kit::test]
+fn every_name_the_app_has_for_a_type_finds_its_devices_in_a_rule(_: &mut TestAppContext) {
+    use nexmap_engine::rules::{evaluate_rule, parse_rule, unmatched};
+    let one = |kind: &DeviceType| {
+        let mut document = Document::new("Test");
+        let layer = document.layers.at(0).unwrap().id.clone();
+        document.devices.insert(Device { name: "one".into(), ..Device::new(kind.clone(), 0., 0., layer) });
+        document
+    };
+    let finds = |document: &Document, word: &str| {
+        // As it is typed in a sentence, and as it may stand in a file.
+        let read = parse_rule(document, &format!("every {word} is named X-#"));
+        let read = read.unwrap_or_else(|| panic!("{word} is not read"));
+        for rule in [read, make_rule(RuleKind::Naming, word, "X-#", 0)] {
+            assert!(evaluate_rule(document, &rule).is_some(), "{word} finds nothing: {rule:?}");
+            let mut with = document.clone();
+            with.custom_rules.insert(rule);
+            assert_eq!(unmatched(&with), [], "{word}");
+        }
+    };
+    for kind in DeviceType::ALL {
+        let document = one(kind);
+        let shown = nexmap_art::Device::from_slug(kind.as_str()).unwrap().label();
+        for name in [shown, kind.label(), kind.as_str()] {
+            if !name.contains('/') {
+                finds(&document, name);
+                finds(&document, &format!("{}s", name.to_lowercase()));
+            }
+        }
+    }
+    for (kind, words) in [
+        (DeviceType::EndUser, "pc,PCs,computer,computers,workstations,device,devices"),
+        (DeviceType::IpPhone, "phone,phones,telephone"),
+        (DeviceType::Mobile, "mobile,smartphone,smartphones,mobile phones"),
+        (DeviceType::AccessPoint, "ap,APs,access points"),
+        (DeviceType::Switch, "switches"),
+        (DeviceType::Proxy, "proxies"),
+    ] {
+        words.split(',').for_each(|word| finds(&one(&kind), word));
+    }
+    // Neither is a phone: "every phone lives in Voice" would move the smartphone of a guest.
+    let mut tablet = one(&DeviceType::Mobile);
+    let rule = make_rule(RuleKind::Naming, "phone", "X-#", 0);
+    assert_eq!(evaluate_rule(&tablet, &rule), None);
+    let id = tablet.devices.at(0).unwrap().id.clone();
+    tablet.devices.update(id.as_str(), |d| d.set_look("tablet"));
+    finds(&tablet, "tablets");
+    assert_eq!(evaluate_rule(&tablet, &rule), None);
 }

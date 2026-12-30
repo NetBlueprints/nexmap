@@ -35,8 +35,11 @@ pub(crate) fn read(archive: Archive<'_>) -> Result<Table, ImportError> {
     for sheet in &sheets {
         let Some(target) = sheet.attr("r:id").and_then(|id| targets.get(id)) else { continue };
         let Some(page) = parts.xml(target)? else { continue };
-        let mut rows = Vec::new();
+        let (mut numbers, mut rows) = (Vec::new(), Vec::new());
+        let mut number = 0;
         for row in page.descendants_named("row") {
+            // Blank rows are not always written, so each may say where it is.
+            number = row.attr("r").and_then(|r| r.parse().ok()).unwrap_or(number + 1);
             let mut cells: Vec<String> = Vec::new();
             for cell in row.children_named("c") {
                 // Blank cells are not written, so each says where it is.
@@ -51,6 +54,7 @@ pub(crate) fn read(archive: Archive<'_>) -> Result<Table, ImportError> {
             }
             if cells.iter().any(|c| !c.trim().is_empty()) {
                 rows.push(cells);
+                numbers.push(number);
                 if rows.len() >= csv::MOST_READ {
                     break;
                 }
@@ -59,7 +63,7 @@ pub(crate) fn read(archive: Archive<'_>) -> Result<Table, ImportError> {
         if rows.is_empty() {
             continue;
         }
-        let mut table = Table::from_cells(rows, ',')?;
+        let mut table = Table::from_cells((numbers, rows), ',')?;
         if sheets.len() > 1 {
             let others = count(sheets.len() - 1, "other sheet was", "other sheets were");
             table.note = Some(format!(

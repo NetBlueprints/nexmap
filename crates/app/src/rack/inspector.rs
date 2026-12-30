@@ -1361,8 +1361,16 @@ impl RackDesigner {
                 let power = self.work.as_ref().zip(device.rack_id.as_ref());
                 let power =
                     power.and_then(|(work, rack)| work.analysis.rack(rack.as_str())).map(|r| &r.power);
-                let on = power.and_then(|p| p.inputs.get(&device.id)).map(|(_, on)| *on);
-                out = out.child(crate::home::pieces::quiet(nexmap_rack::power::inputs_words(on), cx));
+                let on = power.and_then(|p| p.inputs.get(&device.id)).map_or([true; 2], |(_, on)| *on);
+                let waits = power.map(|p| p.waits_on(&device.id)).unwrap_or_default();
+                let words = nexmap_rack::power::inputs_words(on, &waits);
+                // Both inputs have power, one, or none.
+                let tone = [Tone::Bad, Tone::Warning, Tone::Neutral][on.iter().filter(|on| **on).count()];
+                let words = crate::home::pieces::quiet(words, cx);
+                out = out.child(match tone {
+                    Tone::Neutral => words,
+                    tone => words.text_color(tone.colour(cx)),
+                });
             } else {
                 out = out.child(self.feed_choice(vec![device.id.clone()], now, !source, cx));
             }
@@ -1398,7 +1406,8 @@ impl RackDesigner {
                     format!("{strip} {}", plug.outlet)
                 }
                 None if report.power.strips.is_empty() => "No strip in this rack".into(),
-                None => "No free outlet".into(),
+                None if report.power.has_strip(cord.feed) => "No free outlet".into(),
+                None => format!("No strip on feed {}", cord.feed),
             };
             out = out.child(fact(format!("Cord on {}", report.power.feed_label(cord)), plug, cx));
         }
@@ -1489,11 +1498,9 @@ impl RackDesigner {
     fn put_on_diagram(&mut self, ids: &[Id], cx: &mut Context<Self>) {
         let chosen: HashSet<Id> = ids.iter().cloned().collect();
         let plan = nexmap_rack::onto_diagram::plan_these(self.document(), &chosen);
-        let done = self.edit("Put on the diagram", cx, |d| {
-            plan.apply(d);
-        });
-        if done {
-            self.say(plan.summary(), Tone::Info, cx);
+        let mut came = (0, 0);
+        if self.edit("Put on the diagram", cx, |d| came = plan.apply(d)) {
+            self.say_done(nexmap_rack::onto_diagram::DiagramPlan::summary(came), cx);
         }
     }
 

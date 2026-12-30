@@ -25,6 +25,50 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - **Draw, measure and set a scale without a mouse**: on a floor, the arrow keys move a cross and Enter sets a point.
 - **A file dropped right after a key was pressed** is taken now. Before, nothing happened until the pointer had moved.
 
+## 0.7.3
+
+Small things that the last tests of 0.7.2 found.
+
+- **A power cord that is not drawn yet has the same outlet everywhere**: in the details, in the lists, in what you export,
+  and in the cable tool. The outlet planned for it can be another one than in 0.7.2, as a cord now goes to an outlet of its
+  own size where a strip has several, so print a list of power cords again if yours says **planned**; cords you drew
+  stay where they are, and so do their labels.
+- **You see the gear in 3D from high at a corner too.** With the sides on, roofs, sides and bases fade when together they
+  would fill the picture. After a turn close by, the camera comes back to where you were.
+- **Import a spreadsheet** understands a list of parts: **Item** is the name and **Qty** says how many devices a row adds.
+  A quantity that is no whole number, such as 1.5, adds one, and the row says so.
+
+### Fixed
+
+- A rule about "every desktop" said that the design has none, though there was one. Rules now know a type by every name
+  that NexMap shows for it, and by the usual other ones, such as "PCs", "phones" and "access points", without quotes.
+  "Every device" is about all of them. So a rule you have can now find something to fix that it passed over.
+- "No free outlet" is only said where there is a strip. A feed without one says "No strip on feed B".
+- A power supply without an outlet no longer says that the other one carries on if it fails. It says that it gives no power
+  until it is plugged in.
+- The inputs of a transfer switch have a planned outlet while their cords are not drawn, and the lists name it. With one
+  input drawn, it says in red that it goes down with that feed.
+- A transfer switch that finds no outlet on a strip says "no free outlet", as other gear does, and counts so in the
+  score, in the test of a feed and in the lists. Gear in it goes down with the feed that is left.
+- Gear is planned into a transfer switch with only one live input last, and such a switch counts in the score and in the
+  test of a feed, so some scores fall.
+- The next power cord that is offered no longer takes an outlet where other gear is planned. If no outlet is free for
+  it, that is said instead.
+- The note after an import, a paste, a parts list or a patch counts what the design has gained, and not what was planned.
+- "1 device on one power feed" names its rack where there are several.
+- **Paste a parts list** says "Not used: X" for a lone X, beside an item or before it. It said nothing.
+- "strip" finds the upright power strips in the library of the racks.
+- **Why** on the last rule of the list opens where you see it.
+- An import that you undo takes its note along, which still said what was imported. So does **Put on the diagram**.
+- A rule that you have under another name is no longer passed over in silence. NexMap says that it is there already, and
+  as which.
+- Adding the gear of the racks to a diagram you had not opened yet shows it. The diagram opened very small, on an empty
+  place.
+- "Row 7" in the notes of an import is row 7 of your sheet, with the headings and blank rows counted.
+- From the empty racks of a project with only a diagram, or with nothing in it yet, Esc and the title bar lead back to
+  the diagram.
+- Cells pasted in a field of one line keep a space between them. The tab was not to be seen.
+
 ## 0.7.2
 
 What NexMap says about your design is now the same everywhere, and true.

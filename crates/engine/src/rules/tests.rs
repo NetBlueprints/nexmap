@@ -587,3 +587,114 @@ fn built_in_rules_say_nothing_about_an_empty_design() {
     let words: Vec<_> = unmatched(&document).iter().map(|u| u.word).collect();
     assert_eq!(words, ["No device matches", "No device matches", "No device matches", "No subnets yet"]);
 }
+
+#[test]
+fn a_type_goes_by_all_its_names_in_every_kind_of_rule() {
+    let design = Design::new()
+        .device(DeviceType::EndUser, "pc", |_| {})
+        .device(DeviceType::AccessPoint, "ap", |_| {})
+        .device(DeviceType::Switch, "sw", role("core"))
+        .device(DeviceType::Mobile, "phone", |_| {})
+        .links(&[("pc", "sw"), ("ap", "sw")]);
+    let read = |sentence: &str| parse_rule(&design.0, sentence).unwrap();
+    // The word stays as it was typed, in the singular.
+    let rule = read("every access point connects to at least 2 core");
+    assert_eq!((rule.from_role.as_str(), broken(&design, &rule)), ("access point", vec!["ap".to_owned()]));
+    assert_eq!(read("no phones may reach desktops").to_role, "desktop");
+    assert_eq!(broken(&design, &read("no PC may reach access points")), ["pc"]);
+    assert_eq!(broken(&design, &read("every device is named X-#")), ["pc", "ap", "sw", "phone"]);
+    assert_eq!(broken(&design, &isolate("device", "core")), ["pc", "ap"], "core reaches no other core");
+    assert_eq!(evaluate_rule(&design.0, &read("at least 2 computers")).unwrap().shortfall, Some(1));
+    // The same devices under two names are one rule.
+    let mut document = design.0;
+    document.custom_rules.insert(connect("desktop", "core", 1));
+    assert!(find_restated(&document, &connect("PCs", "core", 2)).is_some());
+    assert!(find_restated(&document, &connect("laptop", "core", 1)).is_none());
+}
+
+/// "Fix" moves what a rule names, so a word with two meanings names the sure one.
+#[test]
+fn a_word_that_can_be_read_in_two_ways_names_only_what_it_surely_means() {
+    let look = |look: &'static str| move |d: &mut Device| d.set_look(look);
+    let design = Design::new()
+        .device(DeviceType::IpPhone, "desk phone", |_| {})
+        .device(DeviceType::ConferenceUnit, "video bar", |_| {})
+        .device(DeviceType::Mobile, "smartphone", |_| {})
+        .device(DeviceType::Mobile, "tablet", look("tablet"))
+        .device(DeviceType::Mobile, "scanner", look("scanner"))
+        .device(DeviceType::PhoneSystem, "pbx", |_| {})
+        .device(DeviceType::Machine, "arm", look("robot"))
+        .device(DeviceType::Machine, "lathe", look("tool"))
+        .device(DeviceType::PointOfSale, "till", look("till"))
+        .device(DeviceType::PointOfSale, "card terminal", look("card"))
+        .device(DeviceType::Isp, "provider", |_| {})
+        .device(DeviceType::Cloud, "globe", look("internet"))
+        .device(DeviceType::Cloud, "cloud", |_| {})
+        .device(DeviceType::Switch, "switch", |_| {})
+        .device(DeviceType::Storage, "tapes", look("tape"))
+        .device(DeviceType::OpticalMux, "mux", |_| {})
+        .device(DeviceType::EndUser, "pc", |_| {})
+        .device(DeviceType::Laptop, "laptop", |_| {})
+        .device(DeviceType::Generic, "box", |_| {});
+    let named = |word: &str| -> Vec<String> {
+        design.0.devices.iter().filter(|d| repair::plays(d, word)).map(|d| d.name.clone()).collect()
+    };
+    for (words, devices) in [
+        ("phone,phones,telephones,desk phone,IP phones,voip", vec!["desk phone"]),
+        ("smartphone,mobile phones,cell phone", vec!["smartphone"]),
+        ("tablets", vec!["tablet"]),
+        ("mobile", vec!["smartphone", "tablet", "scanner"]),
+        ("robots", vec!["arm"]),
+        ("machines", vec!["arm", "lathe"]),
+        ("tills", vec!["till"]),
+        ("point of sale", vec!["till", "card terminal"]),
+        ("internet", vec!["provider", "globe"]),
+        ("L3 switch,L2 switches,SAN,DWDM,CWDM", vec![]),
+        ("switches", vec!["switch"]),
+        ("desktops,PC,computers,workstation", vec!["pc"]),
+        ("notebook", vec!["laptop"]),
+        ("node", vec!["box"]),
+    ] {
+        for word in words.split(',') {
+            assert_eq!(named(word), devices, "{word}");
+        }
+    }
+    assert_eq!(named("every device").len(), 0);
+    assert_eq!(named("devices").len(), design.0.devices.len());
+}
+
+#[test]
+fn roles_that_people_tell_apart_stay_apart_in_a_rule() {
+    for (kind, one, other) in [
+        (DeviceType::EndUser, "PC", "Workstation"),
+        (DeviceType::Switch, "L2 switch", "L3 switch"),
+        (DeviceType::VideoRecorder, "NVR", "DVR"),
+        (DeviceType::IntrusionDetection, "IDS", "IPS"),
+        (DeviceType::WebApp, "Web app", "Website"),
+        (DeviceType::IpPhone, "Phone", "Smartphone"),
+    ] {
+        let mut device = Device::new(kind, 0., 0., "layer".into());
+        device.role = Some(other.into());
+        assert!(!repair::plays(&device, one), "{one} is no {other}");
+        assert!(repair::plays(&device, other), "{other}");
+        let mut document = Document::new("Test");
+        document.custom_rules.insert(connect(one, "core", 1));
+        assert!(find_restated(&document, &connect(other, "core", 2)).is_none(), "{one} and {other}");
+    }
+}
+
+#[test]
+fn a_role_that_names_a_type_is_known_by_its_other_names_too() {
+    let design = Design::new().device(DeviceType::EndUser, "a", role("PC")).device(
+        DeviceType::EndUser,
+        "b",
+        role("Reception"),
+    );
+    let mut document = design.0;
+    document.custom_rules.insert(make_rule(RuleKind::Isolation, "desktop", "server", 0));
+    assert_eq!(unmatched(&document)[0].why, "This design has no “server”.");
+    document.custom_rules = Default::default();
+    document.devices.remove("a");
+    document.custom_rules.insert(connect("desktop", "server", 1));
+    assert!(unmatched(&document)[0].why.contains("is “Reception”"), "it has one, that goes by its role");
+}

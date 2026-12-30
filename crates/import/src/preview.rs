@@ -122,6 +122,8 @@ pub struct Change {
     pub source: Option<String>,
     /// What to look at before it is added, such as a name that is there already.
     pub about: Option<String>,
+    /// What the table asks for that is no number of devices, and what comes of it.
+    pub amount: Option<String>,
     /// Changes that must be on as well: a link needs its new devices.
     pub needs: Vec<String>,
     pub edits: Vec<Edit>,
@@ -146,6 +148,7 @@ impl Change {
             to,
             source: None,
             about: None,
+            amount: None,
             needs: Vec::new(),
             edits: vec![edit],
         }
@@ -172,6 +175,15 @@ impl Change {
         ];
         let about = about.into_iter().flatten().collect::<Vec<_>>().join(" · ");
         Self::new(id, Group::New, "Links", label, about, Edit::AddLink(Box::new(link)))
+    }
+
+    /// Whether it brings something new, and does not only change what is there.
+    fn adds(&self) -> bool {
+        use Edit::*;
+        let new = |edit: &Edit| {
+            matches!(edit, AddDevice(_) | AddLink(_) | AddVlan(_) | AddSubnet(_) | AddCable(_) | AddObject(_))
+        };
+        self.edits.iter().any(new)
     }
 }
 
@@ -218,6 +230,8 @@ pub struct Withheld {
 #[derive(Debug, Default)]
 pub(crate) struct Plan {
     pub changes: Vec<Change>,
+    /// Rows that bring another number of devices than they ask for.
+    pub amounts: Notes,
     pub notes: Notes,
     pub skipped: usize,
     /// Cables left out as a port they name is not in the design.
@@ -240,6 +254,9 @@ pub struct Preview {
     pub changes: Vec<Change>,
     /// What was left out and why, and anything else worth knowing.
     pub notes: Vec<String>,
+    /// How many of the notes, from the first, say that a row brings another number of devices
+    /// than it asks for. Those are to be seen before anything is brought in.
+    pub amounts: usize,
     /// Rows, hosts or entries that were not used.
     pub skipped: usize,
     /// Cables of a list that are left out as a port they name is not in the design. See
@@ -271,6 +288,8 @@ pub struct Applied {
     pub objects: usize,
     /// Changes that were made, additions included.
     pub changes: usize,
+    /// Those of them that only changed what was there.
+    pub updates: usize,
 }
 
 /// How many objects the chosen changes would add.
@@ -293,6 +312,7 @@ impl Preview {
             source,
             changes: Vec::new(),
             notes: Vec::new(),
+            amounts: 0,
             skipped: 0,
             missing_ports: 0,
             withheld: Vec::new(),
@@ -340,7 +360,9 @@ impl Preview {
         self.withhold(&mut plan);
         self.changes = plan.changes;
         // They may repeat a word of the file.
-        self.notes = plan.notes.into_lines();
+        self.notes = plan.amounts.into_lines();
+        self.amounts = self.notes.len();
+        self.notes.extend(plan.notes.into_lines());
         for note in &mut self.notes {
             *note = hidden(note);
         }
@@ -350,6 +372,7 @@ impl Preview {
                 .into_iter()
                 .chain(&mut change.from)
                 .chain(&mut change.source)
+                .chain(&mut change.amount)
             {
                 *words = hidden(words);
             }
@@ -448,7 +471,6 @@ impl Preview {
     pub fn totals(&self) -> Totals {
         let mut totals = Totals::default();
         for change in self.chosen() {
-            let mut adds = false;
             for edit in &change.edits {
                 let counter = match edit {
                     Edit::AddDevice(_) => &mut totals.devices,
@@ -460,9 +482,8 @@ impl Preview {
                     _ => continue,
                 };
                 *counter += 1;
-                adds = true;
             }
-            totals.updates += usize::from(!adds);
+            totals.updates += usize::from(!change.adds());
         }
         totals
     }
@@ -518,6 +539,7 @@ impl Preview {
             }
         }
         applied.changes = made.iter().filter(|m| **m).count();
+        applied.updates = chosen.iter().zip(&made).filter(|(c, made)| **made && !c.adds()).count();
         applied
     }
 

@@ -22,7 +22,7 @@ use crate::{
     layout::{CHANNEL_MM, Row, UNIT_MM},
     parts::supplies_of,
     placement::{Fixing, Slot},
-    power::{is_battery, is_outlet, keep_feeds, leads, planned_feeds, share_feeds},
+    power::{RackPower, is_battery, is_outlet, keep_feeds, leads, planned_feeds, share_feeds},
     solid::Seat,
     trace::Wiring,
 };
@@ -421,10 +421,10 @@ pub fn following(document: &Document, a: &PortRef, b: &PortRef) -> Vec<(PortRef,
     if a.device_id == b.device_id {
         return Vec::new();
     }
-    if let Some(cords) = next_cords(document, a, b) {
+    if let Some((cords, _)) = next_cords(document, a, b) {
         return cords;
     }
-    if let Some(cords) = next_cords(document, b, a) {
+    if let Some((cords, _)) = next_cords(document, b, a) {
         return cords.into_iter().map(|(a, b)| (b, a)).collect();
     }
     let rest = |at: &PortRef| -> Vec<PortRef> {
@@ -459,10 +459,20 @@ pub fn following(document: &Document, a: &PortRef, b: &PortRef) -> Vec<(PortRef,
     pairs.filter(|(a, b)| !used.contains(a) && !used.contains(b) && fits(a, b)).collect()
 }
 
+/// The next supply of a unit that no outlet is left for, and the feed that has none, after a cord
+/// was put in one of the others.
+pub fn left_without(document: &Document, a: &PortRef, b: &PortRef) -> Option<(PortRef, Feed)> {
+    let (_, without) = next_cords(document, a, b).or_else(|| next_cords(document, b, a))?;
+    without
+}
+
+type Cords = (Vec<(PortRef, PortRef)>, Option<(PortRef, Feed)>);
+
 /// Where the other supplies of a unit go after one is in an outlet: each on the feed it is planned
 /// on, see [`planned_feeds`], as two on one feed go dark together. Where that has no outlet in
-/// this rack, nothing more is offered. `None` where this is no such cord.
-fn next_cords(document: &Document, supply: &PortRef, outlet: &PortRef) -> Option<Vec<(PortRef, PortRef)>> {
+/// this rack, or only outlets that are planned for other gear, nothing is offered for it, and the
+/// first of them is told. `None` where this is no such cord.
+fn next_cords(document: &Document, supply: &PortRef, outlet: &PortRef) -> Option<Cords> {
     let unit = document.devices.get(supply.device_id.as_str())?;
     let source = document.devices.get(outlet.device_id.as_str())?;
     if source.device_type != DeviceType::Ups
@@ -516,9 +526,21 @@ fn next_cords(document: &Document, supply: &PortRef, outlet: &PortRef) -> Option
     if here == [true; 2] && sources.iter().all(Vec::is_empty) {
         return None;
     }
+    // Where the plan has them comes first, so that the details and the lists name the same outlet.
+    let fleet = Fleet::new(with);
+    let rack = unit.rack_id.as_ref().and_then(|id| document.racks.get(id.as_str()));
+    let plan = rack.map(|rack| RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads));
     let mut used = used_ports(document);
     used.insert(outlet.clone());
-    let mut out = Vec::new();
+    // Where the plan has the cords of other gear is for those.
+    let plugs = plan
+        .iter()
+        .flat_map(|p| p.cords.iter().chain(p.into_switches()))
+        .filter(|c| c.device != unit.id)
+        .filter_map(|c| c.plug.as_ref());
+    let meant: HashSet<PortRef> =
+        plugs.map(|p| PortRef { device_id: p.strip.clone(), iface_id: p.port.clone() }).collect();
+    let (mut out, mut without) = (Vec::new(), None);
     // Those after it, and then those before.
     for i in (first + 1..inlets.len()).chain(0..first) {
         let inlet = inlets[i];
@@ -527,13 +549,28 @@ fn next_cords(document: &Document, supply: &PortRef, outlet: &PortRef) -> Option
             continue;
         }
         let takes = Some(connector(unit, inlet));
-        let Some(to) = sources[feeds[i] as usize].iter().find_map(|s| first_free(s, &used, takes)) else {
-            break;
+        let sources = &sources[feeds[i] as usize];
+        let own = plan.as_ref().and_then(|plan| plan.cord_in(&unit.id, &supplies[i].part.id));
+        let planned = own.and_then(|cord| {
+            let plug = cord.plug.as_ref()?;
+            let source = sources.iter().find(|s| s.id == plug.strip)?;
+            let port = connector(source, source.interface(plug.port.as_str())?);
+            let at = PortRef { device_id: plug.strip.clone(), iface_id: plug.port.clone() };
+            (!used.contains(&at) && takes.is_some_and(|takes| fits(port, takes))).then_some(at)
+        });
+        let free = |used: &HashSet<PortRef>| sources.iter().find_map(|s| first_free(s, used, takes));
+        // The lists say that no outlet is free for it.
+        let is_full = own.is_some_and(|c| plan.as_ref().is_some_and(|p| p.finds_no_outlet(c)));
+        let Some(to) = planned.or_else(|| if is_full { None } else { free(&(&used | &meant)) }) else {
+            if !sources.is_empty() && without.is_none() {
+                without = Some((from, feeds[i]));
+            }
+            continue;
         };
         used.insert(to.clone());
         out.push((from, to));
     }
-    Some(out)
+    Some((out, without))
 }
 
 /// Joins several pairs of ports in one colour. All of them, or none. Returns the

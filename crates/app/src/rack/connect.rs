@@ -16,7 +16,9 @@ use nexmap_art::Icon;
 use nexmap_engine::fit::{Connector, connector, fits};
 use nexmap_model::{Device, Document, Id, PortRef};
 use nexmap_rack::{
-    cabling::{COLOURS, ConnectError, Plug, check_move, first_free, following, move_end, used_ports},
+    cabling::{
+        COLOURS, ConnectError, Plug, check_move, first_free, following, left_without, move_end, used_ports,
+    },
     placement::Slot,
 };
 
@@ -50,6 +52,8 @@ pub(super) struct Run {
     /// The answer that is given for each pair, when something goes in between.
     pub key: Option<&'static str>,
     pub next: Vec<(PortRef, PortRef)>,
+    /// The next supply that no outlet is left for, while there is nothing to go on with.
+    pub without: Option<String>,
 }
 
 impl RackDesigner {
@@ -104,6 +108,19 @@ impl RackDesigner {
         let found = self.start_found.as_ref().filter(|found| found.device_id == from.device_id);
         let from = found.unwrap_or(from);
         let to = self.port_meant(hit, Some(from));
+        // Gear that is pressed, and not a port of it, leaves it to the plan of the power. The port
+        // it began at may be of another kind, so that nothing there fits it.
+        let gear = match hit {
+            Hit::Device(id) if self.cable_tool && *id != from.device_id => {
+                Some(PortRef { device_id: id.clone(), iface_id: Id::from("") })
+            }
+            _ => None,
+        };
+        let open = [found.is_some(), gear.is_some()];
+        if let Some(planned) = gear.as_ref().or(to.as_ref()).and_then(|to| self.as_planned([from, to], open))
+        {
+            return Some(planned);
+        }
         let fits = |a: &PortRef, b: &PortRef| self.may_connect(a, b).is_ok();
         if found.is_some()
             && !to.as_ref().is_some_and(|to| fits(from, to))
@@ -123,6 +140,26 @@ impl RackDesigner {
             }
         }
         to.map(|to| (from.clone(), to))
+    }
+
+    /// The ends of a power cord where the details and the lists count it, as far as an end is open.
+    fn as_planned(&self, ends: [&PortRef; 2], open: [bool; 2]) -> Option<(PortRef, PortRef)> {
+        let work = self.work.as_ref()?;
+        let planned = |unit: usize| {
+            let source = 1 - unit;
+            let device = self.floor.device(&ends[unit].device_id)?;
+            let power = &work.analysis.rack(device.rack_id.as_ref()?.as_str())?.power;
+            power.planned_between(&device.id, &ends[source].device_id).find_map(|(supply, plug)| {
+                let inlet = device.ports_of(supply).next()?;
+                let mut pair = ends.map(Clone::clone);
+                pair[unit].iface_id = inlet.id.clone();
+                pair[source].iface_id = plug.port.clone();
+                let stays = |i: usize| open[i] || pair[i] == *ends[i];
+                let [a, b] = pair.clone();
+                (stays(0) && stays(1) && self.may_connect(&a, &b).is_ok()).then_some((a, b))
+            })
+        };
+        planned(0).or_else(|| planned(1))
     }
 
     /// What a port takes, while it is there.
@@ -211,8 +248,8 @@ impl RackDesigner {
 
     /// Remembers a new cable, so the run can be carried on.
     pub(super) fn start_run(&mut self, a: PortRef, b: PortRef, key: Option<&'static str>) {
-        let next = following(self.document(), &a, &b);
-        self.run = Some(Run { last: (a, b), key, next });
+        let (next, without) = self.after(&a, &b);
+        self.run = Some(Run { last: (a, b), key, next, without });
     }
 
     /// Keeps the run in step with the design. It goes with the cable it began with.
@@ -220,9 +257,20 @@ impl RackDesigner {
         let Some(run) = self.run.take() else { return };
         let (a, b) = &run.last;
         if self.document().rack_cables.iter().any(|c| c.a_end == *a && c.b_end == *b) {
-            let next = following(self.document(), a, b);
-            self.run = Some(Run { next, ..run });
+            let (next, without) = self.after(a, b);
+            self.run = Some(Run { next, without, ..run });
         }
+    }
+
+    /// What can follow a cable, or why nothing does where a supply still waits for its cord.
+    fn after(&self, a: &PortRef, b: &PortRef) -> (Vec<(PortRef, PortRef)>, Option<String>) {
+        let next = following(self.document(), a, b);
+        let without = next.is_empty().then(|| left_without(self.document(), a, b)).flatten();
+        let words = without.map(|(inlet, feed)| {
+            let (device, port) = self.port_name(&inlet);
+            format!("No free outlet on feed {feed} for {device} {port}")
+        });
+        (next, words)
     }
 
     /// Joins the next pairs of ports like the last one, as one step.
@@ -232,6 +280,9 @@ impl RackDesigner {
         };
         let pairs: Vec<_> = run.next.iter().take(most).cloned().collect();
         if pairs.is_empty() {
+            if let Some(words) = &run.without {
+                return self.refuse(format!("{words}."), cx);
+            }
             return self.refuse("There are no more free ports side by side to connect.", cx);
         }
         let key = run.key;
@@ -252,10 +303,15 @@ impl RackDesigner {
     /// Offers the next pair of ports after a cable has been made.
     pub(super) fn render_run(&self, cx: &mut Context<Self>) -> Option<Div> {
         let run = self.run.as_ref()?;
-        let (a, b) = run.next.first()?;
-        let theme = cx.theme();
-        let [(a, pa), (b, pb)] = [a, b].map(|p| self.port_name(p));
         let left = run.next.len();
+        let words = match run.next.first() {
+            Some((a, b)) => {
+                let [(a, pa), (b, pb)] = [a, b].map(|p| self.port_name(p));
+                format!("{a} {pa} → {b} {pb}")
+            }
+            None => run.without.clone()?,
+        };
+        let theme = cx.theme();
         Some(
             div()
                 .debug_selector(|| "rack-run".into())
@@ -273,23 +329,20 @@ impl RackDesigner {
                 .shadow_md()
                 .text_sm()
                 .occlude()
-                .child(div().flex_none().text_color(theme.muted_foreground).child("Next"))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .font_family(MONO)
-                        .text_xs()
-                        .child(format!("{a} {pa} → {b} {pb}")),
-                )
-                .child(
-                    Button::new("rack-run-one")
-                        .outline()
-                        .xsmall()
-                        .label("Connect")
-                        .tooltip("Carry on the run with the next two ports")
-                        .on_click(cx.listener(|this, _, _, cx| this.continue_run(1, cx))),
-                )
+                .map(|el| match left {
+                    0 => el.child(div().min_w_0().truncate().child(words)),
+                    _ => el
+                        .child(div().flex_none().text_color(theme.muted_foreground).child("Next"))
+                        .child(div().min_w_0().truncate().font_family(MONO).text_xs().child(words))
+                        .child(
+                            Button::new("rack-run-one")
+                                .outline()
+                                .xsmall()
+                                .label("Connect")
+                                .tooltip("Carry on the run with the next two ports")
+                                .on_click(cx.listener(|this, _, _, cx| this.continue_run(1, cx))),
+                        ),
+                })
                 .when(left > 1, |el| {
                     el.child(
                         Button::new("rack-run-all")

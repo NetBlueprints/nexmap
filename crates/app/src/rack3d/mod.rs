@@ -113,6 +113,8 @@ struct Eye {
     from: Option<(Camera, Instant)>,
     /// Keeps the racks in view until the person moves the camera.
     fits: bool,
+    /// The distance asked for, while the camera has to stay farther off than that.
+    asked: Option<f32>,
     size: (f32, f32),
     moved: Option<Instant>,
     /// How much detail to leave out while it moves, above 1.
@@ -123,6 +125,23 @@ impl Eye {
     /// Pixels to a millimetre at the middle of the picture.
     fn scale(&self) -> f64 {
         f64::from(self.now.frame(self.size.0, self.size.1).scale_at(self.now.distance))
+    }
+
+    /// Before a side the camera stays farther off than before a front. Turned on, it goes in again
+    /// as far as it was, unless somebody has gone nearer or farther since.
+    fn kept_off(&mut self, from: Camera, mut to: Camera, hull: Option<Box3>) -> Camera {
+        let is_zoom = to.distance != from.distance;
+        let asked = self.asked.filter(|_| !is_zoom).unwrap_or(to.distance);
+        to.distance = asked;
+        if let Some(hull) = hull {
+            to.keep_near(&hull);
+        }
+        self.asked = match is_zoom {
+            // In as far as it goes changes nothing.
+            true => self.asked.filter(|_| to.distance == from.distance),
+            false => (to.distance > asked).then_some(asked),
+        };
+        to
     }
 
     /// Leaves out more while the picture takes too long to draw, and less again
@@ -321,12 +340,29 @@ impl RackDesigner {
 
     /// Goes to a camera, smoothly unless motion is reduced.
     fn fly(&mut self, mut to: Camera, fits: bool, cx: &mut Context<Self>) {
-        self.leave_hover(cx);
         if let Some(hull) = self.hull().filter(|_| !fits) {
             to.keep_near(&hull);
         }
+        self.fly_on(to, fits, None, cx);
+    }
+
+    /// The same from where it is going, so that quick presses of a key add up.
+    fn go_on(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Camera, (f32, f32))) {
+        let hull = self.hull();
+        let (to, asked) = {
+            let mut eye = self.space.eye.borrow_mut();
+            let (from, mut to) = (eye.to, eye.to);
+            change(&mut to, eye.size);
+            (eye.kept_off(from, to, hull), eye.asked)
+        };
+        self.fly_on(to, false, asked, cx);
+    }
+
+    fn fly_on(&mut self, to: Camera, fits: bool, asked: Option<f32>, cx: &mut Context<Self>) {
+        self.leave_hover(cx);
         let mut eye = self.space.eye.borrow_mut();
         eye.to = to;
+        eye.asked = asked;
         eye.fits = fits;
         eye.from =
             (Motion::of(cx).moves() && eye.size.0 > 0.).then(|| (eye.now, cx.background_executor().now()));
@@ -358,9 +394,8 @@ impl RackDesigner {
         let mut eye = self.space.eye.borrow_mut();
         let (mut camera, size) = (eye.now, eye.size);
         change(&mut camera, size);
-        if let Some(hull) = hull {
-            camera.keep_near(&hull);
-        }
+        let from = eye.now;
+        let camera = eye.kept_off(from, camera, hull);
         (eye.now, eye.to) = (camera, camera);
         eye.fits = false;
         eye.from = None;
@@ -575,12 +610,18 @@ impl RackDesigner {
 
     /// The picture as it is now.
     pub(super) fn frame(&self) -> Frame {
+        let frame = self.bare_frame();
+        self.space.room.veiled(frame, |i| self.sees(i), self.space.panels)
+    }
+
+    /// The same for who does not look at the cabinets.
+    fn bare_frame(&self) -> Frame {
         let eye = self.space.eye.borrow();
         eye.now.frame(eye.size.0, eye.size.1)
     }
 
     fn sight(&self, at: Flat) -> (V3, V3) {
-        let frame = self.frame();
+        let frame = self.bare_frame();
         (frame.eye, frame.ray(at.x as f32, at.y as f32).unit())
     }
 

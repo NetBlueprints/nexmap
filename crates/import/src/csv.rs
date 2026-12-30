@@ -80,6 +80,7 @@ pub enum Field {
     Length,
     LengthUnit,
     Label,
+    Quantity,
 }
 
 impl Field {
@@ -126,11 +127,18 @@ impl Field {
             Self::Length => "Length",
             Self::LengthUnit => "Unit of length",
             Self::Label => "Label",
+            Self::Quantity => "Quantity",
         }
     }
 }
 
 type Headings = &'static [(Field, &'static [&'static str])];
+
+/// Rows of a list of parts that ask for more are more likely a slip than so much gear.
+const MOST_OF_ONE: usize = 100;
+/// What a list of parts calls its gear, where no column holds a name. The last ones are notes
+/// in any table that does not count things.
+const ITEMS: [&str; 7] = ["item", "items", "item_name", "product", "article", "description", "details"];
 
 /// The headings each field goes by. A heading is used once, by the first field
 /// that wants it, so the order matters.
@@ -139,6 +147,7 @@ const DEVICES: Headings = &[
         Field::Name,
         &["name", "device", "hostname", "host", "device_name", "asset_name", "host_name", "computer_name"],
     ),
+    (Field::Quantity, &["qty", "quantity", "count", "amount", "pcs", "pieces"]),
     (Field::Type, &["type", "device_type", "device_role", "role", "kind"]),
     (Field::Vendor, &["vendor", "manufacturer", "make", "brand"]),
     (
@@ -394,6 +403,14 @@ fn guess_columns(kind: TableKind, headings: &[String]) -> HashMap<Field, usize> 
             columns.insert(*field, column);
         }
     }
+    if kind == TableKind::Devices && !columns.contains_key(&Field::Name) {
+        let known = if columns.contains_key(&Field::Quantity) { &ITEMS[..] } else { &ITEMS[..5] };
+        let item = known.iter().find_map(|name| keys.iter().position(|key| key == name));
+        if let Some(item) = item {
+            columns.retain(|_, column| *column != item);
+            columns.insert(Field::Name, item);
+        }
+    }
     columns
 }
 
@@ -410,6 +427,9 @@ pub struct Table {
     headings: Vec<String>,
     rows: Vec<Vec<String>>,
     columns: HashMap<Field, usize>,
+    /// Which row of the sheet each row is, from the first above the headings on. Blank ones
+    /// are not read, and count.
+    numbers: Vec<usize>,
     cut: bool,
     /// Ports that a list of cables names and the design does not have are made.
     pub make_ports: bool,
@@ -424,7 +444,7 @@ impl Table {
         let first = detect_delimiter(text);
         // A title has none of the signs that part the cells below it, or others.
         let has_headings = |d: &char| {
-            let head = split_cells(text, *d, HEAD);
+            let (_, head) = split_cells(text, *d, HEAD);
             head.get(heading_row(&head)).is_some_and(|row| names_enough(row))
         };
         let delimiter = [first, ',', ';', '\t'].into_iter().find(has_headings);
@@ -435,8 +455,9 @@ impl Table {
         Self::from_cells(split_cells(text, delimiter, MOST_READ), delimiter)
     }
 
-    /// A table from its rows, with its headings somewhere among the first of them.
-    pub(crate) fn from_cells(mut cells: Vec<Vec<String>>, delimiter: char) -> Result<Self, ImportError> {
+    /// A table from its rows and their numbers in the sheet, with its headings somewhere among
+    /// the first of them.
+    pub(crate) fn from_cells((numbers, mut cells): Cells, delimiter: char) -> Result<Self, ImportError> {
         if cells.is_empty() {
             return Err(ImportError::NoHeadings);
         }
@@ -452,6 +473,7 @@ impl Table {
             headings: Vec::new(),
             rows: Vec::new(),
             columns: HashMap::new(),
+            numbers,
             cut,
             make_ports: false,
             keep_secrets: false,
@@ -470,6 +492,24 @@ impl Table {
         self.rows = rows;
         self.kind = TableKind::detect(&self.headings);
         self.columns = guess_columns(self.kind, &self.headings);
+        self.pass_by_numbers();
+    }
+
+    /// Below "Item" may stand only the number of the line. The gear is in another column then.
+    fn pass_by_numbers(&mut self) {
+        let Some(at) = self.column(Field::Name).filter(|_| self.kind == TableKind::Devices) else { return };
+        let cells = || self.rows.iter().filter_map(|row| row.get(at)).filter(|c| !c.trim().is_empty());
+        let is_number = |cell: &String| cell.trim().trim_end_matches('.').parse::<u32>().is_ok();
+        let is_item = heading_key(&self.headings[at]).starts_with("item");
+        if !is_item || cells().next().is_none() || !cells().all(is_number) {
+            return;
+        }
+        let mut others = self.headings.clone();
+        others[at] = String::new();
+        let columns = guess_columns(self.kind, &others);
+        if columns.contains_key(&Field::Name) {
+            self.columns = columns;
+        }
     }
 
     /// Which row holds the headings, counted from nought.
@@ -488,6 +528,12 @@ impl Table {
         self.begin_at(cells, row);
     }
 
+    /// The row of the sheet that one of the rows is, as the sheet counts them.
+    fn number(&self, row: usize) -> usize {
+        let at = self.heading_row() + 1 + row;
+        self.numbers.get(at).copied().unwrap_or(at + 1)
+    }
+
     /// The first rows as they are in the file, among which are the headings.
     pub fn first_rows(&self) -> Vec<&[String]> {
         let above = self.above.iter().chain([&self.headings]).chain(&self.rows);
@@ -500,6 +546,8 @@ impl Table {
         let columns = guess_columns(TableKind::Ports, &headings);
         let headings = headings.into();
         let kind = TableKind::Ports;
+        // The file has no headings, so its first row is the first.
+        let numbers = (0..=rows.len()).collect();
         Self {
             kind,
             delimiter: ',',
@@ -507,6 +555,7 @@ impl Table {
             headings,
             rows,
             columns,
+            numbers,
             cut,
             make_ports: false,
             keep_secrets: false,
@@ -637,6 +686,13 @@ impl Table {
         }
     }
 
+    /// How many a row stands for: one if it says nothing, and what it says if that is no
+    /// whole number.
+    fn quantity(&self, row: &[String]) -> Result<usize, String> {
+        let Some(cell) = self.cell(row, Field::Quantity) else { return Ok(1) };
+        whole_number(cell).ok_or_else(|| tidy(cell, 30))
+    }
+
     fn short(&self, row: &[String], field: Field) -> Option<String> {
         self.cell(row, field).and_then(short)
     }
@@ -679,7 +735,7 @@ impl Table {
 
     fn plan_devices(&self, document: &Document, plan: &mut Plan) {
         for (i, row) in self.rows.iter().enumerate() {
-            let n = i + 1;
+            let n = self.number(i);
             let Some(name) = self.short(row, Field::Name) else {
                 plan.skip(format!("Row {n} has no name, so it was skipped."));
                 continue;
@@ -699,6 +755,9 @@ impl Table {
                 }
                 kind
             });
+            // A list of parts has no types, and its items are often called by theirs.
+            let is_part = self.column(Field::Quantity).is_some() && self.column(Field::Type).is_none();
+            let kind = kind.or_else(|| named_look(&name).filter(|_| is_part));
             let (kind, look) = kind.unwrap_or((DeviceType::Generic, None));
             let look = match self.cell(row, Field::Look) {
                 Some(text) => match kind.look_named(text) {
@@ -744,8 +803,38 @@ impl Table {
                 ..new_device(kind, name)
             };
             device.set_look(look.as_deref().unwrap_or_default());
-            (device.x, device.y) = grid(plan.changes.len());
-            plan.changes.push(Change::device(format!("row|{n}"), device));
+            let mut amount = None;
+            // Of three there are three, each with a name of its own.
+            let asked = self.quantity(row).unwrap_or_else(|said| {
+                plan.amounts.add(format!(
+                    "Row {n}: \"{said}\" is not a whole number, so one {} is added.",
+                    device.name
+                ));
+                amount = Some(format!("{said} is not a whole number, one is added"));
+                1
+            });
+            let many = asked.min(MOST_OF_ONE).min(limits::MAX_DEVICES.saturating_sub(plan.changes.len()));
+            if asked == 0 {
+                plan.skipped += 1;
+                plan.amounts.add(format!("Row {n} asks for 0 of {}, so it was skipped.", device.name));
+            } else if many < asked {
+                plan.amounts.add(format!(
+                    "Row {n} asks for {} of {}, and {many} are added.",
+                    thousands(asked),
+                    device.name
+                ));
+            }
+            for i in 1..=many {
+                // One id for all of them would leave a single device in the design.
+                let mut one = Device { id: Id::new(), ..device.clone() };
+                let mut key = format!("row|{n}");
+                if many > 1 {
+                    one.name = format!("{} {i}", device.name);
+                    key = format!("row|{n}.{i}");
+                }
+                (one.x, one.y) = grid(plan.changes.len());
+                plan.changes.push(Change { amount: amount.clone(), ..Change::device(key, one) });
+            }
         }
         say_doubles(document, plan);
     }
@@ -753,7 +842,7 @@ impl Table {
     fn plan_links(&self, document: &Document, plan: &mut Plan) {
         let names = NameIndex::new(document.devices.iter());
         for (i, row) in self.rows.iter().enumerate() {
-            let n = i + 1;
+            let n = self.number(i);
             let ends = [(Field::Source, "source"), (Field::Target, "target")]
                 .map(|(field, word)| (self.cell(row, field), word))
                 .map(|(name, word)| match name {
@@ -807,7 +896,7 @@ impl Table {
         let mut seen: HashSet<(Id, String)> = HashSet::new();
         let mut added: HashMap<Id, usize> = HashMap::new();
         for (i, row) in self.rows.iter().enumerate() {
-            let n = i + 1;
+            let n = self.number(i);
             let (device, name) = (self.cell(row, Field::Device), self.short(row, Field::Port));
             let (Some(device), Some(name)) = (device, name) else {
                 plan.skip(format!("Row {n} needs a device and a port, so it was skipped."));
@@ -938,7 +1027,7 @@ impl Table {
         let heading = self.column(Field::Length).and_then(|i| self.headings.get(i)).map(|h| heading_key(h));
         let unit = heading.as_deref().and_then(|h| unit_of(h.rsplit('_').next().unwrap_or(h)));
         for (i, row) in self.rows.iter().enumerate() {
-            let n = i + 1;
+            let n = self.number(i);
             let found = [(Field::Source, Field::SourcePort), (Field::Target, Field::TargetPort)]
                 .map(|(device, port)| self.cable_end(&names, row, device, port));
             let (a, b) = match found {
@@ -1117,7 +1206,7 @@ impl Table {
             |cidr: &str| Cidr::parse(cidr).map_or_else(|| cidr.trim().to_lowercase(), |c| c.to_string());
         let have: HashMap<String, &Subnet> = document.subnets.iter().map(|s| (key(&s.cidr), s)).collect();
         for (i, row) in self.rows.iter().enumerate() {
-            let n = i + 1;
+            let n = self.number(i);
             let Some(cidr) = self.short(row, Field::Cidr) else {
                 plan.skip(format!("Row {n} has no range, so it was skipped."));
                 continue;
@@ -1153,7 +1242,7 @@ impl Table {
     fn plan_vlans(&self, document: &Document, plan: &mut Plan) {
         let have: HashMap<i64, &Vlan> = document.vlans.iter().map(|v| (v.vlan_id, v)).collect();
         for (i, row) in self.rows.iter().enumerate() {
-            let n = i + 1;
+            let n = self.number(i);
             if self.cell(row, Field::Vlan).is_none() {
                 plan.skip(format!("Row {n} has no VLAN number, so it was skipped."));
                 continue;
@@ -1200,6 +1289,28 @@ impl Table {
             ));
         }
     }
+}
+
+/// The number in "3", "3 pcs", "1,000" or "2.0". None in "1.5", "-3" or "two", and it is not
+/// guessed at.
+fn whole_number(text: &str) -> Option<usize> {
+    let number = |c: char| c.is_ascii_digit() || "+-−–.,/".contains(c);
+    let run = text.split(|c| !number(c)).find(|run| run.contains(|c: char| c.is_ascii_digit()))?;
+    let run = run.trim_start_matches('+').trim_end_matches(['.', ',', '-', '–', '/']);
+    let mut groups = run.split(',');
+    let whole = match run.split_once(['.', ',']) {
+        _ if groups.next().is_some_and(|first| (1..=3).contains(&first.len()))
+            && run.contains(',')
+            && groups.all(|group| group.len() == 3) =>
+        {
+            run.replace(',', "")
+        }
+        Some((whole, "0" | "00")) => whole.to_owned(),
+        _ => run.to_owned(),
+    };
+    let all_digits = !whole.is_empty() && whole.bytes().all(|b| b.is_ascii_digit());
+    // One with too many digits to hold asks for more than there can be.
+    all_digits.then(|| whole.parse().unwrap_or(usize::MAX))
 }
 
 /// Says at each new device whether its name or address is in the design already, or stands in
@@ -1415,7 +1526,8 @@ fn known_headings(row: &[String]) -> usize {
     let is_known = |cell: &&String| {
         let key = heading_key(cell);
         let of = |kind: &TableKind| kind.headings().iter().any(|(_, names)| names.contains(&key.as_str()));
-        !key.is_empty() && (PLACES.contains(&key.as_str()) || TableKind::ALL.iter().any(of))
+        let known = PLACES.iter().chain(&ITEMS);
+        !key.is_empty() && (known.into_iter().any(|k| *k == key) || TableKind::ALL.iter().any(of))
     };
     row.iter().take(limits::MAX_COLUMNS).filter(is_known).count()
 }
@@ -1463,10 +1575,14 @@ fn detect_delimiter(text: &str) -> char {
     counts.into_iter().rev().max_by_key(|(_, n)| *n).map_or(',', |(d, _)| d)
 }
 
+/// Rows of cells, after the number that each has in its sheet.
+pub(crate) type Cells = (Vec<usize>, Vec<Vec<String>>);
+
 /// Splits text into rows of cells, leaving out blank rows. Follows RFC 4180, and
 /// is forgiving about quotes in odd places.
-fn split_cells(text: &str, delimiter: char, max_rows: usize) -> Vec<Vec<String>> {
+fn split_cells(text: &str, delimiter: char, max_rows: usize) -> Cells {
     let mut rows = Vec::new();
+    let (mut numbers, mut number) = (Vec::new(), 0);
     let mut row: Vec<String> = Vec::new();
     let mut cell = String::new();
     let mut quoted = false;
@@ -1481,10 +1597,12 @@ fn split_cells(text: &str, delimiter: char, max_rows: usize) -> Vec<Vec<String>>
             cell.clear();
         }
     };
-    let end_row = |rows: &mut Vec<Vec<String>>, row: &mut Vec<String>| {
+    let mut end_row = |rows: &mut Vec<Vec<String>>, row: &mut Vec<String>| {
         let row = std::mem::take(row);
+        number += 1;
         if !is_blank(&row) {
             rows.push(row);
+            numbers.push(number);
         }
     };
     while let Some(c) = chars.next() {
@@ -1498,7 +1616,7 @@ fn split_cells(text: &str, delimiter: char, max_rows: usize) -> Vec<Vec<String>>
                 end_cell(&mut row, &mut cell);
                 end_row(&mut rows, &mut row);
                 if rows.len() >= max_rows {
-                    return rows;
+                    return (numbers, rows);
                 }
             }
             '\r' if !quoted => {}
@@ -1509,15 +1627,16 @@ fn split_cells(text: &str, delimiter: char, max_rows: usize) -> Vec<Vec<String>>
     }
     end_cell(&mut row, &mut cell);
     end_row(&mut rows, &mut row);
-    rows
+    (numbers, rows)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::preview::{Preview, Source};
 
     fn cells(text: &str) -> Vec<Vec<String>> {
-        split_cells(text, detect_delimiter(text), 100)
+        split_cells(text, detect_delimiter(text), 100).1
     }
 
     #[test]
@@ -1575,6 +1694,73 @@ mod tests {
         for bad in ["VLAN-ten", "n/a", "10.5", "1e1", "0x10", "-5", "99999999999999999999"] {
             assert_eq!(vlan_number(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_list_of_parts_names_its_items_and_how_many() {
+        let names = |text: &str| -> Vec<String> {
+            let plan = Table::read(text).unwrap().plan(&Document::new("Test"));
+            let edits = plan.changes.iter().flat_map(|c| &c.edits);
+            edits
+                .filter_map(|e| match e {
+                    Edit::AddDevice(d) => Some(format!("{} {}", d.name, d.device_type.as_str())),
+                    _ => None,
+                })
+                .collect()
+        };
+        let many = ["Server 1 server", "Server 2 server", "Edge box generic"];
+        assert_eq!(names("Item\tQty\nServer\t2\nEdge box\t1\n"), many);
+        assert_eq!(names("Qty,Description\n2 pcs,Server\n,Edge box\nx,\n"), many);
+        // The number of the line is no name.
+        assert_eq!(names("Item;Description;Qty\n1;Server;2\n2.;Edge box;1\n"), many);
+        // A name comes first, and none of an item is none.
+        assert_eq!(names("Item,Name,Qty\n7,sw-1,1\n8,sw-2,0\n"), ["sw-1 generic"]);
+        let table = Table::read("Item,Notes\nServer,by the door\n").unwrap();
+        assert_eq!((table.missing_column(), table.unused_columns()), (None, Vec::new()));
+    }
+
+    #[test]
+    fn a_quantity_is_a_whole_number_or_is_said_to_be_none() {
+        for (text, number) in [
+            ("3", 3),
+            ("2 pcs", 2),
+            ("x2", 2),
+            ("2.", 2),
+            ("2,00", 2),
+            ("1,000", 1000),
+            ("+4", 4),
+            ("99999999999999999999999", usize::MAX),
+        ] {
+            assert_eq!(whole_number(text), Some(number), "{text}");
+        }
+        for text in ["1.5", "1,5", "-3", "−3", "two", "1/2", "3-4", "?", ".5", "1.000"] {
+            assert_eq!(whole_number(text), None, "{text}");
+        }
+        let table = "Item,Qty\nServer,1.5\nSwitch,-3\nRouter,two\nCamera,0\nLaptop,250\nPrinter,2\nNAS,\n";
+        let document = Document::new("Test");
+        let preview =
+            Preview::new(crate::Format::Table, Source::Table(Table::read(table).unwrap()), &document);
+        let said = |label: &str| preview.changes.iter().find(|c| c.label == label).unwrap().amount.as_deref();
+        assert_eq!(said("Server"), Some("1.5 is not a whole number, one is added"));
+        assert_eq!(said("Switch"), Some("-3 is not a whole number, one is added"));
+        assert_eq!(said("Router"), Some("two is not a whole number, one is added"));
+        assert_eq!((said("Printer 2"), said("NAS")), (None, None));
+        assert_eq!(
+            preview.notes[..preview.amounts],
+            [
+                "Row 2: \"1.5\" is not a whole number, so one Server is added.",
+                "Row 3: \"-3\" is not a whole number, so one Switch is added.",
+                "Row 4: \"two\" is not a whole number, so one Router is added.",
+                "Row 5 asks for 0 of Camera, so it was skipped.",
+                "Row 6 asks for 250 of Laptop, and 100 are added.",
+            ]
+        );
+        // As many in the design as the preview says, each with an id and a place of its own.
+        let mut after = document.clone();
+        let applied = preview.apply(&mut after);
+        assert_eq!((preview.totals().devices, applied.devices.len(), after.devices.len()), (106, 106, 106));
+        let places: HashSet<_> = after.devices.iter().map(|d| (d.x as i64, d.y as i64)).collect();
+        assert_eq!(places.len(), 106);
     }
 
     /// Lists often have their name, a date and an empty line above the headings.

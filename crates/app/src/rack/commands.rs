@@ -192,6 +192,8 @@ impl RackDesigner {
             self.fail_feed(None, cx);
         } else if self.zone.is_some() && self.focus.is_focused(window) && self.nothing_chosen(cx) {
             self.look_at_area(None, cx);
+        } else if self.document().racks.is_empty() && !self.alone && self.nothing_chosen(cx) {
+            cx.emit(super::view::RackEvent::GoBack);
         } else if self.focus.is_focused(window) {
             self.clear_selection(cx);
         } else {

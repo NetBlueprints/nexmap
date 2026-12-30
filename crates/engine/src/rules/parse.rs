@@ -2,11 +2,13 @@
 //! reach internal", "at least 2 firewalls".
 //!
 //! A small fixed grammar. It reads the sentence exactly or not at all; it never
-//! guesses. A role or subnet is one word, or several in "quotes".
+//! guesses. A role or subnet is one word, or several in "quotes"; the name of a type, such as
+//! access point, needs none.
 
 use nexmap_model::{CustomRule, DeviceType, Document, RuleKind};
 
 use super::{MAX_MINIMUM, make_rule};
+use crate::kinds;
 
 const MAX_LENGTH: usize = 1000;
 
@@ -56,7 +58,11 @@ fn resolve(typed: &str, known: &[&str]) -> String {
         let cut = typed.len().checked_sub(ending.len())?;
         typed.get(cut..)?.eq_ignore_ascii_case(ending).then(|| find(&typed[..cut])).flatten()
     };
-    find(typed).or_else(|| without("es")).or_else(|| without("s")).unwrap_or_else(|| typed.to_owned())
+    find(typed)
+        .or_else(|| without("es"))
+        .or_else(|| without("s"))
+        .or_else(|| kinds::singular(typed))
+        .unwrap_or_else(|| typed.to_owned())
 }
 
 struct Form {
@@ -159,9 +165,26 @@ impl Words<'_> {
 
     /// A role, with a general noun after it dropped: "guest devices".
     fn role(&mut self) -> Option<String> {
-        let role = self.term()?;
+        let role = self.kind().or_else(|| self.term())?;
         self.take(&["device", "devices", "node", "nodes", "boxes", "unit", "units"]);
         Some(role)
+    }
+
+    /// The name of a type in several words, the longest that fits: "access points".
+    fn kind(&mut self) -> Option<String> {
+        const LONGEST: usize = 4;
+        let words: Vec<&str> = self
+            .tokens
+            .iter()
+            .take(LONGEST)
+            .map_while(|token| if let Token::Word(word) = token { Some(word.as_str()) } else { None })
+            .collect();
+        let (length, name) = (2..=words.len())
+            .rev()
+            .map(|length| (length, words[..length].join(" ")))
+            .find(|(_, name)| kinds::singular(name).is_some())?;
+        self.tokens = &self.tokens[length..];
+        Some(name)
     }
 
     fn number(&mut self) -> Option<usize> {

@@ -97,6 +97,7 @@ impl Camera {
             focal: LENS * height.max(1.),
             width,
             height,
+            veil: 0.,
         }
     }
 
@@ -213,9 +214,16 @@ pub struct Frame {
     focal: f32,
     pub width: f32,
     pub height: f32,
+    /// How far plain metal is taken away because all of it together would fill the picture, from
+    /// 0 to 1: see [`Room::veil`](super::Room::veil).
+    pub(super) veil: f32,
 }
 
 impl Frame {
+    pub(super) fn with_veil(self, veil: f32) -> Self {
+        Self { veil, ..self }
+    }
+
     /// How much of the picture a box takes, and how much of the box is in the picture, with
     /// nothing before it.
     pub fn share(&self, b: &Box3) -> (f32, f32) {
