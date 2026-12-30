@@ -187,3 +187,52 @@ fn rooms_says_what_the_plan_says() {
 fn rooms_says_what_the_plan_says_everywhere() {
     assert_eq!(all(&groups()), 0);
 }
+
+/// What is said of the parts at the first moment, where no battery has a say: one sentence in both,
+/// with the same reason.
+#[test]
+#[ignore = "Rooms says that a load is not known wherever the parts are open (Falls::new in tale.rs)"]
+fn rooms_says_the_same_of_the_parts() {
+    let mut dice = Dice(seed());
+    let (mut told, mut open, mut wrong) = (0, 0, Kinds::new());
+    let differs = |p: &Plan| {
+        let doc = document(p);
+        let (design, net) = (Design::new(&doc), Net::new(&doc));
+        let calm = Tale::calm(&net);
+        let mut out = Vec::new();
+        for (i, node) in net.nodes.iter().enumerate().filter(|(i, _)| net.rest.up[*i]) {
+            let Some(own) = &node.device else { continue };
+            let Some(ask) = Ask::new(&design, &[Key::Device(own.clone())]) else { continue };
+            let tale = Tale::happen(&net, Mishap::Coffee(i), 0., &calm);
+            if tale.batteries.is_empty() && ask.batteries.is_empty() {
+                let (rooms, plan) = (tale.falls.words(), ask.falls.words());
+                out.push((rooms.unwrap_or_default(), plan.unwrap_or_default()));
+            }
+        }
+        out
+    };
+    for (_, has) in groups().into_iter().filter(|(_, has)| !has.status && !has.providers) {
+        for _ in 0..rounds(200) {
+            let p = random(&mut dice, has);
+            let all = differs(&p);
+            told += all.iter().filter(|w| !w.1.is_empty()).count();
+            open += all.iter().filter(|w| w.1.contains("because")).count();
+            for (rooms, plan) in all.into_iter().filter(|w| w.0 != w.1) {
+                let reason = |w: &str| w.rsplit("because ").next().unwrap_or_default().to_owned();
+                let what = format!("Rooms: {}  The Plan: {}", reason(&rooms), reason(&plan));
+                let is_same = |w: &(String, String)| w.0 != w.1 && w.1 == plan;
+                let entry = wrong.entry(what).or_default();
+                entry.0 += 1;
+                if entry.0 == 1 {
+                    let small = smallest(&p, &|q| !q.devs.is_empty() && differs(q).iter().any(is_same));
+                    entry.1 = tell(&small);
+                }
+            }
+        }
+    }
+    println!("{told} told, {open} of them open");
+    for (what, (n, shown)) in &wrong {
+        println!("   {n} x {what}\n      {shown}");
+    }
+    assert!(wrong.is_empty());
+}
