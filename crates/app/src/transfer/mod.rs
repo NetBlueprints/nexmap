@@ -6,6 +6,7 @@ pub(crate) mod bits;
 mod export;
 mod formats;
 mod import;
+mod kinds;
 mod options;
 mod password;
 mod review;

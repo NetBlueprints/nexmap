@@ -41,12 +41,15 @@ Want to ask a vendor or a forum about your network, without telling them whose i
 | --- | --- | --- |
 | The project's name | The [logo](logo.md) and the organisation, serial numbers, asset tags, owners | The layout and the cabling |
 | Names of devices, racks, places and zones | Circuit numbers, VLAN names, descriptions, notes | Port names, VLAN numbers, speeds |
-| Every address. What shared a subnet still does | Pictures, rules and prices | Makers and models, if you like |
+| Every address, its last number too. What shared a subnet still does, and a gateway is still one | Pictures, rules and prices | Makers and models, if you like |
 | | [Floor plans](whereabouts.md), unless you want them in it | |
+| | The kinds of things you choose, such as cameras | |
 
-You see what each name becomes before you save. The new addresses are random each time, so nobody can work out the real ones.
+You see what each name becomes before you save. The new addresses are random each time, so nobody can work out the real ones. In a very small range, such as one with two addresses, there is little to choose from, and an address can keep its last number.
 
 **Keep makers and models** is on at first, because a vendor may need them. They also say which known faults your gear has. Turn it off for a public place.
+
+**Leave out** takes whole kinds of things out of the copy. **Cameras** is one click if you have some, and **More kinds** shows the rest. They are gone from everything in the file: the diagram, the racks, the cables, what runs on them, and the floors if those are in it. The window says how many. A camera that is drawn on the picture of a floor stays there, so leave that picture out as well.
 
 **Floor plans** is off at first, as they show where cameras and doors are. Turn it on, and the copy has the shape of the rooms and where things stand. **Their pictures too** adds the drawings under them. Only the part that a floor shows goes along, really cut out and not just hidden. What is written in that part can be read, so look at it first.
 

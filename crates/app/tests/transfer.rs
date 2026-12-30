@@ -678,6 +678,43 @@ fn a_safe_copy_has_floors_only_when_asked_for_and_of_a_page_only_what_is_shown(c
     assert!(!title(&all));
 }
 
+/// Cameras are one click, and gone from the whole file, not only from the drawing.
+#[gpui_kit::test]
+fn a_safe_copy_leaves_out_the_kinds_that_were_chosen(cx: &mut TestAppContext) {
+    use nexmap_model::{Device, DeviceType, Link, Point, Spot, SpotThing};
+
+    let mut design = nexmap_ground::samples::drawn();
+    let layer = design.layers.at(0).unwrap().id.clone();
+    let plan = design.floor_plans.at(0).unwrap().id.clone();
+    let kinds = ["Camera".to_owned(), "Printer".to_owned()].into();
+    design = nexmap_rack::kinds::without(&design, &kinds).unwrap_or(design);
+    let first = design.devices.at(0).unwrap().id.clone();
+    for (id, kind) in [("eye", DeviceType::Camera), ("ink", DeviceType::Printer)] {
+        design.devices.insert(Device { id: id.into(), ..Device::new(kind, 0., 0., layer.clone()) });
+        design.links.insert(Link::new(id.into(), first.clone(), layer.clone()));
+        let what = SpotThing::device(id.into());
+        let at = Point { x: 90., y: 90. };
+        design.spots.insert(Spot::new(plan.clone(), what, at));
+    }
+    let (bench, cx) = open(cx, design.clone());
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::SafeCopy);
+    view.update(cx, |v, cx| v.set(cx, |c| c.keep_floors = true));
+    settle(cx);
+    assert!(cx.debug_bounds("leave-Printer").is_none() && cx.debug_bounds("kinds-left-out").is_none());
+    button(cx, "leave-Cameras");
+    assert!(cx.debug_bounds("kinds-left-out").is_some());
+    button(cx, "export-more-kinds");
+    button(cx, "leave-Printer");
+    button(cx, "export-save");
+    bench.answer(cx, "Copy.nexmap");
+    let copy = fs::read_to_string(bench.out("Copy.nexmap")).unwrap();
+    assert!(!copy.contains("camera") && !copy.contains("Camera") && !copy.contains("rinter"));
+    let copy = nexmap_model::load(copy.as_bytes()).unwrap().document;
+    assert_eq!(copy.devices.len(), design.devices.len() - 2);
+    assert_eq!((copy.links.len(), copy.spots.len()), (design.links.len() - 2, design.spots.len() - 2));
+}
+
 /// The smallest picture there is, with these words beside it.
 fn picture_and(words: &str) -> ClipboardItem {
     let mut png = std::io::Cursor::new(Vec::new());

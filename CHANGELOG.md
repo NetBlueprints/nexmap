@@ -39,6 +39,9 @@ Where everything stands: your floor plans, with your devices and racks on them.
   port, as the cable is drawn in 3D, plus slack, so the length of a new cable can differ from that of one like it that you
   drew before. Lengths that a design has already stay as they are, those that were estimated too: empty the ones you want
   estimated anew. Moving an end estimates it again, unless you typed the length.
+- **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
+  cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
+  before, and lists the notes that it leaves out.
 - The next power cord goes to the nearest free outlet that fits, for the second input of a transfer switch too, and it is
   the one that the plan and the lists name. The list of power cords names it as well, as "not plugged in".
 - **Import a spreadsheet** knows the words that **Paste a parts list** knows, such as "Core switch".

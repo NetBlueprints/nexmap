@@ -19,6 +19,7 @@ mod fleet;
 pub mod gear;
 pub mod health;
 pub mod joining;
+pub mod kinds;
 pub mod layout;
 pub mod layouts;
 pub mod models;

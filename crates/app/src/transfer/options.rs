@@ -314,6 +314,7 @@ impl ExportWindow {
             Kind::Labels => self.label_options(&mut out, cx),
             Kind::Configs => self.config_options(&mut out, cx),
             Kind::SafeCopy => {
+                out.extend(self.kinds_option(|_| true, cx));
                 out.push(
                     toggle(
                         "keep-hardware",
@@ -665,6 +666,9 @@ impl ExportWindow {
                         "What is written on a plan can be read, such as a name or an address. Only the part that a floor shows goes along.",
                         cx,
                     ))))
+                    .when(c.keep_floor_pictures && !c.leave_out.is_empty(), |el| {
+                        el.child(quiet("What is drawn on a plan itself stays, also a camera.", cx))
+                    })
             });
         out.push(own.into_any_element());
     }
@@ -872,7 +876,7 @@ impl ExportWindow {
                 .children(fields.iter().chain([&qr]).map(|(id, name, of)| {
                     let of = *of;
                     let change = Self::pick(cx, move |c: &mut Choices, v| *of(&mut c.label.fields) = v);
-                    toggle(id, *name, *of(&mut now), cx, change)
+                    toggle(*id, *name, *of(&mut now), cx, change)
                 }))
                 .when(self.design.logos().has_picture(), |el| {
                     let change = Self::pick(cx, |c, v| c.label.logo = v);

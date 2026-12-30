@@ -240,6 +240,10 @@ pub fn shots() -> Vec<Shot> {
         }
     });
     add("safe-copy", WIDE, harbour, Plain, |t, w, cx| open(Kind::SafeCopy, t, w, cx));
+    add("safe-copy-kinds", WIDE, nexmap_ground::samples::drawn, Plain, |t, w, cx| {
+        open(Kind::SafeCopy, t, w, cx);
+        choose(t, cx, |c| c.leave_out = ["Camera".to_owned(), "Printer".to_owned()].into());
+    });
     let floors = nexmap_ground::samples::drawn as fn() -> Document;
     add("floor", WIDE, floors, Plain, |t, w, cx| open(Kind::Floor, t, w, cx));
     add("floor-small", SMALL, two_floors, Plain, |t, w, cx| {

@@ -36,7 +36,12 @@ use nexmap_plan::{
     colour::ColourBy,
     redact::{Dropped, RedactOptions, Redacted, redact},
 };
-use nexmap_rack::{Fleet, joining::Colours, schedules::Scope as RackScope};
+use nexmap_rack::{
+    Fleet,
+    joining::Colours,
+    kinds::{self, Kinds},
+    schedules::Scope as RackScope,
+};
 use nexmap_running::plan::Arranged;
 
 use super::save::count;
@@ -370,6 +375,8 @@ pub struct Choices {
     pub syntaxes: HashMap<Id, Syntax>,
     pub label: LabelChoices,
     pub keep_hardware: bool,
+    /// Kinds of things that are left out, for the exports that ask.
+    pub leave_out: Kinds,
     /// Floor plans in a safe copy, and the pictures under them. Neither unless it is asked for.
     pub keep_floors: bool,
     pub keep_floor_pictures: bool,
@@ -436,6 +443,7 @@ impl Default for Choices {
                 page: 0,
             },
             keep_hardware: true,
+            leave_out: Kinds::new(),
             keep_floors: false,
             keep_floor_pictures: false,
             sealed: Sealed::Plain,
@@ -648,6 +656,11 @@ impl Choices {
         out.then(|| design.without_logo())
     }
 
+    /// The design without the kinds of things that are to be left out, where there are some.
+    fn without_kinds(&self, design: &Document) -> Option<Document> {
+        self.kind.leaves_kinds().then(|| kinds::without(design, &self.leave_out)).flatten()
+    }
+
     /// Whether it takes long enough that it should wait to be asked for.
     pub fn is_heavy(&self, design: &Document) -> bool {
         let large = design.devices.len() + design.links.len() > 1500;
@@ -761,6 +774,8 @@ fn floors_cut(design: &Document, choices: &Choices, floors: &[Id]) -> (Document,
 
 /// Makes the finished file.
 pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
+    let fewer = choices.without_kinds(whole);
+    let whole = fewer.as_ref().unwrap_or(whole);
     let clean = choices.leaves_secrets().then(|| whole.without_secrets(Care::Strict));
     let whole = clean.as_ref().unwrap_or(whole);
     let bare = choices.bare(whole);
@@ -1014,6 +1029,8 @@ fn rack_page(design: &Document, choices: &Choices) -> Result<(Shown, Option<f32>
 
 /// Makes what is shown before the file is saved.
 pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
+    let fewer = choices.without_kinds(whole);
+    let whole = fewer.as_ref().unwrap_or(whole);
     let clean = choices.leaves_secrets().then(|| whole.without_secrets(Care::Strict));
     let whole = clean.as_ref().unwrap_or(whole);
     let bare = choices.bare(whole);
