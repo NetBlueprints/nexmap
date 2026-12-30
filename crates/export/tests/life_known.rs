@@ -2413,3 +2413,17 @@ fn a_cloud_is_not_cut_off_by_our_line() {
         assert!(clouds.is_empty(), "{name}: {} names {clouds:?}", ask.sentence(&design));
     }
 }
+
+/// The internet is no device, so a service out there takes none with it.
+#[test]
+#[ignore = "the internet counts as a device that stops with the last service on it (dark in plan/ask.rs)"]
+fn the_internet_is_no_device_that_stops() {
+    let p = Plan {
+        devs: vec![own(DeviceType::Nas)],
+        svcs: vec![Svc { hosts: vec![To::Net], ..Svc::default() }],
+        ..Plan::default()
+    };
+    let design = Design::new(&document(&p));
+    let ask = Ask::new(&design, &keys(&Broken { svc: vec![0], ..Broken::default() })).unwrap();
+    assert_eq!(ask.sentence(&design), "Nothing else stops.");
+}

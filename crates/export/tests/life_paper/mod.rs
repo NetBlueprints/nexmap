@@ -466,7 +466,7 @@ fn heaviest(p: &Plan, doc: &Document, found: &mut Found) -> usize {
 }
 
 #[test]
-#[ignore = "the order after a power cut leaves out a circle with a member that goes on, and people without needs"]
+#[ignore = "the order after a power cut leaves out a circle with a member that goes on"]
 fn the_paper_says_what_the_plan_says() {
     let mut dice = Dice(seed());
     let mut found = Found::default();
