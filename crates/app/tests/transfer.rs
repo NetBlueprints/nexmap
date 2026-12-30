@@ -1175,6 +1175,16 @@ fn the_undo_of_an_import_takes_back_that_import_and_nothing_else(cx: &mut TestAp
     cx.update(|window, cx| window.click(("card-undo", 1usize), cx));
     settle(cx);
     assert_eq!(bench.design(cx).devices, before.devices);
+
+    // Taken back with the keys, also after another edit was, it says no longer that it is there.
+    import(cx);
+    assert!(cx.debug_bounds("transfer-card").is_some());
+    bench.edit(cx, |design| design.project.name = "Renamed since".into());
+    bench.undo(cx);
+    assert!(cx.debug_bounds("transfer-card").is_some());
+    bench.undo(cx);
+    assert_eq!(bench.design(cx).devices, before.devices);
+    assert!(cx.debug_bounds("transfer-card").is_none());
 }
 
 #[gpui_kit::test]

@@ -31,7 +31,7 @@ yard-1,camera,Example,V2,cctv,Yard,10.20.30.11,Faces the gate,dome
 
 | Field | Columns it finds by itself |
 | --- | --- |
-| **Name** (needed) | name, device, device name, hostname, host, asset name |
+| **Name** (needed) | name, device, device name, hostname, host, asset name. If none of them is there: item, product, article, and beside a quantity also description. |
 | **Type** | type, device type, device role, role, kind |
 | **Vendor** | vendor, manufacturer, make, brand |
 | **Model** | model, model number, model no, make/model. From **Make/Model**, the first word becomes the vendor. |
@@ -45,6 +45,9 @@ yard-1,camera,Example,V2,cctv,Yard,10.20.30.11,Faces the gate,dome
 | **Asset tag** | asset tag, asset, asset number |
 | **Owner** | owner, owned by |
 | **Warranty ends** | warranty expiry, warranty ends, warranty |
+| **Quantity** | qty, quantity, count, amount, pcs, pieces |
+
+A list of parts with **Item** and **Qty** works as well. A row that asks for three adds three devices, "Server 1" to "Server 3", and up to 100 for one row. Without a column for the type, NexMap takes it from the name of the item where it knows it. To put such a list in a rack, use [Paste a parts list](rack-designer.md).
 
 Rows without a name are skipped. NexMap says at each row what to look at before you import:
 

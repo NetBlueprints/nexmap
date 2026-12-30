@@ -961,6 +961,16 @@ mod tests {
     }
 
     #[test]
+    fn an_x_alone_is_listed_and_one_beside_a_number_counts() {
+        let said = |text: &str| one(text).remark();
+        let used = Some("Not used: X".to_owned());
+        assert_eq!((one("X").gear.is_none(), one("X").text), (true, "X".to_owned()));
+        assert_eq!((said("Server\tX"), said("Server X")), (used.clone(), used.clone()));
+        assert_eq!((said("Server\t2\tX"), said("2 x Server")), (used, None));
+        assert_eq!((said("Server x2"), said("Server x 2")), (None, None));
+    }
+
+    #[test]
     fn what_is_not_understood_is_said() {
         for (text, quantity, remark) in [
             ("patch panel, 24", 1, ""),

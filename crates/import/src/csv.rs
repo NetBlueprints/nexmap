@@ -80,6 +80,7 @@ pub enum Field {
     Length,
     LengthUnit,
     Label,
+    Quantity,
 }
 
 impl Field {
@@ -126,11 +127,18 @@ impl Field {
             Self::Length => "Length",
             Self::LengthUnit => "Unit of length",
             Self::Label => "Label",
+            Self::Quantity => "Quantity",
         }
     }
 }
 
 type Headings = &'static [(Field, &'static [&'static str])];
+
+/// Rows of a list of parts that ask for more are more likely a slip than so much gear.
+const MOST_OF_ONE: usize = 100;
+/// What a list of parts calls its gear, where no column holds a name. The last ones are notes
+/// in any table that does not count things.
+const ITEMS: [&str; 7] = ["item", "items", "item_name", "product", "article", "description", "details"];
 
 /// The headings each field goes by. A heading is used once, by the first field
 /// that wants it, so the order matters.
@@ -139,6 +147,7 @@ const DEVICES: Headings = &[
         Field::Name,
         &["name", "device", "hostname", "host", "device_name", "asset_name", "host_name", "computer_name"],
     ),
+    (Field::Quantity, &["qty", "quantity", "count", "amount", "pcs", "pieces"]),
     (Field::Type, &["type", "device_type", "device_role", "role", "kind"]),
     (Field::Vendor, &["vendor", "manufacturer", "make", "brand"]),
     (
@@ -394,6 +403,14 @@ fn guess_columns(kind: TableKind, headings: &[String]) -> HashMap<Field, usize> 
             columns.insert(*field, column);
         }
     }
+    if kind == TableKind::Devices && !columns.contains_key(&Field::Name) {
+        let known = if columns.contains_key(&Field::Quantity) { &ITEMS[..] } else { &ITEMS[..5] };
+        let item = known.iter().find_map(|name| keys.iter().position(|key| key == name));
+        if let Some(item) = item {
+            columns.retain(|_, column| *column != item);
+            columns.insert(Field::Name, item);
+        }
+    }
     columns
 }
 
@@ -470,6 +487,24 @@ impl Table {
         self.rows = rows;
         self.kind = TableKind::detect(&self.headings);
         self.columns = guess_columns(self.kind, &self.headings);
+        self.pass_by_numbers();
+    }
+
+    /// Below "Item" may stand only the number of the line. The gear is in another column then.
+    fn pass_by_numbers(&mut self) {
+        let Some(at) = self.column(Field::Name).filter(|_| self.kind == TableKind::Devices) else { return };
+        let cells = || self.rows.iter().filter_map(|row| row.get(at)).filter(|c| !c.trim().is_empty());
+        let is_number = |cell: &String| cell.trim().trim_end_matches('.').parse::<u32>().is_ok();
+        let is_item = heading_key(&self.headings[at]).starts_with("item");
+        if !is_item || cells().next().is_none() || !cells().all(is_number) {
+            return;
+        }
+        let mut others = self.headings.clone();
+        others[at] = String::new();
+        let columns = guess_columns(self.kind, &others);
+        if columns.contains_key(&Field::Name) {
+            self.columns = columns;
+        }
     }
 
     /// Which row holds the headings, counted from nought.
@@ -637,6 +672,13 @@ impl Table {
         }
     }
 
+    /// How many a row stands for. One that says nothing, or no number, is one.
+    fn quantity(&self, row: &[String]) -> usize {
+        let cell = self.cell(row, Field::Quantity).unwrap_or_default();
+        let digits = cell.split(|c: char| !c.is_ascii_digit()).find(|d| !d.is_empty());
+        digits.and_then(|d| d.parse().ok()).unwrap_or(1)
+    }
+
     fn short(&self, row: &[String], field: Field) -> Option<String> {
         self.cell(row, field).and_then(short)
     }
@@ -699,6 +741,9 @@ impl Table {
                 }
                 kind
             });
+            // A list of parts has no types, and its items are often called by theirs.
+            let is_part = self.column(Field::Quantity).is_some() && self.column(Field::Type).is_none();
+            let kind = kind.or_else(|| named_look(&name).filter(|_| is_part));
             let (kind, look) = kind.unwrap_or((DeviceType::Generic, None));
             let look = match self.cell(row, Field::Look) {
                 Some(text) => match kind.look_named(text) {
@@ -744,8 +789,24 @@ impl Table {
                 ..new_device(kind, name)
             };
             device.set_look(look.as_deref().unwrap_or_default());
-            (device.x, device.y) = grid(plan.changes.len());
-            plan.changes.push(Change::device(format!("row|{n}"), device));
+            // Of three there are three, each with a name of its own.
+            let asked = self.quantity(row);
+            let many = asked.min(MOST_OF_ONE).min(limits::MAX_DEVICES.saturating_sub(plan.changes.len()));
+            if asked == 0 {
+                plan.skip(format!("Row {n} asks for 0 of {}, so it was skipped.", device.name));
+            } else if many < asked {
+                plan.notes.add(format!("Row {n} asks for {asked} of {}, and {many} are added.", device.name));
+            }
+            for i in 1..=many {
+                let mut one = device.clone();
+                let mut key = format!("row|{n}");
+                if many > 1 {
+                    one.name = format!("{} {i}", device.name);
+                    key = format!("row|{n}.{i}");
+                }
+                (one.x, one.y) = grid(plan.changes.len());
+                plan.changes.push(Change::device(key, one));
+            }
         }
         say_doubles(document, plan);
     }
@@ -1415,7 +1476,8 @@ fn known_headings(row: &[String]) -> usize {
     let is_known = |cell: &&String| {
         let key = heading_key(cell);
         let of = |kind: &TableKind| kind.headings().iter().any(|(_, names)| names.contains(&key.as_str()));
-        !key.is_empty() && (PLACES.contains(&key.as_str()) || TableKind::ALL.iter().any(of))
+        let known = PLACES.iter().chain(&ITEMS);
+        !key.is_empty() && (known.into_iter().any(|k| *k == key) || TableKind::ALL.iter().any(of))
     };
     row.iter().take(limits::MAX_COLUMNS).filter(is_known).count()
 }
@@ -1575,6 +1637,29 @@ mod tests {
         for bad in ["VLAN-ten", "n/a", "10.5", "1e1", "0x10", "-5", "99999999999999999999"] {
             assert_eq!(vlan_number(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_list_of_parts_names_its_items_and_how_many() {
+        let names = |text: &str| -> Vec<String> {
+            let plan = Table::read(text).unwrap().plan(&Document::new("Test"));
+            let edits = plan.changes.iter().flat_map(|c| &c.edits);
+            edits
+                .filter_map(|e| match e {
+                    Edit::AddDevice(d) => Some(format!("{} {}", d.name, d.device_type.as_str())),
+                    _ => None,
+                })
+                .collect()
+        };
+        let many = ["Server 1 server", "Server 2 server", "Edge box generic"];
+        assert_eq!(names("Item\tQty\nServer\t2\nEdge box\t1\n"), many);
+        assert_eq!(names("Qty,Description\n2 pcs,Server\n,Edge box\nx,\n"), many);
+        // The number of the line is no name.
+        assert_eq!(names("Item;Description;Qty\n1;Server;2\n2.;Edge box;1\n"), many);
+        // A name comes first, and none of an item is none.
+        assert_eq!(names("Item,Name,Qty\n7,sw-1,1\n8,sw-2,0\n"), ["sw-1 generic"]);
+        let table = Table::read("Item,Notes\nServer,by the door\n").unwrap();
+        assert_eq!((table.missing_column(), table.unused_columns()), (None, Vec::new()));
     }
 
     /// Lists often have their name, a date and an empty line above the headings.

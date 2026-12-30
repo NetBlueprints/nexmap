@@ -34,6 +34,7 @@ pub struct State {
     typed: Entity<InputState>,
     /// The rule whose reasons are shown.
     opened: Option<String>,
+    list: ScrollHandle,
     _typing: Subscription,
 }
 
@@ -45,13 +46,20 @@ impl State {
             InputEvent::PressEnter { .. } => this.add_typed_rule(window, cx),
             _ => {}
         });
-        Self { typed, opened: None, _typing: typing }
+        Self { typed, opened: None, list: ScrollHandle::new(), _typing: typing }
     }
 }
 
 /// Whether breaking the rule is refused.
 fn is_enforced(document: &Document, id: &str) -> bool {
     document.enforced_rules.as_ref().is_some_and(|r| r.iter().any(|r| r == id))
+}
+
+/// Which row of the list a rule has.
+fn place_of(document: &Document, id: &str) -> Option<usize> {
+    let own = || document.custom_rules.iter().position(|r| r.id.as_str() == id);
+    let built_in = BuiltIn::ALL.iter().position(|r| r.id() == id);
+    built_in.or_else(|| own().map(|at| BuiltIn::ALL.len() + at))
 }
 
 fn enforce(document: &mut Document, id: &str, on: bool) {
@@ -142,6 +150,11 @@ impl Panel {
                         .label(if opened { "Hide" } else { "Why" })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.rules.opened = (!opened).then(|| key.clone());
+                            // What it says stands below the row, which may be the last one in view.
+                            if !opened {
+                                let own = place_of(this.session.read(cx).document(), &key);
+                                own.into_iter().for_each(|row| this.rules.list.scroll_to_item(row));
+                            }
                             cx.notify();
                         })),
                 )
@@ -475,6 +488,7 @@ impl Panel {
                         .min_w_0()
                         .h_full()
                         .overflow_y_scroll()
+                        .track_scroll(&self.rules.list)
                         .children(rows),
                 )
                 .child(

@@ -423,7 +423,8 @@ fn a_rule_that_matches_no_device_does_not_say_it_is_kept(cx: &mut TestAppContext
     });
     settle(cx);
     bench.press("Why", cx);
-    assert!(sees("rule-why-doors", cx));
+    let (why, list) = (cx.debug_bounds("rule-why-doors").unwrap(), cx.debug_bounds("rule-list").unwrap());
+    assert!(why.bottom() <= list.bottom() && why.top() >= list.top(), "{why:?} in {list:?}");
 
     // Given its type back, it is a server again, and at its place it keeps the rule.
     bench.session.update(cx, |s, cx| {

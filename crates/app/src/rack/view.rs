@@ -56,6 +56,8 @@ pub enum RackEvent {
     /// Leave the project for the home screen.
     GoHome,
     Save,
+    /// Back to the diagram, from a side with no racks on it.
+    GoBack,
     /// Show one device in the network diagram.
     ShowOnDiagram(Id),
     /// Open the ports and parts of one device.

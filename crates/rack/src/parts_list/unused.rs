@@ -53,7 +53,11 @@ pub(super) fn words(name: &str, beside: &[String], line: &Line) -> Vec<String> {
         let words: Vec<&str> = left.split([' ', '\t', ';', '|']).filter(|w| !w.is_empty()).collect();
         // "Patch panel, 24" gives its ports. A cell with only a number in it does not.
         let is_ports = |w: &str| w.parse() == Ok(gear.ports);
-        let is_unknown = |w: &&str| w.contains(char::is_alphanumeric) && !is_known(w, &label) && !is_ports(w);
+        // An "x" is a times sign beside a number, and says something of its own without one.
+        let is_mark = |w: &str| w.eq_ignore_ascii_case("x") && !text.contains(|c: char| c.is_ascii_digit());
+        let is_unknown = |w: &&str| {
+            w.contains(char::is_alphanumeric) && (is_mark(w) || !is_known(w, &label)) && !is_ports(w)
+        };
         if i > 0 {
             if cells::count(text).is_some() || words.iter().any(is_unknown) {
                 out.push(trim(text));

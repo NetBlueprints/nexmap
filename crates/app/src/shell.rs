@@ -1454,6 +1454,7 @@ impl Shell {
                             |this, _, event: &RackEvent, window, cx| match event {
                                 RackEvent::GoHome => this.go_home(window, cx),
                                 RackEvent::Save => this.save(&Save, window, cx),
+                                RackEvent::GoBack => this.turn_to(Side::Diagram, window, cx),
                                 RackEvent::ShowOnDiagram(id) => {
                                     this.turn_to(Side::Diagram, window, cx);
                                     if let Stage::Design(design) = &this.stage {
@@ -1624,8 +1625,9 @@ impl Shell {
         let (network, racks) = (Shape::has_network(document), Shape::has_racks(document));
         match (network, racks) {
             (true, true) => None,
-            (true, false) => Some(Side::Diagram),
-            (false, true) => Some(Side::Racks),
+            // Looking at the empty side is a reason to show the way back.
+            (true, false) => (design.showing != Side::Racks).then_some(Side::Diagram),
+            (false, true) => (design.showing != Side::Diagram).then_some(Side::Racks),
             (false, false) => Some(if design.showing == Side::Racks { Side::Racks } else { Side::Diagram }),
         }
     }

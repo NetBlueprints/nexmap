@@ -643,6 +643,39 @@ fn a_network_diagram_says_nothing_of_racks_until_they_are_asked_for(cx: &mut Tes
     assert_eq!(bench.showing(cx), Some(Side::Diagram));
 }
 
+/// The start page for racks came up with the keys, and nothing on it led back.
+#[gpui_kit::test]
+fn from_the_empty_racks_the_title_bar_and_escape_lead_back(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, office()));
+    bench.go(&id, Then::Show, cx);
+    press(cx, "secondary-shift-r");
+    assert_eq!(bench.showing(cx), Some(Side::Racks));
+    click(cx, "side-diagram");
+    assert_eq!((bench.showing(cx), bench.alone(cx)), (Some(Side::Diagram), Some(Side::Diagram)));
+    press(cx, "secondary-shift-r");
+    press(cx, "escape");
+    assert_eq!((bench.showing(cx), bench.alone(cx)), (Some(Side::Diagram), Some(Side::Diagram)));
+    assert!(!shown(cx, "side-racks"), "just looking is no reason to speak of racks from now on");
+}
+
+/// Two cells of a spreadsheet ran into one word: "ItemQty".
+#[gpui_kit::test]
+fn cells_pasted_in_a_field_of_one_line_keep_a_space_between_them(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, server_room()));
+    bench.go(&id, Then::Show, cx);
+    press(cx, "secondary-f");
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("Item\tQty\r\n".into()));
+    cx.dispatch_action(gpui_kit::component::input::Paste);
+    settle(cx);
+    let field = cx.update(gpui_kit::component::WindowExt::focused_input).unwrap();
+    let gpui_kit::component::input::AnyInputState::Input(field) = field else {
+        panic!("a field of one line")
+    };
+    assert_eq!(field.read_with(cx, |field, _| field.value().to_string()), "Item Qty");
+}
+
 #[gpui_kit::test]
 fn a_rack_design_is_renamed_saved_exported_and_shown_as_racks(cx: &mut TestAppContext) {
     let mut design = server_room();

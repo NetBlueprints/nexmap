@@ -22,18 +22,25 @@ pub fn read(cx: &App) -> Option<ClipboardItem> {
     Some(item)
 }
 
-/// Pastes text into the field in use, where the toolkit has seen only a picture and does nothing.
+/// Pastes text into the field in use, where the toolkit has seen only a picture and does nothing,
+/// and cells into a field of one line, where nobody would see the tab between them.
 pub fn into_field(window: &mut Window, cx: &mut App) {
-    if cx.read_from_clipboard().is_none_or(|item| item.text().is_some()) {
+    let Some(item) = cx.read_from_clipboard() else { return };
+    let Some(field) = window.focused_input(cx) else { return };
+    let seen = item.text();
+    let is_cells = seen.as_ref().is_some_and(|text| text.contains('\t'));
+    if seen.is_some() && !(is_cells && matches!(field, AnyInputState::Input(_))) {
         return;
     }
-    let Some(field) = window.focused_input(cx) else { return };
-    let Some(text) = read(cx).and_then(|item| item.text()) else { return };
+    let Some(text) = seen.or_else(|| read(cx)?.text()) else { return };
+    // The toolkit would paste it once more.
+    cx.stop_propagation();
     match field {
         AnyInputState::Input(field) => field.update(cx, |field, cx| {
             if field.is_editable() {
                 // On one line, as the toolkit does with other text, but without a space for the last end.
-                field.replace(text.trim_end().replace("\r\n", " ").replace(['\r', '\n'], " "), window, cx);
+                let text = text.trim_end().replace("\r\n", " ").replace(['\r', '\n', '\t'], " ");
+                field.replace(text, window, cx);
             }
         }),
         AnyInputState::Textarea(field) => field.update(cx, |field, cx| {
