@@ -26,8 +26,23 @@ macro_rules! entity {
     )*};
 }
 entity!(
-    Layer, Device, Link, Vlan, Subnet, View, Location, Rack, RackCable, CustomRule, PortLayout, Service,
-    Person, Plug,
+    Layer,
+    Device,
+    Link,
+    Vlan,
+    Subnet,
+    View,
+    Location,
+    Rack,
+    RackCable,
+    CustomRule,
+    PortLayout,
+    Service,
+    Person,
+    Plug,
+    FloorPlan,
+    RoomOutline,
+    Spot,
 );
 
 /// Declares a closed set of words that tolerates words it does not know, so
@@ -286,6 +301,10 @@ vocabulary! {
         /// Anything outside.
         Internet = "internet",
     }
+}
+vocabulary! {
+    /// What stands at a spot of a floor plan.
+    SpotKind { Device = "device", Rack = "rack" }
 }
 vocabulary! { Protocol { Tcp = "tcp", Udp = "udp" } }
 vocabulary! {
@@ -1414,6 +1433,98 @@ pub struct Plug {
     pub other: Other,
 }
 
+/// The plan of one floor. It has units of its own, with x to the right and y down, and all
+/// that is on it is placed in them. The picture is laid under them, so another one can take
+/// its place while everything stays where it is. Since format 14.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FloorPlan {
+    pub id: Id,
+    /// The floor it is of. Absent, or not in the design, when nobody has said or it is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location_id: Option<Id>,
+    /// How large the sheet is, from the corner at 0, 0.
+    pub width: f64,
+    pub height: f64,
+    /// Absent means that nobody has said how large anything is, so no lengths are shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metres_per_unit: Option<f64>,
+    /// Where north is, in degrees clockwise from the top of the sheet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub north: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<PlanPicture>,
+    /// Its place among the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<f64>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// How a picture lies on a floor plan. A point `u, v` of the picture, in its own pixels, is
+/// first made larger by `scale`, then turned, then moved to `x, y`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanPicture {
+    /// An entry of [`Document::assets`], of whatever kind.
+    pub picture_id: Id,
+    /// Where its top left corner is.
+    pub x: f64,
+    pub y: f64,
+    /// Units of the plan to one of the picture.
+    pub scale: f64,
+    /// Degrees clockwise, about that corner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<f64>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// Where a room is on a floor plan. The room is a [`Location`], and goes on without its
+/// outline. It may have several. Since format 14.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomOutline {
+    pub id: Id,
+    pub floor_plan_id: Id,
+    /// Absent, or not in the design, when it is not said which room this is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location_id: Option<Id>,
+    /// At least three. The last is joined to the first.
+    pub corners: Vec<Point>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// Where a device or a rack stands on a floor plan. It is the thing itself, not a copy, and
+/// it has one spot at most. This has nothing to do with its place on the diagram. Since
+/// format 14.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Spot {
+    pub id: Id,
+    pub floor_plan_id: Id,
+    pub what: SpotThing,
+    /// The middle of it.
+    pub x: f64,
+    pub y: f64,
+    /// Degrees clockwise. Absent means as it is drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<f64>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// What stands at a [`Spot`]. A kind this version does not know is kept and passed over,
+/// and so is an id that is not in the design.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SpotThing {
+    pub kind: SpotKind,
+    pub id: Id,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
 /// A rule the author wrote. Unknown kinds are kept and reported as not checked.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1516,6 +1627,15 @@ pub struct Document {
     /// What gear outside racks is plugged into. Since format 12.
     #[serde(default, skip_serializing_if = "Entities::is_empty")]
     pub plugs: Entities<Plug>,
+    /// Plans of floors. Since format 14.
+    #[serde(default, skip_serializing_if = "Entities::is_empty")]
+    pub floor_plans: Entities<FloorPlan>,
+    /// Where the rooms are on them. Since format 14.
+    #[serde(default, skip_serializing_if = "Entities::is_empty")]
+    pub room_outlines: Entities<RoomOutline>,
+    /// Where devices and racks stand on them. Since format 14.
+    #[serde(default, skip_serializing_if = "Entities::is_empty")]
+    pub spots: Entities<Spot>,
     #[serde(default)]
     pub interfaces: Vec<Value>,
     /// Pictures of the project's logo, and whatever else is kept here. Shared, so that

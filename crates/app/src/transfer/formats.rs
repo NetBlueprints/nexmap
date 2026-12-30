@@ -773,7 +773,9 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
             package::handoff(design, &options).map_err(words)?
         }
         Kind::SafeCopy => {
-            let copy = redact(design, RedactOptions { keep_hardware: choices.keep_hardware }).document;
+            let copy =
+                redact(design, RedactOptions { keep_hardware: choices.keep_hardware, ..Default::default() })
+                    .document;
             Export {
                 file_name: file_name(&copy.project.name, "nexmap"),
                 media_type: "application/json",
@@ -1100,7 +1102,8 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
         }
         Kind::Package => View::Files(contents(design, choices)),
         Kind::SafeCopy => {
-            let copy = redact(design, RedactOptions { keep_hardware: choices.keep_hardware });
+            let copy =
+                redact(design, RedactOptions { keep_hardware: choices.keep_hardware, ..Default::default() });
             let became = design.devices.iter().take(200).filter_map(|d| {
                 let name = copy.names.get(&d.id)?;
                 Some((SharedString::from(display_name(d).to_owned()), name.clone().into()))

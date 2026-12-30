@@ -197,6 +197,9 @@ pub fn to_json(document: &Document) -> serde_json::Result<String> {
 /// older versions go on opening what they can show, and a design without anything new stays
 /// as it is.
 fn format_of(document: &Document) -> u32 {
+    if !document.floor_plans.is_empty() || !document.room_outlines.is_empty() || !document.spots.is_empty() {
+        return 14;
+    }
     let has_parts = |d: &Device| {
         !d.parts.is_empty()
             || d.redundancy.is_some()
@@ -447,6 +450,8 @@ struct Tally {
     values: usize,
     new_ids: usize,
     unread_lists: usize,
+    /// Things that were on floor plans more than once.
+    twice: usize,
     /// Objects left out, by the words for one and for many.
     dropped: Vec<(&'static str, &'static str, usize)>,
 }
@@ -468,12 +473,13 @@ impl Tally {
             + self.values
             + self.new_ids
             + self.unread_lists
+            + self.twice
             + self.dropped.iter().map(|(.., count)| count).sum::<usize>()
     }
 
     fn describe(&self) -> Vec<String> {
         let limit = Rack::MAX_UNITS;
-        let kinds: [(usize, &str, &str); 8] = [
+        let kinds: [(usize, &str, &str); 9] = [
             (
                 self.remote_images,
                 "image linked to an outside address was removed",
@@ -513,6 +519,11 @@ impl Tally {
                 self.unread_lists,
                 "part of the file could not be read and was left out",
                 "parts of the file could not be read and were left out",
+            ),
+            (
+                self.twice,
+                "thing was on the floor plans twice and stays where it was first",
+                "things were on the floor plans twice and stay where they were first",
             ),
         ];
         let dropped = self.dropped.iter().map(|(one, many, count)| match count {
@@ -789,6 +800,24 @@ const PLUG: &[(&str, Rule)] = &[
     ("supplyId", Reference),
     ("name", Text),
 ];
+const FLOOR_PLAN: &[(&str, Rule)] = &[
+    ("locationId", Reference),
+    ("width", Geometry(1000.)),
+    ("height", Geometry(1000.)),
+    ("metresPerUnit", ANY),
+    ("north", ANY),
+    ("order", ANY),
+];
+const PLAN_PICTURE: &[(&str, Rule)] = &[
+    ("pictureId", Reference),
+    ("x", Geometry(0.)),
+    ("y", Geometry(0.)),
+    ("scale", NumberOr(1.)),
+    ("turn", ANY),
+];
+const ROOM_OUTLINE: &[(&str, Rule)] = &[("floorPlanId", Reference), ("locationId", Reference)];
+const SPOT: &[(&str, Rule)] =
+    &[("floorPlanId", Reference), ("x", Geometry(0.)), ("y", Geometry(0.)), ("turn", ANY)];
 const RULE: &[(&str, Rule)] =
     &[("toRole", TextOr("")), ("min", NumberOr(1.)), ("subnet", Text), ("pattern", Text)];
 /// Which pictures they name is not looked at here: one that is not there is not shown.
@@ -830,6 +859,10 @@ const TABLES: &[(&str, &[(&str, Rule)])] = &[
     ("people", PERSON),
     ("plugs", PLUG),
     ("customRules", RULE),
+    ("floorPlans", FLOOR_PLAN),
+    ("floorPlans/picture", PLAN_PICTURE),
+    ("roomOutlines", ROOM_OUTLINE),
+    ("spots", SPOT),
     ("logo", LOGO),
     ("project", PROJECT),
 ];
@@ -1213,6 +1246,55 @@ fn read_document(root: &mut Fields, version: u32, tally: &mut Tally) -> Document
             }
             sound
         }),
+        floor_plans: read_list(
+            root,
+            "floorPlans",
+            ("floor plan", "floor plans"),
+            FLOOR_PLAN,
+            tally,
+            |plan, tally| {
+                fix_floor_plan(plan, tally);
+                true
+            },
+        ),
+        room_outlines: read_list(
+            root,
+            "roomOutlines",
+            ("outline of a room", "outlines of rooms"),
+            ROOM_OUTLINE,
+            tally,
+            |outline, tally| {
+                let sound = fix_corners(outline, tally) && outline.contains_key("floorPlanId");
+                if !sound {
+                    tally.drop(("outline of a room", "outlines of rooms"));
+                }
+                sound
+            },
+        ),
+        spots: {
+            let mut placed = HashSet::new();
+            read_list(
+                root,
+                "spots",
+                ("place on a floor plan", "places on floor plans"),
+                SPOT,
+                tally,
+                |spot, tally| {
+                    let what = spot.get("what");
+                    let word =
+                        |name: &str| what?.get(name)?.as_str().filter(|t| !t.is_empty()).map(str::to_owned);
+                    let (Some(thing), true) =
+                        (word("kind").zip(word("id")), spot.contains_key("floorPlanId"))
+                    else {
+                        tally.drop(("place on a floor plan", "places on floor plans"));
+                        return false;
+                    };
+                    let first = placed.insert(thing);
+                    tally.twice += usize::from(!first);
+                    first
+                },
+            )
+        },
         // Reserved by the format, so passed through whatever they hold.
         interfaces: take_reserved(root, "interfaces"),
         assets: take_reserved(root, "assets").into(),
@@ -1321,6 +1403,56 @@ fn fix_reach(network: &mut Fields, tally: &mut Tally) -> bool {
         own.get("kind").is_some_and(Value::is_string)
     });
     true
+}
+
+/// A sheet has a size, and a scale is more than nothing. Without a picture to name, how one
+/// lies says nothing.
+fn fix_floor_plan(plan: &mut Fields, tally: &mut Tally) {
+    let is_positive = |v: Option<&Value>| v.and_then(Value::as_f64).is_some_and(|n| n > 0.);
+    for side in ["width", "height"] {
+        if !is_positive(plan.get(side)) {
+            plan.insert(side.into(), json!(1000));
+            tally.geometry += 1;
+        }
+    }
+    if plan.contains_key("metresPerUnit") && !is_positive(plan.get("metresPerUnit")) {
+        plan.shift_remove("metresPerUnit");
+        tally.values += 1;
+    }
+    match plan.get_mut("picture") {
+        None => {}
+        Some(Value::Object(picture)) if picture.get("pictureId").is_some_and(Value::is_string) => {
+            apply(picture, PLAN_PICTURE, tally);
+            if !is_positive(picture.get("scale")) {
+                picture.insert("scale".into(), json!(1));
+                tally.geometry += 1;
+            }
+        }
+        Some(other) => {
+            tally.values += usize::from(!other.is_null());
+            plan.shift_remove("picture");
+        }
+    }
+}
+
+/// Leaves out corners that are no points. Returns whether enough are left for a room.
+fn fix_corners(outline: &mut Fields, tally: &mut Tally) -> bool {
+    let corners = match outline.get_mut("corners") {
+        Some(Value::Array(corners)) => corners,
+        _ => return false,
+    };
+    corners.retain_mut(|corner| {
+        let whole = |c: &Value| ["x", "y"].iter().all(|side| c.get(*side).and_then(finite).is_some());
+        if !whole(corner) {
+            tally.values += 1;
+            return false;
+        }
+        if let Value::Object(corner) = corner {
+            apply(corner, &[("x", Geometry(0.)), ("y", Geometry(0.))], tally);
+        }
+        true
+    });
+    corners.len() >= 3
 }
 
 /// The ports and the parts of a device, or of a layout.

@@ -173,6 +173,9 @@ fn small(name: &str) -> Document {
 
 /// Without what came with format 13, so that there is a sample of format 12 as well.
 fn before_13(mut document: Document) -> Document {
+    document.floor_plans.retain(|_| false);
+    document.room_outlines.retain(|_| false);
+    document.spots.retain(|_| false);
     let ids = |all: Vec<&Id>| all.into_iter().cloned().collect::<Vec<Id>>();
     for id in ids(document.devices.ids().collect()) {
         document.devices.update(id.as_str(), |d| {

@@ -174,7 +174,8 @@ pub fn what_deleting_does(doc: &Document, id: &Id) -> String {
     }
 }
 
-/// Deletes a place. What was in it goes to the place it was in.
+/// Deletes a place. What was in it goes to the place it was in. Its outlines on floor plans
+/// stay, and belong to no room until somebody says which.
 pub fn remove(doc: &mut Document, id: &Id) {
     let up = parent(doc, id).cloned();
     let held = |at: &Option<Id>| at.as_ref() == Some(id);
@@ -192,6 +193,7 @@ pub fn remove(doc: &mut Document, id: &Id) {
         doc.devices.update(device.as_str(), |d| d.location_id = up.clone());
     }
     doc.locations.remove(id.as_str());
+    doc.forget_places(&[id.clone()].into());
 }
 
 /// How to turn locations written as words into places. The words stay as they are.

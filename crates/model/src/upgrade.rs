@@ -32,6 +32,8 @@ pub(crate) const STEPS: [fn(&mut Fields); SCHEMA_VERSION as usize - 1] = [
     // A device may say what is inside it, a network what it may reach, and a service from where
     // it is reached. None of them has to.
     |_| {},
+    // A design may hold plans of floors, with rooms and spots on them. It does not have to.
+    |_| {},
 ];
 
 /// Brings a file of format `from` up to the present one.
@@ -213,6 +215,13 @@ mod tests {
     fn to_format_13_nothing_changes() {
         let file = json!({"services": [{"id": "s", "address": "a.example"}], "vlans": [{"id": "v"}]});
         assert_eq!(step(12, file.clone()), file);
+    }
+
+    #[test]
+    fn to_format_14_nothing_changes() {
+        let file =
+            json!({"locations": [{"id": "l", "kind": "floor"}], "racks": [{"id": "r"}], "assets": [7]});
+        assert_eq!(step(13, file.clone()), file);
     }
 
     #[test]

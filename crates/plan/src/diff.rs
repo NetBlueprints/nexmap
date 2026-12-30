@@ -36,6 +36,7 @@ pub enum DiffKind {
     Rack,
     Cable,
     Location,
+    FloorPlan,
     Service,
     Person,
     Note,
@@ -43,7 +44,7 @@ pub enum DiffKind {
 }
 
 impl DiffKind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Device,
         Self::Link,
         Self::Subnet,
@@ -51,6 +52,7 @@ impl DiffKind {
         Self::Rack,
         Self::Cable,
         Self::Location,
+        Self::FloorPlan,
         Self::Service,
         Self::Person,
         Self::Note,
@@ -67,6 +69,7 @@ impl DiffKind {
             Self::Rack => "Racks",
             Self::Cable => "Rack cables",
             Self::Location => "Locations",
+            Self::FloorPlan => "Floor plans",
             Self::Service => "Services",
             Self::Person => "People",
             Self::Note => "Notes",
@@ -83,6 +86,7 @@ impl DiffKind {
             Self::Rack => "rack",
             Self::Cable => "cable",
             Self::Location => "location",
+            Self::FloorPlan => "floor plan",
             Self::Service => "service",
             Self::Person => "person",
             Self::Note => "note",
@@ -178,6 +182,10 @@ pub fn compare_in(before: &Document, after: &Document, unit: LengthUnit) -> Desi
     old.services = id_map(&services);
     let people = pair(&before.people, &after.people, |p, _| key(&p.name), &old, &new);
     old.people = id_map(&people);
+    let of_place =
+        |p: &FloorPlan, side: &Side| path_key(side.doc.locations.get(p.location_id.as_ref()?.as_str())?);
+    let plans = pair(&before.floor_plans, &after.floor_plans, of_place, &old, &new);
+    old.plans = id_map(&plans);
 
     diff.add_all(
         DiffKind::Location,
@@ -186,6 +194,7 @@ pub fn compare_in(before: &Document, after: &Document, unit: LengthUnit) -> Desi
         |l, _| or(&l.name, "(unnamed)"),
         compare_locations,
     );
+    diff.add_all(DiffKind::FloorPlan, &plans, (&old, &new), |p, side| side.plan_title(p), compare_plans);
     diff.add_all(DiffKind::Rack, &racks, (&old, &new), |r, _| or(&r.name, "(unnamed rack)"), compare_racks);
     diff.add_all(DiffKind::Device, &devices, (&old, &new), |d, _| or(&d.name, "(unnamed)"), compare_devices);
     let changed: HashSet<&Id> = diff.entries.iter().map(|e| &e.id).collect();
@@ -325,6 +334,9 @@ struct Side<'a> {
     places: Option<HashMap<Id, Id>>,
     services: Option<HashMap<Id, Id>>,
     people: Option<HashMap<Id, Id>>,
+    plans: Option<HashMap<Id, Id>>,
+    /// Where things stand on floor plans.
+    spots: HashMap<(&'a SpotKind, &'a Id), &'a Spot>,
     /// What each device outside a rack is plugged into.
     plugs: HashMap<&'a Id, Vec<&'a Plug>>,
     /// What the lengths of cables are shown in.
@@ -354,6 +366,14 @@ impl<'a> Side<'a> {
             places: None,
             services: None,
             people: None,
+            plans: None,
+            spots: doc
+                .spots
+                .iter()
+                .rev() // The first of several is the one.
+                .filter(|s| doc.is_standing(s))
+                .map(|s| ((&s.what.kind, &s.what.id), s))
+                .collect(),
             plugs,
             unit: LengthUnit::default(),
             paths: RefCell::default(),
@@ -503,6 +523,33 @@ impl<'a> Side<'a> {
         }
     }
 
+    fn plan_title(&self, plan: &FloorPlan) -> String {
+        match &plan.location_id {
+            Some(id) if self.doc.locations.contains(id.as_str()) => self.place(&Some(id.clone()), &None).1,
+            _ => "(no floor)".into(),
+        }
+    }
+
+    fn room_title(&self, outline: &RoomOutline) -> String {
+        let room = outline.location_id.as_ref().and_then(|id| self.doc.locations.get(id.as_str()));
+        room.map_or_else(|| "(no room)".into(), |l| or(&l.name, "(unnamed)"))
+    }
+
+    /// Where something stands: the plan and the room as compared, and as shown.
+    fn standing(&self, kind: &SpotKind, id: &Id) -> Option<(&'a Spot, String, String)> {
+        let spot = *self.spots.get(&(kind, id))?;
+        let plan = self.doc.floor_plans.get(spot.floor_plan_id.as_str())?;
+        let (mut key, mut shown) = (mapped(&self.plans, &plan.id), self.plan_title(plan));
+        if let Some(room) = self.doc.outline_at(&plan.id, spot.at()) {
+            key += &format!(
+                "\u{1}{}",
+                room.location_id.as_ref().map_or_else(String::new, |id| mapped(&self.places, id))
+            );
+            shown += &format!(", {}", self.room_title(room));
+        }
+        Some((spot, key, shown))
+    }
+
     fn slot(&self, d: &Device) -> (String, String) {
         let Some(rack_id) = &d.rack_id else { return ("none".into(), "not racked".into()) };
         let rack = self.doc.racks.get(rack_id.as_str());
@@ -580,6 +627,81 @@ impl Fields {
 
 type Sides<'s, 'a> = (&'s Side<'a>, &'s Side<'a>);
 
+/// Where a thing stands on a floor plan. Unlike a place on the diagram that is a fact about
+/// it, so a move within a room counts too.
+fn compare_spots(f: &mut Fields, kind: &SpotKind, (b, a): (&Id, &Id), (old, new): Sides) {
+    let (was, is) = (old.standing(kind, b), new.standing(kind, a));
+    let (Some((from, was_at, before)), Some((to, is_at, after))) = (&was, &is) else {
+        let shown =
+            |s: &Option<(&Spot, String, String)>| s.as_ref().map_or_else(String::new, |s| s.2.clone());
+        return f.text("spot", "On the floor plan", &shown(&was), &shown(&is));
+    };
+    if was_at != is_at {
+        return f.push("spot", "On the floor plan", before, after);
+    }
+    let mut change = Vec::new();
+    let away = (from.x - to.x).hypot(from.y - to.y);
+    let plan = new.doc.floor_plans.get(to.floor_plan_id.as_str());
+    let per_unit = plan.and_then(|p| p.metres_per_unit);
+    // Less than that is rounding, or a hand that shook.
+    let least = plan.map_or(0., |p| p.width.max(p.height) / 2000.);
+    if away > least {
+        change.push(match per_unit.map(|m| new.unit.text(LengthUnit::Metres.to_feet(away * m))) {
+            Some(length) if !length.is_empty() => format!("moved {length}"),
+            _ => "moved".into(),
+        });
+    }
+    let turn = |s: &Spot| s.turn.unwrap_or(0.).rem_euclid(360.).round() % 360.;
+    if turn(from) != turn(to) {
+        change.push(format!("turned from {}\u{b0} to {}\u{b0}", turn(from), turn(to)));
+    }
+    if !change.is_empty() {
+        f.push("spot", "On the floor plan", before, &format!("{after}, {}", change.join(", ")));
+    }
+}
+
+fn compare_plans(f: &mut Fields, b: &FloorPlan, a: &FloorPlan, (old, new): Sides) {
+    f.shown("floor", "Floor", old.place(&b.location_id, &None), new.place(&a.location_id, &None));
+    let picture = |p: &FloorPlan| p.picture.as_ref().map(|p| p.picture_id.clone());
+    match (picture(b), picture(a)) {
+        (was, is) if was == is => {}
+        (None, _) => f.push("picture", "Picture", "", "added"),
+        (_, None) => f.push("picture", "Picture", "present", "removed"),
+        _ => f.push("picture", "Picture", "present", "another one"),
+    }
+    let scale = |p: &FloorPlan, unit: LengthUnit| {
+        let length = |n: f64| unit.text(LengthUnit::Metres.to_feet(n));
+        p.metres_per_unit
+            .map_or_else(String::new, |m| format!("{} by {}", length(p.width * m), length(p.height * m)))
+    };
+    if b.metres_per_unit != a.metres_per_unit {
+        f.push("scale", "Scale", &scale(b, new.unit), &scale(a, new.unit));
+    }
+    f.value("north", "North", b.north, a.north);
+    let drawn = |side: &Side, plan: &FloorPlan| {
+        let own = side.doc.room_outlines.iter().filter(|o| o.floor_plan_id == plan.id);
+        let mut names: Vec<(String, String)> = own
+            .map(|o| {
+                (
+                    o.location_id.as_ref().map_or_else(String::new, |id| mapped(&side.places, id)),
+                    side.room_title(o),
+                )
+            })
+            .collect();
+        names.sort_by(|a, b| a.0.cmp(&b.0));
+        let keys: Vec<String> = names.iter().map(|n| n.0.clone()).collect();
+        names.sort_by(|a, b| natural_cmp(&a.1, &b.1));
+        (keys.join("\u{1}"), names.into_iter().map(|n| n.1).collect::<Vec<_>>().join(", "))
+    };
+    f.shown("rooms", "Rooms drawn", drawn(old, b), drawn(new, a));
+    for o in new.doc.room_outlines.iter().filter(|o| o.floor_plan_id == a.id) {
+        if old.doc.room_outlines.get(o.id.as_str()).is_some_and(|was| was.corners != o.corners) {
+            let label = format!("Outline of {}", new.room_title(o));
+            f.push(&format!("outline:{}", o.id), &label, "", "changed");
+        }
+    }
+}
+
 fn compare_devices(f: &mut Fields, b: &Device, a: &Device, (old, new): Sides) {
     f.text("name", "Name", &b.name, &a.name);
     f.value("type", "Type", Some(&b.device_type), Some(&a.device_type));
@@ -615,6 +737,7 @@ fn compare_devices(f: &mut Fields, b: &Device, a: &Device, (old, new): Sides) {
     f.opt("warrantyExpiry", "Warranty expiry", &b.warranty_expiry, &a.warranty_expiry);
     f.notes(&b.notes, &a.notes);
     f.shown("placement", "Rack position", old.slot(b), new.slot(a));
+    compare_spots(f, &SpotKind::Device, (&b.id, &a.id), (old, new));
     f.value("watts", "Power draw (W)", b.watts, a.watts);
     let feed = |d: &Device| d.power_feed.clone().unwrap_or(PowerFeed::A);
     f.value("powerFeed", "Power feed", Some(feed(b)), Some(feed(a)));
@@ -878,6 +1001,7 @@ fn compare_racks(f: &mut Fields, b: &Rack, a: &Rack, (old, new): Sides) {
     f.value("postType", "Post type", b.post_type.as_ref(), a.post_type.as_ref());
     f.value("widthIn", "Width (in)", b.width_in, a.width_in);
     f.shown("site", "Location", old.place(&b.location_id, &b.site), new.place(&a.location_id, &a.site));
+    compare_spots(f, &SpotKind::Rack, (&b.id, &a.id), (old, new));
     f.notes(&b.notes, &a.notes);
 }
 
@@ -1295,6 +1419,75 @@ mod tests {
             });
         });
         assert_eq!(values(&only(&d).fields[0]), ("not racked", "Rack A · U12–13 · rear · left bay"));
+    }
+
+    #[test]
+    fn what_happens_on_a_floor_plan_is_told_in_words() {
+        let mut doc = racked();
+        for (id, kind) in [("f", LocationKind::Floor), ("k", LocationKind::Room), ("h", LocationKind::Room)] {
+            let name =
+                [("f", "Floor 1"), ("k", "Kitchen"), ("h", "Hall")].iter().find(|n| n.0 == id).unwrap().1;
+            doc.locations.insert(Location { id: id.into(), ..Location::new(name, kind) });
+        }
+        let plan = FloorPlan {
+            id: "p".into(),
+            metres_per_unit: Some(0.1),
+            ..FloorPlan::new(Some("f".into()), 200., 100.)
+        };
+        doc.floor_plans.insert(plan);
+        for (id, left) in [("k", 0.), ("h", 100.)] {
+            let corners = [(0., 0.), (90., 0.), (90., 90.), (0., 90.)].map(|(x, y)| Point { x: x + left, y });
+            doc.room_outlines.insert(RoomOutline {
+                id: id.into(),
+                ..RoomOutline::new("p".into(), Some(id.into()), corners.into())
+            });
+        }
+        let on = |what: SpotThing, x: f64| Spot {
+            id: "s".into(),
+            ..Spot::new("p".into(), what, Point { x, y: 50. })
+        };
+        let camera = || SpotThing::device("A".into());
+        let told = |d: &DesignDiff| {
+            let f = &only(d).fields[0];
+            (f.label.clone(), f.before.clone(), f.after.clone())
+        };
+        let line = |b: &str, a: &str| ("On the floor plan".to_owned(), b.to_owned(), a.to_owned());
+        let placed = edited(&doc, |doc| drop(doc.spots.insert(on(camera(), 20.))));
+        assert_eq!(told(&placed), line("", "Floor 1, Kitchen"));
+        doc.spots.insert(on(camera(), 20.));
+        let away = edited(&doc, |doc| drop(doc.spots.insert(on(camera(), 120.))));
+        assert_eq!(told(&away), line("Floor 1, Kitchen", "Floor 1, Hall"));
+        let nudged = edited(&doc, |doc| {
+            doc.spots.update("s", |s| (s.x, s.turn) = (45., Some(-90.)));
+        });
+        assert_eq!(
+            told(&nudged),
+            line("Floor 1, Kitchen", "Floor 1, Kitchen, moved 2.5 m, turned from 0\u{b0} to 270\u{b0}")
+        );
+        let shaken = edited(&doc, |doc| {
+            doc.spots.update("s", |s| (s.x, s.turn) = (20.05, Some(360.)));
+        });
+        assert!(shaken.is_identical());
+        // In a rack it stands where the rack does.
+        let racked = edited(&doc, |doc| {
+            doc.devices.update("A", |d| d.rack_id = Some("ra".into()));
+            doc.spots.insert(Spot { id: "r".into(), ..on(SpotThing::rack("ra".into()), 120.) });
+        });
+        assert_eq!(listed(&racked), ["Device Changed A", "Rack Changed Rack A"]);
+        assert_eq!(values(&racked.entries[1].fields[0]), ("", "Floor 1, Hall"));
+
+        let drawn = edited(&doc, |doc| {
+            doc.floor_plans.update("p", |p| {
+                p.metres_per_unit = Some(0.2);
+                p.picture = Some(PlanPicture::new("x".into()));
+            });
+            doc.room_outlines.remove("h");
+            doc.room_outlines.update("k", |o| o.corners[0].x = 5.);
+        });
+        assert_eq!(listed(&drawn), ["FloorPlan Changed Floor 1"]);
+        assert_eq!(labels(&drawn.entries[0]), ["Picture", "Scale", "Rooms drawn", "Outline of Kitchen"]);
+        assert_eq!(values(&drawn.entries[0].fields[1]), ("20 m by 10 m", "40 m by 20 m"));
+        assert_eq!(values(&drawn.entries[0].fields[2]), ("Hall, Kitchen", "Kitchen"));
     }
 
     #[test]

@@ -7,7 +7,7 @@ use crate::*;
 
 /// The newest `.nexmap` format this build reads, and the one it writes for a design that
 /// has something of it. docs/FORMAT.md says when to raise it, and what else that takes.
-pub const SCHEMA_VERSION: u32 = 13;
+pub const SCHEMA_VERSION: u32 = 14;
 /// The format of every other design, so that older versions can go on opening it.
 pub const PLAIN_VERSION: u32 = 8;
 /// The oldest format whose readers may open and save what this build writes, without
@@ -684,6 +684,9 @@ impl Document {
             services: Entities::new(),
             people: Entities::new(),
             plugs: Entities::new(),
+            floor_plans: Entities::new(),
+            room_outlines: Entities::new(),
+            spots: Entities::new(),
             interfaces: Vec::new(),
             assets: Default::default(),
             custom_fields: Vec::new(),
@@ -691,11 +694,12 @@ impl Document {
         }
     }
 
-    /// Removes devices with everything that refers to them: links, cables, the pointers of
-    /// notes, and what runs on them and nowhere else, which [`Self::goes_with`] tells
+    /// Removes devices with everything that refers to them: links, cables, spots on floor
+    /// plans, the pointers of notes, and what runs on them and nowhere else, which [`Self::goes_with`] tells
     /// beforehand. The notes themselves stay.
     pub fn remove_devices(&mut self, gone: &std::collections::HashSet<Id>) {
         self.remove_running(gone, &Default::default());
+        self.forget_spots(&SpotKind::Device, gone);
         self.devices.retain(|d| !gone.contains(&d.id));
         self.links.retain(|l| !gone.contains(&l.source_id) && !gone.contains(&l.target_id));
         self.rack_cables.retain(|c| !gone.contains(&c.a_end.device_id) && !gone.contains(&c.b_end.device_id));

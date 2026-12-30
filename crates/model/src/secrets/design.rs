@@ -271,7 +271,8 @@ macro_rules! each {
             devices "A device", links "A link", objects "A note", vlans "A VLAN", subnets "A subnet",
             racks "A rack", rack_cables "A cable", locations "A place", services "A service",
             people "People", plugs "A plug", layers "A layer", views "A view", custom_rules "A rule",
-            port_layouts "A layout of ports")
+            port_layouts "A layout of ports", floor_plans "A floor plan",
+            room_outlines "The outline of a room", spots "A place on a floor plan")
     };
     (@ $do:ident ($own:expr, $care:expr, $out:expr) $($field:ident $kind:literal),*) => {
         $($do(&$own.$field, $kind, $care, $out);)*

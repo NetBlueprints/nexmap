@@ -6,6 +6,7 @@ mod cell;
 mod day;
 mod entities;
 mod factory;
+mod floors;
 mod history;
 mod id;
 mod load;

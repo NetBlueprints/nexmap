@@ -5,12 +5,12 @@ use std::{cmp::Ordering, collections::HashSet};
 use nexmap_model::{DeviceType, Document};
 
 /// "1 device", "3 devices".
-pub(crate) fn plural(n: usize, one: &str) -> String {
+pub fn plural(n: usize, one: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
 }
 
 /// A type in words, including types this version does not know.
-pub(crate) fn type_label(device_type: &DeviceType) -> &str {
+pub fn type_label(device_type: &DeviceType) -> &str {
     match device_type {
         DeviceType::Other(text) if !text.trim().is_empty() => text,
         known => known.label(),
@@ -40,7 +40,7 @@ pub(crate) fn clip(text: &str, max: usize) -> String {
 
 /// Orders "SW2" before "SW10", ignoring case. Never equal for different text, so
 /// sorting by it is stable from run to run.
-pub(crate) fn natural_cmp(a: &str, b: &str) -> Ordering {
+pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
     loop {
         match (x.peek().copied(), y.peek().copied()) {

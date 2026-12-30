@@ -667,6 +667,7 @@ fn take_away(document: &mut Document, place: &Id, fate: &Fate) -> usize {
         document.devices.update(id.as_str(), |d| d.location_id = out.clone());
     }
     document.locations.retain(|l| !gone.contains(&l.id));
+    document.forget_places(&gone.into_iter().cloned().collect());
     lost
 }
 
@@ -694,6 +695,8 @@ pub fn merge(document: &mut Document, from: &Id, into: &Id) -> usize {
         return 0;
     }
     let note = document.locations.get(from.as_str()).and_then(|l| l.notes.clone()).unwrap_or_default();
+    // Where the one was, the other is now as well.
+    document.move_outlines(from, into);
     let lost = remove(document, from, &Fate::Move(into.clone()));
     let note = note.trim();
     document.locations.update(into.as_str(), |l| {

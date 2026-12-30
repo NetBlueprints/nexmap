@@ -11,7 +11,7 @@ are stored in it, and nothing is ever fetched.
 
 | Field | Holds |
 | --- | --- |
-| `schemaVersion` | The format, a whole number: 13, or 12, 11, 10, 9 or 8 for a design with nothing in it that came later. |
+| `schemaVersion` | The format, a whole number: 14, or 13, 12, 11, 10, 9 or 8 for a design with nothing in it that came later. |
 | `minReader` | Optional. The oldest format whose readers may open and save this file. |
 | `madeWith` | Which app made it: `"nexmap-desktop"`. |
 | `appVersion` | The version that saved it last. |
@@ -21,13 +21,14 @@ are stored in it, and nothing is ever fetched.
 | `racks`, `rackCables` | Racks and the cables in them. Which gear is where is on the device. |
 | `portLayouts`, `joinChoices` | Ports and parts kept as templates, and what the design does without asking when two ports take something in between |
 | `services`, `people`, `plugs` | What runs on the devices or is needed from outside, who uses it and looks after it, and what gear outside racks is plugged into |
+| `floorPlans`, `roomOutlines`, `spots` | Plans of floors, where the rooms are on them, and where devices and racks stand |
 | `invariants`, `customRules`, `enforcedRules` | The rules the design has to keep |
-| `assets` | Pictures that belong to the design, each once: `id`, `kind` (`picture`), `width`, `height` and `href`, a `data:` address with a PNG or WebP. Anything else in the list is kept as it is, and never shown. |
+| `assets` | Pictures that belong to the design, each once: `id`, `kind` (`picture`), `width`, `height` and `href`, a `data:` address with a PNG or WebP, or a JPEG under a floor plan. A `drawing` in the place of `picture` is one kept as shapes. No version makes one yet, and one that is shown is kept. Anything else in the list is kept as it is, and never shown. |
 | `interfaces`, `customFields` | Reserved. Kept as they are. |
 
 Every object has an `id` that is text and never changes. Things refer to each other by it,
 never by name. The whole list of fields is in
-[`crates/model/tests/shape/13.txt`](../crates/model/tests/shape/13.txt), and their meaning in
+[`crates/model/tests/shape/14.txt`](../crates/model/tests/shape/14.txt), and their meaning in
 [`types.rs`](../crates/model/src/types.rs).
 
 A project with a password is an envelope around that object, encrypted:
@@ -55,6 +56,7 @@ A project with a password is an envelope around that object, encrypted:
 | 11 | On the project `logo`: `light` and `dark`, each the id of a picture in `assets`, and `organisation`. All may be absent. |
 | 12 | `services`, `people` and `plugs`, and `batteryWh` on a UPS. All may be absent. |
 | 13 | On a device `hostname`, `system`, `hardware`, `pools` and `wifi`. On a port `taggedVlans`. On a link `poe`, `speedDown` and `speedUp`. On a VLAN and a subnet `mayReach`. On a service `publicName`, `reach`, `throughId`, `poolId` and `size`. A subnet whose `cidr` is empty. All may be absent. |
+| 14 | `floorPlans`, `roomOutlines` and `spots`. All may be absent. |
 
 The id of a picture is `sha256-` and the hash of its bytes in hexadecimal. A picture whose hash is another is not shown. Whatever
 shows a picture refers to its id, and is named in `pictures_shown` in [`pictures.rs`](../crates/model/src/pictures.rs):
@@ -89,9 +91,24 @@ Of format 13:
 - A subnet without a range has a name, as a VPN may have. Versions up to 0.6.0 keep it, and say in the checks that
   its range is not valid.
 
-A design is written in the lowest format that holds it: 8 to 13. 0.1.0 and 0.2.0 refuse
+Of format 14:
+
+- A **floor plan** has units of its own, with `x` to the right and `y` down from the corner of a sheet of `width` by
+  `height`. Everything on it is in these units. `metresPerUnit` says how large one is. Absent means that nobody has said,
+  and then no lengths are shown. So setting the scale changes one number and moves nothing.
+- `picture` says which entry of `assets` lies under it and how: a point of it is made larger by `scale`, turned by `turn`
+  about its top left corner, and moved to `x`, `y`. So another picture takes its place while everything stays.
+- `locationId` of a plan is the floor, and of an **outline** the room. A room may have several outlines. Absent, or not
+  in the design, it means that nobody has said which. A room and its outline go on without each other.
+- A **spot** is where a thing stands: the middle of it. `what` has a `kind`, `device` or `rack`, and an `id`. A thing has one
+  spot at most, and the first of several counts. It is not the place on the diagram, and says nothing about `locationId`
+  of the thing: which room it stands in follows from the outlines. A spot of a device that is in a rack waits until the
+  device is taken out again.
+- All turns are in degrees clockwise.
+
+A design is written in the lowest format that holds it: 8 to 14. 0.1.0 and 0.2.0 refuse
 every format above 8, and go on opening a design that has nothing newer. 0.3.0 to 0.5.0 open
-a file of format 12 and keep all of it, but show nothing of its services. 0.3.0 to 0.6.0 do the same with a file of format 13. 0.3.0 to 0.4.0 open
+a file of format 12 and keep all of it, but show nothing of its services. 0.3.0 to 0.6.0 do the same with a file of format 13, and 0.3.0 to 0.7.2 with one of format 14: they keep the plans and do not show them. When a device is deleted there, its spot stays, and is passed over here. 0.3.0 to 0.4.0 open
 a file of format 10 and keep all of it, but show a device's ports without its parts, and
 count a cord for each feed and not for each supply. 0.3.0 to 0.5.0 open a file of format 11 and keep
 all of it, but do not show the logo. `format_of` in [`load.rs`](../crates/model/src/load.rs)

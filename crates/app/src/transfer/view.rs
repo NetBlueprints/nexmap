@@ -785,6 +785,7 @@ impl ExportWindow {
             (dropped.services, "service", "services"),
             (dropped.hosts, "host", "hosts"),
             (dropped.people, "person or team", "people and teams"),
+            (dropped.floor_plans, "floor plan", "floor plans"),
             (dropped.unknown, "object from a newer NexMap", "objects from a newer NexMap"),
         ] {
             if n > 0 {

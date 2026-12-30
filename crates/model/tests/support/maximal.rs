@@ -534,6 +534,52 @@ pub fn maximal(name: &str) -> Document {
     .into_iter()
     .collect();
 
+    doc.floor_plans = [FloorPlan {
+        id: id("floor-plan-1"),
+        location_id: Some(id("place-floor")),
+        width: 1600.,
+        height: 900.5,
+        metres_per_unit: Some(0.0125),
+        north: Some(15.5),
+        picture: Some(PlanPicture {
+            picture_id: id("sha256-floor"),
+            x: -12.5,
+            y: 8.,
+            scale: 1.25,
+            turn: Some(0.5),
+            other: unknown("plan-picture"),
+        }),
+        order: Some(1.),
+        other: unknown("floor-plan"),
+    }]
+    .into_iter()
+    .collect();
+    doc.room_outlines = [RoomOutline {
+        id: id("outline-1"),
+        floor_plan_id: id("floor-plan-1"),
+        location_id: Some(id("place-room")),
+        corners: [(100., 100.), (420.5, 100.), (420.5, 360.), (100., 360.)]
+            .map(|(x, y)| Point { x, y })
+            .into(),
+        other: unknown("outline"),
+    }]
+    .into_iter()
+    .collect();
+    let spots = [("device", "device-camera"), ("rack", "rack-1"), ("a-later-thing", "outlet-1")];
+    doc.spots = spots
+        .into_iter()
+        .enumerate()
+        .map(|(n, (kind, of))| Spot {
+            id: id(format!("spot-{}", n + 1)),
+            floor_plan_id: id("floor-plan-1"),
+            what: SpotThing { kind: SpotKind::from(kind), id: id(of), other: unknown("spot-thing") },
+            x: 140.5 + 60. * n as f64,
+            y: 200.25,
+            turn: Some(90.),
+            other: unknown("spot"),
+        })
+        .collect();
+
     doc.invariants = vec!["no-spof".to_owned(), "a-later-rule".to_owned()];
     doc.custom_rules = RuleKind::ALL
         .iter()
@@ -553,7 +599,12 @@ pub fn maximal(name: &str) -> Document {
     doc.interfaces = kept("interfaces");
     let picture = |name: &str| json!({"id": name, "kind": "picture", "width": 1, "height": 1, "href": PIXEL});
     let mut assets = kept("assets");
-    assets.extend([picture("sha256-logo-light"), picture("sha256-logo-dark"), picture("sha256-service")]);
+    assets.extend([
+        picture("sha256-logo-light"),
+        picture("sha256-logo-dark"),
+        picture("sha256-service"),
+        picture("sha256-floor"),
+    ]);
     doc.assets = assets.into();
     doc.custom_fields = kept("customFields");
     doc.other = unknown("document");

@@ -450,7 +450,7 @@ pub fn unmount(document: &mut Document, devices: &[Id]) -> usize {
     count
 }
 
-/// Deletes a rack and the notes on its drawing. Its gear is unmounted, not lost.
+/// Deletes a rack, its spot on a floor plan and the notes on its drawing. Its gear is unmounted, not lost.
 pub fn remove_rack(document: &mut Document, rack: &str) -> bool {
     let Some(rack) = document.racks.remove(rack) else { return false };
     let gear: Vec<Id> = document
@@ -460,6 +460,7 @@ pub fn remove_rack(document: &mut Document, rack: &str) -> bool {
         .map(|d| d.id.clone())
         .collect();
     unmount(document, &gear);
+    document.forget_spots(&nexmap_model::SpotKind::Rack, &[rack.id.clone()].into());
     document.objects.retain(|o| {
         !matches!(&o.content, nexmap_model::ObjectContent::Text { rack_scope: Some(scope), .. } if *scope == rack.id)
     });

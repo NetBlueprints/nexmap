@@ -16,6 +16,9 @@ use serde_json::{Value, json};
 use crate::{Document, Id, SCHEMA_VERSION};
 
 const KIND: &str = "picture";
+/// A drawing kept as shapes, such as a page of a PDF. No version writes one yet. This one
+/// keeps those that are shown and counts what they take, and does not draw them.
+const DRAWING: &str = "drawing";
 /// How the id of a picture begins, before the hash.
 const NAMED: &str = "sha256-";
 
@@ -85,7 +88,8 @@ impl Picture {
 
 /// Whether an entry is a picture that this program put there.
 fn is_ours(entry: &Value) -> bool {
-    entry["kind"].as_str() == Some(KIND) && entry["id"].as_str().is_some_and(|id| id.starts_with(NAMED))
+    let known = entry["kind"].as_str().is_some_and(|kind| kind == KIND || kind == DRAWING);
+    known && entry["id"].as_str().is_some_and(|id| id.starts_with(NAMED))
 }
 
 impl Document {
@@ -113,7 +117,8 @@ impl Document {
     fn pictures_shown(&self) -> HashSet<&str> {
         let logo = self.project.logo.iter().flat_map(|logo| [&logo.light, &logo.dark]);
         let services = self.services.iter().filter_map(|service| service.picture_id.as_ref());
-        logo.flatten().chain(services).map(Id::as_str).collect()
+        let plans = self.floor_plans.iter().filter_map(|p| Some(&p.picture.as_ref()?.picture_id));
+        logo.flatten().chain(services).chain(plans).map(Id::as_str).collect()
     }
 
     /// The pictures of services that are there, each once, by their ids. A service whose
@@ -164,7 +169,13 @@ impl Document {
                 held.push(picture.clone());
             }
         }
-        let weight: usize = held.iter().map(Picture::weight).sum();
+        let drawings = self
+            .assets
+            .iter()
+            .filter(|entry| entry["kind"].as_str() == Some(DRAWING))
+            .filter(|entry| entry["id"].as_str().is_some_and(|id| shown.contains(id)))
+            .filter_map(|entry| Some(entry["href"].as_str()?.len()));
+        let weight = held.iter().map(Picture::weight).sum::<usize>() + drawings.sum::<usize>();
         if weight <= MOST_PICTURES { Ok(()) } else { Err(TooManyPictures) }
     }
 
@@ -252,6 +263,27 @@ mod tests {
         d.schema_version = SCHEMA_VERSION + 1;
         d.min_reader = Some(8);
         assert_eq!(reopened(&d).assets.len(), 1);
+    }
+
+    #[test]
+    fn a_floor_plan_keeps_its_picture_and_its_drawing() {
+        let mut d = Document::new("Office");
+        d.add_picture(&picture("AAAA"));
+        let mut assets = Vec::clone(&d.assets);
+        assets.push(json!({"id": "sha256-shapes", "kind": "drawing", "href": "A".repeat(MOST_PICTURES)}));
+        assets.push(json!({"id": "sha256-old", "kind": "drawing", "href": "A"}));
+        d.assets = Arc::new(assets);
+        for shown in ["sha256-AAAA", "sha256-shapes"] {
+            let mut plan = crate::FloorPlan::new(None, 40., 10.);
+            plan.picture = Some(crate::PlanPicture::new(shown.into()));
+            d.floor_plans.insert(plan);
+        }
+        let saved = reopened(&d);
+        assert_eq!(saved.assets.len(), 2);
+        assert!(saved.picture(&"sha256-shapes".into()).is_none(), "it is kept, and not taken for a picture");
+        assert_eq!(d.room_for([&picture("BBBB")]), Err(TooManyPictures));
+        d.floor_plans.retain(|_| false);
+        assert!(reopened(&d).assets.is_empty());
     }
 
     #[test]

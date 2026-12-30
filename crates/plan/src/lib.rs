@@ -6,7 +6,7 @@
 //! Nothing here does input or output.
 
 mod graph;
-mod text;
+pub mod text;
 
 pub mod address;
 pub mod align;

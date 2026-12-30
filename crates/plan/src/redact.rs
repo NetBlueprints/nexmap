@@ -26,6 +26,11 @@ use crate::text::type_label;
 pub struct RedactOptions {
     /// Keep makers and models. They say what the gear is, but also which bugs it has.
     pub keep_hardware: bool,
+    /// Keep plans of floors, without their pictures: the shape of the rooms, and where
+    /// things stand. That shows where the cameras are, and where they are not.
+    pub keep_floor_plans: bool,
+    /// Keep the pictures under them as well. They may have names and addresses drawn in.
+    pub keep_floor_pictures: bool,
 }
 
 /// What was left out altogether.
@@ -41,6 +46,9 @@ pub struct Dropped {
     /// Machines within machines.
     pub hosts: usize,
     pub people: usize,
+    pub floor_plans: usize,
+    /// Pictures of plans that stay without them.
+    pub floor_pictures: usize,
 }
 
 pub struct Redacted {
@@ -425,6 +433,11 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
         people: doc.people.len(),
         ..Dropped::default()
     };
+    if options.keep_floor_plans {
+        dropped.floor_pictures = floor_plans(doc, &mut out, &mut ids, options.keep_floor_pictures);
+    } else {
+        dropped.floor_plans = doc.floor_plans.len();
+    }
     for o in doc.objects.iter() {
         match &o.content {
             ObjectContent::Text { .. } => dropped.notes += 1,
@@ -447,6 +460,46 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
         }
     }
     Redacted { document: out, names: new_names, dropped }
+}
+
+/// Copies the plans of floors: only what is measured, and what stands on them. Returns how many
+/// lost their picture.
+fn floor_plans(doc: &Document, out: &mut Document, ids: &mut Ids, pictures: bool) -> usize {
+    let mut lost = 0;
+    for p in doc.floor_plans.iter() {
+        let own = p.picture.as_ref().and_then(|lies| Some((lies, doc.picture(&lies.picture_id)?)));
+        lost += usize::from(p.picture.is_some() && !(pictures && own.is_some()));
+        let picture = own.filter(|_| pictures).map(|(lies, picture)| {
+            out.add_picture(&picture);
+            PlanPicture {
+                x: lies.x,
+                y: lies.y,
+                scale: lies.scale,
+                turn: lies.turn,
+                ..PlanPicture::new(picture.id)
+            }
+        });
+        out.floor_plans.insert(FloorPlan {
+            id: ids.add(&p.id),
+            metres_per_unit: p.metres_per_unit,
+            north: p.north,
+            order: p.order,
+            picture,
+            ..FloorPlan::new(ids.opt(&p.location_id), p.width, p.height)
+        });
+    }
+    for o in doc.room_outlines.iter() {
+        if let Some(plan) = ids.get(&o.floor_plan_id) {
+            out.room_outlines.insert(RoomOutline::new(plan, ids.opt(&o.location_id), o.corners.clone()));
+        }
+    }
+    for s in doc.spots.iter().filter(|s| doc.has_thing(&s.what)) {
+        if let (Some(plan), Some(thing)) = (ids.get(&s.floor_plan_id), ids.get(&s.what.id)) {
+            let what = SpotThing::new(s.what.kind.clone(), thing);
+            out.spots.insert(Spot { turn: s.turn, ..Spot::new(plan, what, s.at()) });
+        }
+    }
+    lost
 }
 
 /// A word from a fixed set. One this version does not know could be anything.
@@ -716,9 +769,72 @@ mod tests {
     }
 
     #[test]
+    fn plans_of_floors_stay_only_when_asked_for_and_their_pictures_only_then() {
+        let mut doc = secret();
+        let picture = Picture {
+            id: "sha256-plan".into(),
+            href: "data:image/png;base64,QUNNRQ==".into(),
+            width: 90,
+            height: 50,
+        };
+        doc.add_picture(&picture);
+        let (device, rack) = (doc.devices.at(0).unwrap().id.clone(), doc.racks.at(0).unwrap().id.clone());
+        let place = doc.locations.at(0).unwrap().id.clone();
+        let marked = Other::from_iter([("label".to_owned(), json!(private("words")))]);
+        let mut plan = FloorPlan::new(Some(place.clone()), 90., 50.);
+        (plan.id, plan.metres_per_unit, plan.other) = (private("plan").into(), Some(0.1), marked.clone());
+        plan.picture = Some(PlanPicture { other: marked.clone(), ..PlanPicture::new(picture.id.clone()) });
+        let corners = [(0., 0.), (9., 0.), (9., 9.)].map(|(x, y)| Point { x, y });
+        let mut outline = RoomOutline::new(plan.id.clone(), Some(place), corners.into());
+        (outline.id, outline.other) = (private("outline").into(), marked.clone());
+        for (n, what) in [
+            SpotThing::device(device),
+            SpotThing::rack(rack),
+            SpotThing::new("later".into(), private("x").into()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let spot = Spot::new(plan.id.clone(), what, Point { x: n as f64, y: 4. });
+            doc.spots.insert(Spot { id: private(&n.to_string()).into(), other: marked.clone(), ..spot });
+        }
+        doc.floor_plans.insert(plan);
+        doc.room_outlines.insert(outline);
+
+        let made = |keep_floor_plans, keep_floor_pictures| {
+            let r =
+                redact(&doc, RedactOptions { keep_floor_plans, keep_floor_pictures, ..Default::default() });
+            let mut found = Vec::new();
+            strings(&serde_json::to_value(&r.document).unwrap(), "", &mut found);
+            let told: Vec<_> = found.iter().filter(|(_, text)| text.contains(MARK)).collect();
+            assert!(told.is_empty(), "{told:?}");
+            r
+        };
+        let plain = made(false, true);
+        assert!(plain.document.floor_plans.is_empty() && plain.document.spots.is_empty());
+        assert!(plain.document.assets.is_empty() && plain.document.room_outlines.is_empty());
+        assert_eq!((plain.dropped.floor_plans, plain.dropped.floor_pictures), (1, 0));
+
+        let plans = made(true, false);
+        let copy = &plans.document;
+        assert_eq!((plans.dropped.floor_plans, plans.dropped.floor_pictures), (0, 1));
+        assert_eq!((copy.floor_plans.len(), copy.room_outlines.len(), copy.spots.len()), (1, 1, 2));
+        assert!(copy.spots.iter().all(|s| copy.has_thing(&s.what)));
+        assert!(copy.floor_plans.at(0).unwrap().picture.is_none() && copy.assets.is_empty());
+        assert_eq!(
+            copy.outline_at(copy.floor_plans.ids().next().unwrap(), Point { x: 5., y: 4. }).unwrap().corners,
+            corners
+        );
+
+        let all = made(true, true).document;
+        let lies = all.floor_plans.at(0).unwrap().picture.clone().unwrap();
+        assert_eq!(all.picture(&lies.picture_id), Some(picture));
+    }
+
+    #[test]
     fn makers_and_models_stay_only_when_asked_for() {
         let vendor = |keep_hardware| {
-            let copy = redact(&secret(), RedactOptions { keep_hardware }).document;
+            let copy = redact(&secret(), RedactOptions { keep_hardware, ..Default::default() }).document;
             copy.devices.at(0).unwrap().vendor.clone()
         };
         assert_eq!((vendor(true), vendor(false)), (Some(private("vendor")), None));
