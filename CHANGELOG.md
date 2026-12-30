@@ -46,7 +46,10 @@ Where everything stands: your floor plans, with your devices and racks on them.
   "every smartphone" does not.
 - An import lists what it leaves out apart from what it adds with a remark, both in the order of the sheet.
 - The test of a feed counts a transfer switch among the units that stay up, as it did among those that lose power.
-  A switch that trips counts as well, so the score of a rack with one can change a little.
+  One that trips counts as well. The score does not rise by it.
+- **Gear on one feed is seen in the score and in the suggestions also where a strip or a transfer switch trips.** When it
+  went dark with the strip as well, only that was counted, so a rack could score better because something in it trips. The
+  score of such a rack can be up to 10 points lower than before.
 - Undoing **Add rack gear to the diagram** clears the selection and goes back to what you saw before.
 - The guide says how to start NexMap from the `.tar.gz`, and that a rule about workstations stands beside one about PCs.
 - **A file dropped right after a key was pressed** is taken now. Before, nothing happened until the pointer had moved.

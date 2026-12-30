@@ -1423,7 +1423,11 @@ impl RackPower {
     pub fn at_risk(&self) -> BTreeMap<Id, DarkReason> {
         let [mut a, b] = Feed::BOTH.map(|feed| FeedFailure::new(feed, [self]).dark);
         for (device, reason) in b {
-            a.entry(device).or_insert(reason);
+            // What trips with one feed may hang on the other alone, and that is the worse.
+            let first = a.entry(device).or_insert(reason);
+            if first.gives_out() {
+                *first = reason;
+            }
         }
         a
     }
@@ -1708,6 +1712,13 @@ pub enum DarkReason {
     StripTrips,
     /// It has none now either, so the failure changes nothing for it.
     Unpowered,
+}
+
+impl DarkReason {
+    /// Whether something gives out under the load, and not that the unit has no other way to power.
+    pub fn gives_out(self) -> bool {
+        matches!(self, Self::UpsOverload | Self::StripTrips)
+    }
 }
 
 /// What one unit does when a feed fails, for its power details.
@@ -2230,6 +2241,22 @@ mod tests {
         assert_eq!(feeds(&one, &["ats s"]), ([true, false], [true, false], true));
         // With no strip at all there is nothing to go by.
         assert_eq!(feeds(&one[1..], &["ats s"]), ([false, false], [false, false], false));
+    }
+
+    /// What is in it trips with one feed and has nothing without the other. The second is the
+    /// worse, and is said whichever feed that is.
+    #[test]
+    fn a_switch_that_trips_does_not_hide_that_it_has_one_input() {
+        let ats = Device { power_feed: Some(Both), ..rated(switch("ats", 8), 2., 200.) };
+        let gear = [strip("pa", A), strip("pb", B), ats, server("s", 3, 900., A)];
+        for (input, own) in [("pa ats", Feed::A), ("pb ats", Feed::B)] {
+            let power = judged(&cabled(&gear, &["ats s", input]));
+            let trips = FeedFailure::new(own.other(), [&power]);
+            let tripped = [("ats", DarkReason::StripTrips), ("s", DarkReason::StripTrips)];
+            assert_eq!(dark(&trips), tripped, "{input}");
+            let of = [("ats", DarkReason::OneInput), ("s", DarkReason::SingleCorded)];
+            assert_eq!(power.at_risk(), of.map(|(id, reason)| (id.into(), reason)).into(), "{input}");
+        }
     }
 
     #[test]
