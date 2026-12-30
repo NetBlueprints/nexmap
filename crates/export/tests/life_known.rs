@@ -10,6 +10,9 @@
 use nexmap_model::*;
 use nexmap_running::plan::{Ask, Design, Key};
 
+#[path = "life_paper/mod.rs"]
+mod paper;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum To {
     Dev(usize),
