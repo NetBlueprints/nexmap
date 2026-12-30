@@ -1,7 +1,7 @@
 //! What still works while something is wrong. What the design does not say can be tried both ways:
 //! as well as it can be, and as badly. Where both say the same, that is the answer.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use nexmap_model::DeviceType;
 
@@ -70,6 +70,8 @@ pub(super) struct Groups {
     outside: HashSet<u32>,
     /// How many devices are in each, by its first.
     size: Vec<u32>,
+    /// The internet itself is there, whatever becomes of the lines to it.
+    has_internet: bool,
 }
 
 impl Groups {
@@ -81,7 +83,7 @@ impl Groups {
         self.outside.contains(&self.of(node))
     }
 
-    fn size(&self, node: usize) -> u32 {
+    pub(super) fn size(&self, node: usize) -> u32 {
         self.size.get(self.of(node) as usize).copied().unwrap_or(0)
     }
 }
@@ -91,6 +93,8 @@ impl Groups {
 pub(super) struct Calm {
     pub up: Vec<bool>,
     pub groups: Groups,
+    /// What has the internet by itself: the lines, and the clouds that hang on one of them.
+    pub outside: Vec<bool>,
     /// The watts on each node.
     pub loads: Vec<Load>,
 }
@@ -188,7 +192,7 @@ impl Net {
     }
 
     /// What is ready for each world.
-    fn calm_of(&self, world: World) -> &Calm {
+    pub(super) fn calm_of(&self, world: World) -> &Calm {
         let at = usize::from(world.planned) * 2 + usize::from(world.worst);
         &self.calm[at.min(self.calm.len() - 1)]
     }
@@ -206,14 +210,57 @@ impl Net {
                 all.extend(all.last().cloned());
                 continue;
             }
-            let upset = Upset { world: World { worst, planned, short: false }, ..Upset::default() };
+            let world = World { worst, planned, short: false };
+            let upset = Upset { world, ..Upset::default() };
             let state = self.solve_in(&upset);
             let groups = self.groups(&state, &upset);
-            all.push(Calm { loads: self.loads(&upset, &state), up: state.up, groups });
+            let outside = self.find_outside(&state, world);
+            all.push(Calm { loads: self.loads(&upset, &state), up: state.up, groups, outside });
         }
         self.calm = all;
         self.is_settled = true;
         self.rest = self.solve(&Upset::default());
+    }
+
+    /// Whether something is somebody else's cloud, beside the line that is drawn. In a design
+    /// without a line the cloud is the line.
+    pub(super) fn is_cloud(&self, node: usize) -> bool {
+        self.nodes[node].sort == Some(DeviceType::Cloud) && self.nodes[node].kind != Kind::Line
+    }
+
+    /// What has the internet by itself. A cloud that hangs on a device of ours has not: our way to
+    /// it leads over our line all the same.
+    fn find_outside(&self, state: &State, world: World) -> Vec<bool> {
+        let mut out: Vec<bool> = (0..self.nodes.len()).map(|_| false).collect();
+        let mut stack: Vec<usize> = self.lines.iter().copied().filter(|l| state.on(*l)).collect();
+        while let Some(at) = stack.pop() {
+            if std::mem::replace(&mut out[at], true) {
+                continue;
+            }
+            for (_, lead) in self.leads.iter().enumerate().filter(|(i, l)| {
+                !l.power && (l.from == at || l.to == at) && !(world.worst && self.doubtful.contains(i))
+            }) {
+                let to = if lead.from == at { lead.to } else { lead.from };
+                if self.is_cloud(to) && state.on(to) {
+                    stack.push(to);
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether what is on a device can use the internet now. A cloud is on it itself, while there is
+    /// any internet.
+    fn has_internet(&self, node: usize, now: &Groups) -> bool {
+        now.has_internet && self.is_cloud(node) || now.is_out(node)
+    }
+
+    /// Whether one device gets at another over what is drawn. The way to a cloud beside the line
+    /// leads over the line, for all that has one. A way through it is as it is drawn.
+    fn gets_at(&self, from: usize, to: usize, calm: &Calm, now: &Groups) -> bool {
+        let beside = self.is_cloud(to) && !calm.outside.get(to).is_some_and(|o| *o);
+        let over_the_line = beside && from != to && calm.groups.is_out(from);
+        now.of(from) == now.of(to) && (!over_the_line || self.has_internet(from, now))
     }
 
     /// Whether each node works before anything happens, in one world.
@@ -267,14 +314,19 @@ impl Net {
         for at in 0..of.len() {
             of[at] = first_of(&mut of, at) as u32;
         }
-        let outside = self.lines.iter().filter(|l| state.on(**l)).map(|l| of[*l]).collect();
+        // Where the internet itself is gone, no cloud has it either.
+        let has_it = |n: &usize| match self.nodes[*n].kind {
+            Kind::Line => self.lines.contains(n),
+            _ => self.is_settled && !upset.no_internet && self.calm_of(upset.world).outside[*n],
+        };
+        let outside = (0..of.len()).filter(|n| state.on(*n) && has_it(n)).map(|n| of[n]).collect();
         let mut size = vec![0; of.len()];
         for (i, node) in self.nodes.iter().enumerate().filter(|(i, _)| state.on(*i)) {
             if matches!(node.kind, Kind::Gear { .. } | Kind::Line) {
                 size[of[i] as usize] += 1;
             }
         }
-        Groups { of, outside, size }
+        Groups { of, outside, size, has_internet: !upset.no_internet }
     }
 
     fn moment(&self, state: &State, upset: &Upset) -> Moment {
@@ -299,7 +351,8 @@ impl Net {
 
     /// Whether one place reaches another. `worst` says what to take of what nobody has drawn.
     fn joined(&self, a: Root, b: Root, upset: &Upset, now: &Moment, worst: bool) -> bool {
-        let calm = &self.calm_of(upset.world).groups;
+        let own = self.calm_of(upset.world);
+        let calm = &own.groups;
         let maybe = !worst || !now.way_gone;
         match (a, b) {
             (Root::Outside, Root::Outside) => true,
@@ -307,14 +360,17 @@ impl Net {
             // machine that has nobody left to talk to is out of their reach too.
             (Root::Somewhere, Root::Outside) | (Root::Outside, Root::Somewhere) => now.line,
             (Root::Somewhere, Root::Device(d)) | (Root::Device(d), Root::Somewhere) => {
-                !self.is_settled || calm.size(d) < 2 || now.groups.size(d) > 1
+                let is_near = !self.is_settled || calm.size(d) < 2 || now.groups.size(d) > 1;
+                // Somebody else's cloud is reached over the internet from anywhere.
+                is_near && (!self.is_cloud(d) || now.line)
             }
             (Root::Somewhere, _) | (_, Root::Somewhere) => true,
             (Root::Device(a), Root::Device(b)) => {
-                now.groups.of(a) == now.groups.of(b) || !self.is_settled || calm.of(a) != calm.of(b) && maybe
+                let is_drawn = self.gets_at(a, b, own, &now.groups) && self.gets_at(b, a, own, &now.groups);
+                is_drawn || !self.is_settled || calm.of(a) != calm.of(b) && maybe
             }
             (Root::Device(d), Root::Outside) | (Root::Outside, Root::Device(d)) => {
-                let out = now.groups.is_out(d) && !upset.no_internet;
+                let out = self.has_internet(d, &now.groups) && !upset.no_internet;
                 out || (!self.is_settled || !calm.is_out(d)) && now.line && maybe
             }
             (Root::Unknown, Root::Outside) | (Root::Outside, Root::Unknown) => now.line && maybe,
@@ -338,7 +394,9 @@ impl Net {
         };
         let joined = |a: Root, b: Root| match (a, b) {
             (Root::Device(a), Root::Device(b)) => groups.of(a) == groups.of(b),
-            (Root::Device(d), Root::Outside) | (Root::Outside, Root::Device(d)) => groups.is_out(d),
+            (Root::Device(d), Root::Outside) | (Root::Outside, Root::Device(d)) => {
+                self.has_internet(d, groups)
+            }
             (_, Root::Outside) | (Root::Outside, _) => !self.lines.is_empty(),
             _ => true,
         };
@@ -759,96 +817,6 @@ impl Net {
     pub fn is_overloaded(&self, node: usize) -> bool {
         let rated = self.rated.iter().find(|r| r.0 == node);
         rated.is_some_and(|(_, rated)| self.calm[0].loads[node].watts > rated + 1e-2)
-    }
-
-    /// What is left where some is down, and how that is joined. Only what is in use counts.
-    fn left(
-        &self,
-        down: &dyn Fn(usize) -> bool,
-        pulled: &HashSet<usize>,
-        world: World,
-    ) -> (Vec<bool>, Groups) {
-        let calm = self.calm_of(world);
-        let up: Vec<bool> = (0..self.nodes.len()).map(|n| calm.up[n] && !down(n)).collect();
-        let state = State { up, ..State::default() };
-        let groups = self.groups(&state, &Upset { pulled: pulled.clone(), world, ..Upset::default() });
-        (state.up, groups)
-    }
-
-    /// The nodes that others could be cut off without: more than one hangs on it, or one that has
-    /// nothing else.
-    pub fn joins(&self) -> HashSet<usize> {
-        let mut beside: Vec<HashSet<usize>> = vec![HashSet::new(); self.nodes.len()];
-        for lead in self.leads.iter().filter(|l| !l.power) {
-            beside[lead.from].insert(lead.to);
-            beside[lead.to].insert(lead.from);
-        }
-        let hangs = |n: &usize| match beside[*n].len() {
-            0 => false,
-            1 => beside[*n].iter().all(|o| beside[*o].len() == 1),
-            _ => true,
-        };
-        (0..self.nodes.len()).filter(hangs).collect()
-    }
-
-    /// What still runs and is newly cut off. With a line to the internet in reach before, that is
-    /// having none now. With none, it is having had others to talk to, and having nobody now. Only
-    /// what is so either way is told, where the diagram and the racks do not agree.
-    pub fn cut_off(&self, down: &dyn Fn(usize) -> bool, pulled: &HashSet<usize>) -> HashSet<usize> {
-        let mut all = self.cut_off_in(World::default(), down, pulled);
-        if !self.doubtful.is_empty() && !all.is_empty() {
-            let other = self.cut_off_in(World { worst: true, ..World::default() }, down, pulled);
-            all.retain(|n| other.contains(n));
-        }
-        all
-    }
-
-    fn cut_off_in(
-        &self,
-        world: World,
-        down: &dyn Fn(usize) -> bool,
-        pulled: &HashSet<usize>,
-    ) -> HashSet<usize> {
-        let calm = &self.calm_of(world).groups;
-        let (up, now) = self.left(down, pulled, world);
-        let is_cut = |n: &usize| match calm.is_out(*n) {
-            true => !now.is_out(*n),
-            false => calm.size(*n) > 1 && now.size(*n) < 2,
-        };
-        let is_gear = |n: &usize| up[*n] && matches!(self.nodes[*n].kind, Kind::Gear { .. });
-        (0..self.nodes.len()).filter(is_gear).filter(is_cut).collect()
-    }
-
-    /// What is joined to the greater part of what is left, where some is down: at least half of
-    /// it, and no machine on its own. Only what is in use counts.
-    pub fn main_part(&self, down: &dyn Fn(usize) -> bool, pulled: &HashSet<usize>) -> HashSet<usize> {
-        let calm = &self.calm[0];
-        let (_, groups) = self.left(down, pulled, World::default());
-        let is_gear = |n: &usize| matches!(self.nodes[*n].kind, Kind::Gear { .. } | Kind::Line);
-        let left: Vec<usize> =
-            (0..self.nodes.len()).filter(|n| calm.up[*n] && !down(*n) && is_gear(n)).collect();
-        // What was joined before is one part, however many there are.
-        let mut whole: HashMap<u32, u32> = HashMap::new();
-        for n in &left {
-            *whole.entry(calm.groups.of(*n)).or_default() += 1;
-        }
-        let is_main = |n: &usize| {
-            let own = groups.size(*n);
-            own > 1 && own * 2 >= whole.get(&calm.groups.of(*n)).copied().unwrap_or(0)
-        };
-        left.into_iter().filter(is_main).collect()
-    }
-
-    /// Whether nothing here has a way to the internet any more, where something had one.
-    pub fn is_shut(&self, down: &dyn Fn(usize) -> bool) -> bool {
-        let calm = &self.calm[0];
-        let (up, groups) = self.left(down, &HashSet::new(), World::default());
-        let is_out = |n: &usize, groups: &Groups| {
-            matches!(self.nodes[*n].kind, Kind::Gear { .. }) && groups.is_out(*n)
-        };
-        let all = 0..self.nodes.len();
-        all.clone().any(|n| calm.up[n] && is_out(&n, &calm.groups))
-            && !all.into_iter().any(|n| up[n] && is_out(&n, &groups))
     }
 
     /// Every UPS that lives on its battery.

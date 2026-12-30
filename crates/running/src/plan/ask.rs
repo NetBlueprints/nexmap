@@ -10,7 +10,6 @@ use std::{
 
 use super::design::{Design, Is, Key};
 use crate::{
-    cut::{Cut, Ways},
     lasts::{SOMETIME, after},
     net::{Doubt, Root, Status, Upset},
     what_if::{Fate, Outcome, what_if},
@@ -31,14 +30,16 @@ pub struct Ask {
     /// Batteries that are used, and how many minutes each lasts.
     pub batteries: Vec<(usize, f32)>,
     pub minute: f32,
-    /// What runs on at once and has lost its way out and to the rest. See [`Self::and_cut`].
+    /// What runs on at once and has lost its way out and to the rest.
     pub cut: Vec<usize>,
     /// What has only lost the internet at once, and still reaches the rest.
     pub offline: Vec<usize>,
     /// Devices that lose either of these later, when a battery is empty, and when.
     pub cut_later: Vec<(f32, usize)>,
-    /// People who notice only that.
-    pub cut_people: Vec<usize>,
+    /// People who notice that before anything else, and when.
+    pub cut_people: Vec<(f32, usize)>,
+    /// What goes on and is cut off, or not, with what is not written down about it.
+    pub perhaps: Vec<(usize, Doubt)>,
     /// Services out on the internet that go on, and that nobody here reaches any more.
     pub away: Vec<usize>,
     /// What may stop, or not, with what is not written down about it.
@@ -119,7 +120,7 @@ impl Ask {
             Some(Fate::Stops { because: Some(cause), .. }) => design.thing_of(*cause),
             _ => None,
         };
-        Some(Self {
+        let mut ask = Self {
             broken: at.iter().map(|i| design.things[*i].key.clone()).collect(),
             less: (0..design.things.len()).filter(is_less).collect(),
             because: (0..design.things.len()).map(because).collect(),
@@ -157,66 +158,67 @@ impl Ask {
             offline: Vec::new(),
             cut_later: Vec::new(),
             cut_people: Vec::new(),
+            perhaps: Vec::new(),
             away: Vec::new(),
-        })
+        };
+        ask.add_cut(design, &outcome);
+        Some(ask)
     }
 
-    /// The same, with what is cut off by it, at once and as the batteries run out.
-    pub fn and_cut(mut self, design: &Design, ways: &Ways) -> Self {
-        let ends = self.ends.clone();
-        let end = |i: usize| ends.get(i).copied().unwrap_or(f32::INFINITY);
-        let mut times: Vec<f32> = self.ends.iter().copied().filter(|e| e.is_finite() && *e > 0.).collect();
-        times.push(0.);
-        times.sort_by(f32::total_cmp);
-        times.dedup();
-        let mut known: HashSet<usize> = HashSet::new();
-        for time in times {
-            // What stops with it passes nothing on either.
-            let is_down = |i: usize| end(i) <= time || design.is_off(i);
-            let down = |n: usize| design.thing_of(n).is_some_and(is_down);
-            let Cut { devices, people } = ways.without(&design.net, &down, &HashSet::new());
-            let at = |n: usize| design.thing_of(n).filter(|i| !is_down(*i));
-            let mut devices: Vec<usize> = devices.into_iter().filter_map(at).collect();
-            devices.sort_unstable();
-            devices.dedup();
-            devices.retain(|i| known.insert(*i));
-            if time <= 0. {
-                let people = people.into_iter().filter_map(at);
-                self.cut_people = people.filter(|i| !end(*i).is_finite()).collect();
-                self.cut_people.sort_unstable();
-                self.cut_people.dedup();
-                let rest = design.net.main_part(&down, &HashSet::new());
-                let stays = |i: &usize| design.node(*i).is_some_and(|n| rest.contains(&n));
-                (self.offline, self.cut) = devices.into_iter().partition(stays);
-                if design.net.is_shut(&down) {
-                    let out = |i: &usize| {
-                        let thing = &design.things[*i];
-                        thing.is == Is::Service && design.things[design.machine(*i)].key == Key::Internet
-                    };
-                    let goes_on = |i: &usize| !is_down(*i) && !end(*i).is_finite();
-                    self.away = (0..design.things.len()).filter(|i| out(i) && goes_on(i)).collect();
+    /// Fills in what goes on and is cut off, at once and as the batteries run out, and whoever
+    /// notices only that.
+    fn add_cut(&mut self, design: &Design, outcome: &Outcome) {
+        for (node, fate) in outcome.cut.iter().enumerate() {
+            let Some(thing) = design.thing_of(node).filter(|i| !self.at.contains(i)) else { continue };
+            let is_person = matches!(design.things[thing].is, Is::People(_));
+            // Those that stop all the same are told as that.
+            let stays = !self.end(thing).is_finite();
+            match fate {
+                Fate::Stops { after, .. } if is_person && *after != self.end(thing) => {
+                    self.cut_people.push((*after, thing))
                 }
-            } else {
-                // Those that stop later all the same are told as that.
-                let stay = devices.into_iter().filter(|i| !end(*i).is_finite());
-                self.cut_later.extend(stay.map(|i| (time, i)));
+                Fate::Stops { .. } if is_person => {}
+                Fate::Stops { after, .. } if *after > 0. && stays => self.cut_later.push((*after, thing)),
+                Fate::Stops { after, .. } if *after > 0. => {}
+                Fate::Stops { .. } if outcome.rest.contains(&node) => self.offline.push(thing),
+                Fate::Stops { .. } => self.cut.push(thing),
+                Fate::NotKnown(doubt) if stays && !self.unknown.iter().any(|u| u.0 == thing) => {
+                    self.perhaps.push((thing, *doubt))
+                }
+                _ => {}
             }
         }
-        self
+        for own in [&mut self.cut, &mut self.offline] {
+            own.sort_unstable();
+            own.dedup();
+        }
+        for own in [&mut self.cut_later, &mut self.cut_people] {
+            own.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            own.dedup();
+        }
+        if outcome.is_shut {
+            let is_there = |i: &usize| {
+                let thing = &design.things[*i];
+                thing.is == Is::Service && design.things[design.machine(*i)].key == Key::Internet
+            };
+            let goes_on = |i: &usize| !design.is_off(*i) && !self.end(*i).is_finite();
+            self.away = (0..design.things.len()).filter(|i| is_there(i) && goes_on(i)).collect();
+        }
     }
 
-    /// Asks with all of that at once, for a design that is asked about once.
-    pub fn whole(design: &Design, broken: &[Key]) -> Option<Self> {
-        let ask = Self::new(design, broken)?;
-        Some(match &design.document {
-            Some(document) => ask.and_cut(design, &Ways::new(document, &design.net)),
-            None => ask,
-        })
+    /// Whether something about it is not known: that it goes on, or that it is not cut off.
+    pub fn is_open(&self, thing: usize) -> bool {
+        self.unknown.iter().chain(&self.perhaps).any(|u| u.0 == thing)
+    }
+
+    /// When somebody notices by what is cut off, though they could still go on.
+    pub fn cut_at(&self, person: usize) -> Option<f32> {
+        self.cut_people.iter().find(|p| p.1 == person).map(|p| p.0)
     }
 
     /// Whether somebody cannot go on, or sits at something that is cut off.
     pub fn notices(&self, person: usize) -> bool {
-        self.end(person).is_finite() || self.cut_people.contains(&person)
+        self.end(person).is_finite() || self.cut_at(person).is_some()
     }
 
     /// Devices that stop as well, sooner or later.
@@ -293,7 +295,7 @@ impl Ask {
         parts.extend(lost);
         let people = self.noticing(design);
         if parts.is_empty() {
-            return match (people, self.unknown.is_empty(), missing) {
+            return match (people, self.unknown.is_empty() && self.perhaps.is_empty(), missing) {
                 (0, true, false) => "Nothing else stops.".into(),
                 // Not that nothing stops: that is not known.
                 (0, false, _) => "Nothing is sure to stop.".into(),
@@ -313,40 +315,36 @@ impl Ask {
 
     /// "Of 2 services it is not known." with why, where that is one thing.
     pub fn open_words(&self, design: &Design) -> Option<String> {
-        if self.unknown.is_empty() {
-            return None;
-        }
-        let all = || self.unknown.iter().map(|u| u.0);
-        let mut own: Vec<usize> = all().filter(|i| design.things[*i].is == Is::Service).collect();
-        if own.is_empty() {
-            own = all().collect();
-        }
-        let what = match own.as_slice() {
-            [one] => design.things[*one].name.to_string(),
-            [a, b] => format!("{} and {}", design.things[*a].name, design.things[*b].name),
-            more if design.things[more[0]].is == Is::Service => format!("{} more services", more.len()),
-            more => format!("{} more", more.len()),
+        let is = |i: usize| &design.things[i].is;
+        let services = self.unknown.iter().filter(|u| *is(u.0) == Is::Service).copied().collect();
+        let stop = if self.unsure(design) > 0 { services } else { self.unknown.clone() };
+        let cut = self.perhaps.iter().filter(|u| !matches!(is(u.0), Is::People(_))).copied().collect();
+        let open = |own: Vec<(usize, Doubt)>, one: &str, many: &str| {
+            let what = match own.as_slice() {
+                [] => return None,
+                [one] => design.things[one.0].name.to_string(),
+                [a, b] => format!("{} and {}", design.things[a.0].name, design.things[b.0].name),
+                more if *is(more[0].0) == Is::Service => format!("{} more services", more.len()),
+                more if more.iter().all(|u| matches!(is(u.0), Is::Machine(_))) => {
+                    format!("{} more devices", more.len())
+                }
+                more => format!("{} more", more.len()),
+            };
+            let verb = if own.len() == 1 { one } else { many };
+            let why = match unsaid(design, own.iter()).as_slice() {
+                [one] => one.words.clone(),
+                all => format!("{} things about that are not written down.", all.len()),
+            };
+            Some(format!("Whether {what} {verb} is not known: {}", lower_first(&why)))
         };
-        let goes = if own.len() == 1 { "goes" } else { "go" };
-        let why = self.unsaid(design);
-        let why = match why.as_slice() {
-            [one] => one.words.clone(),
-            all => format!("{} things about that are not written down.", all.len()),
-        };
-        Some(format!("Whether {what} {goes} on is not known: {}", lower_first(&why)))
+        let said = [open(stop, "goes on", "go on"), open(cut, "is cut off", "are cut off")];
+        let said: Vec<String> = said.into_iter().flatten().collect();
+        (!said.is_empty()).then(|| said.join(" "))
     }
 
     /// What is not written down and leaves part of the answer open, what the most hangs on first.
     pub fn unsaid(&self, design: &Design) -> Vec<Unsaid> {
-        let mut out: Vec<Unsaid> = Vec::new();
-        for (thing, doubt) in &self.unknown {
-            match out.iter_mut().find(|u| u.doubt == *doubt) {
-                Some(own) => own.which.push(*thing),
-                None => out.push(design.unsaid(*doubt, *thing)),
-            }
-        }
-        out.sort_by_key(|u| std::cmp::Reverse(u.which.len()));
-        out
+        unsaid(design, self.unknown.iter().chain(&self.perhaps))
     }
 
     /// What else there is to say, a sentence each: what moves, what nobody here reaches, what
@@ -430,6 +428,7 @@ impl Ask {
     /// Whether it takes nothing with it, touches nobody, and nothing about that is open.
     pub fn is_nothing(&self, design: &Design) -> bool {
         self.unknown.is_empty()
+            && self.perhaps.is_empty()
             && self.cut.is_empty()
             && self.offline.is_empty()
             && self.cut_later.is_empty()
@@ -640,6 +639,19 @@ impl Carries {
     }
 }
 
+/// Each thing that is not written down once, with all that hangs on it.
+fn unsaid<'a>(design: &Design, open: impl Iterator<Item = &'a (usize, Doubt)>) -> Vec<Unsaid> {
+    let mut out: Vec<Unsaid> = Vec::new();
+    for (thing, doubt) in open {
+        match out.iter_mut().find(|u| u.doubt == *doubt) {
+            Some(own) => own.which.push(*thing),
+            None => out.push(design.unsaid(*doubt, *thing)),
+        }
+    }
+    out.sort_by_key(|u| std::cmp::Reverse(u.which.len()));
+    out
+}
+
 /// What something needs from among these, however many have to be there: "a or b", "a and b", and
 /// "two of a, b, c".
 pub fn need_words(names: &[String], least: u32) -> String {
@@ -699,7 +711,6 @@ impl Weights {
         let mut out =
             Self { all: Vec::with_capacity(count), down: vec![HashSet::new(); count], up: Vec::new() };
         out.up = vec![HashSet::new(); count];
-        let ways = design.document.as_ref().map(|d| Ways::new(d, &design.net));
         for at in 0..count {
             if stop.load(Ordering::Relaxed) {
                 return None;
@@ -709,10 +720,6 @@ impl Weights {
                 continue;
             }
             let Some(ask) = Ask::new(design, &[design.things[at].key.clone()]) else { continue };
-            let ask = match &ways {
-                Some(ways) => ask.and_cut(design, ways),
-                None => ask,
-            };
             for i in (0..count).filter(|i| *i != at && ask.end(*i).is_finite()) {
                 out.up[at].insert(i);
                 out.down[i].insert(at);

@@ -14,7 +14,6 @@ use views::{options, views};
 
 use nexmap_export::onesheet::{read::Facts, stops::Stops};
 use nexmap_running::{
-    cut::Ways,
     net::{Net, Upset},
     tale::{Mishap, Tale, words},
 };
@@ -51,7 +50,7 @@ fn say(doc: &Document, names: &[&str]) {
     let design = Design::new(doc);
     let keys: Vec<Key> = names.iter().map(|n| key(doc, n)).collect();
     println!("-- without {names:?}");
-    let Some(ask) = Ask::whole(&design, &keys) else { return println!("   nothing asked") };
+    let Some(ask) = Ask::new(&design, &keys) else { return println!("   nothing asked") };
     println!("   plan : {}", ask.sentence(&design));
     let who: u32 = design
         .things
@@ -99,7 +98,7 @@ fn say(doc: &Document, names: &[&str]) {
         } else {
             Mishap::Coffee(*one)
         };
-        let tale = Tale::happen(&net, mishap, 0., &calm).and_cut(&net, &Ways::new(doc, &net));
+        let tale = Tale::happen(&net, mishap, 0., &calm);
         println!("   rooms: {:?}", words(&net, &tale, 60.).then);
     }
 }
@@ -536,13 +535,13 @@ mod faults {
 
     fn end(d: &Document, gone: &str, what: &str) -> f32 {
         let design = Design::new(d);
-        let ask = Ask::whole(&design, &[key(d, gone)]).unwrap();
+        let ask = Ask::new(&design, &[key(d, gone)]).unwrap();
         ask.end(design.at(&key(d, what)).unwrap())
     }
 
     fn notices(d: &Document, gone: &str) -> usize {
         let design = Design::new(d);
-        let ask = Ask::whole(&design, &[key(d, gone)]).unwrap();
+        let ask = Ask::new(&design, &[key(d, gone)]).unwrap();
         (0..design.things.len())
             .filter(|i| matches!(design.things[*i].key, Key::Person(_)) && ask.notices(*i))
             .count()
@@ -555,7 +554,7 @@ mod faults {
 
     fn order(d: &Document, gone: &str) -> Vec<String> {
         let design = Design::new(d);
-        let ask = Ask::whole(&design, &[key(d, gone)]).unwrap();
+        let ask = Ask::new(&design, &[key(d, gone)]).unwrap();
         ask.back(&design).into_iter().map(|i| design.things[i].name.to_string()).collect()
     }
 
@@ -567,7 +566,7 @@ mod faults {
     fn a_battery_with_an_unknown_load_is_not_said_to_hold() {
         let d = typed("core: switch\n  a: server\n    Shop: service\nUPS\n  a\n  core");
         let design = Design::new(&d);
-        let ask = Ask::whole(&design, &[Key::Mains]).unwrap();
+        let ask = Ask::new(&design, &[Key::Mains]).unwrap();
         assert_ne!(ask.sentence(&design), "Nothing else stops.");
     }
 
@@ -615,7 +614,7 @@ mod faults {
         cable(&mut d, (&sw, 0), (&host, 0));
         cable(&mut d, (&sw, 2), (&core, 0));
         let design = Design::new(&d);
-        assert!(!Ask::whole(&design, &[key(&d, "Switch")]).unwrap().cut.is_empty());
+        assert!(!Ask::new(&design, &[key(&d, "Switch")]).unwrap().cut.is_empty());
     }
 
     #[test]

@@ -3,7 +3,6 @@
 use nexmap_export::onesheet::{read::Facts, stops::Stops};
 use nexmap_model::*;
 use nexmap_running::{
-    cut::Ways,
     net::Net,
     plan::{Ask, Design, Key},
     tale::{Mishap, Tale, words},
@@ -18,7 +17,6 @@ pub fn views(
 ) -> usize {
     use nexmap_running::plan::{Is, Weights};
     let (design, net, facts) = (Design::new(doc), Net::new(doc), Facts::read(doc));
-    let ways = Ways::new(doc, &net);
     let calm = Tale::calm(&net);
     let weights = Weights::new(&design, &Default::default()).unwrap();
     let mut note = |what: &'static str, words: String| {
@@ -41,7 +39,6 @@ pub fn views(
             continue;
         }
         let Some(ask) = Ask::new(&design, std::slice::from_ref(&thing.key)) else { continue };
-        let ask = ask.and_cut(&design, &ways);
         asked += 1;
         let who = |i: &usize| if let Is::People(n) = design.things[*i].is { n } else { 0 };
         let noticing: u32 = (0..design.things.len()).filter(|i| ask.notices(*i)).map(|i| who(&i)).sum();
@@ -111,7 +108,7 @@ pub fn views(
             if line && net.nodes.iter().filter(|n| n.kind == nexmap_running::net::Kind::Line).count() > 1 {
                 continue;
             }
-            let tale = Tale::happen(&net, mishap, 0., &calm).and_cut(&net, &ways);
+            let tale = Tale::happen(&net, mishap, 0., &calm);
             let said = words(&net, &tale, 1e6).then;
             let stopped = tale.stopped(&net, 1e6);
             let services = stopped.iter().filter(|(i, _)| net.counts_as_service(*i)).count();
@@ -131,7 +128,7 @@ pub fn views(
             }
             for p in &net.people {
                 let i = design.at(&Key::Person(p.id.clone())).unwrap();
-                let plan = ask.end(i) <= 0. || ask.cut_people.contains(&i);
+                let plan = ask.end(i) <= 0. || ask.cut_at(i).is_some_and(|t| t <= 0.);
                 if tale.goes_on(p.node, 1e6) == plan {
                     note(
                         "people: rooms against the plan",

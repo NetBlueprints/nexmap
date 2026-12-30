@@ -24,7 +24,7 @@ fn answers(doc: &Document) -> Vec<String> {
     let mut keys: Vec<Key> = design.things.iter().map(|t| t.key.clone()).collect();
     keys.push(Key::Mains);
     let one = |k: Key| {
-        let ask = Ask::whole(&design, std::slice::from_ref(&k))?;
+        let ask = Ask::new(&design, std::slice::from_ref(&k))?;
         Some(format!("{k:?}: {}", ask.sentence(&design)))
     };
     keys.into_iter().filter_map(one).collect()

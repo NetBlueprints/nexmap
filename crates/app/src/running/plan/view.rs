@@ -291,7 +291,7 @@ impl Plan {
         self.hover = None;
         if let Some(ask) = &self.ask {
             let minute = ask.minute;
-            self.ask = Ask::whole(&self.design, &ask.broken).map(|ask| Ask { minute, ..ask });
+            self.ask = Ask::new(&self.design, &ask.broken).map(|ask| Ask { minute, ..ask });
         }
         if let Some(adding) = &self.adding
             && self.design.at(&adding.on).is_none()
@@ -488,7 +488,7 @@ impl Plan {
 
     pub(super) fn ask_keys(&mut self, keys: Vec<Key>, cx: &mut Context<Self>) {
         (self.adding, self.picking) = (None, None);
-        self.ask = Ask::whole(&self.design, &keys);
+        self.ask = Ask::new(&self.design, &keys);
         self.whole.clear();
         if self.ask.is_some() {
             self.panel_scroll.set_offset(Point::default());

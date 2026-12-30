@@ -1700,7 +1700,7 @@ impl Plan {
             })
             .collect();
         let open = self.is_open("unsaid");
-        let title = format!("Not known, {}", ask.unknown.len());
+        let title = format!("Not known, {}", ask.unknown.len() + ask.perhaps.len());
         Some(self.section("unsaid", title, cx).when(open, |el| {
             el.child(Self::quiet("They may stop or go on. Something about them is not written down.", cx))
                 .children(rows)
@@ -2253,8 +2253,8 @@ impl Plan {
             .iter()
             .enumerate()
             .filter(|(i, t)| matches!(t.is, Is::People(_)) && !ask.is_broken(*i))
-            // Whoever is cut off notices at once.
-            .map(|(i, _)| (if ask.cut_people.contains(&i) { 0. } else { ask.end(i) }, i))
+            // Whoever is cut off notices then.
+            .map(|(i, _)| (ask.cut_at(i).unwrap_or(ask.end(i)), i))
             .collect();
         people.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let noticing: u32 = people
@@ -2285,7 +2285,7 @@ impl Plan {
                     ask.missed(&design, *i).iter().map(|m| things[*m].name.to_string()).collect();
                 let lost = match missed.as_slice() {
                     _ if before => "Could not go on before that either.".to_owned(),
-                    [] if ask.cut_people.contains(i) => {
+                    [] if ask.cut_at(*i).is_some() => {
                         if ask.cut.is_empty() { "Is without internet." } else { "Is cut off." }.to_owned()
                     }
                     [] => "Cannot go on.".to_owned(),

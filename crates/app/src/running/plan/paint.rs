@@ -262,7 +262,7 @@ impl Scene<'_> {
         let ask = self.ask.filter(|a| !a.is_broken(thing) && !a.end(thing).is_finite())?;
         if self.design.is_off(thing) {
             None
-        } else if ask.unknown.iter().any(|u| u.0 == thing) {
+        } else if ask.is_open(thing) {
             Some("not known")
         } else if ask.cut.contains(&thing) {
             Some("cut off")
@@ -723,7 +723,7 @@ fn people(scene: &Scene, spot: &Spot, pen: &mut Pen) {
     let show = scene.shows(spot.thing);
     let (name, _, _) = inks(scene, spot.thing, pen);
     // Whoever only sits at what is cut off notices too.
-    let notices = scene.ask.is_some_and(|a| a.cut_people.contains(&spot.thing));
+    let notices = scene.ask.is_some_and(|a| a.cut_at(spot.thing).is_some_and(|t| t <= a.minute));
     let off = matches!(state, State::Off | State::Broken) || notices;
     let tone = match state {
         State::Later(_) => pen.signal.warning,

@@ -975,8 +975,9 @@ fn said_parts(_ask: &Ask, _design: &Design) -> Parts {
 
 /// What the app says. This is the one place to change when it has a third answer.
 fn app(p: &Plan, design: &Design, b: &Broken) -> Option<Ends> {
-    let ask = Ask::whole(design, &keys(b))?;
+    let ask = Ask::new(design, &keys(b))?;
     let is_open = |i: usize| ask.unknown.iter().any(|u| u.0 == i);
+    let is_perhaps = |i: usize| ask.perhaps.iter().any(|u| u.0 == i);
     let end = |key: Key| match design.at(&key) {
         Some(i) if design.is_off(i) => End::Off,
         Some(i) if is_open(i) => End::NotKnown,
@@ -989,16 +990,19 @@ fn app(p: &Plan, design: &Design, b: &Broken) -> Option<Ends> {
         Some(at) => match ask.cut_later.iter().find(|c| c.1 == at) {
             Some((minute, _)) if *minute == nexmap_running::lasts::SOMETIME => End::Later,
             Some((minute, _)) => End::Stops(f64::from(*minute)),
+            None if is_perhaps(at) => End::NotKnown,
             None => End::GoesOn,
         },
         _ => End::GoesOn,
     };
     let notice = |i: usize| match design.at(&Key::Person(id('p', i))) {
         Some(at) if design.is_off(at) => End::Off,
-        Some(at) if ask.cut_people.contains(&at) => End::Stops(0.),
+        Some(at) if ask.cut_at(at) == Some(nexmap_running::lasts::SOMETIME) => End::Later,
+        Some(at) if ask.cut_at(at).is_some() => {
+            ask.cut_at(at).map_or(End::GoesOn, |t| End::Stops(f64::from(t)))
+        }
         Some(at) if ask.end(at).is_finite() => end(Key::Person(id('p', i))),
-        Some(at) if ask.notices(at) => End::Stops(0.),
-        Some(at) if is_open(at) => End::NotKnown,
+        Some(at) if is_open(at) || is_perhaps(at) => End::NotKnown,
         _ => End::GoesOn,
     };
     let word = |i: usize| match design.at(&Key::Device(id('d', i))) {
@@ -1716,7 +1720,7 @@ fn three_answers() {
 
 /// The same, and whether people without needs notice, and what is cut off later or perhaps.
 #[test]
-#[ignore = "fails for the reasons that have a test of their own further down, and until the parts are told"]
+#[ignore = "until the parts are told"]
 fn who_notices_and_what_is_cut_off_later() {
     in_every_group(true);
 }
@@ -1801,8 +1805,7 @@ fn in_every_group(all: bool) {
     let only = std::env::var("ONLY").ok();
     let mut bad = 0;
     for (name, has) in kinds {
-        // The engine still tells a cloud as cut off, which has a test of its own.
-        if only.as_deref().is_some_and(|o| o != name) || has.clouds && !all {
+        if only.as_deref().is_some_and(|o| o != name) {
             continue;
         }
         let (asked, answers, _, mut found) = compare(has, rounds(400), seed());
@@ -1846,7 +1849,7 @@ fn what_is_left_open() {
                 || d.rack_cables.iter().any(|c| c.a_end.device_id == x.id || c.b_end.device_id == x.id)
         };
         let design = Design::new(&d);
-        let mains = Ask::whole(&design, &[Key::Mains]).map(|a| a.sentence(&design));
+        let mains = Ask::new(&design, &[Key::Mains]).map(|a| a.sentence(&design));
         println!(
             "{name}: gear {}, without watts {}, without a cable {}; ups+strips {}, without a rating {}, without a battery size {}; services {}, without needs {}, without a place {}; both a link and a rack cable: {}; open {}, through {}, data on {}; planned {}; power cut: {:?}",
             gear.len(),
@@ -2314,7 +2317,7 @@ fn agrees(name: &str, p: &Plan, b: &Broken) {
         std::fs::write(format!("{dir}/{name}.json"), text).unwrap_or_else(|e| panic!("{e}"));
     }
     let design = Design::new(&document);
-    let said = Ask::whole(&design, &keys(b)).map(|a| a.sentence(&design));
+    let said = Ask::new(&design, &keys(b)).map(|a| a.sentence(&design));
     println!("{name}: {said:?}");
     let found = differ(p, b);
     assert!(found.is_empty(), "{name}: {said:?} {found:?}");
@@ -2323,7 +2326,6 @@ fn agrees(name: &str, p: &Plan, b: &Broken) {
 /// A laptop has a battery, the switch before it stops when the UPS is empty: whoever sits there
 /// notices then.
 #[test]
-#[ignore = "people without needs are only looked at for the first moment (and_cut in plan/ask.rs)"]
 fn quiet_people_notice_what_is_cut_off_later() {
     use DeviceType::*;
     let p = Plan {
@@ -2338,7 +2340,6 @@ fn quiet_people_notice_what_is_cut_off_later() {
 
 /// The second desk is only planned, so the first is the only one they have.
 #[test]
-#[ignore = "a planned device counts as one that goes on (Ways::without in cut.rs)"]
 fn a_planned_seat_is_no_seat() {
     use DeviceType::*;
     let p = Plan {
@@ -2367,7 +2368,6 @@ fn half_cabled() -> Plan {
 }
 
 #[test]
-#[ignore = "a link that is drawn and not cabled keeps a device joined, and nobody says so (cut_off in net/solve.rs)"]
 fn a_link_without_a_cable_leaves_cut_off_open() {
     agrees("cable", &half_cabled(), &Broken { dev: vec![1], ..Broken::default() });
 }
@@ -2401,7 +2401,6 @@ fn cut_off_or_not_is_held_against_both_ways() {
 
 /// Our own line fails. Somebody else's service on the internet is as reachable as before.
 #[test]
-#[ignore = "a cloud device is told as cut off (cut_off_in in net/solve.rs)"]
 fn a_cloud_is_not_cut_off_by_our_line() {
     for (name, d, line) in [
         ("office", nexmap_running::examples::office(), "Fibre line"),
@@ -2409,7 +2408,7 @@ fn a_cloud_is_not_cut_off_by_our_line() {
     ] {
         let design = Design::new(&d);
         let at = design.things.iter().find(|t| *t.name == *line).map(|t| t.key.clone());
-        let ask = at.and_then(|k| Ask::whole(&design, &[k])).unwrap_or_else(|| panic!("no {line}"));
+        let ask = at.and_then(|k| Ask::new(&design, &[k])).unwrap_or_else(|| panic!("no {line}"));
         let is_cloud = |i: &&usize| match &design.things[**i].key {
             Key::Device(id) => d.devices.iter().any(|x| x.id == *id && x.device_type == DeviceType::Cloud),
             _ => false,

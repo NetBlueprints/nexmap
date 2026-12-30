@@ -22,7 +22,7 @@ fn main() {
             if matches!(thing.is, Is::People(_)) || thing.folded.is_some() || design.is_off(at) {
                 continue;
             }
-            let Some(ask) = Ask::whole(&design, std::slice::from_ref(&thing.key)) else { continue };
+            let Some(ask) = Ask::new(&design, std::slice::from_ref(&thing.key)) else { continue };
             let who = |i: &usize| if let Is::People(n) = design.things[*i].is { n } else { 0 };
             let notice: u32 = (0..design.things.len())
                 .filter(|i| ask.notices(*i))

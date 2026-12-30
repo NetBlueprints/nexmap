@@ -9,10 +9,7 @@ use std::{
 use base64::Engine as _;
 use nexmap_art::{Look, Theme};
 use nexmap_model::{Document, Id, Rect};
-use nexmap_running::{
-    cut::Ways,
-    plan::{Is, Key},
-};
+use nexmap_running::plan::{Is, Key};
 
 use super::{
     draw::Colours,
@@ -708,10 +705,9 @@ impl Page<'_> {
         all.sort_by_key(|t| !leans(t));
         let unasked = all.split_off(all.len().min(ASKED));
         all.sort_unstable();
-        let ways = design.document.as_ref().map(|d| Ways::new(d, &design.net));
         for thing in all {
             let own = &design.things[thing];
-            let Some(stops) = Stops::over(f, ways.as_ref(), std::slice::from_ref(&own.key)) else { continue };
+            let Some(stops) = Stops::new(f, std::slice::from_ref(&own.key)) else { continue };
             // Of what is not here the page says that nothing else stops, so that has to be true.
             if stops.ask.is_nothing(design) && !design.is_off(thing) {
                 continue;

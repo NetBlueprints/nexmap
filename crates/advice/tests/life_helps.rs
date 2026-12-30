@@ -10,7 +10,7 @@ use nexmap_running::plan::{Ask, Design, Is, Key};
 
 fn lost(doc: &Document, id: &Id) -> BTreeSet<Id> {
     let design = Design::new(doc);
-    let Some(ask) = Ask::whole(&design, &[Key::Device(id.clone())]) else { return Default::default() };
+    let Some(ask) = Ask::new(&design, &[Key::Device(id.clone())]) else { return Default::default() };
     let gone = (0..design.things.len()).filter(|i| ask.end(*i).is_finite() || ask.cut.contains(i));
     let _ = Is::People(0);
     gone.filter_map(|i| design.things[i].key.device().cloned()).filter(|d| d != id).collect()

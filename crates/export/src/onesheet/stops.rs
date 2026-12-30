@@ -4,7 +4,6 @@
 use std::collections::{HashMap, HashSet};
 
 use nexmap_running::{
-    cut::Ways,
     lasts::Lasts,
     plan::{Ask, Carries, Is, Key},
 };
@@ -72,7 +71,6 @@ impl Tolls {
     /// Asks about all the gear that anything could hang on.
     pub fn new(f: &Facts) -> Self {
         let design = &f.design;
-        let ways = design.document.as_ref().map(|d| Ways::new(d, &design.net));
         let gives = |thing: usize| matches!(design.things[thing].is, Is::Power(_) | Is::Strip(_));
         let known: HashMap<usize, (Carries, Vec<usize>)> = {
             // Also what runs nothing itself and is used by what does, such as a file server.
@@ -88,7 +86,6 @@ impl Tolls {
             let things = gear.filter_map(|g| g.thing).filter(|t| !design.is_off(*t));
             let count = |thing: usize| {
                 let ask = Ask::new(design, &[design.things[thing].key.clone()])?;
-                let ask = ways.as_ref().map_or(ask.clone(), |w| ask.and_cut(design, w));
                 let gone = ask.cut.iter().chain(&ask.offline);
                 let gone = gone.filter_map(|t| f.at(design.things[*t].key.device()?));
                 Some((thing, (Carries { thing, ..ask.carries(design) }, gone.collect())))
@@ -130,7 +127,7 @@ impl Tolls {
         for toll in out.all.iter_mut().take(8) {
             toll.words = words_of(f, toll);
         }
-        out.widen(f, ways.as_ref());
+        out.widen(f);
         out
     }
 
@@ -162,12 +159,11 @@ impl Tolls {
     }
 
     /// What fails together, where it says more than each thing alone.
-    fn widen(&mut self, f: &Facts, ways: Option<&Ways>) {
+    fn widen(&mut self, f: &Facts) {
         let design = &f.design;
         let ask = |things: &[usize]| -> Carries {
             let keys: Vec<Key> = things.iter().map(|t| design.things[*t].key.clone()).collect();
-            let Some(ask) = Ask::new(design, &keys) else { return Carries::default() };
-            ways.map_or(ask.clone(), |w| ask.and_cut(design, w)).carries(design)
+            Ask::new(design, &keys).map_or_else(Carries::default, |ask| ask.carries(design))
         };
         let things = |part: &super::read::Part| -> Vec<usize> {
             part.gear.iter().filter_map(|g| f.gear[*g].thing).collect()
@@ -371,16 +367,9 @@ pub struct Stops {
 impl Stops {
     /// `None` when none of it is there any more.
     pub fn new(f: &Facts, broken: &[Key]) -> Option<Self> {
-        let ways = f.design.document.as_ref().map(|d| Ways::new(d, &f.design.net));
-        Self::over(f, ways.as_ref(), broken)
-    }
-
-    /// The same, for whoever asks more than once and keeps the ways.
-    pub fn over(f: &Facts, ways: Option<&Ways>, broken: &[Key]) -> Option<Self> {
         let design = &f.design;
         let off = (0..design.things.len()).filter(|i| design.is_off(*i)).collect();
         let ask = Ask::new(design, broken)?;
-        let ask = ways.map_or(ask.clone(), |w| ask.and_cut(design, w));
         Some(Self { ask, called: None, off })
     }
 
@@ -394,10 +383,9 @@ impl Stops {
         match self.ask.end(thing) {
             end if end <= self.ask.minute => State::Off,
             end if end.is_finite() => State::Later(end),
-            _ if self.ask.unknown.iter().any(|u| u.0 == thing) => State::Unknown,
-            _ if [&self.ask.cut, &self.ask.offline, &self.ask.cut_people]
-                .iter()
-                .any(|c| c.contains(&thing)) =>
+            _ if self.ask.is_open(thing) => State::Unknown,
+            _ if [&self.ask.cut, &self.ask.offline].iter().any(|c| c.contains(&thing))
+                || self.ask.cut_at(thing).is_some_and(|t| t <= self.ask.minute) =>
             {
                 State::Cut
             }

@@ -301,7 +301,7 @@ fn a_name_that_somebody_gave_has_no_article() {
     ));
     let net = net(&home);
     let pulled = Mishap::Pulled(lead(&net, "Router", "Wi-Fi", false));
-    let tale = after(&net, pulled).and_cut(&net, &nexmap_running::cut::Ways::new(&home, &net));
+    let tale = after(&net, pulled);
     let then = words(&net, &tale, 60.).then;
     assert_eq!(then, "Five devices are without internet: the Wi-Fi, my phone, jonas phone and two more.");
 }

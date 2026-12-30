@@ -42,6 +42,13 @@ pub struct Outcome {
     pub tripped: Vec<usize>,
     /// Services that go on in another place than usual, and where.
     pub moved: Vec<(usize, Root)>,
+    /// By node, whether what goes on is cut off, and when. For people who say nothing of what they
+    /// need, whether they notice by that.
+    pub cut: Vec<Fate>,
+    /// What is still joined to the greater part of the network at first, or may be.
+    pub rest: HashSet<usize>,
+    /// At first nothing here has a way to the internet any more.
+    pub is_shut: bool,
     /// What was asked about.
     pub asked: HashSet<usize>,
 }
@@ -59,6 +66,10 @@ struct Run {
     tripped: Vec<(usize, bool)>,
     moved: Vec<(usize, Root)>,
     less: Vec<usize>,
+    /// When each node is cut off, or never.
+    cut: Vec<f32>,
+    rest: HashSet<usize>,
+    is_shut: bool,
 }
 
 fn run(net: &Net, upset: &Upset) -> Run {
@@ -75,13 +86,16 @@ fn run(net: &Net, upset: &Upset) -> Run {
         tripped: Vec::new(),
         moved: Vec::new(),
         less: Vec::new(),
+        cut: vec![f32::INFINITY; count],
+        rest: HashSet::new(),
+        is_shut: false,
     };
     let held = |n: usize| if let Kind::Ups { watt_hours } = net.nodes[n].kind { watt_hours } else { None };
     let mut left: Vec<f32> = (0..count).map(|n| held(n).unwrap_or(0.)).collect();
     let mut guessed: HashSet<usize> = HashSet::new();
     let mut now = 0.;
     // Each round empties a battery, so there are at most as many as those.
-    for _ in 0..=count {
+    for round in 0..=count {
         let (state, loads) = loop {
             let state = net.solve_in(&upset);
             let loads = net.loads(&upset, &state);
@@ -94,6 +108,12 @@ fn run(net: &Net, upset: &Upset) -> Run {
             out.tripped.extend(more);
         };
         out.note(net, &state, now);
+        for node in net.cut_off(&state, &upset) {
+            out.cut[node] = out.cut[node].min(now);
+        }
+        if round == 0 {
+            (out.rest, out.is_shut) = (net.main_part(&state, &upset), net.is_shut(&state, &upset));
+        }
         let used: Vec<usize> =
             net.on_battery(&upset, &state).into_iter().filter(|ups| !loads[*ups].is_none()).collect();
         let lasts = |ups: usize| match held(ups) {
@@ -207,6 +227,27 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
             }
         });
     }
+    // What is only planned is never told as newly cut off.
+    let cut = |node: usize| {
+        let is_person = matches!(net.nodes[node].kind, Kind::Person(_));
+        // Whoever cannot go on notices that too, if it comes first.
+        let end = |run: &Run| run.ends[node].filter(|_| is_person).unwrap_or(f32::INFINITY);
+        let at = |run: &Run| run.cut[node].min(end(run));
+        let first = at(&in_use[0]);
+        let is_never = |run: &Run| !at(run).is_finite();
+        if in_use.iter().all(|run| !run.cut[node].is_finite()) {
+            Fate::GoesOn
+        } else if in_use.iter().any(is_never) {
+            // Something may give out under a load that nobody knows, or a link may be none.
+            let gave = in_use.iter().flat_map(|r| &r.tripped).find(|t| t.1);
+            Fate::NotKnown(gave.map_or_else(|| net.doubt_of_cut(node), |t| Doubt::Load(t.0)))
+        } else {
+            let same = in_use.iter().all(|r| (at(r) - first).abs() < 1e-3);
+            Fate::Stops { after: if same { first } else { SOMETIME }, step: 1, because: None }
+        }
+    };
+    let cut = (0..net.nodes.len()).map(cut).collect();
+    let rest = in_use.iter().flat_map(|run| run.rest.iter().copied()).collect();
     let usual = in_use.swap_remove(0);
     let bounds: Option<Vec<f32>> = usual.bounds.iter().copied().collect();
     Outcome {
@@ -215,6 +256,9 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
         batteries: usual.batteries,
         tripped: usual.tripped.into_iter().map(|t| t.0).collect(),
         moved: usual.moved,
+        cut,
+        rest,
+        is_shut: usual.is_shut,
         asked: upset.broken.clone(),
     }
 }

@@ -17,6 +17,7 @@ use nexmap_rack::{
 use crate::{lasts::Lasts, services::look_of_kind};
 
 mod busy;
+mod reach;
 mod read;
 mod solve;
 
@@ -365,11 +366,6 @@ impl Net {
     /// The node of a device.
     pub fn of(&self, device: &Id) -> Option<usize> {
         self.by_device.get(device).copied()
-    }
-
-    /// The devices that somebody is at.
-    pub(crate) fn seats_of(&self, person: usize) -> &[usize] {
-        &self.hosts[person]
     }
 
     pub fn of_service(&self, service: &Id) -> Option<usize> {

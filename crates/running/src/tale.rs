@@ -2,7 +2,6 @@
 
 use nexmap_model::DeviceType;
 
-use crate::cut::Ways;
 use crate::{
     lasts::Lasts,
     net::{Kind, Net, Node, State, Upset, World, card_terminal},
@@ -51,17 +50,19 @@ pub struct Tale {
     charge: Vec<(usize, f32)>,
     /// What goes on only as far as is written down: it may have stopped as well.
     pub open: Vec<usize>,
+    /// What goes on, and is cut off or not: that is not written down.
+    pub perhaps: Vec<usize>,
     /// It goes on from an earlier part, so whoever did it has been there for a while.
     pub again: bool,
     /// Everything has come back, and this is that.
     pub waking: bool,
     /// What it began with, while everything comes back. It is told apart from what went with it.
     pub mended: Vec<usize>,
-    /// Devices that run on and are cut off, and people who notice only that. See
-    /// [`Self::and_cut`].
+    /// Devices that run on and are cut off.
     pub cut: Vec<usize>,
     /// Devices that have only lost the internet, and still reach the rest.
     pub offline: Vec<usize>,
+    /// People who notice only by what is cut off.
     pub cut_people: Vec<usize>,
 }
 
@@ -94,6 +95,7 @@ impl Tale {
             at_most: Vec::new(),
             charge: Vec::new(),
             open: Vec::new(),
+            perhaps: Vec::new(),
             again: false,
             waking: false,
             mended: Vec::new(),
@@ -101,18 +103,6 @@ impl Tale {
             offline: Vec::new(),
             cut_people: Vec::new(),
         }
-    }
-
-    /// The same, with what is cut off by it, as everywhere else.
-    pub fn and_cut(mut self, net: &Net, ways: &Ways) -> Self {
-        let down = |n: usize| !self.state.up[n];
-        let cut = ways.without(net, &down, &self.upset.pulled);
-        let rest = net.main_part(&down, &self.upset.pulled);
-        let all = (0..net.nodes.len()).filter(|i| cut.devices.contains(i));
-        (self.offline, self.cut) = all.partition(|i| rest.contains(i));
-        let people = net.people.iter().map(|p| p.node).filter(|n| cut.people.contains(n));
-        self.cut_people = people.filter(|n| self.state.up[*n]).collect();
-        self
     }
 
     /// Whether somebody goes on as if nothing had happened.
@@ -206,11 +196,24 @@ impl Tale {
         }
         // What is not written down is taken for the worst, and what stops only then may stop.
         let mut open = Vec::new();
+        let mut lost = net.cut_off(&state, &upset);
+        let mut perhaps = Vec::new();
         if net.is_open {
             let world = World { worst: true, ..upset.world };
-            let (worst, _) = net.course(&mut Upset { world, ..upset.clone() });
+            let mut other = Upset { world, ..upset.clone() };
+            let (worst, _) = net.course(&mut other);
             open.extend((0..net.nodes.len()).filter(|i| state.up[*i] && !worst.up[*i]));
+            let also = net.cut_off(&worst, &other);
+            perhaps.extend(lost.symmetric_difference(&also).copied().filter(|i| !open.contains(i)));
+            perhaps.sort_unstable();
+            lost.retain(|i| also.contains(i));
         }
+        let mut lost: Vec<usize> = lost.into_iter().collect();
+        lost.sort_unstable();
+        let (cut_people, lost): (Vec<usize>, Vec<usize>) =
+            lost.into_iter().partition(|i| matches!(net.nodes[*i].kind, Kind::Person(_)));
+        let rest = net.main_part(&state, &upset);
+        let (offline, cut) = lost.into_iter().partition(|i| rest.contains(i));
         Self {
             mishap,
             upset,
@@ -220,12 +223,13 @@ impl Tale {
             at_most,
             charge,
             open,
+            perhaps,
             again: false,
             waking: false,
             mended: Vec::new(),
-            cut: Vec::new(),
-            offline: Vec::new(),
-            cut_people: Vec::new(),
+            cut,
+            offline,
+            cut_people,
         }
     }
 
@@ -469,19 +473,31 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
 
 /// What may have stopped as well, for all that is written down.
 fn open_words(net: &Net, tale: &Tale) -> Option<String> {
-    let services = tale.open.iter().filter(|i| net.counts_as_service(**i));
-    let names: Vec<String> = services.map(|i| named(&net.nodes[*i].name)).collect();
-    match names.as_slice() {
-        [] => None,
-        [one] => Some(format!("Whether {one} goes on is not known: something about it is not written down.")),
-        [a, b] => {
-            Some(format!("Whether {a} and {b} go on is not known: something about them is not written down."))
+    let open = |all: Vec<usize>, sort: &str, one: &str, many: &str| {
+        let names: Vec<String> = all.iter().map(|i| named(&net.nodes[*i].name)).collect();
+        match names.as_slice() {
+            [] => None,
+            [own] => {
+                Some(format!("Whether {own} {one} is not known: something about it is not written down."))
+            }
+            [a, b] => Some(format!(
+                "Whether {a} and {b} {many} is not known: something about them is not written down."
+            )),
+            more => Some(format!(
+                "Whether {} more {sort} {many} is not known: something about them is not written down.",
+                count(more.len())
+            )),
         }
-        more => Some(format!(
-            "Whether {} more services go on is not known: something about them is not written down.",
-            count(more.len())
-        )),
-    }
+    };
+    let services = tale.open.iter().copied().filter(|i| net.counts_as_service(*i)).collect();
+    let is_gear = |i: &usize| matches!(net.nodes[*i].kind, Kind::Gear { .. });
+    let devices = tale.perhaps.iter().copied().filter(is_gear).collect();
+    let said = [
+        open(services, "services", "goes on", "go on"),
+        open(devices, "devices", "is cut off", "are cut off"),
+    ];
+    let said: Vec<String> = said.into_iter().flatten().collect();
+    (!said.is_empty()).then(|| said.join(" "))
 }
 
 /// "Two plugs of the server are out.", when more than one is.

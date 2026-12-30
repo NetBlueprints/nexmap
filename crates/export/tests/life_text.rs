@@ -444,7 +444,6 @@ fn changes_touch_nothing_else() {
 fn how_long_it_takes() {
     use nexmap_export::onesheet::{read::Facts, stops::Stops};
     use nexmap_running::{
-        cut::Ways,
         net::Net,
         plan::{Ask, Design, Key},
     };
@@ -463,15 +462,13 @@ fn how_long_it_takes() {
             println!("   {what}: {:.0?}", t.elapsed())
         };
         timed("net", &mut || drop(Net::new(&doc)));
-        let net = Net::new(&doc);
-        timed("ways", &mut || drop(Ways::new(&doc, &net)));
         timed("plan", &mut || drop(Design::new(&doc)));
         timed("facts", &mut || drop(Facts::read(&doc)));
         let design = Design::new(&doc);
         let facts = Facts::read(&doc);
-        timed("ask mains", &mut || drop(Ask::whole(&design, &[Key::Mains])));
+        timed("ask mains", &mut || drop(Ask::new(&design, &[Key::Mains])));
         let switch = Key::Device(doc.devices.iter().find(|d| d.name == "Switch 1").unwrap().id.clone());
-        timed("ask switch", &mut || drop(Ask::whole(&design, std::slice::from_ref(&switch))));
+        timed("ask switch", &mut || drop(Ask::new(&design, std::slice::from_ref(&switch))));
         timed("sheet switch", &mut || drop(Stops::new(&facts, std::slice::from_ref(&switch))));
         timed("weights", &mut || drop(nexmap_running::plan::Weights::new(&design, &Default::default())));
         timed("typed out", &mut || drop(write(&doc)));
@@ -497,7 +494,7 @@ fn how_long_it_takes() {
     }
     let t = Instant::now();
     let design = Design::new(&doc);
-    let ask = Ask::whole(&design, &[Key::Device(on.clone())]).unwrap();
+    let ask = Ask::new(&design, &[Key::Device(on.clone())]).unwrap();
     println!(
         "circle of 5000: {} in {:.0?}",
         ask.sentence(&design).chars().take(80).collect::<String>(),
@@ -509,7 +506,7 @@ fn how_long_it_takes() {
     doc.services.update("s4999", |s| s.needs.clear());
     let design = Design::new(&doc);
     let t = Instant::now();
-    let ask = Ask::whole(&design, &[Key::Service("s4999".into())]).unwrap();
+    let ask = Ask::new(&design, &[Key::Service("s4999".into())]).unwrap();
     println!("chain of 5000: {} in {:.0?}", ask.sentence(&design), t.elapsed());
     // Each on the next one.
     for (n, id) in ids.iter().enumerate().skip(1) {
@@ -519,7 +516,7 @@ fn how_long_it_takes() {
     }
     let t = Instant::now();
     let design = Design::new(&doc);
-    let ask = Ask::whole(&design, &[Key::Device(on)]).unwrap();
+    let ask = Ask::new(&design, &[Key::Device(on)]).unwrap();
     println!(
         "5000 inside each other: {} in {:.0?}",
         ask.sentence(&design).chars().take(60).collect::<String>(),
@@ -534,7 +531,6 @@ fn how_long_it_takes() {
 fn odd_numbers_do_no_harm() {
     use nexmap_export::onesheet::{read::Facts, stops::Stops};
     use nexmap_running::{
-        cut::Ways,
         net::Net,
         plan::{Ask, Design, Key},
         tale::{self, Mishap, Tale},
@@ -552,13 +548,13 @@ fn odd_numbers_do_no_harm() {
                 doc.devices.update(id.as_str(), |d| (d.watts, d.battery_wh) = (Some(watts), Some(wh)));
             }
             let (design, facts, net) = (Design::new(&doc), Facts::read(&doc), Net::new(&doc));
-            let ask = Ask::whole(&design, &[Key::Mains]).unwrap();
+            let ask = Ask::new(&design, &[Key::Mains]).unwrap();
             let _ = (ask.sentence(&design), ask.back(&design));
             if let Some(s) = Stops::new(&facts, &[Key::Mains]) {
                 let _ = s.words(&facts);
             }
             let calm = Tale::calm(&net);
-            let tale = Tale::happen(&net, Mishap::Outage, 0., &calm).and_cut(&net, &Ways::new(&doc, &net));
+            let tale = Tale::happen(&net, Mishap::Outage, 0., &calm);
             let _ = tale::words(&net, &tale, 60.);
             let _ = nexmap_export::viewer::html(&doc, &Default::default());
         }

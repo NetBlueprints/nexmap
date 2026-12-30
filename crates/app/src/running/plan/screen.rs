@@ -337,7 +337,7 @@ impl Plan {
         }
         parts.extend(some(ask.cut.len(), "cut off", "cut off"));
         parts.extend(some(ask.offline.len(), "without internet", "without internet"));
-        parts.extend(some(ask.unknown.len(), "not known", "not known"));
+        parts.extend(some(ask.unknown.len() + ask.perhaps.len(), "not known", "not known"));
         if parts.is_empty() {
             let people = ask.noticing(&self.design) as usize;
             parts.extend(some(people, "person notices", "people notice"));

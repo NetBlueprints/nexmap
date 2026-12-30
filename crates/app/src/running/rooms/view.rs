@@ -28,7 +28,6 @@ use nexmap_model::{Document, Id};
 
 use nexmap_rack::solid::Room;
 use nexmap_running::{
-    cut::Ways,
     guests,
     layout::{Block, blocks, key_of, set_out},
     net::{Kind, Net},
@@ -82,7 +81,6 @@ pub struct Rooms {
     at: usize,
     /// As the design says, or as somebody tries it.
     net: Rc<Net>,
-    ways: Rc<Ways>,
     /// Drawn for a look at the whole, and for a close one, which is made when it is needed.
     pub(super) scene: Rc<Scene>,
     fine: Option<Rc<Scene>>,
@@ -144,7 +142,6 @@ impl Rooms {
         });
         let now = Instant::now();
         let net = Net::new(&Document::new(""));
-        let ways = Ways::new(&Document::new(""), &net);
         let mut this = Self {
             session,
             stale: true,
@@ -155,7 +152,6 @@ impl Rooms {
             tale: Rc::new(Tale::calm(&net)),
             scene: Rc::new(Scene::new(&Document::new(""), &net, &Room::default(), Default::default(), false)),
             net: Rc::new(net),
-            ways: Rc::new(ways),
             fine: None,
             outlines: RefCell::default(),
             since: now,
@@ -241,7 +237,6 @@ impl Rooms {
         let setting =
             self.blocks.get(self.at).map(|b| set_out(&self.design, b, &self.room)).unwrap_or_default();
         self.scene = Rc::new(Scene::new(document, &self.net, &self.room, setting, false));
-        self.ways = Rc::new(Ways::new(document, &self.net));
         self.tale = Rc::new(Tale::calm(&self.net));
         (self.fine, self.hover, self.tried) = (None, None, None);
         self.kept.borrow_mut().clear();
@@ -330,8 +325,7 @@ impl Rooms {
     pub(super) fn happen(&mut self, mishap: Mishap, cx: &mut Context<Self>) {
         let clock = self.clock();
         self.untry();
-        self.tale =
-            Rc::new(Tale::happen(&self.net, mishap, clock, &self.tale).and_cut(&self.net, &self.ways));
+        self.tale = Rc::new(Tale::happen(&self.net, mishap, clock, &self.tale));
         self.start();
         self.say(
             match mishap {
@@ -376,7 +370,7 @@ impl Rooms {
         // With all that is pulled out, however many cables that are.
         let mut calm = Tale::calm(&self.net);
         (calm.mishap, calm.upset.pulled) = (self.tale.mishap, self.tale.upset.pulled.clone());
-        self.tale = Rc::new(Tale::happen(&self.net, mishap, 0., &calm).and_cut(&self.net, &self.ways));
+        self.tale = Rc::new(Tale::happen(&self.net, mishap, 0., &calm));
         self.start();
         self.say(Sound::Connect, cx);
         cx.notify();
@@ -466,7 +460,7 @@ impl Rooms {
         if self.frozen.is_none()
             && let Some(tale) = self.tale.runs_out(&self.net, clock)
         {
-            self.tale = Rc::new(tale.and_cut(&self.net, &self.ways));
+            self.tale = Rc::new(tale);
             self.start();
             cx.notify();
         }
@@ -693,7 +687,7 @@ impl Rooms {
         }
         // Others that were pulled stay out.
         let Some(tale) = self.tale.plug_in(&self.net, &back, self.clock()) else { return self.mend(cx) };
-        self.tale = Rc::new(tale.and_cut(&self.net, &self.ways));
+        self.tale = Rc::new(tale);
         self.start();
         self.say(Sound::Connect, cx);
         cx.notify();
