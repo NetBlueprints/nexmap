@@ -629,6 +629,83 @@ fn the_cable_tool_takes_the_power_port_that_fits_the_other_end(cx: &mut TestAppC
     }
 }
 
+/// Red on the way, and then not a word.
+#[gpui_kit::test]
+fn a_cord_let_go_on_a_used_outlet_says_why_nothing_came_of_it(cx: &mut TestAppContext) {
+    for (in_room, tool, is_moved) in (0..8).map(|i| (i & 1 > 0, i & 2 > 0, i & 4 > 0)) {
+        let what = format!("room {in_room}, tool {tool}, moved {is_moved}");
+        let mut document = design();
+        document.devices.remove("sw");
+        device(&mut document, "pdu", "pdu-1u", "r1", 2);
+        document.devices.update("pdu", |d| d.side = Some(nexmap_model::Face::Rear));
+        let mut supply = document.devices.get("srv").unwrap().interfaces.iter();
+        let supply = supply.position(|p| p.name.starts_with("PSU")).unwrap();
+        let outlets = document.devices.get("pdu").unwrap().interfaces.clone();
+        let outlets: Vec<usize> =
+            (0..outlets.len()).filter(|i| outlets[*i].name.starts_with("C13")).collect();
+        for (i, outlet) in outlets.iter().enumerate() {
+            let id = format!("s{i}");
+            device(&mut document, &id, "server-1u", "r2", i as i32 + 1);
+            join(&mut document, &id, port(&id, supply), port("pdu", *outlet));
+        }
+        if is_moved {
+            device(&mut document, "other", "pdu-1u", "r1", 8);
+            document.devices.update("other", |d| d.side = Some(nexmap_model::Face::Rear));
+            join(&mut document, "own", port("srv", supply), port("other", outlets[0]));
+        }
+        let before = document.rack_cables.len();
+        let (session, view, _, cx) = open(document, cx);
+        view.update(cx, |v, cx| v.show_side(Side::Rear, cx));
+        settle(cx);
+        if in_room {
+            view.update(cx, |v, cx| v.show_in_3d(true, cx));
+            view.update(cx, |v, cx| v.look_from(nexmap_rack::solid::Outlook::Rear, cx));
+            settle(cx);
+        }
+        if tool {
+            cx.simulate_keystrokes("w");
+        }
+        let at = |device: &str, index, cx: &mut VisualTestContext| {
+            let port = port(device, index);
+            view.read_with(cx, |v, _| {
+                if in_room { v.port_in_room(&port) } else { v.port_point(&port).map(|p| v.window_point(p)) }
+            })
+            .unwrap_or_else(|| panic!("{what}: {device} {index} is not in sight"))
+        };
+        let from = if is_moved { at("other", outlets[0], cx) } else { at("srv", supply, cx) };
+        let to = at("pdu", outlets[2], cx);
+        drag(cx, from, to);
+        drop_at(cx, to);
+        assert_eq!(session.read_with(cx, |s, _| s.document().rack_cables.len()), before, "{what}");
+        let said = view.read_with(cx, |v, _| v.notice_words()).unwrap_or_default();
+        assert!(said.contains("already has a cable"), "{what}: {said:?}");
+        // A fast hand lets go where no move was told of yet.
+        cx.executor().advance_clock(std::time::Duration::from_secs(7));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(point(from.x, from.y + px(9.)), MouseButton::Left, Modifiers::default());
+        drop_at(cx, to);
+        let said = view.read_with(cx, |v, _| v.notice_words()).unwrap_or_default();
+        assert!(said.contains("already has a cable"), "{what}, at once: {said:?}");
+        // Anywhere on the strip, and so on the cords that lie over it too.
+        let last = at("pdu", *outlets.last().unwrap(), cx);
+        let first = at("pdu", outlets[0], cx);
+        for step in 0..=6 {
+            for beside in [-8., 3.] {
+                cx.executor().advance_clock(std::time::Duration::from_secs(7));
+                let t = step as f32 / 6.;
+                let to =
+                    point(first.x + (last.x - first.x) * t, first.y + (last.y - first.y) * t + px(beside));
+                drag(cx, from, to);
+                drop_at(cx, to);
+                assert_eq!(session.read_with(cx, |s, _| s.document().rack_cables.len()), before, "{what}");
+                let said = view.read_with(cx, |v, _| v.notice_words()).unwrap_or_default();
+                let why = ["already has a cable", "no free port"];
+                assert!(why.iter().any(|w| said.contains(w)), "{what}, {step} {beside}: {said:?}");
+            }
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn a_run_carries_on_one_pair_or_all_of_them_in_one_step(cx: &mut TestAppContext) {
     let mut document = design();

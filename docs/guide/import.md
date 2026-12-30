@@ -26,7 +26,7 @@ NexMap looks at what is in a file, not at its name. It reads only what is on you
 
 Lines that look like passwords are left out and named, each with a box to keep it. See [Passwords in a design](privacy.md#passwords-in-a-design).
 
-**Left out** says what NexMap could not use, and why. Read it before you import.
+**Left out** says what NexMap could not use, and why. **Worth knowing** lists what does come in, but with a remark: a type that NexMap does not know, or fewer devices than the row asks for. Both are in the order of your file. Read them before you import.
 
 ## What it reads
 

@@ -656,7 +656,7 @@ impl<'s, 'a> Search<'s, 'a> {
             return Ports::But(format!("{who} to be freed or added first."), 2);
         }
         let lengths = Lengths::new(&self.fleet, Default::default());
-        let far = lengths.between(self.id(a), self.id(b)).map(|feet| feet * FOOT);
+        let far = lengths.between_gear(self.id(a), self.id(b)).map(|feet| feet * FOOT);
         let (ours, theirs) = (self.free(a), self.free(b));
         let mut best: Option<((bool, f64), PortRef, PortRef)> = None;
         for (p, c, g) in &ours {

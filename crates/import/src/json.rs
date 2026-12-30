@@ -8,7 +8,7 @@ use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Vis
 use crate::{
     ImportError, Source, Table, csv,
     graph::Graph,
-    kinds::{named_look, type_from_label},
+    kinds::{named_kind, type_from_label},
     limits,
     names::{NameIndex, NameMatch, describe_ambiguous},
     preview::new_device,
@@ -376,8 +376,7 @@ fn ports_of(row: &Value, name: &str, graph: &mut Graph) -> Vec<Interface> {
 
 fn note_cut(graph: &mut Graph, cut: usize, what: &str) {
     if cut > 0 {
-        graph.skip_quietly(cut);
-        graph.note(format!("Only the first {what} in the file were read."));
+        graph.skip_many(cut, format!("Only the first {what} in the file were read."));
     }
 }
 
@@ -414,12 +413,12 @@ fn read_topology(rows: &[Value], cut: usize, links: &List) -> Graph {
             continue;
         }
         let name = row.name("name").or(row.name("hostname")).unwrap_or_else(|| format!("node-{i}"));
-        let kind = row.text(&["type"]).and_then(named_look);
+        let kind = row.text(&["type"]).and_then(named_kind);
         let (kind, look) = kind.unwrap_or((DeviceType::Generic, None));
         let interfaces = ports_of(row, &name, &mut graph);
         graph.add_device(Device {
             interfaces,
-            look: look.map(|look| look.key.to_owned()),
+            look: look.map(str::to_owned),
             management_ip: row.field(&["managementIp"]).or(row.field(&["ip"])),
             vendor: row.field(&["vendor"]),
             notes: row.text(&["notes"]).and_then(long),
@@ -472,9 +471,8 @@ fn read_topology(rows: &[Value], cut: usize, links: &List) -> Graph {
         }
     }
     if unknown > 0 {
-        graph.skip_quietly(unknown);
         let links = count(unknown, "link names a device", "links name a device");
-        graph.note(format!("{links} that is not in the file, so left out."));
+        graph.skip_many(unknown, format!("{links} that is not in the file, so left out."));
     }
     graph
 }

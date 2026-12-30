@@ -13,8 +13,8 @@ The names of the files hold the version, such as `nexmap-0.7.3-windows-x86_64-se
 | Ubuntu, Debian, Mint, Pop!_OS | `.deb` | Ubuntu 22.04 or Debian 12, or newer |
 | Fedora, openSUSE | `.rpm` | A current version |
 | Arch, CachyOS, Manjaro | `.pkg.tar.zst` | 64-bit Intel or AMD |
-| Any Linux | `.AppImage` or `.flatpak` | See below |
-| Linux without installing | `.tar.gz` | See below |
+| Any Linux | `.AppImage` or `.flatpak` | See [AppImage](#appimage) and [Flatpak](#flatpak) |
+| Linux without installing | `.tar.gz` | See [Without installing](#without-installing) |
 
 On Linux there are files for `x86_64` (Intel and AMD) and `aarch64` (ARM). The Arch package is for `x86_64` only. The AppImage and the archive need the C library (glibc) 2.35 or newer, as in Ubuntu 22.04.
 
@@ -83,6 +83,18 @@ flatpak run xyz.nexmap.NexMap
 ```
 
 The Flatpak is closed off more than the others. It has no network at all, so it cannot look for new versions: get them from the download page. It can see your Documents folder. Files elsewhere reach it only through the system's own file chooser. After an export NexMap names the folder, if your system tells it which one that was. If not, it says **In the folder you chose**.
+
+## Without installing
+
+The archive holds NexMap in folders called `usr`, so give it a folder of its own. The program is `usr/bin/nexmap` in there.
+
+```sh
+mkdir nexmap
+tar -xzf nexmap-0.7.3-linux-x86_64.tar.gz -C nexmap
+./nexmap/usr/bin/nexmap
+```
+
+You can move the folder anywhere. As with the AppImage, NexMap is not in your menu and `.nexmap` files do not open with it. To remove it, delete the folder.
 
 ## Check the download
 

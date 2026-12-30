@@ -14,12 +14,13 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 use nexmap_engine::fit::{Connector, connector, fits};
-use nexmap_model::{Device, Document, Id, PortRef};
+use nexmap_model::{Device, DeviceType, Document, Id, PortRef};
 use nexmap_rack::{
     cabling::{
         COLOURS, ConnectError, Plug, check_move, first_free, following, left_without, move_end, used_ports,
     },
     placement::Slot,
+    power::nearest_outlet,
 };
 
 use super::{
@@ -95,7 +96,17 @@ impl RackDesigner {
                     }
                     return first_free(outfits.get(id)?, &self.floor.cabled, from);
                 }
-                self.cable_tool.then(|| first_free(device, &self.floor.cabled, from))?
+                if !self.cable_tool {
+                    return None;
+                }
+                // A power cord goes in the outlet beside its gear.
+                let unit = other.and_then(|at| self.floor.device(&at.device_id));
+                let cord = from.filter(|c| c.is_power() && device.device_type == DeviceType::Ups);
+                match unit.zip(cord) {
+                    Some((unit, takes)) => nearest_outlet(&[device], unit, &self.floor.cabled, takes),
+                    None => None,
+                }
+                .or_else(|| first_free(device, &self.floor.cabled, from))
             }
             _ => None,
         }
@@ -171,9 +182,11 @@ impl RackDesigner {
     }
 
     /// What to say when a cable was let go over gear and went in no port.
-    pub(super) fn miss(&self, id: &Id) -> String {
+    pub(super) fn miss(&self, id: &Id, from: &PortRef) -> String {
         let device = self.floor.device(id);
-        if !self.cable_tool && device.is_some_and(|d| !d.interfaces.is_empty()) {
+        // Where all of them are in use there is none to let go on.
+        let is_free = |d: &Device| first_free(d, &self.floor.cabled, self.takes(from)).is_some();
+        if !self.cable_tool && device.is_some_and(is_free) {
             return format!(
                 "Let go on a port of {}, or use the cable tool, which finds one.",
                 device.map_or("the gear", |d| d.name.as_str())

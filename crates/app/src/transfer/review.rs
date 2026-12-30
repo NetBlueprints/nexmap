@@ -138,8 +138,11 @@ pub struct Review {
     /// By section, in the order sections first came up.
     pub rows: Vec<Row>,
     pub sections: Vec<SharedString>,
+    /// What was not used and why.
+    pub left_out: Vec<SharedString>,
+    /// What is worth knowing about the rest.
     pub notes: Vec<SharedString>,
-    /// How many of the notes say that a row brings another number than it asks for.
+    /// How many rows bring another number than they ask for.
     pub amounts: usize,
     pub skipped: usize,
     /// Cables that wait for ports the design does not have, if there are any.
@@ -195,6 +198,7 @@ impl Review {
             format: preview.format,
             rows,
             sections,
+            left_out: preview.left_out.iter().map(|n| n.clone().into()).collect(),
             notes: preview.notes.iter().map(|n| n.clone().into()).collect(),
             amounts: preview.amounts,
             skipped: preview.skipped,
@@ -688,7 +692,7 @@ mod tests {
                 words.extend([row.label.to_string(), row.to.to_string()]);
                 words.extend(row.from.iter().chain(&row.source).map(ToString::to_string));
             }
-            words.extend(review.notes.iter().map(ToString::to_string));
+            words.extend(review.notes.iter().chain(&review.left_out).map(ToString::to_string));
             words.extend(review.withheld.iter().map(|w| w.words.to_string()));
             words.push(format!("{:?}", review.controls));
             for word in &words {

@@ -105,7 +105,7 @@ fn the_lists_the_app_exports_are_read_back_the_same() {
     let (devices, links) =
         (text(csv::inventory(&from, &Scope::Whole)), text(csv::links(&from, &Scope::Whole)));
     let preview = read(&devices, &to);
-    assert_eq!((preview.notes.as_slice(), preview.skipped), ([].as_slice(), 0));
+    assert_eq!((preview.notes.as_slice(), preview.left_out.len()), ([].as_slice(), 0));
     preview.apply(&mut to);
     let preview = read(&links, &to);
     assert_eq!(table(&preview).kind(), TableKind::Links);

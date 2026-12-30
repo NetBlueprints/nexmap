@@ -570,24 +570,30 @@ struct Plan<'a> {
     turn: Option<Turn>,
 }
 
+/// From the front of a rack to its back, as it is built.
+pub(crate) fn built_depth(rack: &Rack, gear: &[&Device]) -> f32 {
+    if rack.post_type == Some(PostType::TwoPost) {
+        return 78.;
+    }
+    let deepest = gear
+        .iter()
+        .filter(|d| Slot::of(d).fixing == Fixing::Rack)
+        .map(|d| depth_of(d, &Slot::of(d), DEPTH) + 30.)
+        .fold(0., f32::max);
+    let usual = if mounting::on_wall(rack) { 420. } else { DEPTH };
+    let known = rack.depth_mm.filter(|d| d.is_finite() && *d > 0.).map(|d| d as f32);
+    known.unwrap_or(deepest.max(usual)).clamp(180., 1500.)
+}
+
 impl<'a> Plan<'a> {
     fn new(rack: &'a Rack, cabinet: Rect, gear: &[&Device]) -> Self {
-        let deepest = gear
-            .iter()
-            .filter(|d| Slot::of(d).fixing == Fixing::Rack)
-            .map(|d| depth_of(d, &Slot::of(d), DEPTH) + 30.)
-            .fold(0., f32::max);
-        let two_posts = rack.post_type == Some(PostType::TwoPost);
         let (open, wall) = (mounting::is_open(rack), mounting::on_wall(rack));
-        let usual = if wall { 420. } else { DEPTH };
-        let known = rack.depth_mm.filter(|d| d.is_finite() && *d > 0.).map(|d| d as f32);
-        let post = if two_posts { 78. } else { known.unwrap_or(deepest.max(usual)).clamp(180., 1500.) };
         let width = cabinet.width as f32;
         let panel = (width - PANEL_MM as f32) / 2.;
         let own = frame_height(rack) as f32;
         let mut lift = mounting::lift(rack) as f32;
         let mut turn = None;
-        let mut post = post;
+        let mut post = built_depth(rack, gear);
         if let (Some(facing), Some(hangs)) = (mounting::bracket(rack), hanging(rack)) {
             post = bracket_length(rack) as f32;
             // Where the front of the middle of the gear is, on the wall.

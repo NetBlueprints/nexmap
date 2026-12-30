@@ -153,11 +153,14 @@ pub fn port<'a>(device: &'a Device, name: &str) -> &'a Interface {
 }
 
 pub fn said(preview: &Preview, text: &str) -> bool {
-    preview.notes.iter().any(|note| note.contains(text))
+    preview.left_out.iter().chain(&preview.notes).any(|note| note.contains(text))
 }
 
 /// Everything a document stores, to look for what must not be there.
 pub fn stored(document: &Document, preview: &Preview) -> String {
     let edits: Vec<&Edit> = preview.changes.iter().flat_map(|c| &c.edits).collect();
-    format!("{document:?}{edits:?}{:?}{:?}{:?}", preview.changes, preview.notes, preview.source)
+    format!(
+        "{document:?}{edits:?}{:?}{:?}{:?}{:?}",
+        preview.changes, preview.left_out, preview.notes, preview.source
+    )
 }

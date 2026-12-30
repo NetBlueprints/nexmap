@@ -7,6 +7,7 @@ use std::{
     sync::LazyLock,
 };
 
+use nexmap_engine::kinds::{named_look, singular};
 use nexmap_model::{Device, DeviceType, Document, Id};
 use regex::Regex;
 
@@ -104,6 +105,8 @@ patterns! {
     MANAGER = r"(cable|wire)\s*(manag|mgr|mgmt|organi[sz])";
     LEADS = r"\b(patch|power|network|ethernet|fib(er|re)|cat\s*\d\w?|dac)\b.*\b(cords?|cables?|leads?|jumpers?)\b";
     EXTRAS = r"\brails\b|\brail\s*kit|\bbrackets?\b|\blicen[cs]es?\b|\bwarranty\b|\btransceivers?\b|\bcables?\b|\bcords?\b";
+    // A server rack is no server, and the licence of a router no router.
+    NO_GEAR = r"\b(racks?|cabinets?|rooms?|licen[cs]es?|warranty|subscriptions?)$";
     FIBRE = r"fib(er|re)|\blc\b|\bsc\b|\bmpo\b";
 }
 
@@ -161,12 +164,31 @@ fn is_extra(text: &str) -> bool {
         }
     }
     let gear = has_word(text, "panel") || has_word(text, "with") || MANAGER.is_match(text);
-    !gear && LEADS.is_match(text)
+    !gear && (LEADS.is_match(text) || !text.contains(" for ") && NO_GEAR.is_match(text))
 }
 
 /// In small letters, and however its times signs are typed.
 fn plain(text: &str) -> String {
     text.to_lowercase().replace('×', "x")
+}
+
+/// The gear that an item of a list stands for, by its name in the catalogue, a model or the words
+/// in it. Imports ask here as well, so that a list says the same whichever way it comes in.
+pub fn gear_named(item: &str) -> Option<&'static Gear> {
+    Read::line(item.trim()).finish(1, item).gear
+}
+
+/// The gear that words describe. The name of a type, such as "NTP" or "cellular router", is that
+/// type wherever the catalogue has one of it, and not what a word in it says.
+fn by_words(text: &str) -> Option<&'static Gear> {
+    let by_kind = kind_of(text).and_then(gear);
+    let named = singular(text).and_then(|one| named_look(&one));
+    let Some((kind, look)) = named.filter(|(kind, look)| *kind != DeviceType::Generic || look.is_some())
+    else {
+        return by_kind;
+    };
+    let is_it = |g: &&Gear| *g.device_type == kind && (look.is_none() || g.look == look.map(|l| l.key));
+    by_kind.filter(|g| *g.device_type == kind).or_else(|| GEAR.iter().find(is_it)).or(by_kind)
 }
 
 /// The library's own names, as they are compared.
@@ -535,7 +557,7 @@ impl Read {
         let found = match model {
             Some(model) => gear(model.gear),
             None if extra => None,
-            None => own.or_else(|| kind_of(&lower).and_then(gear)),
+            None => own.or_else(|| by_words(&lower)),
         };
         let stand_in = |rail: bool| Device {
             name: rest.to_owned(),
@@ -826,7 +848,10 @@ mod tests {
             ("2U server", "server-2u"),
             ("server", "server-1u"),
             ("4U GPU server", "gpu-4u"),
-            ("NAS", "storage"),
+            ("NAS", "nas-1u"),
+            ("NTP", "time"),
+            ("L3 switches", "sw-24"),
+            ("cellular router", "cellular"),
             ("1U NAS", "nas-1u"),
             ("UPS", "ups"),
             ("1U UPS", "ups-1u"),

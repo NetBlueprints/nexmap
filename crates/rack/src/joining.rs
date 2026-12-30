@@ -137,7 +137,7 @@ pub fn ask(document: &Document, a: &PortRef, b: &PortRef, unit: LengthUnit) -> A
     let Answer::Between(between) = fit::answer_ports(document, a, b) else {
         return fit::answer_ports(document, a, b);
     };
-    let feet = Lengths::new(&Fleet::new(document), unit).between(&a.device_id, &b.device_id);
+    let feet = Lengths::new(&Fleet::new(document), unit).between(a, b);
     let mut between = between.for_length(feet.map(|f| f * FOOT));
     if between.case.is_needed() {
         let used = used_ports(document);

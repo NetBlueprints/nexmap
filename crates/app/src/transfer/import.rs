@@ -1040,23 +1040,29 @@ impl ImportWindow {
     }
 
     fn render_notes(&self, review: &Review, cx: &mut Context<Self>) -> Div {
-        let title = match review.skipped {
-            0 if review.notes.is_empty() => "Left out".to_owned(),
-            0 => "Worth knowing".to_owned(),
+        let left_out = match review.skipped {
+            0 => "Left out".to_owned(),
             n => format!("Left out ({n})"),
         };
+        let part = |title: String, about: Div, cx: &App| {
+            div().flex().flex_col().gap_2().child(eyebrow(title, cx)).child(about)
+        };
+        let listed = |all: &[SharedString], cx: &App| notes(Tone::Warning, all.iter().take(100).cloned(), cx);
+        let is_plain = review.left_out.is_empty() && review.notes.is_empty();
         div()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(eyebrow(title, cx))
-            .child(if review.notes.is_empty() {
-                quiet("None. Everything in it was read.", cx)
-            } else {
-                notes(Tone::Warning, review.notes.iter().take(100).cloned(), cx)
+            .gap_5()
+            .when(is_plain, |el| {
+                el.child(part(left_out.clone(), quiet("None. Everything in it was read.", cx), cx))
             })
-            .when(review.missing_ports.is_some() && !review.rows.is_empty(), |el| {
-                el.child(self.ways_to_ports(cx))
+            .when(!review.left_out.is_empty(), |el| {
+                let ports = review.missing_ports.is_some() && !review.rows.is_empty();
+                let part = part(left_out, listed(&review.left_out, cx), cx);
+                el.child(part.when(ports, |el| el.child(self.ways_to_ports(cx))))
+            })
+            .when(!review.notes.is_empty(), |el| {
+                el.child(part("Worth knowing".into(), listed(&review.notes, cx), cx))
             })
     }
 
@@ -1483,23 +1489,26 @@ impl ImportWindow {
                 return div().size_full().flex().flex_col().child(head).child(self.offer_ports(missing, cx));
             }
             let unmatched = matches!(&review.controls, Controls::Table { columns, .. } if columns.iter().any(|c| c.missing));
-            let (picture, title, hint): (_, _, SharedString) = match (self.show, review.notes.first()) {
-                (Show::All, _) if unmatched => (
-                    Scene::NoLinks,
-                    "Match the columns first",
-                    "Say on the left which column holds what.".into(),
-                ),
-                (Show::All, Some(note)) => (Scene::NoMatches, "Nothing to add", note.clone()),
-                (Show::All, None) => {
-                    (Scene::AllClear, "Nothing new in it", "Your design already holds all of this.".into())
-                }
-                (Show::Only(Group::Conflict), _) => {
-                    (Scene::AllClear, "No conflicts", "Nothing in it disagrees with your design.".into())
-                }
-                (Show::Only(_), _) => {
-                    (Scene::NoMatches, "None of these", "Look under another heading.".into())
-                }
-            };
+            let (picture, title, hint): (_, _, SharedString) =
+                match (self.show, review.left_out.first().or(review.notes.first())) {
+                    (Show::All, _) if unmatched => (
+                        Scene::NoLinks,
+                        "Match the columns first",
+                        "Say on the left which column holds what.".into(),
+                    ),
+                    (Show::All, Some(note)) => (Scene::NoMatches, "Nothing to add", note.clone()),
+                    (Show::All, None) => (
+                        Scene::AllClear,
+                        "Nothing new in it",
+                        "Your design already holds all of this.".into(),
+                    ),
+                    (Show::Only(Group::Conflict), _) => {
+                        (Scene::AllClear, "No conflicts", "Nothing in it disagrees with your design.".into())
+                    }
+                    (Show::Only(_), _) => {
+                        (Scene::NoMatches, "None of these", "Look under another heading.".into())
+                    }
+                };
             return div()
                 .size_full()
                 .flex()

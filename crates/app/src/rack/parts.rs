@@ -2134,7 +2134,8 @@ pub(super) fn supply_facts(
         let stays = power.is_none_or(|p| p.survives_without(&device.id, &supply.part.id));
         let plugged = match cord {
             Some(_) if lost.is_some() && is_switch && !full => {
-                Some("No cord is drawn, so nothing comes in here.".into())
+                let words = "No cord is drawn, so nothing comes in here.";
+                Some(outlet(false).map_or(words.into(), |outlet| format!("{words} {outlet} is free for it.")))
             }
             Some(cord) if lost.is_some() => Some(match power.is_some_and(|p| p.has_strip(cord.feed)) {
                 true => format!("No cord is drawn, and no outlet on feed {feed} is left for it."),

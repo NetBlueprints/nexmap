@@ -30,6 +30,7 @@ pub struct Graph {
     /// Links, with the places of their ends in `devices`.
     links: Vec<(usize, usize, Link)>,
     notes: Notes,
+    left_out: Notes,
     skipped: usize,
     /// Devices and links left out because there were too many.
     cut_devices: usize,
@@ -78,12 +79,12 @@ impl Graph {
     }
 
     pub(crate) fn skip(&mut self, why: impl Into<String>) {
-        self.skipped += 1;
-        self.notes.add(why);
+        self.skip_many(1, why);
     }
 
-    pub(crate) fn skip_quietly(&mut self, many: usize) {
+    pub(crate) fn skip_many(&mut self, many: usize, why: impl Into<String>) {
         self.skipped += many;
+        self.left_out.add(why);
     }
 
     pub(crate) fn note(&mut self, line: impl Into<String>) {
@@ -92,13 +93,14 @@ impl Graph {
 
     pub(crate) fn plan(&self, document: &Document) -> Plan {
         let skipped = self.skipped + self.cut_devices + self.cut_links;
-        let mut plan = Plan { notes: self.notes.clone(), skipped, ..Plan::default() };
+        let (notes, left_out) = (self.notes.clone(), self.left_out.clone());
+        let mut plan = Plan { notes, left_out, skipped, ..Plan::default() };
         if self.cut_devices > 0 {
-            plan.notes.add(too_many_devices());
+            plan.left_out.add(too_many_devices());
         }
         if self.cut_links > 0 {
             let links = count(limits::MAX_LINKS, "link", "links");
-            plan.notes.add(format!("Only the first {links} are brought in."));
+            plan.left_out.add(format!("Only the first {links} are brought in."));
         }
         let device_id = |i: usize| format!("device|{i}");
         let names = NameIndex::new(document.devices.iter().filter(|_| self.joins));
@@ -288,8 +290,8 @@ pub(crate) fn read_drawio(text: &str) -> Result<Graph, ImportError> {
         if loose > 0 {
             let page = if several { format!("Page \"{name}\": ") } else { String::new() };
             let connectors = count(loose, "connector is", "connectors are");
-            graph.note(format!("{page}{connectors} not attached to a shape at both ends, so left out."));
-            graph.skip_quietly(loose);
+            let why = format!("{page}{connectors} not attached to a shape at both ends, so left out.");
+            graph.skip_many(loose, why);
         }
     }
     Ok(graph)
@@ -529,8 +531,8 @@ pub(crate) fn read_nmap(text: &str) -> Result<Graph, ImportError> {
         graph.add_device(Device { management_ip: ip, notes: system, ..new_device(kind, name) });
     }
     if down > 0 {
-        graph.skip_quietly(down);
-        graph.note(format!("{} down when scanned, so left out.", count(down, "host was", "hosts were")));
+        let hosts = count(down, "host was", "hosts were");
+        graph.skip_many(down, format!("{hosts} down when scanned, so left out."));
     }
     if graph.devices.is_empty() {
         graph.note("No host in this scan was up.");

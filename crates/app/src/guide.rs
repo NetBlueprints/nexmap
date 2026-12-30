@@ -13,7 +13,10 @@ use std::{
 
 use gpui_kit::{App, Keystroke, TestAppContext};
 use nexmap_engine::fit::cable::Family;
-use nexmap_engine::{Code, rules::BuiltIn};
+use nexmap_engine::{
+    Code,
+    rules::{BuiltIn, find_restated, make_rule},
+};
 use nexmap_export::{config::Syntax, labels};
 use nexmap_import::{Command as Output, Format, TableKind};
 use nexmap_library::{Priority, ProjectSort, Status, VersionReason};
@@ -699,6 +702,45 @@ fn every_example_in_the_guide_works() {
     }
     assert!(!texts.is_empty() && !rules.is_empty() && imports.len() >= 6, "the guide has lost its examples");
     missing.tell();
+}
+
+/// The install page tells of every file of a release how to start it, the archive too.
+#[test]
+fn every_file_to_download_has_its_steps() {
+    let page = &pages()["install.md"];
+    let sections: Vec<&str> = page.split("\n## ").collect();
+    for ending in [".exe", ".dmg", ".deb", ".rpm", ".pkg.tar.zst", ".AppImage", ".flatpak", ".tar.gz"] {
+        let is_told = |s: &&str| s.contains(ending) && !s.starts_with("Pick the right file");
+        assert!(sections[1..].iter().any(is_told), "docs/guide/install.md: how to start {ending}");
+    }
+    // As the script for the packages makes it: everything is in "usr".
+    let script = include_str!("../../../packaging/linux/package.sh");
+    let program = "usr/bin/nexmap";
+    assert!(script.contains("$name.tar.gz\" usr\n") && script.contains(program));
+    assert!(sections.iter().any(|s| s.contains(".tar.gz -C nexmap\n./nexmap/usr/bin/nexmap\n")));
+}
+
+/// What stays apart in rules is said to, and is.
+#[test]
+fn words_that_stay_apart_in_rules_are_told_as_such() {
+    let page = &pages()["rules.md"];
+    let line = page.lines().find(|l| l.starts_with("Some words stay apart")).unwrap();
+    let pairs = [("workstation", "pc"), ("nvr", "dvr"), ("ids", "ips"), ("website", "web app")];
+    for (one, other) in pairs {
+        assert!(line.contains(&format!("`{one}` and `{other}`")), "{one} and {other}");
+        let rule = |word: &str| make_rule(RuleKind::Count, word, "", 3);
+        let mut document = Document::new("Test");
+        document.custom_rules.insert(rule(one));
+        assert!(find_restated(&document, &rule(one)).is_some());
+        assert!(find_restated(&document, &rule(other)).is_none(), "{one} and {other}");
+    }
+    let mut document = Document::new("Test");
+    document.custom_rules.insert(make_rule(RuleKind::Count, "desktop", "", 3));
+    let also = page.split_once("a **Desktop** is also ").unwrap().1.split_once(", and an").unwrap().0;
+    for word in also.split('`').skip(1).step_by(2) {
+        let again = make_rule(RuleKind::Count, word, "", 3);
+        assert!(find_restated(&document, &again).is_some(), "a desktop is also a {word}");
+    }
 }
 
 #[test]

@@ -256,7 +256,7 @@ impl RackDesigner {
                     self.pick_port(port, cx);
                 }
                 (None, Some(Hit::Device(id))) if *id != from.device_id => {
-                    self.refuse(self.miss(id), cx);
+                    self.refuse(self.miss(id, &from), cx);
                 }
                 _ => {}
             }
@@ -533,6 +533,11 @@ impl RackDesigner {
 
     /// The button of the mouse has come up, with the window at hand for what that opens.
     pub(super) fn lift(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // It counts where the button comes up, even if no move to there was told.
+        if self.pointer != event.position && !matches!(self.gesture, Gesture::None) {
+            let (position, modifiers) = (event.position, event.modifiers);
+            self.drag(&MouseMoveEvent { position, modifiers, pressed_button: Some(event.button) }, cx);
+        }
         // The next key is for what was just put down, and not for the list it came from.
         if matches!(self.gesture, Gesture::Carry) && self.on_stage(self.pointer) {
             self.focus.focus(window, cx);
@@ -550,6 +555,9 @@ impl RackDesigner {
         if self.space.on {
             self.release_room(self.local(self.pointer), cx);
         }
+        // What a cable is let go over, while it is in the hand and so not in its own way.
+        let over = matches!(self.gesture, Gesture::Cable { .. }) && self.on_stage(self.pointer);
+        let over = over.then(|| self.under(self.pointer, self.on_floor(self.pointer), cx)).flatten();
         match std::mem::take(&mut self.gesture) {
             Gesture::Carry => {
                 if self.on_stage(self.pointer) {
@@ -591,12 +599,10 @@ impl RackDesigner {
                 }
                 // Let go over nothing, a cable stays in the port it was in.
                 _ => {
-                    if self.on_stage(self.pointer)
-                        && let Some(Hit::Device(id)) =
-                            self.under(self.pointer, self.on_floor(self.pointer), cx)
+                    if let Some(Hit::Device(id)) = over
                         && id != from.device_id
                     {
-                        self.refuse(self.miss(&id), cx);
+                        self.refuse(self.miss(&id, &from), cx);
                     }
                 }
             },

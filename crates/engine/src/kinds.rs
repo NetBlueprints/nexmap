@@ -97,6 +97,11 @@ pub fn named_type(text: &str) -> Option<DeviceType> {
     TYPES.get(&type_key(text)).cloned()
 }
 
+/// Every word that names a type, without case or punctuation.
+pub fn words() -> impl Iterator<Item = String> {
+    TYPES.keys().cloned()
+}
+
 /// Every look with its type, such as `dome camera`, both ways round.
 static LOOKS: LazyLock<HashMap<String, (DeviceType, &'static Look)>> = LazyLock::new(|| {
     let mut looks = HashMap::new();
@@ -114,10 +119,12 @@ static LOOKS: LazyLock<HashMap<String, (DeviceType, &'static Look)>> = LazyLock:
     looks
 });
 
-/// The type a cell names, and the look when it names that too: `Dome camera`.
+/// The type a cell names, and the look when it names that too: `Dome camera`. A tablet is of the
+/// type of the smartphones, and only its look says which of them it is.
 pub fn named_look(text: &str) -> Option<(DeviceType, Option<&'static Look>)> {
     let both = || LOOKS.get(&type_key(text)).map(|(kind, look)| (kind.clone(), Some(*look)));
-    named_type(text).map(|kind| (kind, None)).or_else(both)
+    let own = |kind: &DeviceType| (type_key(text) == "tablet").then(|| kind.look_named("tablet")).flatten();
+    named_type(text).map(|kind| (kind.clone(), own(&kind))).or_else(both)
 }
 
 /// The word itself or its singular, whichever names a type: `Access points` is `Access point`.
@@ -171,6 +178,8 @@ mod tests {
         assert_eq!(named("48-port switch"), Some((DeviceType::Switch, Some("rack-48"))));
         assert_eq!(named("server, blade chassis"), Some((DeviceType::Server, Some("blade"))));
         assert_eq!(named("camera"), Some((DeviceType::Camera, None)));
+        assert_eq!(named("Tablet"), Some((DeviceType::Mobile, Some("tablet"))));
+        assert_eq!(named("smartphone"), Some((DeviceType::Mobile, None)));
         assert_eq!(named("dome toaster"), None);
     }
 

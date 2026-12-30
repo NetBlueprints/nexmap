@@ -1,9 +1,18 @@
 //! Working out what a device is, and who makes it, from the words used for it.
 
-pub(crate) use nexmap_engine::kinds::{named_look, named_type};
+pub(crate) use nexmap_engine::kinds::{named_look, named_type, singular};
 use nexmap_model::{Device, DeviceType};
+use nexmap_rack::parts_list::gear_named;
 
 use crate::text::pattern;
+
+/// The type that the words of a list give, and the look: `Core switch` as well as `Switch`. What is
+/// no type of its own is looked up as a pasted list of parts is.
+pub(crate) fn named_kind(text: &str) -> Option<(DeviceType, Option<&'static str>)> {
+    let whole = singular(text).and_then(|one| named_look(&one));
+    let whole = whole.map(|(kind, look)| (kind, look.map(|look| look.key)));
+    whole.or_else(|| gear_named(text).map(|gear| (gear.device_type.clone(), gear.look)))
+}
 
 /// Gives a device that has no look yet the one its words point to, if any do.
 pub(crate) fn fit_look(device: &mut Device, more: &str) {
@@ -425,6 +434,8 @@ pub(crate) fn type_from_stencil(name: &str) -> Option<DeviceType> {
 
 #[cfg(test)]
 mod tests {
+    use nexmap_rack::{catalogue::GEAR, parts_list::parse};
+
     use super::*;
 
     #[test]
@@ -463,6 +474,38 @@ mod tests {
             ("Process", None),
         ] {
             assert_eq!(type_from_stencil(name), kind, "{name}");
+        }
+    }
+
+    /// Every word that either way of reading a list knows, through both of them.
+    #[test]
+    fn a_list_says_the_same_pasted_and_imported() {
+        // Those of the parts list as they stand in its code, so that a new one is in here too.
+        let quoted = regex::Regex::new(r#""([a-z0-9][a-z0-9 -]*)""#).unwrap();
+        let code = include_str!("../../rack/src/parts_list.rs");
+        let code = code.split_once("fn kind_of(").unwrap().1.split_once("\n}\n").unwrap().0;
+        let own = code.lines().filter(|l| l.contains("has(&[") || l.contains("word(&["));
+        let own: Vec<_> = own.flat_map(|l| quoted.captures_iter(l).map(|c| c[1].to_owned())).collect();
+        assert!(own.len() > 80, "{}", own.len());
+        let labels = GEAR.iter().map(|g| g.label.to_owned());
+        let sentences =
+            ["Core switch", "core switches", "Access switch 48 port", "Edge firewall", "Rack server"];
+        let sentences = sentences.into_iter().map(str::to_owned);
+        for word in own.into_iter().chain(labels).chain(nexmap_engine::kinds::words()).chain(sentences) {
+            let pasted = parse(&word).unwrap()[0].gear.map(|g| g.device_type.clone());
+            let imported = named_kind(&word).map(|(kind, _)| kind);
+            // What no rack holds is there for imports only, or something stands in for it.
+            let is_gear = |kind: &DeviceType| GEAR.iter().any(|g| g.device_type == kind);
+            if pasted.is_some() || imported.as_ref().is_some_and(is_gear) {
+                let is_same = imported == pasted || imported.as_ref().is_some_and(|kind| !is_gear(kind));
+                let bare = imported == Some(DeviceType::Generic) && pasted.is_none();
+                assert!(is_same || bare, "{word}: pasted {pasted:?}, imported {imported:?}");
+            }
+        }
+        assert_eq!(named_kind("Core switch").map(|k| k.0), Some(DeviceType::Switch));
+        // What only stands beside a word is not that.
+        for word in ["Server rack", "Server room", "Router license", "Patch cable 3 m", "sw-1"] {
+            assert_eq!(named_kind(word), None, "{word}");
         }
     }
 }

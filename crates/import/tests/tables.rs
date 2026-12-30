@@ -137,7 +137,7 @@ fn a_mode_or_column_that_cannot_be_used_is_named() {
         preview.notes,
         [
             "Row 2: mode \"routed\" is not access or trunk, so it was left blank.",
-            "The column \"Cable length\" is not matched to a field, so is left out.",
+            "The column \"Cable length\" is not matched to a field, so is not used.",
         ]
     );
 }
@@ -147,8 +147,11 @@ fn a_link_to_an_unknown_device_is_skipped() {
     let doc = design(vec![switch("R1", &[]), switch("SW1", &[])], vec![], vec![]);
     let (after, preview) = import("source,target\nR1,SW1\nR1,Ghost\n,SW1", &doc);
     assert_eq!((after.links.len(), preview.skipped), (1, 2));
-    assert_eq!(preview.notes[0], "Row 3: there is no device called Ghost, so the link was skipped.");
-    assert_eq!(preview.notes[1], "Row 4: there is no device called (blank source), so the link was skipped.");
+    assert_eq!(preview.left_out[0], "Row 3: there is no device called Ghost, so the link was skipped.");
+    assert_eq!(
+        preview.left_out[1],
+        "Row 4: there is no device called (blank source), so the link was skipped."
+    );
 }
 
 #[test]
@@ -160,10 +163,14 @@ fn a_name_that_two_devices_share_is_never_guessed_at() {
     for _ in 0..2 {
         let (after, preview) = import(csv, &design(devices.clone(), vec![], vec![]));
         assert_eq!(after.links.len(), 0);
-        assert!(preview.notes[0].starts_with("Row 2: \"core\" matches 2 devices: "), "{}", preview.notes[0]);
-        assert!(preview.notes[0].contains("core (Router, HQ)"));
-        assert!(preview.notes[0].contains("core (Switch, 10.9.0.2)"));
-        assert!(preview.notes[0].ends_with("Give those devices different names and try again."));
+        assert!(
+            preview.left_out[0].starts_with("Row 2: \"core\" matches 2 devices: "),
+            "{}",
+            preview.left_out[0]
+        );
+        assert!(preview.left_out[0].contains("core (Router, HQ)"));
+        assert!(preview.left_out[0].contains("core (Switch, 10.9.0.2)"));
+        assert!(preview.left_out[0].ends_with("Give those devices different names and try again."));
         devices.reverse();
     }
 }
@@ -268,6 +275,34 @@ fn a_look_comes_from_its_own_column_or_with_the_type() {
     assert_eq!((look("sw1").as_deref(), look("sw2")), (Some("rack-48"), None));
 }
 
+/// "Left out (2)" listed rows that were added too, and one without a name came after later ones.
+#[test]
+fn what_is_added_with_a_remark_is_not_listed_as_left_out() {
+    let csv = "name,type,look,status,qty\n\
+        a,toaster oven,,,\n,switch,,,\nb,switch,wobbly,,\nc,switch,,asleep,\nd,switch,,,0\ne,switch,,,1.5\n";
+    let (doc, preview) = import_file(csv.as_bytes(), "x.csv", &empty());
+    assert_eq!(doc.devices.len(), 4);
+    let rows = |lines: &[String]| -> Vec<char> {
+        lines.iter().map(|l| l.strip_prefix("Row ").unwrap().chars().next().unwrap()).collect()
+    };
+    assert_eq!((rows(&preview.left_out), preview.skipped), (vec!['3', '6'], 2));
+    assert_eq!((rows(&preview.notes), preview.amounts), (vec!['2', '4', '5', '7'], 2));
+}
+
+#[test]
+fn a_tablet_is_found_by_that_word_and_not_by_smartphone() {
+    let csv = "name,type\nt1,Tablet\nt2,tablets\np1,Smartphone\np2,mobile\n";
+    let (doc, preview) = import_file(csv.as_bytes(), "x.csv", &empty());
+    assert_eq!(preview.notes, Vec::<String>::new());
+    let found = |word: &str| -> Vec<&str> {
+        let plays = |d: &&Device| nexmap_engine::rules::plays(d, word);
+        doc.devices.iter().filter(plays).map(|d| d.name.as_str()).collect()
+    };
+    assert_eq!(found("tablet"), ["t1", "t2"]);
+    assert_eq!(found("smartphone"), ["p1", "p2"]);
+    assert_eq!(found("mobile").len(), 4);
+}
+
 #[test]
 fn links_between_ports_that_do_not_fit_come_in_and_are_reported() {
     let mut design = nexmap_model::Document::new("Import");
@@ -309,7 +344,7 @@ fn ports_come_with_their_connector_and_module() {
             ("Te1/1/2", Some("SFP+"), None, None),
         ]
     );
-    let notes = preview.notes.join("\n");
+    let notes = [&preview.left_out[..], &preview.notes].concat().join("\n");
     for want in ["1 virtual port was left out", "no device called SW9", "is in the table twice"] {
         assert!(notes.contains(want), "{notes}");
     }
@@ -374,7 +409,7 @@ fn patch_cables_come_in_with_kind_length_and_label() {
     assert!((cables[1].length_ft.unwrap() * 0.3048 - 0.5).abs() < 0.01);
     assert_eq!(cables[1].kind, None, "its ends tell that it is a DAC");
     assert_eq!((&cables[2].kind, cables[2].length_ft), (&None, None));
-    let notes = preview.notes.join("\n");
+    let notes = [&preview.left_out[..], &preview.notes].concat().join("\n");
     for want in [
         "sw-1 Gi1/0/1 has a cable already",
         "no device called sw-9",

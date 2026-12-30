@@ -445,9 +445,10 @@ pub fn set_place(document: &mut Document, rack: &str, place: Option<&Id>) -> usi
 fn estimates(document: &Document) -> Vec<Id> {
     let fleet = Fleet::new(document);
     let lengths = Lengths::new(&fleet, LengthUnit::default());
-    let cables = document.rack_cables.iter().filter(|c| {
-        c.length_ft.is_some_and(|feet| lengths.is_estimate(feet, &c.a_end.device_id, &c.b_end.device_id))
-    });
+    let cables = document
+        .rack_cables
+        .iter()
+        .filter(|c| c.length_ft.is_some_and(|feet| lengths.is_estimate(feet, &c.a_end, &c.b_end)));
     cables.map(|c| c.id.clone()).collect()
 }
 
@@ -841,7 +842,7 @@ mod tests {
     fn an_estimate_goes_when_its_cable_comes_to_run_between_areas() {
         let mut doc = office();
         let estimate =
-            Lengths::new(&Fleet::new(&doc), LengthUnit::Metres).between(&"sa".into(), &"sc".into());
+            Lengths::new(&Fleet::new(&doc), LengthUnit::Metres).between(&at("sa", "sa-0"), &at("sc", "sc-0"));
         doc.rack_cables.update("same", |c| c.length_ft = estimate);
         doc.rack_cables.insert(cable("measured", ("sa", "sa-2"), ("sc", "sc-2")));
         doc.rack_cables.update("measured", |c| c.length_ft = Some(33.3));

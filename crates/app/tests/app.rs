@@ -12,7 +12,7 @@ use gpui_kit::{
     test::TestWindowExt as _,
 };
 use nexmap_app::{
-    editor::{self, Session},
+    editor::{self, Session, Viewport},
     home,
     intro::Look,
     keys,
@@ -24,7 +24,7 @@ use nexmap_app::{
     store::Store,
 };
 use nexmap_library::{Library, Places};
-use nexmap_model::{Camera, Device, DeviceType, Document, Id, Rack, View};
+use nexmap_model::{Camera, Device, DeviceType, Document, Id, Point, Rack, View};
 use nexmap_plan::templates;
 use serde_json::{Value, json};
 
@@ -812,6 +812,38 @@ fn rack_gear_is_offered_on_both_sides_and_added_in_one_step(cx: &mut TestAppCont
     assert!(bounds(cx, "rack-offer").is_none(), "nothing is left to offer");
     press(cx, "secondary-z");
     assert_eq!(session.read_with(cx, |s, _| parked(s)), before);
+}
+
+/// It said "39 things selected" still, over an empty part of the diagram.
+#[gpui_kit::test]
+fn an_undo_of_added_rack_gear_goes_back_to_what_was_seen(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    let mut document = Document::new("Racks");
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    nexmap_rack::templates::template("ent-core-42u").unwrap().add_to(&mut document).unwrap();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    document.devices.insert(Device::new(DeviceType::Isp, 0., 0., layer));
+    let session = bench.draw(document, cx);
+    let diagram = bench.shell.read_with(cx, |shell, _| shell.diagram()).unwrap();
+    let canvas = diagram.read_with(cx, |diagram, _| diagram.canvas().clone());
+    for by_hand in [false, true] {
+        canvas.update(cx, |canvas, cx| match by_hand {
+            true => canvas.set_viewport(Viewport { offset: Point { x: 700., y: 420. }, scale: 1.6 }, cx),
+            false => canvas.fit(cx),
+        });
+        settle(cx);
+        let before = canvas.read_with(cx, |c, _| c.viewport());
+        button(cx, "rack-offer-show");
+        settle(cx);
+        button(cx, "onto-add");
+        settle(cx);
+        assert!(session.read_with(cx, |s, _| s.selection().len()) > 1);
+        assert_ne!(canvas.read_with(cx, |c, _| c.viewport()), before);
+        press(cx, "secondary-z");
+        settle(cx);
+        assert_eq!(session.read_with(cx, |s, _| s.selection().len()), 0);
+        assert_eq!(canvas.read_with(cx, |c, _| c.viewport()), before, "by hand {by_hand}");
+    }
 }
 
 #[test]

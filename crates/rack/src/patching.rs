@@ -233,7 +233,7 @@ pub fn plan_patches(document: &Document, unit: LengthUnit) -> PatchPlan {
         let label = format!("P-{highest:03}");
         held.insert(a.clone(), Some(label.clone()));
         held.insert(b.clone(), Some(label.clone()));
-        let length_ft = lengths.between(&a.device_id, &b.device_id);
+        let length_ft = lengths.between(&a, &b);
         plan.patches.push(Patch { link: want.link.id.clone(), a, b, label, length_ft });
     }
     plan.out_of_ports = short_order.into_iter().map(|id| (id.clone(), short[id])).collect();

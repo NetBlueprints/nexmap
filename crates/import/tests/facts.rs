@@ -180,7 +180,10 @@ enable secret 5 HIDDENl
     }
     let shown: Vec<String> =
         preview.changes.iter().map(|c| format!("{} {:?} {}", c.label, c.from, c.to)).collect();
-    assert!(!format!("{shown:?}{:?}{:?}", preview.notes, preview.withheld).contains("HIDDEN"));
+    assert!(
+        !format!("{shown:?}{:?}{:?}{:?}", preview.notes, preview.left_out, preview.withheld)
+            .contains("HIDDEN")
+    );
     let told: Vec<&str> = preview.withheld.iter().map(|w| w.words.as_str()).collect();
     assert_eq!(told, ["sw1, Gi1/0/1, notes: password …", "VLAN 20, name: psk …"]);
 }
