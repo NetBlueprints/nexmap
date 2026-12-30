@@ -56,6 +56,8 @@ pub struct Row {
     pub source: Option<SharedString>,
     /// What to look at before it is added.
     pub about: Option<SharedString>,
+    /// That it asks for something else than a number of devices.
+    pub amount: Option<SharedString>,
     needs: Vec<usize>,
 }
 
@@ -137,6 +139,8 @@ pub struct Review {
     pub rows: Vec<Row>,
     pub sections: Vec<SharedString>,
     pub notes: Vec<SharedString>,
+    /// How many of the notes say that a row brings another number than it asks for.
+    pub amounts: usize,
     pub skipped: usize,
     /// Cables that wait for ports the design does not have, if there are any.
     pub missing_ports: Option<usize>,
@@ -177,6 +181,7 @@ impl Review {
                     to: change.to.clone().into(),
                     source: change.source.clone().map(Into::into),
                     about: change.about.clone().map(Into::into),
+                    amount: change.amount.clone().map(Into::into),
                     // One that is missing can never be met, which is what the engine makes of it too.
                     needs: change
                         .needs
@@ -191,6 +196,7 @@ impl Review {
             rows,
             sections,
             notes: preview.notes.iter().map(|n| n.clone().into()).collect(),
+            amounts: preview.amounts,
             skipped: preview.skipped,
             missing_ports: Some(preview.missing_ports).filter(|n| *n > 0),
             withheld: preview
@@ -530,6 +536,19 @@ fn map(preview: &Preview) -> Map {
         })
         .collect();
     Map { dots, lines }
+}
+
+/// What an import has brought, counted in the design itself and not in what was planned.
+pub fn landed(before: &Document, after: &Document, updates: usize) -> Totals {
+    Totals {
+        devices: after.devices.iter().filter(|o| !before.devices.contains(o.id.as_str())).count(),
+        links: after.links.iter().filter(|o| !before.links.contains(o.id.as_str())).count(),
+        vlans: after.vlans.iter().filter(|o| !before.vlans.contains(o.id.as_str())).count(),
+        subnets: after.subnets.iter().filter(|o| !before.subnets.contains(o.id.as_str())).count(),
+        cables: after.rack_cables.iter().filter(|o| !before.rack_cables.contains(o.id.as_str())).count(),
+        objects: after.objects.iter().filter(|o| !before.objects.contains(o.id.as_str())).count(),
+        updates,
+    }
 }
 
 /// What an import adds and changes, in words.

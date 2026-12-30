@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use nexmap_model::{CustomRule, DeviceType, Document, RuleKind};
 
-use super::{BuiltIn, Facts, find_restated, make_rule, normal, rule_label};
+use super::{BuiltIn, Facts, find_restated, make_rule, rule_label, term::Term};
 use crate::{
     ip::{Cidr, CidrIndex, parse_host},
     topology::is_addressable,
@@ -122,11 +122,11 @@ fn counts(facts: &Facts, roles: &[Role]) -> Vec<CustomRule> {
     let edge =
         edge_types.iter().map(DeviceType::as_str).filter(|kind| roles.iter().all(|role| role.word != **kind));
     let mut found: Vec<_> = edge
-        .filter(|kind| facts.counted(kind).len() >= 2)
+        .filter(|kind| facts.counted(&Term::new(kind)).len() >= 2)
         .map(|kind| make_rule(RuleKind::Count, kind, "", 2))
         .collect();
     for role in roles {
-        let counted = facts.counted(&role.word);
+        let counted = facts.counted(&Term::new(&role.word));
         if counted.len() >= 2 && counted.iter().all(|&i| is_infrastructure(&facts.device(i).device_type)) {
             found.push(make_rule(RuleKind::Count, role.name, "", 2));
         }
@@ -266,13 +266,13 @@ fn names(facts: &Facts, roles: &[Role]) -> Vec<CustomRule> {
     let mut terms: Vec<&str> = Vec::new();
     let kinds = facts.graph.devices().iter().map(|d| &d.device_type).filter(|kind| is_infrastructure(kind));
     for term in kinds.map(DeviceType::as_str).chain(roles.iter().map(|role| role.name)) {
-        if !terms.iter().any(|known| normal(known) == normal(term)) {
+        if !terms.iter().any(|known| Term::new(known).same(&Term::new(term))) {
             terms.push(term);
         }
     }
     let mut found = Vec::new();
     for term in terms {
-        let counted = facts.counted(&normal(term));
+        let counted = facts.counted(&Term::new(term));
         let mut templates = counted.iter().map(|&i| template(&facts.device(i).name));
         let Some(Some(first)) = templates.next() else { continue };
         if counted.len() >= 2 && first.len() > 1 && templates.all(|t| t.as_ref() == Some(&first)) {

@@ -659,6 +659,35 @@ fn from_the_empty_racks_the_title_bar_and_escape_lead_back(cx: &mut TestAppConte
     assert!(!shown(cx, "side-racks"), "just looking is no reason to speak of racks from now on");
 }
 
+/// With nothing drawn yet the racks took themselves for all there is, and Esc did nothing.
+#[gpui_kit::test]
+fn from_the_empty_racks_of_a_new_project_escape_leads_back_to_its_diagram(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    button(cx, "new-project");
+    click(cx, "make-network");
+    click(cx, "start-blank");
+    assert_eq!((bench.showing(cx), bench.alone(cx)), (Some(Side::Diagram), Some(Side::Diagram)));
+    press(cx, "secondary-shift-r");
+    assert_eq!(bench.showing(cx), Some(Side::Racks));
+    assert!(shown(cx, "side-diagram"), "the title bar leads back as well");
+    press(cx, "escape");
+    assert_eq!((bench.showing(cx), bench.alone(cx)), (Some(Side::Diagram), Some(Side::Diagram)));
+}
+
+#[gpui_kit::test]
+fn a_project_begun_with_racks_has_no_diagram_to_go_back_to(cx: &mut TestAppContext) {
+    let mut empty = Document::new("Racks");
+    empty.racks.insert(nexmap_model::Rack::new("Rack 1", 24));
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, empty));
+    bench.go(&id, Then::Show, cx);
+    bench.session(cx).update(cx, |s, cx| s.edit("Delete rack", cx, |d| d.racks = Default::default()));
+    settle(cx);
+    assert_eq!((bench.showing(cx), bench.alone(cx)), (Some(Side::Racks), Some(Side::Racks)));
+    press(cx, "escape");
+    assert_eq!(bench.showing(cx), Some(Side::Racks));
+}
+
 /// Two cells of a spreadsheet ran into one word: "ItemQty".
 #[gpui_kit::test]
 fn cells_pasted_in_a_field_of_one_line_keep_a_space_between_them(cx: &mut TestAppContext) {

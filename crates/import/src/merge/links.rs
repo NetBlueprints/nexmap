@@ -185,6 +185,7 @@ pub(super) fn plan_links(
             to: to.into(),
             source: Some(source.into()),
             about: None,
+            amount: None,
             needs,
             edits,
         });

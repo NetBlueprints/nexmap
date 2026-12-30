@@ -587,3 +587,44 @@ fn built_in_rules_say_nothing_about_an_empty_design() {
     let words: Vec<_> = unmatched(&document).iter().map(|u| u.word).collect();
     assert_eq!(words, ["No device matches", "No device matches", "No device matches", "No subnets yet"]);
 }
+
+#[test]
+fn a_type_goes_by_all_its_names_in_every_kind_of_rule() {
+    let design = Design::new()
+        .device(DeviceType::EndUser, "pc", |_| {})
+        .device(DeviceType::AccessPoint, "ap", |_| {})
+        .device(DeviceType::Switch, "sw", role("core"))
+        .device(DeviceType::Mobile, "phone", |_| {})
+        .links(&[("pc", "sw"), ("ap", "sw")]);
+    let read = |sentence: &str| parse_rule(&design.0, sentence).unwrap();
+    // The word stays as it was typed, in the singular.
+    let rule = read("every access point connects to at least 2 core");
+    assert_eq!((rule.from_role.as_str(), broken(&design, &rule)), ("access point", vec!["ap".to_owned()]));
+    assert_eq!(read("no phones may reach desktops").to_role, "desktop");
+    assert_eq!(broken(&design, &read("no PC may reach access points")), ["pc"]);
+    assert_eq!(broken(&design, &read("no phone may reach desktops")), [""; 0]);
+    assert_eq!(broken(&design, &read("every device is named X-#")), ["pc", "ap", "sw", "phone"]);
+    assert_eq!(broken(&design, &isolate("device", "core")), ["pc", "ap"], "core reaches no other core");
+    assert_eq!(evaluate_rule(&design.0, &read("at least 2 computers")).unwrap().shortfall, Some(1));
+    // The same devices under two names are one rule.
+    let mut document = design.0;
+    document.custom_rules.insert(connect("desktop", "core", 1));
+    assert!(find_restated(&document, &connect("PCs", "core", 2)).is_some());
+    assert!(find_restated(&document, &connect("laptop", "core", 1)).is_none());
+}
+
+#[test]
+fn a_role_that_names_a_type_is_known_by_its_other_names_too() {
+    let design = Design::new().device(DeviceType::EndUser, "a", role("PC")).device(
+        DeviceType::EndUser,
+        "b",
+        role("Reception"),
+    );
+    let mut document = design.0;
+    document.custom_rules.insert(make_rule(RuleKind::Isolation, "desktop", "server", 0));
+    assert_eq!(unmatched(&document)[0].why, "This design has no “server”.");
+    document.custom_rules = Default::default();
+    document.devices.remove("a");
+    document.custom_rules.insert(connect("desktop", "server", 1));
+    assert!(unmatched(&document)[0].why.contains("is “Reception”"), "it has one, that goes by its role");
+}

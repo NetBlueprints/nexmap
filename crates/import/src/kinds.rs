@@ -1,115 +1,9 @@
 //! Working out what a device is, and who makes it, from the words used for it.
 
-use std::{collections::HashMap, sync::LazyLock};
-
-use nexmap_model::{Device, DeviceType, Look};
+pub(crate) use nexmap_engine::kinds::{named_look, named_type};
+use nexmap_model::{Device, DeviceType};
 
 use crate::text::pattern;
-
-/// What the app shows for a type where that is not the type's label. A test in the app
-/// fails when one is missing.
-const SHOWN: &[(&str, DeviceType)] = &[
-    ("desktop", DeviceType::EndUser),
-    ("internetprovider", DeviceType::Isp),
-    ("virtualmachine", DeviceType::Vm),
-    ("iotdevice", DeviceType::Iot),
-    ("device", DeviceType::Generic),
-    ("manageddatabase", DeviceType::ManagedDb),
-    ("opticalmultiplexer", DeviceType::OpticalMux),
-    ("intrusiondetection", DeviceType::IntrusionDetection),
-    ("networkaccesscontrol", DeviceType::AccessControl),
-    ("webappfirewall", DeviceType::WebFirewall),
-    ("pointofsale", DeviceType::PointOfSale),
-    ("homeappliance", DeviceType::Appliance),
-    ("serverlessfunction", DeviceType::Serverless),
-    ("identityprovider", DeviceType::Identity),
-];
-
-/// Shorthands and vendor-neutral synonyms. Every type's own id and label are
-/// understood without being listed here.
-const SHORTHANDS: &[(&str, DeviceType)] = &[
-    ("rtr", DeviceType::Router),
-    ("sw", DeviceType::Switch),
-    ("l2switch", DeviceType::Switch),
-    ("l3switch", DeviceType::Switch),
-    ("fw", DeviceType::Firewall),
-    ("wap", DeviceType::AccessPoint),
-    ("srv", DeviceType::Server),
-    ("san", DeviceType::Storage),
-    ("workstation", DeviceType::EndUser),
-    ("notebook", DeviceType::Laptop),
-    ("phone", DeviceType::IpPhone),
-    ("voip", DeviceType::IpPhone),
-    ("smartphone", DeviceType::Mobile),
-    ("tablet", DeviceType::Mobile),
-    ("onu", DeviceType::Ont),
-    ("vsat", DeviceType::SatelliteTerminal),
-    ("ntp", DeviceType::TimeServer),
-    ("pbx", DeviceType::PhoneSystem),
-    ("dwdm", DeviceType::OpticalMux),
-    ("cwdm", DeviceType::OpticalMux),
-    ("sdwan", DeviceType::SdwanEdge),
-    ("ips", DeviceType::IntrusionDetection),
-    ("till", DeviceType::PointOfSale),
-    ("television", DeviceType::Tv),
-    ("nvr", DeviceType::VideoRecorder),
-    ("dvr", DeviceType::VideoRecorder),
-    ("robot", DeviceType::Machine),
-    ("email", DeviceType::MailServer),
-    ("mail", DeviceType::MailServer),
-    ("website", DeviceType::WebApp),
-    ("internet", DeviceType::Isp),
-    ("vnet", DeviceType::Vpc),
-    ("igw", DeviceType::InternetGateway),
-    ("nat", DeviceType::NatGateway),
-    ("vpn", DeviceType::VpnGateway),
-    ("bucket", DeviceType::ObjectStorage),
-];
-
-/// Every spelling of a type, without case or punctuation.
-static TYPES: LazyLock<HashMap<String, DeviceType>> = LazyLock::new(|| {
-    let mut types: HashMap<_, _> =
-        SHORTHANDS.iter().chain(SHOWN).map(|(word, kind)| ((*word).to_owned(), kind.clone())).collect();
-    // Last, so that a shorthand can never hide a real name. Built from the model's
-    // own list, so a type added there reads back from its exported label.
-    for kind in DeviceType::ALL {
-        types.insert(type_key(kind.as_str()), kind.clone());
-        types.insert(type_key(kind.label()), kind.clone());
-    }
-    types
-});
-
-fn type_key(text: &str) -> String {
-    text.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect()
-}
-
-/// The type a cell such as `Access Point`, `fw` or `patch-panel` names.
-pub(crate) fn named_type(text: &str) -> Option<DeviceType> {
-    TYPES.get(&type_key(text)).cloned()
-}
-
-/// Every look with its type, such as `dome camera`, both ways round.
-static LOOKS: LazyLock<HashMap<String, (DeviceType, &'static Look)>> = LazyLock::new(|| {
-    let mut looks = HashMap::new();
-    for kind in DeviceType::ALL {
-        for look in kind.looks() {
-            for word in [look.key, look.label] {
-                let shown = SHOWN.iter().filter(|(_, shown)| shown == kind).map(|(name, _)| *name);
-                for whole in [kind.as_str(), kind.label()].into_iter().chain(shown) {
-                    looks.entry(type_key(&format!("{word}{whole}"))).or_insert((kind.clone(), look));
-                    looks.entry(type_key(&format!("{whole}{word}"))).or_insert((kind.clone(), look));
-                }
-            }
-        }
-    }
-    looks
-});
-
-/// The type a cell names, and the look when it names that too: `Dome camera`.
-pub(crate) fn named_look(text: &str) -> Option<(DeviceType, Option<&'static Look>)> {
-    let both = || LOOKS.get(&type_key(text)).map(|(kind, look)| (kind.clone(), Some(*look)));
-    named_type(text).map(|kind| (kind, None)).or_else(both)
-}
 
 /// Gives a device that has no look yet the one its words point to, if any do.
 pub(crate) fn fit_look(device: &mut Device, more: &str) {
@@ -532,43 +426,6 @@ pub(crate) fn type_from_stencil(name: &str) -> Option<DeviceType> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_type_reads_back_from_its_id_and_its_label() {
-        for kind in DeviceType::ALL {
-            assert_eq!(named_type(kind.as_str()).as_ref(), Some(kind));
-            assert_eq!(named_type(kind.label()).as_ref(), Some(kind));
-        }
-    }
-
-    #[test]
-    fn shorthands_and_punctuation_are_understood() {
-        for (text, kind) in [
-            ("PATCH_PANEL", DeviceType::PatchPanel),
-            ("vpc/vnet", DeviceType::Vpc),
-            ("ip_phone", DeviceType::IpPhone),
-            ("Access Point", DeviceType::AccessPoint),
-            ("rtr", DeviceType::Router),
-            ("wap", DeviceType::AccessPoint),
-            ("internet", DeviceType::Isp),
-            ("IGW", DeviceType::InternetGateway),
-            ("bucket", DeviceType::ObjectStorage),
-        ] {
-            assert_eq!(named_type(text), Some(kind), "{text}");
-        }
-        assert_eq!(named_type("frobnicator"), None);
-        assert_eq!(named_type(""), None);
-    }
-
-    #[test]
-    fn a_type_and_its_look_are_read_from_one_cell() {
-        let named = |text: &str| named_look(text).map(|(kind, look)| (kind, look.map(|l| l.key)));
-        assert_eq!(named("Dome camera"), Some((DeviceType::Camera, Some("dome"))));
-        assert_eq!(named("48-port switch"), Some((DeviceType::Switch, Some("rack-48"))));
-        assert_eq!(named("server, blade chassis"), Some((DeviceType::Server, Some("blade"))));
-        assert_eq!(named("camera"), Some((DeviceType::Camera, None)));
-        assert_eq!(named("dome toaster"), None);
-    }
 
     #[test]
     fn a_look_is_fitted_only_where_the_words_say_so() {

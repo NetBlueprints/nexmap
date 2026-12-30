@@ -9,6 +9,7 @@ pub mod health;
 pub mod iface;
 pub mod ip;
 pub mod issue;
+pub mod kinds;
 pub mod length;
 pub mod port_vlan;
 pub mod rules;

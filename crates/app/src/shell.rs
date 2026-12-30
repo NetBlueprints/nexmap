@@ -98,6 +98,8 @@ pub(crate) struct Design {
     /// The person asked for that side, or began with it.
     pub with_services: bool,
     pub showing: Side,
+    /// The racks were gone to from the diagram, so there is a way back even while both are empty.
+    from_diagram: bool,
     filing: Filing,
     /// The design as it was when the person chose to leave without keeping it. Anything
     /// drawn after that is asked about again.
@@ -1399,6 +1401,7 @@ impl Shell {
             running: None,
             with_services: false,
             showing: Side::Diagram,
+            from_diagram: false,
             filing: Filing::default(),
             given_up: None,
             logo: Box::default(),
@@ -1409,6 +1412,10 @@ impl Shell {
         }));
         self.put_away();
         self.turn_to(side, window, cx);
+        if let Stage::Design(design) = &mut self.stage {
+            design.from_diagram = false;
+        }
+        self.tell_sides(cx);
         match project {
             Some(project) => self.give_file(project, window, cx),
             None => self.show_state(window, cx),
@@ -1426,6 +1433,7 @@ impl Shell {
     /// Shows the diagram or the racks of the open project.
     pub fn turn_to(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
         let Stage::Design(design) = &mut self.stage else { return };
+        design.from_diagram |= side == Side::Racks && design.showing == Side::Diagram;
         design.showing = side;
         match side {
             Side::Diagram => {
@@ -1628,7 +1636,8 @@ impl Shell {
             // Looking at the empty side is a reason to show the way back.
             (true, false) => (design.showing != Side::Racks).then_some(Side::Diagram),
             (false, true) => (design.showing != Side::Diagram).then_some(Side::Racks),
-            (false, false) => Some(if design.showing == Side::Racks { Side::Racks } else { Side::Diagram }),
+            (false, false) if design.showing != Side::Racks => Some(Side::Diagram),
+            (false, false) => (!design.from_diagram).then_some(Side::Racks),
         }
     }
 

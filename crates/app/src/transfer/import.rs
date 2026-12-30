@@ -25,7 +25,7 @@ use nexmap_rack::joining::{link_questions, settle_new_cables, settle_new_links};
 use super::{
     Close, Go, PasteHere,
     bits::{Frame, key, menu, mono, notes, nothing, quiet, scene, scrolls, segments, toggle, working},
-    review::{Controls, Found, Input, Map, Read, Review, Trouble, look, summary},
+    review::{Controls, Found, Input, Map, Read, Review, Trouble, landed, look, summary},
     save::{count, guard, no_dialog},
 };
 use crate::{
@@ -584,7 +584,6 @@ impl ImportWindow {
         self.applying = true;
         self.problem = None;
         let (design, round) = (self.design.clone(), self.round);
-        let words = summary(&preview.totals());
         let unit = settings::length_unit(cx);
         let colours = settings::with(cx, |s| s.cable_colours());
         let paint = colours.clone();
@@ -628,24 +627,29 @@ impl ImportWindow {
                     }
                     Ok((preview, changed, applied, _, answers)) => {
                         let same = this.session.read(cx).editor().revision() == this.revision;
+                        let (mut shown, mut came) = (Vec::new(), Totals::default());
                         let done = this.session.update(cx, |session, cx| {
                             session.edit_large(VersionReason::BeforeImport, "Import", cx, |design| {
+                                let before = design.clone();
+                                let mut applied = applied;
                                 if same {
                                     *design = changed;
                                 } else {
                                     // The design moved on, so the changes are made to it as it is now.
-                                    let before = design.clone();
-                                    let applied = preview.apply(design);
+                                    applied = preview.apply(design);
                                     editor::with_room(design, |d| {
                                         settle_new_links(&before, d, &answers);
                                         let plain = &applied.plain_cables;
                                         settle_new_cables(&before, d, &answers, plain, &colours, unit);
                                     });
                                 }
+                                came = landed(&before, design, applied.updates);
+                                shown = applied.devices;
                             })
                         });
                         if done {
-                            cx.emit(ImportEvent::Imported { shown: applied.devices, words: words.into() });
+                            let words = summary(&came).into();
+                            cx.emit(ImportEvent::Imported { shown, words });
                         } else {
                             this.problem.get_or_insert("The design already holds all of this.".into());
                             this.preview = Some(preview);
@@ -948,6 +952,10 @@ impl ImportWindow {
                         .child(quiet(review.format.label(), cx)),
                 ),
         );
+        // A row that brings another number than it asks for is said before anything else.
+        if review.amounts > 0 {
+            out = out.child(self.render_notes(review, cx));
+        }
         out = match &review.controls {
             Controls::None => out,
             Controls::Table { kind, first, heading_row, headings, columns, unused } => {
@@ -1028,26 +1036,28 @@ impl ImportWindow {
                 let _ = this.update(cx, |this, cx| this.keep_secret(id, keep, cx));
             }));
         }
+        if review.amounts > 0 { out } else { out.child(self.render_notes(review, cx)) }
+    }
+
+    fn render_notes(&self, review: &Review, cx: &mut Context<Self>) -> Div {
         let title = match review.skipped {
             0 if review.notes.is_empty() => "Left out".to_owned(),
             0 => "Worth knowing".to_owned(),
             n => format!("Left out ({n})"),
         };
-        out.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(eyebrow(title, cx))
-                .child(if review.notes.is_empty() {
-                    quiet("None. Everything in it was read.", cx)
-                } else {
-                    notes(Tone::Warning, review.notes.iter().take(100).cloned(), cx)
-                })
-                .when(review.missing_ports.is_some() && !review.rows.is_empty(), |el| {
-                    el.child(self.ways_to_ports(cx))
-                }),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(eyebrow(title, cx))
+            .child(if review.notes.is_empty() {
+                quiet("None. Everything in it was read.", cx)
+            } else {
+                notes(Tone::Warning, review.notes.iter().take(100).cloned(), cx)
+            })
+            .when(review.missing_ports.is_some() && !review.rows.is_empty(), |el| {
+                el.child(self.ways_to_ports(cx))
+            })
     }
 
     /// Lets in what looks like a password, or leaves it out again.
@@ -1890,7 +1900,10 @@ fn render_line(
         Group::Conflict => (Tone::Warning, "Conflict"),
     };
     let lacks = if on && !used { review.lacks(row) } else { None };
-    let doubt = lacks.or_else(|| change.about.clone());
+    let doubt = lacks.or_else(|| match (&change.about, &change.amount) {
+        (Some(about), Some(amount)) => Some(format!("{about} · {amount}").into()),
+        (about, amount) => about.clone().or(amount.clone()),
+    });
     let said = match &change.from {
         Some(from) => format!("{word}: {}, from {from} to {}", change.label, change.to),
         None => format!("{word}: {}, {}", change.label, change.to),

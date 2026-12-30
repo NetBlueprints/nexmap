@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use nexmap_model::{Document, Id, RuleKind};
 
-use super::{BuiltIn, Facts, Violation, evaluate, explain_objects, minimum, normal};
+use super::{BuiltIn, Facts, Violation, evaluate, explain_objects, minimum, term::Term};
 use crate::health::weak_points_without;
 
 /// Past this many devices, [`supports`] leaves out the rule about single points of
@@ -154,8 +154,8 @@ pub fn supports(document: &Document, broken: &[Violation]) -> HashMap<Id, Suppor
         }
     }
     for rule in document.custom_rules.iter().filter(|r| kept(r.id.as_str())) {
-        let (from, to) = (normal(&rule.from_role), normal(&rule.to_role));
-        let Some(minimum) = minimum(rule).filter(|_| !from.is_empty()) else { continue };
+        let (from, to) = (Term::new(&rule.from_role), Term::new(&rule.to_role));
+        let Some(minimum) = minimum(rule).filter(|_| !from.word.is_empty()) else { continue };
         match rule.kind {
             RuleKind::Count => {
                 let counted = facts.counted(&from);
@@ -163,7 +163,7 @@ pub fn supports(document: &Document, broken: &[Violation]) -> HashMap<Id, Suppor
                     counted.into_iter().for_each(|i| add(i, rule.id.as_str()));
                 }
             }
-            RuleKind::Connectivity if !to.is_empty() => {
+            RuleKind::Connectivity if !to.word.is_empty() => {
                 // Those that connect to exactly enough cannot lose any of them.
                 let mut needed = HashSet::new();
                 for player in facts.players(&from) {

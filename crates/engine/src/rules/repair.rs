@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use nexmap_model::{CustomRule, Device, Document, Id, RuleKind, Subnet};
 
-use super::{Facts, explain::isolation_path, normal, vlan_target};
+use super::{Facts, explain::isolation_path, normal, term::Term, vlan_target};
 use crate::{
     port_vlan::{PortVlan, PortVlans},
     topology::is_addressable,
@@ -13,23 +13,19 @@ use crate::{
 
 /// Whether a word names a device: its role, or without one its type.
 pub fn plays(device: &Device, word: &str) -> bool {
-    let word = normal(word);
-    match normal(device.role.as_deref().unwrap_or_default()).as_str() {
-        "" => !word.is_empty() && device.device_type.as_str() == word,
-        role => role == word,
-    }
+    Term::new(word).names(device, &normal(device.role.as_deref().unwrap_or_default()))
 }
 
 /// The devices a count or a naming rule is about, by role or by type.
 pub fn counted<'a>(document: &'a Document, word: &str) -> Vec<&'a Device> {
     let facts = Facts::new(document);
-    facts.counted(&normal(word)).into_iter().map(|i| facts.device(i)).collect()
+    facts.counted(&Term::new(word)).into_iter().map(|i| facts.device(i)).collect()
 }
 
 /// How many different neighbours of a device play a role.
 pub fn neighbours_playing(document: &Document, device: &Id, word: &str) -> usize {
     let facts = Facts::new(document);
-    let word = normal(word);
+    let word = Term::new(word);
     facts.graph.position(device.as_str()).map_or(0, |i| facts.neighbours_playing(i, &word))
 }
 
@@ -42,7 +38,7 @@ pub fn placement_subnets<'a>(document: &'a Document, rule: &CustomRule) -> Vec<&
 pub fn isolation_route(document: &Document, rule: &CustomRule, device: &Id) -> Option<Vec<Id>> {
     let facts = Facts::new(document);
     let from = facts.graph.position(device.as_str())?;
-    let path = isolation_path(&facts, &normal(&rule.to_role), from)?;
+    let path = isolation_path(&facts, &Term::new(&rule.to_role), from)?;
     Some(path.into_iter().map(|i| facts.device(i).id.clone()).collect())
 }
 
@@ -63,7 +59,7 @@ pub fn wrong_ports(document: &Document, rule: &CustomRule) -> Vec<WrongPort> {
     let ports = PortVlans::new(document, &facts.graph);
     let mut seen = HashSet::new();
     let mut found = Vec::new();
-    for position in facts.players(&normal(&rule.from_role)) {
+    for position in facts.players(&Term::new(&rule.from_role)) {
         let device = facts.device(position);
         if !is_addressable(&device.device_type) {
             continue;

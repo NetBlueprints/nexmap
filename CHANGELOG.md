@@ -13,21 +13,30 @@ Small things that the last tests of 0.7.2 found.
 - **You see the gear in 3D from high at a corner too.** With the sides on, roofs, sides and bases fade when together they
   would fill the picture. After a turn close by, the camera comes back to where you were.
 - **Import a spreadsheet** understands a list of parts: **Item** is the name and **Qty** says how many devices a row adds.
+  A quantity that is no whole number, such as 1.5, adds one, and the row says so.
 
 ### Fixed
 
+- A rule about "every desktop" said that the design has none, though there was one. Rules now know a type by every name
+  that NexMap shows for it, and by the usual other ones, such as "PCs", "phones" and "access points", without quotes.
+  "Every device" is about all of them.
 - "No free outlet" is only said where there is a strip. A feed without one says "No strip on feed B".
 - A power supply without an outlet no longer says that the other one carries on if it fails. It says that it gives no power
   until it is plugged in.
 - The inputs of a transfer switch have a planned outlet while their cords are not drawn, and the lists name it. With one
   input drawn, it says in red that it goes down with that feed.
-- The next power cord that is offered no longer takes an outlet where other gear is planned.
+- A transfer switch that finds no outlet on a strip says "no free outlet", as other gear does, and counts so in the
+  score, in the test of a feed and in the lists. Gear in it goes down with the feed that is left.
+- The next power cord that is offered no longer takes an outlet where other gear is planned. If no outlet is free for
+  it, that is said instead.
+- The note after an import, a paste, a parts list or a patch counts what the design has gained, and not what was planned.
 - "1 device on one power feed" names its rack where there are several.
-- **Paste a parts list** says "Not used: X" for a lone X beside an item. It said nothing.
+- **Paste a parts list** says "Not used: X" for a lone X, beside an item or before it. It said nothing.
 - "strip" finds the upright power strips in the library of the racks.
 - **Why** on the last rule of the list opens where you see it.
 - An import that you undo takes its note along, which still said what was imported.
-- From the empty racks of a project with only a diagram, Esc and the title bar lead back to the diagram.
+- From the empty racks of a project with only a diagram, or with nothing in it yet, Esc and the title bar lead back to
+  the diagram.
 - Cells pasted in a field of one line keep a space between them. The tab was not to be seen.
 
 ## 0.7.2
