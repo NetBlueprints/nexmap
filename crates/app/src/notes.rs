@@ -59,6 +59,19 @@ pub fn tell(note: Notification, window: &mut Window, cx: &mut App) {
     window.push_notification(note.content(|_, _, _| words().into_any_element()), cx);
 }
 
+/// The same for a note that is more than words: `inside` is all that it says.
+pub(crate) fn tell_more(
+    note: Notification,
+    inside: impl Fn(&mut App) -> AnyElement + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let whole = move |_: &mut Notification, _: &mut Window, cx: &mut Context<Notification>| {
+        div().relative().child(inside(cx)).child(words()).into_any_element()
+    };
+    window.push_notification(note.content(whole), cx);
+}
+
 /// Begins a new drawing of the main window.
 pub(crate) fn begin(files: bool, window: &mut Window, cx: &mut App) {
     let app = window.root::<component::Root>().flatten().is_some() && !window.notifications(cx).is_empty();

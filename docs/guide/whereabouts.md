@@ -21,7 +21,7 @@ If your project has [places](places.md), the lowest floor without a plan is take
 
 > If you never want to see this side, switch off **Whereabouts: where everything stands** in the [settings](settings.md#canvas). Nothing you have made is lost: a project that has a floor plan keeps it, and shows it.
 
-You have no project yet? Choose **Start from a floor plan** under **New project**, or the command **New project from a floor plan**.
+You have no project yet? Choose **Start from a floor plan** under **New project**, or the command **New project from a floor plan**. **Open a file** with a plan, or a plan dropped on your library, offers **Start a project with it** too. With a photo you can choose **Read devices from it** instead, if it shows a drawing of your network.
 
 ## Add a floor plan
 

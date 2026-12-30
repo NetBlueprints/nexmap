@@ -645,6 +645,28 @@ fn a_pdf_on_the_diagram_asks_before_it_goes_to_the_floors(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn a_plan_that_is_opened_like_a_project_starts_one(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, undrawn());
+    press(cx, "secondary-s");
+    press(cx, "secondary-shift-h");
+    wait_for(cx, "the library", |cx| bench.shell.read_with(cx, |s, _| s.is_home()));
+    let photo = bench._folder.path().join("photo.png");
+    image::RgbImage::from_pixel(80, 60, image::Rgb([250; 3])).save(&photo).unwrap();
+    // A photo may be of a drawing too, so both are offered, wherever it comes from.
+    drop_on(cx, photo.clone());
+    wait_to_see(cx, "import-instead");
+    assert!(bounds(cx, "take-plan").is_some());
+    bench.shell.update_in(cx, |s, window, cx| s.open_path(PAGES.into(), window, cx));
+    wait_for(cx, "only the plan", |cx| {
+        bounds(cx, "take-plan").is_some() && bounds(cx, "import-instead").is_none()
+    });
+    click(cx, "take-plan");
+    wait_to_see(cx, "plan-page-1");
+    let (showing, is_open) = bench.shell.read_with(cx, |s, _| (s.showing(), s.is_open()));
+    assert_eq!((showing, is_open), (Some(Side::Floors), true));
+}
+
+#[gpui_kit::test]
 fn a_scale_and_a_room_need_no_pointer(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, undrawn());
     drop_on(cx, PAGES);

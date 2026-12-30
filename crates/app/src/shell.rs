@@ -13,10 +13,10 @@ use std::{
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _, TitleBar, WindowExt as _,
+        ActiveTheme as _, Sizable as _, TitleBar, WindowExt as _,
         button::{Button, ButtonVariants as _},
         input::{Input, InputState},
-        notification::Notification,
+        notification::{Notification, NotificationType},
     },
     prelude::FluentBuilder as _,
     *,
@@ -1059,13 +1059,25 @@ impl Shell {
     fn no_project(&mut self, path: PathBuf, why: String, window: &mut Window, cx: &mut Context<Self>) {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let (file, named) = (path.clone(), name.clone());
+        let floors = settings::with(cx, |s| s.floors);
         let looked = cx.background_spawn(async move {
-            transfer::read_bytes(&file).ok().map(|bytes| nexmap_import::file_kind(&bytes, &named))
+            // It may be too large for an import, and a floor plan is often that large.
+            if floors && is_plan_only(&file) {
+                return Err(());
+            }
+            Ok(transfer::read_bytes(&file).ok().map(|bytes| nexmap_import::file_kind(&bytes, &named)))
         });
         cx.spawn_in(window, async move |this, cx| {
             let kind = looked.await;
-            let _ = this.update_in(cx, |_, window, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 use nexmap_import::FileKind::{Importable, Other};
+                let kind = match kind {
+                    Err(()) => return this.offer_plan(path, false, window, cx),
+                    Ok(Some(Importable("a picture"))) if floors => {
+                        return this.offer_plan(path, true, window, cx);
+                    }
+                    Ok(kind) => kind,
+                };
                 let is_ours = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("nexmap"));
                 match kind {
                     Some(Importable(what)) => {
@@ -2080,8 +2092,8 @@ impl Shell {
     }
 
     /// Takes a dropped file as the plan of a floor where it can only be that: any picture while the
-    /// floors are shown, and a PDF everywhere, as nothing else is read from one. Elsewhere it asks
-    /// first. Returns whether that was so.
+    /// floors are shown, and a PDF or an SVG everywhere, as nothing else is read from one. Elsewhere
+    /// it asks first, and also about a picture where no project is open. Returns whether that was so.
     fn dropped_plan(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) -> bool {
         let ends = |path: &PathBuf, all: &[&str]| {
             path.extension().is_some_and(|e| all.iter().any(|a| e.eq_ignore_ascii_case(a)))
@@ -2100,38 +2112,69 @@ impl Shell {
             return true;
         }
         let ([path], true) = (paths, settings::with(cx, |s| s.floors)) else { return false };
-        if !pdf(path) || self.is_busy(window, cx) || self.presentation().is_some() {
+        let imported = !pdf(path) && !ends(path, &["svg"]);
+        // In an open project a picture is read for its devices, as ever.
+        let ours = !imported || self.is_home() && picture(path);
+        if !ours || self.is_busy(window, cx) || self.presentation().is_some() {
             return false;
         }
-        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let (words, answer) = if self.is_open() {
-            (
-                "NexMap reads the plan of a floor from a PDF. It goes to the floors of this project.",
-                "Add it as a floor plan",
-            )
-        } else if self.is_home() {
-            (
-                "NexMap reads the plan of a floor from a PDF, and can start a project with it.",
-                "Start a project with it",
-            )
-        } else {
+        if !self.is_open() && !self.is_home() {
             return false;
-        };
-        let (this, path) = (cx.entity().downgrade(), path.clone());
-        let notice = Notification::info(words).id::<PlanDropped>().title(name).autohide(false).action(
-            move |_, _, _| {
-                let (this, path) = (this.clone(), path.clone());
-                Button::new("take-plan")
-                    .debug_selector(|| "take-plan".into())
-                    .primary()
-                    .label(answer)
-                    .on_click(move |_, window, cx| {
-                        let _ = this.update(cx, |this, cx| this.take_plan(&path, window, cx));
-                    })
-            },
-        );
-        notes::tell(notice, window, cx);
+        }
+        self.offer_plan(path.clone(), imported, window, cx);
         true
+    }
+
+    /// Offers to take a file as the plan of a floor, in the open project or in a new one. A picture
+    /// can be `imported` as well: a photo of a drawing becomes devices and links.
+    fn offer_plan(&mut self, path: PathBuf, imported: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let (answer, there) = match self.is_open() {
+            true => ("Add it as a floor plan", "It goes to the floors of this project."),
+            false => ("Start a project with it", ""),
+        };
+        let words = match (imported, self.is_open()) {
+            (true, _) => format!("Is it the plan of a floor? {there}").trim().to_owned(),
+            (false, true) => format!("NexMap reads the plan of a floor from a file like this. {there}"),
+            (false, false) => {
+                "NexMap reads the plan of a floor from a file like this, and can start a project with it."
+                    .into()
+            }
+        };
+        let this = cx.entity().downgrade();
+        let inside = move |_: &mut App| {
+            let (shell, file) = (this.clone(), path.clone());
+            let take = Button::new("take-plan")
+                .debug_selector(|| "take-plan".into())
+                .primary()
+                .small()
+                .label(answer)
+                .on_click(move |_, window, cx| {
+                    let _ = shell.update(cx, |this, cx| this.take_plan(&file, window, cx));
+                });
+            let (shell, file) = (this.clone(), path.clone());
+            let import = Button::new("import-instead")
+                .debug_selector(|| "import-instead".into())
+                .outline()
+                .small()
+                .label("Read devices from it")
+                .on_click(move |_, window, cx| {
+                    window.remove_notification::<PlanDropped>(cx);
+                    let _ = shell.update(cx, |shell, cx| shell.import_as_new(file.clone(), window, cx));
+                });
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .text_sm()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(name.clone()))
+                .child(words.clone())
+                .child(div().flex().gap_2().child(take).when(imported, |el| el.child(import)))
+                .into_any_element()
+        };
+        let notice =
+            Notification::new().with_type(NotificationType::Info).id::<PlanDropped>().autohide(false);
+        notes::tell_more(notice, inside, window, cx);
     }
 
     /// Goes to the floors with the plan of one, in the open project or in a new one.
@@ -2547,6 +2590,15 @@ struct StillOpen;
 
 /// What to do with a PDF that was dropped.
 struct PlanDropped;
+
+/// Whether a file can be the plan of a floor and is nothing else that NexMap reads.
+fn is_plan_only(path: &std::path::Path) -> bool {
+    use std::io::Read;
+    let mut start = Vec::new();
+    let read = std::fs::File::open(path).and_then(|file| file.take(1024).read_to_end(&mut start));
+    let is_svg = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+    read.is_ok() && (is_svg || nexmap_images::pdf::is_pdf(&start))
+}
 
 /// Says that the work could not be kept, or could not be saved to its file.
 fn not_safe(reason: SharedString, unkept: bool, window: &mut Window, cx: &mut App) {
