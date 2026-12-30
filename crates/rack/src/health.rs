@@ -236,8 +236,7 @@ fn redundancy(gear: &[&Device], power: &RackPower) -> (f64, String) {
     // A transfer switch may be dark beside the gear, and is not counted with it.
     let share = |count: usize| (count as f64 / power.powered().max(1) as f64).min(1.);
     // What a strip or a UPS takes with it when it gives out is weighed as that, further down.
-    let gives = |reason: &DarkReason| matches!(reason, DarkReason::UpsOverload | DarkReason::StripTrips);
-    let given: usize = reasons.iter().filter(|(reason, _)| gives(reason)).map(|(_, count)| count).sum();
+    let given: usize = reasons.iter().filter(|(reason, _)| reason.gives_out()).map(|(_, count)| count).sum();
     let score = (1. - share(dark - given) * 0.7 - one_sided(gear, power) * 0.3).clamp(0., 1.);
     // Gear that found no outlet would be too much for its feed if it had one.
     let score = if power.overbooked { score.min(BROKEN) } else { score };
@@ -662,6 +661,102 @@ mod tests {
             }
         }
         assert!(steps > 5000 && fell > 1500 && ended == 600, "{steps} {fell} {ended}");
+    }
+
+    /// The score is of the gear. A switch that trips takes gear with it, and one that nothing is in
+    /// does no good, so neither ever makes a rack better.
+    #[test]
+    fn a_transfer_switch_that_trips_or_is_empty_never_scores_better() {
+        use nexmap_model::{DevicePart, Id, Interface, PartKind, RackCable};
+
+        use crate::{Focus, analysis::analyse};
+
+        let judge = |doc: &Document| {
+            let report = &analyse(doc, Focus::default()).racks[0];
+            (report.health.clone(), report.power.clone())
+        };
+        let mut dice = Dice(5);
+        let with_supplies = |mut device: Device, count: usize| {
+            for n in 0..count {
+                let id: Id = format!("{}-{n}", device.id).as_str().into();
+                device.parts.push(DevicePart { id: id.clone(), ..DevicePart::new(PartKind::Supply) });
+                let kind = Some("C14 inlet".into());
+                device.interfaces.push(Interface { id: id.clone(), part_id: Some(id), kind, ..port("PSU") });
+            }
+            device
+        };
+        let (mut trips, mut fell, mut empty) = (0, 0, 0);
+        for case in 0..4000 {
+            let mut doc = document([r1()], [], []);
+            for (i, feed) in [PowerFeed::A, PowerFeed::B].into_iter().enumerate() {
+                if !dice.one_in(4) {
+                    let bay = Some([Bay::Right, Bay::Left][i].clone());
+                    let (rated_amps, rated_volts) = (dice.one_in(3).then_some(8.), Some(100.));
+                    let strip = strip(&format!("p{i}"), feed, 1 + dice.below(12), 42);
+                    doc.devices.insert(Device { bay, rated_amps, rated_volts, ..strip });
+                }
+            }
+            for u in 1..=1 + dice.below(8) as i32 {
+                let feed = [PowerFeed::A, PowerFeed::B, PowerFeed::Both][dice.below(3)].clone();
+                let watts = Some(100. * dice.below(6) as f64);
+                let unit = Device { power_feed: Some(feed), watts, ..healthy(&format!("s{u}"), u) };
+                doc.devices.insert(with_supplies(unit, dice.below(3)));
+            }
+            let without = doc.clone();
+            let look = Some("transfer".into());
+            let interfaces = (0..1 + dice.below(8)).map(|i| Interface::new(format!("C13-{i}"))).collect();
+            let feed = [PowerFeed::A, PowerFeed::B, PowerFeed::Both][dice.below(3)].clone();
+            let ats = Device {
+                look,
+                interfaces,
+                power_feed: Some(feed),
+                rated_volts: Some(100.),
+                ..healthy("ats", 40)
+            };
+            let ats = Device { device_type: Ups, rated_amps: Some(1000.), watts: None, ..ats };
+            doc.devices.insert(with_supplies(ats, dice.below(3)));
+            // Some cords are drawn, and not always where they are meant to go.
+            let ports = |outlets: bool| -> Vec<_> {
+                let of = |d: &Device| d.device_type == Ups;
+                let all = doc.devices.iter().flat_map(|d| d.interfaces.iter().map(move |p| (d, p)));
+                all.filter(|(d, p)| if outlets { of(d) && p.part_id.is_none() } else { p.part_id.is_some() })
+                    .map(|(d, p)| at(d.id.as_str(), p.id.as_str()))
+                    .collect()
+            };
+            let (mut free, inlets) = (ports(true), ports(false));
+            for inlet in inlets {
+                if dice.one_in(3) && !free.is_empty() {
+                    let outlet = free.swap_remove(dice.below(free.len()));
+                    if outlet.device_id != inlet.device_id {
+                        doc.rack_cables.insert(RackCable {
+                            length_ft: Some(3.),
+                            ..RackCable::new(outlet, inlet, "#000")
+                        });
+                    }
+                }
+            }
+
+            let (holds, power) = judge(&doc);
+            doc.devices.update("ats", |d| d.rated_amps = Some(3.));
+            let (tight, power_tight) = judge(&doc);
+            if power_tight.strips_and_switches().any(|s| s.strip.as_str() == "ats" && s.load.gives_out()) {
+                trips += 1;
+                fell += usize::from(tight.score < holds.score);
+                assert!(tight.score <= holds.score, "{case}: {holds:?} {tight:?}");
+            }
+            if power.cords.iter().all(|c| c.plug.as_ref().is_none_or(|p| p.strip.as_str() != "ats")) {
+                empty += 1;
+                let mut without = without;
+                for cable in doc.rack_cables.iter() {
+                    if cable.a_end.device_id.as_str() != "ats" && cable.b_end.device_id.as_str() != "ats" {
+                        without.rack_cables.insert(cable.clone());
+                    }
+                }
+                let (was, _) = judge(&without);
+                assert!(holds.score <= was.score, "{case}: {was:?} {holds:?}");
+            }
+        }
+        assert!(trips > 500 && fell > 200 && empty > 500, "{trips} {fell} {empty}");
     }
 
     #[test]
