@@ -125,10 +125,6 @@ impl Say<'_> {
         }
     }
 
-    fn all(&self, all: &[Target]) -> String {
-        all.iter().map(|t| self.name(t)).collect::<Vec<_>>().join(", ")
-    }
-
     fn place(&self, s: &Service) -> String {
         let mut out: Vec<String> = Vec::new();
         let mut at = s.runs_on.first();
@@ -191,8 +187,15 @@ impl Found {
 
 /// How a need may be told, once what fills it is there or is not.
 fn ways(say: &Say, n: &Need) -> Vec<String> {
-    let names = say.all(&n.any_of);
-    match (n.any_of.len(), n.at_least.unwrap_or(1)) {
+    let all: Vec<String> = n.any_of.iter().map(|t| say.name(t)).collect();
+    let names = all.join(", ");
+    // All of them: "a, b and c".
+    if let Some((last, before)) = all.split_last().filter(|(_, b)| !b.is_empty())
+        && n.at_least.unwrap_or(1) as usize >= all.len()
+    {
+        return vec![format!("{} and {last}", before.join(", "))];
+    }
+    match (n.any_of.len(), n.at_least.unwrap_or(1).min(n.any_of.len() as u32)) {
         (0, _) => vec![format!("{} (missing)", purpose_of(n, say.0))],
         (_, 2) => vec![format!("two of {names}"), format!("Two of {names}"), format!("2 of {names}")],
         (_, least) if least > 1 => vec![format!("{least} of {names}")],
@@ -248,7 +251,10 @@ fn fields(doc: &Document, found: &mut Found) -> usize {
         }
         if s.runs_on.len() > 1 {
             let row = of("What can move").iter().find(|r| r[0] == say.service(s));
-            let said = row.map(|r| r[1..].join(" | ")).ok_or("no line".to_owned());
+            let said = row.map(|r| r[2].clone()).ok_or("no line".to_owned());
+            if row.is_some_and(|r| r[1] != say.place(s)) {
+                found.say("documentation: from where it moves", || format!("{row:?} | {}", say.place(s)));
+            }
             if let Err(why) = said.and_then(|cell| moves(&say, s, &cell)) {
                 found.say("documentation: where it moves to", || format!("{why}: {} {row:?}", s.name));
             }
@@ -265,7 +271,11 @@ fn fields(doc: &Document, found: &mut Found) -> usize {
         if s.address.is_some() && row[3] != own(&s.address) {
             found.say("address", || row[3].clone());
         }
-        let care = of("Looking after it").iter().find(|r| r[0] == say.service(s));
+        let is_own = |r: &&Vec<String>| {
+            let start = s.start.as_ref().or(s.notes.as_ref()).or(s.backup.as_ref()).or(s.data.as_ref());
+            r[0] == say.service(s) && start.is_none_or(|t| r.iter().any(|c| c.contains(t.as_str())))
+        };
+        let care = of("Looking after it").iter().find(is_own);
         let text = care.map(|r| r.join("\n")).unwrap_or_default();
         for word in [&s.data, &s.backup, &s.start, &s.notes].into_iter().flatten() {
             if !text.contains(word.as_str()) {
@@ -317,7 +327,7 @@ fn fields(doc: &Document, found: &mut Found) -> usize {
     let table = Told { titles: rows.remove(0), rows, words: String::new() };
     assert_eq!(table.rows.len(), doc.services.len());
     let hard = table.column(|t| t == "needs").unwrap();
-    let soft = table.column(|t| t.contains("without") || t.contains("optional"));
+    let soft = table.column(|t| t.contains("without") || t.contains("optional") || t == "better_with");
     let to = table.column(|t| t.contains("move"));
     for (s, row) in doc.services.iter().zip(&table.rows) {
         needs(&say, s, &row[hard], soft.map(|c| row[c].as_str()), "spreadsheet", found);
@@ -421,7 +431,7 @@ fn heaviest(p: &Plan, doc: &Document, found: &mut Found) -> usize {
         let carries = |i: usize| p.svcs.iter().any(|s| s.hosts.first() == Some(&To::Svc(i)));
         let services =
             t.svc.iter().enumerate().filter(|(i, e)| Some(*i) != own && !carries(*i) && stops(e)).count();
-        (services, t.who.iter().filter(|e| stops(e)).count())
+        (services, t.notice.iter().filter(|e| stops(e)).count())
     };
     for (i, _) in p.devs.iter().enumerate() {
         right.insert(format!("d{i}"), one(Broken { dev: vec![i], ..Broken::default() }, None));
@@ -456,7 +466,7 @@ fn heaviest(p: &Plan, doc: &Document, found: &mut Found) -> usize {
 }
 
 #[test]
-#[ignore = "the paper leaves out what can be missed, what can move and what people lack"]
+#[ignore = "the order after a power cut leaves out a circle with a member that goes on, and people without needs"]
 fn the_paper_says_what_the_plan_says() {
     let mut dice = Dice(seed());
     let mut found = Found::default();
@@ -483,7 +493,7 @@ fn the_paper_says_what_the_plan_says() {
 
 /// A need for two of three, and one that is optional, in every text that tells of needs.
 #[test]
-#[ignore = "every text says that any one of them is enough, and the typed list makes it so"]
+#[ignore = "the typed list takes two of them for any one"]
 fn a_need_for_two_is_told_as_one_for_two() {
     let host = |n: usize| Dev {
         rack: None,
