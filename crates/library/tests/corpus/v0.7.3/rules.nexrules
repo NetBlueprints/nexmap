@@ -1,0 +1,115 @@
+{
+  "format": "nexmap-rules",
+  "version": 1,
+  "from": "Harbour office",
+  "invariants": [
+    "a-later-rule",
+    "no-spof"
+  ],
+  "enforcedInvariants": [
+    "no-spof"
+  ],
+  "customRules": [
+    {
+      "kind": "connectivity",
+      "fromRole": "access",
+      "toRole": "core",
+      "min": 2,
+      "subnet": "192.0.2.0/24",
+      "pattern": "sw-*",
+      "fromElsewhere": {
+        "of": "rule",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "isolation",
+      "fromRole": "access",
+      "toRole": "core",
+      "min": 2,
+      "subnet": "192.0.2.0/24",
+      "pattern": "sw-*",
+      "fromElsewhere": {
+        "of": "rule",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "placement",
+      "fromRole": "access",
+      "toRole": "core",
+      "min": 2,
+      "subnet": "192.0.2.0/24",
+      "pattern": "sw-*",
+      "fromElsewhere": {
+        "of": "rule",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "count",
+      "fromRole": "access",
+      "toRole": "core",
+      "min": 2,
+      "subnet": "192.0.2.0/24",
+      "pattern": "sw-*",
+      "fromElsewhere": {
+        "of": "rule",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      },
+      "enforced": true
+    },
+    {
+      "kind": "naming",
+      "fromRole": "access",
+      "toRole": "core",
+      "min": 2,
+      "subnet": "192.0.2.0/24",
+      "pattern": "sw-*",
+      "fromElsewhere": {
+        "of": "rule",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ]
+}

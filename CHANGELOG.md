@@ -7,24 +7,28 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 Small things that the last tests of 0.7.2 found.
 
 - **A power cord that is not drawn yet has the same outlet everywhere**: in the details, in the lists, in what you export,
-  and in the cable tool, which now draws it to that outlet. Where a strip has several kinds, it is one for the cord of
-  that gear, and the large ones are left for what needs them.
-- **"No free outlet" is only said where there is a strip.** A feed without one says "No strip on feed B". A power supply
-  that has no outlet no longer says that the other one carries on if it fails. It says that it gives no power until it is
-  plugged in.
-- **The inputs of a transfer switch** have a planned outlet too while their cords are not drawn, and the lists name it.
-- **"1 device on one power feed" names its rack** where the suggestions are for several racks.
-- **With the sides on in 3D, roofs, sides and bases are counted together.** None of them was half of the picture, and from
-  high at a corner they were most of it all the same. They fade now as one panel does. A row of roofs from above stays.
-- **Turning close by in 3D comes back to where you were.** The camera backs off before a side, as there is only metal,
-  and stayed that far off before the front too. Now it goes in again, unless you zoom in between.
+  and in the cable tool. The outlet planned for it can be another one than in 0.7.2, as a cord now goes to an outlet of its
+  own size where a strip has several, so print a list of power cords again if yours says **planned**; cords you drew
+  stay where they are, and so do their labels.
+- **You see the gear in 3D from high at a corner too.** With the sides on, roofs, sides and bases fade when together they
+  would fill the picture. After a turn close by, the camera comes back to where you were.
 - **Import a spreadsheet** understands a list of parts: **Item** is the name and **Qty** says how many devices a row adds.
+
+### Fixed
+
+- "No free outlet" is only said where there is a strip. A feed without one says "No strip on feed B".
+- A power supply without an outlet no longer says that the other one carries on if it fails. It says that it gives no power
+  until it is plugged in.
+- The inputs of a transfer switch have a planned outlet while their cords are not drawn, and the lists name it. With one
+  input drawn, it says in red that it goes down with that feed.
+- The next power cord that is offered no longer takes an outlet where other gear is planned.
+- "1 device on one power feed" names its rack where there are several.
 - **Paste a parts list** says "Not used: X" for a lone X beside an item. It said nothing.
-- **"strip" finds the upright power strips** in the library of the racks.
+- "strip" finds the upright power strips in the library of the racks.
 - **Why** on the last rule of the list opens where you see it.
-- **An import that you undo takes its note along**, which still said what was imported.
-- **From the empty racks of a project with only a diagram**, Esc and the title bar lead back to the diagram.
-- **Cells pasted in a field of one line** keep a space between them. The tab was not to be seen.
+- An import that you undo takes its note along, which still said what was imported.
+- From the empty racks of a project with only a diagram, Esc and the title bar lead back to the diagram.
+- Cells pasted in a field of one line keep a space between them. The tab was not to be seen.
 
 ## 0.7.2
 

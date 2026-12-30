@@ -543,7 +543,7 @@ pub fn all() -> [&'static Tour; 6] {
 /// The tour of what a version brought, if it has one. Fixes in between change nothing, unless a
 /// version brought enough of its own that a tour of older things would only puzzle.
 pub fn for_version(version: &str) -> Option<&'static Tour> {
-    if version == "0.7.2" {
+    if ["0.7.2", "0.7.3"].contains(&version) {
         return None;
     }
     [("0.5.", &PORTS), ("0.6.", &TASKS), ("0.7.", &MOTION)]
