@@ -2,7 +2,11 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.8.0
+
+Where everything stands: your floor plans, with your devices and racks on them.
+
+### Whereabouts
 
 - **Whereabouts shows where everything stands.** It is the fourth side of a project, in the bar at the very top. Add
   the plan of a floor, or begin an empty one. Draw its rooms with their lengths beside them, and say which rooms they are.
@@ -25,24 +29,29 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - **Draw, measure and set a scale without a mouse**: on a floor, the arrow keys move a cross and Enter sets a point.
 - **Take the tour** has one for the floors, on a small sample, and **Small office** among the ready-made designs has a floor
   with its plan.
-- **A file dropped right after a key was pressed** is taken now. Before, nothing happened until the pointer had moved.
-- After a click on the tab of a rack or a room, Ctrl+V and all other keys work at once. Before, one had to click the
-  drawing first.
+- **Older versions keep your floors.** NexMap 0.3.0 to 0.7.3 open a project that has some, say that a newer version saved
+  it, do not show them, and leave them in the file. A project without floors is saved as before.
 
 ### Fixed
 
 - **Cable lengths go by where the port is.** They were taken from the lowest unit of each device, so a cord to the top of a
   tall power strip came out far too short, and one to the outlet beside it too long. The way is now measured from port to
-  port, as the cable is drawn in 3D, plus slack. Lengths that a design has already stay as they are, those that were
-  estimated too: empty the ones you want estimated anew. Moving an end estimates it again, unless you typed the length.
+  port, as the cable is drawn in 3D, plus slack, so the length of a new cable can differ from that of one like it that you
+  drew before. Lengths that a design has already stay as they are, those that were estimated too: empty the ones you want
+  estimated anew. Moving an end estimates it again, unless you typed the length.
 - The next power cord goes to the nearest free outlet that fits, for the second input of a transfer switch too, and it is
   the one that the plan and the lists name. The list of power cords names it as well, as "not plugged in".
 - **Import a spreadsheet** knows the words that **Paste a parts list** knows, such as "Core switch".
-- A "Tablet" in an import, in NexText or in the list of Lifelines is a tablet, so "every tablet" finds it, and "every smartphone" does not.
+- A "Tablet" in an import, in NexText or in the list of Lifelines is a tablet, so "every tablet" finds it, and
+  "every smartphone" does not.
 - An import lists what it leaves out apart from what it adds with a remark, both in the order of the sheet.
 - The test of a feed counts a transfer switch among the units that stay up, as it did among those that lose power.
+  A switch that trips counts as well, so the score of a rack with one can change a little.
 - Undoing **Add rack gear to the diagram** clears the selection and goes back to what you saw before.
 - The guide says how to start NexMap from the `.tar.gz`, and that a rule about workstations stands beside one about PCs.
+- **A file dropped right after a key was pressed** is taken now. Before, nothing happened until the pointer had moved.
+- After a click on the tab of a rack or a room, Ctrl+V and all other keys work at once. Before, one had to click the
+  drawing first.
 
 ## 0.7.3
 

@@ -2,7 +2,7 @@
   "schemaVersion": 14,
   "minReader": 8,
   "madeWith": "nexmap-desktop",
-  "appVersion": "0.7.2",
+  "appVersion": "0.8.0",
   "project": {
     "id": "project-harbour-office",
     "name": "Harbour office",
@@ -61500,6 +61500,7 @@
         "y": 8,
         "scale": 1.25,
         "turn": 0.5,
+        "strength": 0.35,
         "fromElsewhere": {
           "of": "plan-picture",
           "deep": [

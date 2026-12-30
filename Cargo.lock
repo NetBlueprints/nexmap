@@ -4926,7 +4926,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nexmap-advice"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "nexmap-engine",
  "nexmap-export",
@@ -4938,7 +4938,7 @@ dependencies = [
 
 [[package]]
 name = "nexmap-app"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "dunce",
@@ -4985,11 +4985,11 @@ dependencies = [
 
 [[package]]
 name = "nexmap-art"
-version = "0.7.3"
+version = "0.8.0"
 
 [[package]]
 name = "nexmap-engine"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "nexmap-model",
  "serde_json",
@@ -4998,7 +4998,7 @@ dependencies = [
 
 [[package]]
 name = "nexmap-export"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -5030,7 +5030,7 @@ dependencies = [
 
 [[package]]
 name = "nexmap-ground"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "nexmap-art",
@@ -5047,7 +5047,7 @@ dependencies = [
 
 [[package]]
 name = "nexmap-images"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -5063,7 +5063,7 @@ dependencies = [
 
 [[package]]
 name = "nexmap-import"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "flate2",
  "nexmap-engine",
@@ -5082,7 +5082,7 @@ dependencies = [
 
 [[package]]
 name = "nexmap-library"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
@@ -5106,7 +5106,7 @@ dependencies = [
 
 [[package]]
 name = "nexmap-model"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "imbl",
  "jiff 1.1.1",
@@ -5118,7 +5118,7 @@ dependencies = [
 
 [[package]]
 name = "nexmap-picture"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -5133,7 +5133,7 @@ dependencies = [
 
 [[package]]
 name = "nexmap-plan"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "nexmap-engine",
  "nexmap-model",
@@ -5143,7 +5143,7 @@ dependencies = [
 
 [[package]]
 name = "nexmap-rack"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "nexmap-engine",
  "nexmap-model",
@@ -5153,7 +5153,7 @@ dependencies = [
 
 [[package]]
 name = "nexmap-running"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "nexmap-art",
  "nexmap-engine",
@@ -5165,14 +5165,14 @@ dependencies = [
 
 [[package]]
 name = "nexmap-services"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "nexmap-model",
 ]
 
 [[package]]
 name = "nexmap-sound"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "alsa",
  "cpal",
@@ -5180,7 +5180,7 @@ dependencies = [
 
 [[package]]
 name = "nexmap-update"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "base64 0.23.1",
  "dunce",
