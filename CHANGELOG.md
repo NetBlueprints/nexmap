@@ -93,6 +93,13 @@ Some answers to "What stops?" were wrong. Look at yours again if you rely on the
 - **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
   cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
   before, and lists the notes that it leaves out.
+- **The handoff package and the lists for a spreadsheet leave out lines that look like passwords**, in every file. The
+  export window says which, and **Keep them in this export** keeps them. Your project stays as it is.
+- **The ports of a switch that you paste stand in the order of their numbers**, whatever the output names first. With
+  neighbours in it, the ports that lead to them came first, so the picture had them in the wrong holes. Each unit of a
+  stack has its uplinks after its copper. Cables and links were always at the right port by name, only the place drawn
+  was wrong, and with it the estimated length. For a switch that you have already, paste its output again: **Order of the
+  ports** puts them right if you tick it, and no cable changes its port. Then estimate the lengths anew.
 - **A switch that is on means the same everywhere in the export window**: it is in the file. For lines that look like
   passwords it was the other way round, and says **Keep them in this export** now.
 - **A cable can go from a rack to something outside it**, such as a phone or a camera: the cable tool finds it by name,

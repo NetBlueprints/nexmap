@@ -19,7 +19,7 @@ use nexmap_export::{
 };
 use nexmap_ground::plans;
 use nexmap_model::{
-    DeviceType, Document, Id, LocationKind, ObjectContent, Spot, SpotKind, SpotThing, look_like,
+    DeviceType, Document, Id, LocationKind, ObjectContent, Spot, SpotKind, SpotThing, left_out, look_like,
 };
 use nexmap_plan::{
     colour::ColourBy,
@@ -155,7 +155,11 @@ impl ExportWindow {
                 .flex()
                 .flex_col()
                 .gap_1p5()
-                .child(remark(Tone::Warning, look_like(self.secrets.len()), cx))
+                .child(if c.leaves_secrets() {
+                    remark(Tone::Info, left_out(self.secrets.len()), cx)
+                } else {
+                    remark(Tone::Warning, look_like(self.secrets.len()), cx)
+                })
                 .children(self.secrets.iter().take(shown).map(|w| quiet(w.clone(), cx)))
                 .when(more > 0, |el| {
                     el.child(
@@ -175,9 +179,8 @@ impl ExportWindow {
                 .child(toggle("keep-secrets", "Keep them in this export", !c.leaves_secrets(), cx, choose))
                 .child(quiet("Your project stays as it is. Not every password can be recognised.", cx))
                 .when(kind == Kind::Package && matches!(c.sealed, Sealed::Protected(_)), |el| {
-                    let words =
-                        "The project file in the package has a password of its own. It goes along whole.";
-                    el.child(remark(Tone::Info, words, cx))
+                    let words = "The project file in the package has a password of its own. It goes along whole, with these lines in it.";
+                    el.child(remark(Tone::Warning, words, cx))
                 });
             out.push(field("Passwords", own, cx).into_any_element());
         }

@@ -516,9 +516,13 @@ const ROWS: usize = 500;
 
 impl Choices {
     /// What goes to other people leaves out lines that look like passwords, unless somebody
-    /// says otherwise. The project itself stays as it is.
+    /// says otherwise. The project itself stays as it is, and so does the list to type in again.
     pub fn leaves_secrets(&self) -> bool {
-        let shared = matches!(self.kind, Kind::Viewer | Kind::Documentation | Kind::SafeCopy);
+        let shared = match self.kind {
+            Kind::Viewer | Kind::Documentation | Kind::Package | Kind::SafeCopy => true,
+            Kind::TypedList => false,
+            kind => GROUPS.iter().any(|(name, kinds)| *name == "Data" && kinds.contains(&kind)),
+        };
         self.leave_secrets.unwrap_or(shared)
     }
 
