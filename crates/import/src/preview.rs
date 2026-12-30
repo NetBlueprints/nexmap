@@ -189,7 +189,7 @@ impl Change {
 
 /// A device in a few words: type, model, serial number, address, ports.
 pub(crate) fn describe_device(device: &Device) -> String {
-    let ports = device.interfaces.len();
+    let (_, ports) = device.count_ports(|_| false);
     [
         (device.device_type != DeviceType::Generic).then(|| device.device_type.label().to_owned()),
         device.model.clone(),

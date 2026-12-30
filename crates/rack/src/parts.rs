@@ -920,7 +920,14 @@ fn on_the_other_feed(device: &mut Device, new: &Id) {
 /// How many ports there are for cables. The inlet of a supply belongs to the supply.
 pub fn port_count(parts: &[DevicePart], ports: &[Interface]) -> usize {
     let supplies: HashSet<&Id> = parts.iter().filter(|p| p.kind == PartKind::Supply).map(|p| &p.id).collect();
-    ports.iter().filter(|p| p.part_id.as_ref().is_none_or(|id| !supplies.contains(id))).count()
+    let fronts: HashSet<&Id> =
+        ports.iter().filter(|p| Side::of(p.side.as_ref()) == Side::Front).map(|p| &p.id).collect();
+    // The back of a panel port is no port of its own.
+    let is_back = |p: &Interface| {
+        Side::of(p.side.as_ref()) == Side::Rear && p.through_to.as_ref().is_some_and(|to| fronts.contains(to))
+    };
+    let counts = |p: &&Interface| p.part_id.as_ref().is_none_or(|id| !supplies.contains(id)) && !is_back(p);
+    ports.iter().filter(counts).count()
 }
 
 /// How many of its supplies a device needs to run.

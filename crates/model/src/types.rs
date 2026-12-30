@@ -5,7 +5,10 @@
 //! changing a field, read docs/FORMAT.md: files of every released version must go on
 //! opening.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -697,6 +700,23 @@ pub struct Device {
 impl Device {
     pub fn part(&self, id: &str) -> Option<&DevicePart> {
         self.parts.iter().find(|p| p.id.as_str() == id)
+    }
+
+    /// How many of its ports are in use, and how many there are, as people count them: the back
+    /// of a panel port is no port of its own.
+    pub fn count_ports(&self, is_used: impl Fn(&Interface) -> bool) -> (usize, usize) {
+        let by_id: HashMap<&Id, &Interface> = self.interfaces.iter().map(|p| (&p.id, p)).collect();
+        let partner = |p: &Interface| {
+            let other = by_id.get(p.through_to.as_ref()?)?;
+            (other.id != p.id && other.through_to.as_ref() == Some(&p.id)).then_some(*other)
+        };
+        let is_back = |p: &Interface| {
+            p.side == Some(Face::Rear) && partner(p).is_some_and(|front| front.side != Some(Face::Rear))
+        };
+        let own = self.interfaces.iter().filter(|p| !is_back(p));
+        own.fold((0, 0), |(used, all), p| {
+            (used + usize::from(is_used(p) || partner(p).is_some_and(&is_used)), all + 1)
+        })
     }
 
     /// The ports of one part, in their order.

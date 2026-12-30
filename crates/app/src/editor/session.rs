@@ -439,6 +439,7 @@ impl Session {
             edit(document);
             // A cord that is pulled leaves its supply on the feed it was on.
             nexmap_rack::power::keep_feeds(&was, document);
+            nexmap_rack::trace::keep_backs(&was, document);
             lost = nexmap_rack::areas::let_lengths_go(&was, document);
         };
         let check = |before: &Document, next: &Document| {
@@ -568,6 +569,11 @@ impl Session {
             self.finish_typing(cx);
             self.typing = Some(Typing { field: field.to_owned(), before: self.document().clone() });
         }
+        let was = self.document().clone();
+        let edit = |document: &mut Document| {
+            edit(document);
+            nexmap_rack::trace::keep_backs(&was, document);
+        };
         let changed = self.editor.edit_merged(label, MergeKey::Gesture(self.gesture), edit);
         self.after_change(changed, cx)
     }

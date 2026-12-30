@@ -764,7 +764,7 @@ fn port_maps(document: &Document) -> Option<Section> {
                     .cloned()
                     .collect::<Vec<_>>()
             };
-            let mut used = 0;
+            let (used, all) = d.count_ports(|p| !in_use(p).is_empty());
             // Only where somebody has said: most designs do not go this far.
             let said = |text: &Option<String>| text.as_deref().is_some_and(|t| !t.trim().is_empty());
             let connectors = d.interfaces.iter().any(|p| said(&p.kind) || said(&p.module));
@@ -773,7 +773,6 @@ fn port_maps(document: &Document) -> Option<Section> {
                 .iter()
                 .map(|p| {
                     let far = in_use(p);
-                    used += usize::from(!far.is_empty());
                     let mut row = vec![
                         p.name.clone(),
                         own(&p.speed),
@@ -795,7 +794,7 @@ fn port_maps(document: &Document) -> Option<Section> {
             };
             Section {
                 table: Table::new(titles, rows),
-                intro: format!("{used} of {} connected.", plural(d.interfaces.len(), "port")),
+                intro: format!("{used} of {} connected.", plural(all, "port")),
                 ..Section::new(display_name(d))
             }
         })

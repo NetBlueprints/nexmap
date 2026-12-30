@@ -1503,3 +1503,49 @@ fn a_refusal_shakes_once_and_is_said_in_words(cx: &mut TestAppContext) {
     settle(cx);
     assert!(asked(cx) < 3);
 }
+
+#[gpui_kit::test]
+fn a_phone_goes_to_the_back_of_a_panel_port_that_is_patched(cx: &mut TestAppContext) {
+    let mut document = design();
+    device(&mut document, "panel", "patch-24", "r1", 12);
+    join(&mut document, "patch", port("sw", 0), port("panel", 0));
+    let mut phone = nexmap_model::Device::new(nexmap_model::DeviceType::IpPhone, 0., 0., "l".into());
+    (phone.id, phone.name) = ("phone".into(), "Phone 3".into());
+    phone
+        .interfaces
+        .push(nexmap_model::Interface { id: "phone-0".into(), ..nexmap_model::Interface::new("LAN") });
+    document.devices.insert(phone);
+    let (session, view, _, cx) = open(document, cx);
+    // The panel is of an older project and not wired. It says so, and what to do.
+    view.update(cx, |v, cx| v.connect(port("phone", 0), port("panel", 0), cx));
+    settle(cx);
+    let said = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.notice_words()).unwrap_or_default();
+    assert!(said(cx).contains("its back is not wired yet"), "{}", said(cx));
+    assert_eq!(cables(&session, cx).len(), 1);
+    // It waits for the answer, and the cable goes in with it.
+    cx.executor().advance_clock(std::time::Duration::from_secs(60));
+    settle(cx);
+    button(cx, "rack-notice-wire");
+    let all = cables(&session, cx);
+    assert_eq!((all.len(), &all[1].0), (2, &port("phone", 0)));
+    let behind = session.read_with(cx, |s, _| {
+        let panel = s.document().devices.get("panel").unwrap();
+        assert!(nexmap_rack::trace::is_fully_wired(panel));
+        panel.interfaces[0].through_to.clone().unwrap()
+    });
+    assert_eq!(all[1].1.iface_id, behind);
+    assert!(said(cx).contains("This cable is at the back"), "{}", said(cx));
+}
+
+#[gpui_kit::test]
+fn a_panel_from_the_library_is_wired_from_the_start(cx: &mut TestAppContext) {
+    let (session, _, _, cx) = open(design(), cx);
+    session.update(cx, |s, cx| s.edit("Add", cx, |d| device(d, "panel", "patch-48", "r1", 12)));
+    session.read_with(cx, |s, _| {
+        let panel = s.document().devices.get("panel").unwrap();
+        assert!(nexmap_rack::trace::is_fully_wired(panel));
+        assert_eq!(panel.count_ports(|_| false).1, 48);
+        let issues = nexmap_engine::validate(s.document());
+        assert!(!issues.iter().any(|i| i.code == nexmap_engine::Code::PanelOverCapacity));
+    });
+}

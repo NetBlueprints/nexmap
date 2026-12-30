@@ -20,13 +20,13 @@ use nexmap_ground::find::Target as Standing;
 use nexmap_model::{Device, Document, Id, Point, PortRef, RackCable, Rect};
 use nexmap_rack::{
     Feed, Side, Width,
-    cabling::{DEFAULT_COLOUR, check_connect},
+    cabling::{DEFAULT_COLOUR, settle_ends},
     catalogue::Gear,
     faceplate::Detail,
     gear::{is_cable_manager, is_pdu},
     layout::{Shown, unit_at},
     placement::{Fixing, Landing, Load, Slot, Space, height_of, mount_new, place, shift, unmount},
-    trace::{TraceEnd, Wiring, wired_through},
+    trace::{TraceEnd, Wiring},
 };
 
 use super::{
@@ -208,6 +208,17 @@ pub(super) struct Notice {
     /// The state of the design it can take back. After another change its button would undo
     /// something else.
     pub undo: Option<u64>,
+    /// A panel to wire front to back, how many of its ports are not, and the cable that waits
+    /// for it. It stays until something is done.
+    pub wire: Option<(Id, usize, Waiting)>,
+}
+
+/// A cable that could not go where it was meant to.
+#[derive(Clone)]
+pub(super) enum Waiting {
+    Nothing,
+    Join(PortRef, PortRef),
+    Move(super::connect::Moving, PortRef),
 }
 
 /// One run, end to end, in words.
@@ -338,7 +349,7 @@ pub struct RackDesigner {
     pub(super) dialog: Option<Dialog>,
     pub(super) dialog_focus: FocusHandle,
     pub(super) notice: Option<Notice>,
-    notice_over: Task<()>,
+    pub(super) notice_over: Task<()>,
 
     pub(super) search: Entity<InputState>,
     /// Parts of the gear library that are closed.
@@ -566,7 +577,7 @@ impl RackDesigner {
 
     pub(super) fn edited(&mut self, cx: &mut Context<Self>) {
         let now = self.session.read(cx).editor().revision();
-        self.notice.take_if(|notice| notice.undo.is_some_and(|said| said != now));
+        self.notice.take_if(|n| n.undo.is_some_and(|said| said != now) || n.wire.is_some());
         let before = self.floor.racks.clone();
         let areas: Vec<_> = self.floor.row.areas.iter().map(|a| a.place.clone()).collect();
         self.shown = self.keep_shown(&areas, self.session.read(cx).document());
@@ -711,7 +722,7 @@ impl RackDesigner {
     // ---- saying things ---------------------------------------------------
 
     pub(super) fn say(&mut self, text: impl Into<SharedString>, tone: Tone, cx: &mut Context<Self>) {
-        self.notice = Some(Notice { text: text.into(), tone, undo: None });
+        self.notice = Some(Notice { text: text.into(), tone, undo: None, wire: None });
         self.notice_over = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(6)).await;
             let _ = this.update(cx, |this, cx| {
@@ -1411,19 +1422,30 @@ impl RackDesigner {
 
     /// Whether a cable may join two ports, and if not, why.
     pub(super) fn may_connect(&self, a: &PortRef, b: &PortRef) -> Result<(), String> {
-        check_connect(&self.fitted_out([a, b]), a, b).map_err(|e| e.to_string())
+        settle_ends(&self.fitted_out([a, b]), a.clone(), b.clone()).map(drop).map_err(|e| e.to_string())
     }
 
     pub fn connect(&mut self, a: PortRef, b: PortRef, cx: &mut Context<Self>) -> Option<Id> {
         self.cable_from = None;
         self.moving = None;
-        if let Err(why) = check_connect(&self.fitted_out([&a, &b]), &a, &b) {
-            self.refuse(why.to_string(), cx);
-            return None;
-        }
+        let ends = match settle_ends(&self.fitted_out([&a, &b]), a.clone(), b.clone()) {
+            Ok(ends) => ends,
+            Err(why) => {
+                self.refuse_cable(why, Waiting::Join(a, b), cx);
+                return None;
+            }
+        };
+        let turned = [&a, &b].into_iter().zip(&ends).find(|(meant, end)| meant != end);
+        let turned = turned.map(|(meant, end)| self.other_side_words(meant, end));
+        let [a, b] = ends;
         let made = self.join_pairs(vec![(a, b)], String::new(), None, cx)?;
         let cable = made.first()?.clone();
         self.choose_cable(cable.clone(), cx);
+        match (turned, &mut self.notice) {
+            (Some(words), Some(notice)) => notice.text = format!("{words} {}", notice.text).into(),
+            (Some(words), None) => self.say_done(words, cx),
+            _ => {}
+        }
         Some(cable)
     }
 
@@ -1507,16 +1529,7 @@ impl RackDesigner {
     pub(super) fn follow(&mut self, port: &PortRef, cx: &mut Context<Self>) {
         let document = self.floor.document.clone();
         let wiring = Wiring::around(&document, port);
-        let onward = wiring.trace(port);
-        // A panel port has more of the run behind it.
-        let behind = document.devices.get(port.device_id.as_str()).and_then(|device| {
-            if !nexmap_rack::gear::passes_through(&device.device_type) {
-                return None;
-            }
-            let own = device.interface(port.iface_id.as_str())?;
-            let partner = wired_through(device, own)?;
-            Some(wiring.trace(&PortRef { device_id: device.id.clone(), iface_id: partner.id.clone() }))
-        });
+        let (behind, onward, bad) = wiring.whole(port);
         let back = behind.as_ref().map(|t| t.hops.iter().rev().collect::<Vec<_>>()).unwrap_or_default();
         let hops: Vec<_> = back.into_iter().chain(&onward.hops).collect();
         let mut cables: Vec<Id> =
@@ -1526,8 +1539,6 @@ impl RackDesigner {
             self.unfollow(cx);
             return;
         }
-        let ends = [Some(onward.end), behind.as_ref().map(|t| t.end)];
-        let bad = ends.into_iter().flatten().find(|e| *e != TraceEnd::Reached);
         let traced = Traced { cables, ports: hops.iter().map(|h| h.port.clone()).collect() };
         if self.trace.as_ref().is_some_and(|(t, ..)| t.cables == traced.cables) {
             return;

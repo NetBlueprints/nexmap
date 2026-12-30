@@ -25,6 +25,7 @@ use nexmap_rack::{
 use super::{
     aim,
     bits::{segments, tool},
+    connect::wire_words,
     floor::Hit,
     kinds::KEY_BESIDE,
     notes,
@@ -256,7 +257,7 @@ impl RackDesigner {
                     self.pick_port(port, cx);
                 }
                 (None, Some(Hit::Device(id))) if *id != from.device_id => {
-                    self.refuse(self.miss(id, &from), cx);
+                    self.say_miss(id, &from, cx);
                 }
                 _ => {}
             }
@@ -602,7 +603,7 @@ impl RackDesigner {
                     if let Some(Hit::Device(id)) = over
                         && id != from.device_id
                     {
-                        self.refuse(self.miss(&id, &from), cx);
+                        self.say_miss(&id, &from, cx);
                     }
                 }
             },
@@ -1416,6 +1417,16 @@ impl RackDesigner {
                                 this.notice = None;
                                 this.undo(cx);
                             })),
+                    )
+                })
+                .when_some(notice.wire.as_ref(), |el, (_, count, _)| {
+                    el.child(
+                        Button::new("rack-notice-wire")
+                            .debug_selector(|| "rack-notice-wire".into())
+                            .primary()
+                            .xsmall()
+                            .label(wire_words(*count))
+                            .on_click(cx.listener(|this, _, _, cx| this.take_wiring(cx))),
                     )
                 })
                 .child(tool("rack-notice-close", Icon::Close, "Dismiss", false).xsmall().on_click(

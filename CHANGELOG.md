@@ -85,6 +85,11 @@ Where everything stands: your floor plans, with your devices and racks on them.
   never was. The lists and Lifelines know such a cable, but no line is drawn to it in the rack.
 - **A line on the diagram that ends at a patch panel is followed to the switch**, in the details of a port and of a
   link, and in the documentation. A port that something has already says "in use", and NexMap says what has it.
+- **A patch panel is wired front to back from the start**, and a cable goes to the side that is free. If you joined a phone
+  to a panel port with its patch in front, NexMap said that it "already has a cable". Now the cable goes to the back, and
+  only when both sides are taken it is refused, with what is in each. Panels that you have stay as they are: **Wire all
+  24 front to back** is beside their ports, and in the message when a cable needs it. A port and its back count as one
+  port. A run that stops at a panel says why, and the same at both of its ends.
 - **A patch panel can be seen from behind**, with each rear port behind its front one, also in 3D and in what you export.
   Rear ports were set out from the left before, so the estimated length of a new cable to one can differ a little.
 - **Add rack gear to the diagram** and **Put on the diagram** join a switch to a patch panel that is on the diagram, where
