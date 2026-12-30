@@ -74,7 +74,6 @@ fn kinds(word: &str) -> Vec<(DeviceType, Option<&'static str>)> {
     let Some(word) = singular(word) else { return Vec::new() };
     match plain(&word).as_str() {
         "smartphone" | "mobilephone" | "cellphone" => vec![(DeviceType::Mobile, Some("phone"))],
-        "tablet" => vec![(DeviceType::Mobile, Some("tablet"))],
         "robot" => vec![(DeviceType::Machine, Some("robot"))],
         "till" => vec![(DeviceType::PointOfSale, Some("till"))],
         // Drawn as a provider or as a cloud, and both are what guests may reach.

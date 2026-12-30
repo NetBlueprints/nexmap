@@ -744,13 +744,13 @@ impl Drawing {
             ));
         }
         if dangling > 0 {
-            plan.notes.add(format!(
+            plan.left_out.add(format!(
                 "{} a loose end, so left out.",
                 count(dangling, "connector has", "connectors have")
             ));
         }
         if cut > 0 {
-            plan.notes.add(format!(
+            plan.left_out.add(format!(
                 "{} shapes are over the limit and left out. Import fewer pages at a time.",
                 thousands(cut)
             ));

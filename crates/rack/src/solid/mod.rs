@@ -17,6 +17,7 @@ mod plug;
 mod route;
 mod turn;
 
+pub(crate) use build::built_depth;
 pub use build::{
     AreaFloor, Art, Block, CORD_LAYER_MM, Cover, Drawing, Face, FaceShot, Flank, Hit, Layer, PortPlace,
     RackSolid, Room, Sheet, Stuff, Thing, Unit,

@@ -26,7 +26,7 @@ mod write;
 
 use std::collections::HashMap;
 
-use nexmap_engine::ip::Cidr;
+use nexmap_engine::{ip::Cidr, kinds::named_look};
 use nexmap_model::{Arrow, DeviceType, LinkMode};
 
 use lexer::{Token, scan};
@@ -343,6 +343,13 @@ impl Parser {
                     );
                 }
             }
+        }
+        // The word may say it too: a tablet is no phone.
+        if find(&attributes, "look").is_none()
+            && let Some((kind, Some(look))) = named_look(&word.text)
+            && kind == device_type
+        {
+            attributes.push(("look".into(), look.key.into()));
         }
         let device = DeviceLine { handle: handle.clone(), device_type, implied: false, attributes };
         let at = match known {

@@ -935,7 +935,7 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         (s.count, s.objects) = (apart.len(), apart.iter().map(|c| c.id.clone()).collect());
     }
     if !missing.is_empty() {
-        let can = missing.iter().any(|c| lengths.between(&c.a_end.device_id, &c.b_end.device_id).is_some());
+        let can = missing.iter().any(|c| lengths.between(&c.a_end, &c.b_end).is_some());
         let title = format!("{} without a length", plural(missing.len(), "cable"));
         let detail = if can {
             "NexMap can estimate them from where the gear sits."

@@ -5069,6 +5069,7 @@ dependencies = [
  "nexmap-engine",
  "nexmap-model",
  "nexmap-picture",
+ "nexmap-rack",
  "nexmap-services",
  "quick-xml 0.43.0",
  "regex",

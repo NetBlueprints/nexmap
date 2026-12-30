@@ -714,7 +714,7 @@ fn rows_pasted_on_the_canvas_are_shown_first_and_undone_in_one_step(cx: &mut Tes
     view.read_with(cx, |view, _| {
         let review = view.review().unwrap();
         assert_eq!((review.totals.devices, review.skipped), (10, 1));
-        assert!(review.notes.iter().any(|n| n.contains("Row 8 has no name")));
+        assert!(review.left_out.iter().any(|n| n.contains("Row 8 has no name")));
     });
     press(cx, "secondary-enter");
     assert!(!bench.is_open(cx));

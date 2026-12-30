@@ -163,7 +163,7 @@ pub fn home() -> Document {
     m.add(T::EndUser, None, "Study PC", &study, 90.);
     m.add(T::Tv, None, "TV", &living, 110.);
     m.add(T::AccessPoint, Some("wall"), "Wi-Fi", &living, 11.);
-    m.add(T::Mobile, None, "Tablet", &living, 0.);
+    m.add(T::Mobile, Some("tablet"), "Tablet", &living, 0.);
     m.add(T::Laptop, None, "Laptop", &garden, 30.);
     m.patch(("Router", 0), ("Switch", 15), "#eab308");
     m.patch(("NAS", 0), ("Switch", 14), "#059669");

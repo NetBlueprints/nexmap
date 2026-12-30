@@ -18,7 +18,7 @@ person has agreed.
 | `nexmap-services` | The kinds of service that homes and offices run: names, ports and needs, and finding them. See [SERVICES.md](SERVICES.md) | model |
 | `nexmap-images` | The pipeline for pictures that people bring: taken in, drawn anew, read back; plans from PDF files | picture |
 | `nexmap-picture` | Floor plans and other pictures on the canvas, made safe to keep and to draw | nothing of ours |
-| `nexmap-import` | Reading other formats and command output | model, engine, picture, services |
+| `nexmap-import` | Reading other formats and command output | model, engine, picture, rack, services |
 | `nexmap-export` | SVG, PDF, images, documents, the Sheet, CSV, device configs, labels | model, engine, plan, rack, art, images, picture, running, services |
 | `nexmap-library` | Projects on disk: catalogue, search, tasks, versions, recovery, encryption | model |
 | `nexmap-art` | Icons, device models and illustrations, all drawn as geometry | nothing of ours |

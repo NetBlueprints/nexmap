@@ -612,13 +612,16 @@ impl Session {
 
     pub fn undo(&mut self, cx: &mut Context<Self>) -> bool {
         self.finish_typing(cx);
+        let drawn = self.drawn_selection();
         let changed = self.editor.undo().is_some();
+        self.leave_parked(&drawn, cx);
         self.after_change(changed, cx)
     }
 
     pub fn redo(&mut self, cx: &mut Context<Self>) -> bool {
         self.finish_typing(cx);
         let before = self.document().clone();
+        let drawn = self.drawn_selection();
         let changed = self.editor.redo().is_some();
         // A refused field edit can still be redone, so it is checked again here.
         if changed && let Err(blocked) = rules::check_enforced(&before, self.document()) {
@@ -627,7 +630,23 @@ impl Session {
             self.refuse(&label, before, Some(after), &blocked, cx);
             return false;
         }
+        self.leave_parked(&drawn, cx);
         self.after_change(changed, cx)
+    }
+
+    /// The selected devices that are on the diagram.
+    fn drawn_selection(&self) -> Vec<Id> {
+        let devices = &self.document().devices;
+        let drawn = |id: &&Id| devices.get(id.as_str()).is_some_and(|d| !d.is_parked());
+        self.selection.iter().filter(drawn).cloned().collect()
+    }
+
+    /// What a step took off the diagram is in its rack still, but no longer selected.
+    fn leave_parked(&mut self, drawn: &[Id], cx: &mut Context<Self>) {
+        let devices = &self.document().devices;
+        let gone = |id: &&Id| devices.get(id.as_str()).is_some_and(|d| d.is_parked());
+        let gone: HashSet<Id> = drawn.iter().filter(gone).cloned().collect();
+        self.set_selection(self.selection.difference(&gone).cloned().collect(), cx);
     }
 
     /// Where the selected things that may move are now, for the start of a drag.

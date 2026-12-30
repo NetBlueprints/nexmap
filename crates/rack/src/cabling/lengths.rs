@@ -1,0 +1,371 @@
+//! How long a cable has to be, from where its two ports are.
+
+use std::cell::{OnceCell, RefCell};
+
+use nexmap_engine::LengthUnit;
+use nexmap_model::{Document, Id, Point, PortRef};
+
+use super::{End, Way, Ways};
+use crate::{
+    Fleet,
+    gear::{Side, Width},
+    layout::{CHANNEL_MM, Row, UNIT_MM, cabinet_size, device_rect, drawn_depth, frame_height},
+    placement::{Fixing, Slot},
+    solid::built_depth,
+};
+
+const FOOT_MM: f64 = 304.8;
+/// For the bends at the plugs and a little to pull on, both ends together.
+const SLACK_MM: f64 = 300.;
+/// From the top of the highest rack to the cables in the tray over it.
+const TRAY_MM: f64 = 230.;
+/// More than this comes from a broken file.
+const MOST_FT: f64 = 1000.;
+
+/// Lengths patch cables are sold in, in feet or in metres.
+pub fn stock_lengths(unit: LengthUnit) -> [f64; 10] {
+    match unit {
+        LengthUnit::Feet => [1., 2., 3., 5., 7., 10., 15., 25., 35., 50.],
+        LengthUnit::Metres => [0.5, 1., 1.5, 2., 3., 5., 7.5, 10., 15., 20.],
+    }
+}
+
+/// The shortest cable on sale that is at least this many feet. In feet, as files have it, and a
+/// round number in `unit`. Past the longest of the list they go on in steps of 25 ft or 10 m.
+pub fn stock_length(feet: f64, unit: LengthUnit) -> f64 {
+    let stock = stock_lengths(unit).map(|length| unit.to_feet(length));
+    let step = match unit {
+        LengthUnit::Feet => 25.,
+        LengthUnit::Metres => 10.,
+    };
+    let longer = || unit.to_feet((unit.of_feet(feet.min(MOST_FT)) / step).ceil() * step);
+    stock.into_iter().find(|s| feet <= *s).unwrap_or_else(longer)
+}
+
+/// Estimates cable lengths from where the ports are. Every length that nobody has typed comes
+/// from here.
+pub struct Lengths<'a> {
+    fleet: &'a Fleet<'a>,
+    unit: LengthUnit,
+    /// Made for the first cable that asks.
+    ways: RefCell<Option<Ways<'a, 'a>>>,
+    row: OnceCell<Row>,
+}
+
+/// One end of a run. The places are in its cabinet, as seen from the side it is on.
+struct Spot {
+    rack: usize,
+    side: Side,
+    at: Point,
+    /// The height it leaves the gear at.
+    leaves: f64,
+    /// Whether it goes to the left channel.
+    left: bool,
+    /// From a port at the back of front gear to the back of the rack, where cables run.
+    behind: f64,
+}
+
+impl Spot {
+    fn new(end: &End, other: Option<&End>, depth: f64) -> Self {
+        // On tall gear a cable turns a hand's width under its port.
+        let leaves = if end.level.is_some() { end.leaves() } else { end.leaves().min(end.port.y + UNIT_MM) };
+        let behind = match end.slot.fixing == Fixing::Rack && end.side != end.slot.side {
+            true => (depth - drawn_depth(end.device, &end.slot, depth)).max(0.),
+            false => 0.,
+        };
+        Self { rack: end.rack, side: end.side, at: end.port, leaves, left: end.goes_left(other), behind }
+    }
+}
+
+impl<'a> Lengths<'a> {
+    pub fn new(fleet: &'a Fleet<'a>, unit: LengthUnit) -> Self {
+        Self { fleet, unit, ways: RefCell::new(None), row: OnceCell::new() }
+    }
+
+    /// Feet of cable between two ports, rounded up to a length on sale. `None` unless both are
+    /// racked, and in one area: nobody can tell from the row how far one room is from another.
+    pub fn between(&self, a: &PortRef, b: &PortRef) -> Option<f64> {
+        Some(stock_length(self.needed(a, b)?, self.unit))
+    }
+
+    /// The same for two devices, before anybody has chosen the ports: from the middle of each.
+    pub fn between_gear(&self, a: &Id, b: &Id) -> Option<f64> {
+        self.places(a, b)?;
+        Some(stock_length(self.round(&self.middle(a)?, &self.middle(b)?), self.unit))
+    }
+
+    /// Whether a length is what would be estimated, in one unit or the other, or what NexMap
+    /// before 0.8 made of the same two ends.
+    pub(crate) fn is_estimate(&self, feet: f64, a: &PortRef, b: &PortRef) -> bool {
+        let before = |n: f64, unit| stock_length(n, unit).min(unit.to_feet(stock_lengths(unit)[9]));
+        let is = |needed: Option<f64>, stock: fn(f64, LengthUnit) -> f64| {
+            needed.is_some_and(|n| LengthUnit::ALL.iter().any(|unit| stock(n, *unit) == feet))
+        };
+        is(self.needed(a, b), stock_length) || is(self.needed_before(&a.device_id, &b.device_id), before)
+    }
+
+    /// Where the racks of two devices are in the row, when a length can be told at all.
+    fn places(&self, a: &Id, b: &Id) -> Option<[usize; 2]> {
+        let place = |id: &Id| {
+            let device = self.fleet.device(id)?;
+            device.ru?;
+            self.fleet.place_of(device.rack_id.as_ref()?.as_str())
+        };
+        let (a, b) = (place(a)?, place(b)?);
+        (self.fleet.area_at(a) == self.fleet.area_at(b)).then_some([a, b])
+    }
+
+    fn needed(&self, a: &PortRef, b: &PortRef) -> Option<f64> {
+        self.places(&a.device_id, &b.device_id)?;
+        let mut ways = self.ways.borrow_mut();
+        let ways = ways.get_or_insert_with(|| Ways::new(self.fleet));
+        let [from, to] = [a, b].map(|at| ways.end(at));
+        let (Some(from), Some(to)) = (&from, &to) else {
+            // A port that no face shows is somewhere on its gear.
+            let spot = |end: &Option<End>, at: &PortRef| match end {
+                Some(end) => Some(Spot::new(end, None, self.depth(end.rack))),
+                None => self.middle(&at.device_id),
+            };
+            return Some(self.round(&spot(&from, a)?, &spot(&to, b)?));
+        };
+        let shared = from.rack == to.rack && from.side == to.side;
+        let a = Spot::new(from, shared.then_some(to), self.depth(from.rack));
+        let b = Spot::new(to, shared.then_some(from), self.depth(to.rack));
+        let across = (a.at.x - b.at.x).abs();
+        let run = match Way::between(from, to) {
+            Way::Straight => across + (a.at.y - b.at.y).abs(),
+            Way::Level => {
+                let in_a = from.level.is_some() || to.level.is_none() && !from.on_rail();
+                let y = if in_a { a.leaves } else { b.leaves };
+                across + (a.at.y - y).abs() + (b.at.y - y).abs()
+            }
+            Way::Round => return Some(self.round(&a, &b)),
+        };
+        Some((run + a.behind + b.behind + SLACK_MM) / FOOT_MM)
+    }
+
+    fn depth(&self, rack: usize) -> f64 {
+        let rack = self.fleet.racks()[rack];
+        built_depth(rack, self.fleet.gear_in(rack.id.as_str())).into()
+    }
+
+    /// The feet of a cable that goes to a side channel, along it, and back or overhead.
+    fn round(&self, a: &Spot, b: &Spot) -> f64 {
+        let racks = self.fleet.racks();
+        let channel = |s: &Spot, left: bool| match left {
+            true => CHANNEL_MM / 2.,
+            false => cabinet_size(racks[s.rack]).0 - CHANNEL_MM / 2.,
+        };
+        let to_channel =
+            |s: &Spot, left: bool| (s.at.y - s.leaves).abs() + (s.at.x - channel(s, left)).abs() + s.behind;
+        let along = if a.rack != b.rack {
+            // Over the highest rack of the row, as it is drawn.
+            let row = self.row.get_or_init(|| Row::new(self.fleet));
+            let up = |s: &Spot| row.cabinets[s.rack].rect.y + s.leaves + TRAY_MM;
+            let across =
+                |s: &Spot| row.cabinets[s.rack].rect.x + channel(s, s.left == (s.side == Side::Front));
+            // From front to rear it crosses above the others.
+            let rear = if a.side == Side::Rear { a.rack } else { b.rack };
+            let through = if a.side == b.side { 0. } else { self.depth(rear) + 3. * UNIT_MM };
+            up(a) + up(b) + (across(a) - across(b)).abs() + through
+        } else if a.side == b.side {
+            (a.leaves - b.leaves).abs()
+        } else {
+            // Under the lowest unit or over the highest one to the other side.
+            let both = a.leaves + b.leaves;
+            both.min(2. * frame_height(racks[a.rack]) - both) + self.depth(a.rack)
+        };
+        // On the other side of the rack the same channel is on the other hand.
+        let left = match a.rack == b.rack {
+            true => a.left == (a.side == b.side),
+            false => b.left,
+        };
+        (to_channel(a, a.left) + along + to_channel(b, left) + SLACK_MM) / FOOT_MM
+    }
+
+    /// The middle of a unit, for gear without the port in question.
+    fn middle(&self, id: &Id) -> Option<Spot> {
+        let device = self.fleet.device(id)?;
+        let rack = self.fleet.place_of(device.rack_id.as_ref()?.as_str())?;
+        let (rect, slot) = (device_rect(self.fleet.racks()[rack], device), Slot::of(device));
+        let at = Point { x: rect.x + rect.width / 2., y: rect.y + rect.height / 2. };
+        let left = slot.channel() == Width::Left;
+        Some(Spot { rack, side: slot.side, at, leaves: at.y, left, behind: 0. })
+    }
+
+    /// How NexMap reckoned before 0.8: from the lowest unit of each device, whatever port it was.
+    /// Projects hold such lengths, and they are still known as estimates.
+    fn needed_before(&self, a: &Id, b: &Id) -> Option<f64> {
+        let [rack_a, rack_b] = self.places(a, b)?;
+        let ru = |id: &Id| self.fleet.device(id)?.ru;
+        let height = (i64::from(ru(a)?) - i64::from(ru(b)?)).unsigned_abs() as f64 * 1.75 / 12.;
+        let slack = if rack_a == rack_b { 3. } else { 6. };
+        Some(height + rack_a.abs_diff(rack_b) as f64 * 2.5 + slack)
+    }
+}
+
+/// Fills in the length of every cable that has none and can be estimated.
+/// Lengths already recorded are kept. Returns how many were filled.
+pub fn fill_lengths(document: &mut Document, unit: LengthUnit) -> usize {
+    let fleet = Fleet::new(document);
+    let lengths = Lengths::new(&fleet, unit);
+    let missing = document.rack_cables.iter().filter(|c| c.length_ft.is_none());
+    let found: Vec<(Id, f64)> =
+        missing.filter_map(|c| Some((c.id.clone(), lengths.between(&c.a_end, &c.b_end)?))).collect();
+    for (id, feet) in &found {
+        document.rack_cables.update(id.as_str(), |c| c.length_ft = Some(*feet));
+    }
+    found.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use LengthUnit::{Feet, Metres};
+    use nexmap_model::{Bay, Device, DeviceType, Face, PowerFeed, RackCable};
+
+    use super::*;
+    use crate::{
+        cabling::{Plug, connect, move_end},
+        catalogue::{GEAR, gear},
+        placement::mount_new,
+        rooms::ready,
+        solid::Room,
+        testing::*,
+    };
+
+    fn ports(doc: &Document, id: &Id) -> Vec<PortRef> {
+        let device = doc.devices.get(id.as_str()).unwrap();
+        device.interfaces.iter().map(|p| at(id.as_str(), p.id.as_str())).collect()
+    }
+
+    #[test]
+    fn a_length_is_the_next_one_on_sale_and_never_too_short() {
+        assert_eq!([0.5, 4., 10., 50.].map(|feet| stock_length(feet, Feet)), [1., 5., 10., 50.]);
+        assert_eq!([51., 101., f64::MAX].map(|feet| stock_length(feet, Feet)), [75., 125., 1000.]);
+        assert_eq!([64., 70.].map(|feet| Metres.of_feet(stock_length(feet, Metres))), [20., 30.]);
+    }
+
+    /// A strip as high as the rack counted as being at U1: a cord to the top of it got 3 ft, and
+    /// one to the outlet beside a switch at U36 got 10.
+    #[test]
+    fn a_cord_is_as_long_as_the_way_from_its_inlet_to_its_outlet() {
+        let mut doc = document([rack("r1", 42)], [strip("pa", PowerFeed::A, 24, 42)], []);
+        let key = gear("server-1u").unwrap();
+        let [low, high] = [1, 36].map(|ru| mount_new(&mut doc, key, "r1", &key.slot(ru, 1)).unwrap());
+        let inlet = |id: &Id| {
+            let device = doc.devices.get(id.as_str()).unwrap();
+            let supply = &crate::parts::supplies_of(device)[0];
+            at(id.as_str(), device.ports_of(&supply.part.id).next().unwrap().id.as_str())
+        };
+        let fleet = Fleet::new(&doc);
+        let outlet = |i: usize| at("pa", &format!("pa-o{i}"));
+        let feet =
+            |unit: &Id, i: usize| Lengths::new(&fleet, Feet).between(&inlet(unit), &outlet(i)).unwrap();
+        assert_eq!((feet(&low, 1), feet(&low, 24)), (10., 2.));
+        assert_eq!((feet(&high, 4), feet(&high, 24)), (2., 7.));
+        // From either end it is the same, and the farther outlet never gets the shorter cord.
+        let lengths = Lengths::new(&fleet, Feet);
+        for i in 1..=24 {
+            assert_eq!(lengths.between(&inlet(&low), &outlet(i)), lengths.between(&outlet(i), &inlet(&low)));
+            assert!(i == 1 || feet(&low, i) <= feet(&low, i - 1));
+        }
+    }
+
+    /// What the length of each cable has to spare over the way that is drawn in 3D, in millimetres.
+    fn spare(doc: &Document) -> Vec<f64> {
+        let fleet = Fleet::new(doc);
+        let lengths = Lengths::new(&fleet, Feet);
+        let spare = |cord: &crate::solid::Cord| {
+            let cable = doc.rack_cables.get(cord.id.as_str()).unwrap();
+            let feet = lengths.needed(&cable.a_end, &cable.b_end)?;
+            assert!(lengths.between(&cable.a_end, &cable.b_end).unwrap() >= feet);
+            Some(feet * FOOT_MM - f64::from(cord.length))
+        };
+        Room::new(doc, None).cords.iter().filter_map(spare).collect()
+    }
+
+    #[test]
+    fn a_length_covers_the_cable_as_it_is_drawn() {
+        let mut count = 0;
+        for ready in ready() {
+            let spare = spare(&ready.document(Metres));
+            assert!(spare.iter().all(|s| (100. ..400.).contains(s)), "{}: {spare:?}", ready.key());
+            count += spare.len();
+        }
+        assert!(count > 400, "{count}");
+        // Any gear anywhere, joined anyhow.
+        let mut all = Vec::new();
+        for seed in 1..=300 {
+            let mut dice = Dice(seed);
+            let mut doc = document([rack("r1", 42), rack("r2", 24), rack("r3", 42)], [], []);
+            let mut found = Vec::new();
+            for _ in 0..14 {
+                let gear = &GEAR[dice.below(GEAR.len())];
+                let (rack, height) = [("r1", 42), ("r2", 24), ("r3", 42)][dice.below(3)];
+                let span = if gear.full_height { height } else { gear.span.min(height) };
+                let slot = gear.slot(1 + dice.below((height - span) as usize + 1) as i32, span);
+                let Ok(id) = mount_new(&mut doc, gear, rack, &slot) else { continue };
+                if dice.one_in(4) {
+                    doc.devices.update(id.as_str(), |d| d.side = Some(Face::Rear));
+                }
+                found.extend(ports(&doc, &id));
+            }
+            for i in 0..if found.len() > 1 { 30 } else { 0 } {
+                let [a, b] = [0, 1].map(|_| found[dice.below(found.len())].clone());
+                if a != b {
+                    doc.rack_cables
+                        .insert(RackCable { id: format!("c{i}").into(), ..RackCable::new(a, b, "#000") });
+                }
+            }
+            all.extend(spare(&doc));
+        }
+        // A port right in the middle may go to the other side there, and gear that stands back to
+        // back is moved a little. No other cable comes near its end.
+        all.sort_by(f64::total_cmp);
+        let odd = all.iter().filter(|s| !(50. ..500.).contains(*s)).count();
+        assert!(all.len() > 4000 && odd * 1000 < all.len(), "{odd} of {}", all.len());
+        assert!(all[0] > -400. && all[all.len() - 1] < 800., "{} {}", all[0], all[all.len() - 1]);
+    }
+
+    #[test]
+    fn only_racked_gear_of_one_area_gets_a_length() {
+        let gear = |id: &str, ru| with_ports(racked(id, DeviceType::Switch, ru, 1), 4);
+        let wild =
+            [gear("x", i32::MIN), gear("y", i32::MAX), with_ports(device("off", DeviceType::Switch), 4)];
+        let doc = document([rack("r1", 42)], [vec![gear("a", 10), gear("b", 12)], wild.into()].concat(), []);
+        let fleet = Fleet::new(&doc);
+        let lengths = Lengths::new(&fleet, Feet);
+        let feet = |a: &str, b: &str| lengths.between(&at(a, &format!("{a}-0")), &at(b, &format!("{b}-0")));
+        assert_eq!((feet("a", "b"), feet("a", "off")), (Some(2.), None));
+        assert_eq!(feet("x", "y"), Some(1000.));
+        // Without ports it goes by the middle of the gear, and so where a port is not known.
+        let gear = lengths.between_gear(&"a".into(), &"b".into()).unwrap();
+        assert_eq!(lengths.between(&at("a", "gone"), &at("b", "gone")), Some(gear));
+        assert_eq!(lengths.between_gear(&"a".into(), &"off".into()), None);
+    }
+
+    /// Projects from before 0.8 hold lengths that were reckoned from the lowest units.
+    #[test]
+    fn a_stored_length_stays_and_an_older_estimate_is_still_known_as_one() {
+        let bay = |d: Device| Device { bay: Some(Bay::Right), ..d };
+        let server = with_ports(racked("s", DeviceType::Server, 36, 1), 2);
+        let server = Device { side: Some(Face::Rear), ..server };
+        let gear = [server, bay(strip("pa", PowerFeed::A, 24, 42)), strip("pb", PowerFeed::B, 24, 42)];
+        let mut doc = document([rack("r1", 42)], gear, []);
+        let join = |doc: &mut Document, i: usize| {
+            connect(doc, at("s", &format!("s-{i}")), at("pa", &format!("pa-o{}", 4 + i)), "#000", Feet)
+                .unwrap()
+        };
+        let (old, typed) = (join(&mut doc, 0), join(&mut doc, 1));
+        // 35 units and 3 ft made 10 ft.
+        doc.rack_cables.update(old.as_str(), |c| c.length_ft = Some(10.));
+        doc.rack_cables.update(typed.as_str(), |c| c.length_ft = Some(11.));
+        assert_eq!(fill_lengths(&mut doc, Feet), 0);
+        let length = |doc: &Document, id: &Id| doc.rack_cables.get(id.as_str()).unwrap().length_ft;
+        assert_eq!((length(&doc, &old), length(&doc, &typed)), (Some(10.), Some(11.)));
+        // It is made anew when an end goes elsewhere, and a typed one is not.
+        assert_eq!(move_end(&mut doc, old.as_str(), Plug::B, at("pb", "pb-o4"), Feet), Ok(true));
+        assert_eq!(move_end(&mut doc, typed.as_str(), Plug::B, at("pb", "pb-o5"), Feet), Ok(false));
+        assert_eq!((length(&doc, &old), length(&doc, &typed)), (Some(2.), Some(11.)));
+    }
+}

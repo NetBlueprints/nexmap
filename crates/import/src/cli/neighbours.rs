@@ -24,6 +24,7 @@ pub(crate) struct Neighbours {
     pub devices: Vec<Device>,
     pub links: Vec<Link>,
     pub notes: Notes,
+    pub left_out: Notes,
     pub skipped: usize,
 }
 
@@ -822,14 +823,14 @@ impl Reader {
     fn finish(mut self, nameless: &str) -> Neighbours {
         let (inferred, too_many_hosts) = self.place_arp_hosts();
         let Self { builder, saw_prompt, used_nameless, unread_rows, useless_arp, dropped_arp, .. } = self;
-        let mut notes = Notes::default();
+        let (mut notes, mut left_out) = (Notes::default(), Notes::default());
         if unread_rows > 0 {
             let rows = count(unread_rows, "line does", "lines do");
-            notes.add(format!("{rows} not look like a neighbour entry, so left out."));
+            left_out.add(format!("{rows} not look like a neighbour entry, so left out."));
         }
         if useless_arp > 0 {
             let entries = count(useless_arp, "ARP entry is", "ARP entries are");
-            notes.add(format!("{entries} incomplete, broadcast or multicast, so left out."));
+            left_out.add(format!("{entries} incomplete, broadcast or multicast, so left out."));
         }
         if inferred {
             notes.add(
@@ -875,6 +876,7 @@ impl Reader {
             devices: rows.into_iter().flatten().collect(),
             links: builder.links,
             notes,
+            left_out,
             skipped: unread_rows + useless_arp,
         }
     }

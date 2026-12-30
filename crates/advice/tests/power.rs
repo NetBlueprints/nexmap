@@ -192,7 +192,9 @@ fn agree(document: &Document, what: &str) {
         );
     }
 
-    // What goes dark if a feed fails.
+    // What goes dark if a feed fails. Whichever it is, the same units are counted.
+    let counted = all.failures.iter().map(|f| f.dark.len() + f.up.len() + f.unknown.len());
+    assert!(counted.collect::<BTreeSet<_>>().len() == 1, "{what}: {:?}", all.failures);
     for (feed, failure) in Feed::BOTH.into_iter().zip(&all.failures) {
         let mut goes: BTreeSet<Id> = BTreeSet::new();
         let mut held: BTreeSet<Id> = BTreeSet::new();
@@ -334,8 +336,7 @@ fn agree(document: &Document, what: &str) {
                 |s: &nexmap_rack::parts::Supply| unit.ports_of(&s.part.id).any(|p| p.id == a.iface_id);
             let power = unit.rack_id.as_ref().and_then(|r| all.racks.iter().find(|report| report.rack == *r));
             let Some(power) = power.map(|r| &r.power).filter(|_| {
-                unit.power_feed == Some(nexmap_model::PowerFeed::Both)
-                    && !is_transfer_switch(unit)
+                (unit.power_feed == Some(nexmap_model::PowerFeed::Both) || is_transfer_switch(unit))
                     && supplies_of(unit).iter().any(is_inlet)
             }) else {
                 continue;
@@ -346,7 +347,7 @@ fn agree(document: &Document, what: &str) {
                 let offered = leads(document).feeds_on(&to.device_id);
                 let is_same = offered == [true; 2] || offered == Feed::BOTH.map(|f| f == cord.feed);
                 assert!(is_same, "{what}: {} is planned on {} and offered {to:?}", unit.name, cord.feed);
-                let planned = cord.plug.as_ref().map(|p| (&p.strip, &p.port));
+                let planned = power.outlet_for(cord).map(|p| (&p.strip, &p.port));
                 let offered = (&to.device_id, &to.iface_id);
                 assert_eq!(planned, Some(offered), "{what}: {}, the same outlet", unit.name);
             }

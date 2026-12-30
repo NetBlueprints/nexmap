@@ -111,7 +111,10 @@ Of format 14:
 
 A design is written in the lowest format that holds it: 8 to 14. 0.1.0 and 0.2.0 refuse
 every format above 8, and go on opening a design that has nothing newer. 0.3.0 to 0.5.0 open
-a file of format 12 and keep all of it, but show nothing of its services. 0.3.0 to 0.6.0 do the same with a file of format 13, and 0.3.0 to 0.7.2 with one of format 14: they keep the plans and do not show them. When a device is deleted there, its spot stays, and is passed over here. 0.3.0 to 0.4.0 open
+a file of format 12 and keep all of it, but show nothing of its services. 0.3.0 to 0.6.0 do the same with a file of format 13, and 0.3.0 to 0.7.3 with one of format 14:
+they say that a newer version saved it, show the diagram, the racks and the services as usual, and leave
+out Whereabouts. They write the plans, their pictures, the outlines and the spots back as they were. When a device
+is deleted there, its spot stays, and is passed over here. Their safe copy has no plans in it. 0.3.0 to 0.4.0 open
 a file of format 10 and keep all of it, but show a device's ports without its parts, and
 count a cord for each feed and not for each supply. 0.3.0 to 0.5.0 open a file of format 11 and keep
 all of it, but do not show the logo. `format_of` in [`load.rs`](../crates/model/src/load.rs)

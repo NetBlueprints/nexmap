@@ -230,9 +230,12 @@ pub struct Withheld {
 #[derive(Debug, Default)]
 pub(crate) struct Plan {
     pub changes: Vec<Change>,
-    /// Rows that bring another number of devices than they ask for.
-    pub amounts: Notes,
+    /// How many rows bring another number of devices than they ask for.
+    pub amounts: usize,
+    /// About what comes in, and the source as a whole.
     pub notes: Notes,
+    /// What does not come in, and why.
+    pub left_out: Notes,
     pub skipped: usize,
     /// Cables left out as a port they name is not in the design.
     pub missing_ports: usize,
@@ -241,7 +244,7 @@ pub(crate) struct Plan {
 impl Plan {
     pub fn skip(&mut self, why: impl Into<String>) {
         self.skipped += 1;
-        self.notes.add(why);
+        self.left_out.add(why);
     }
 }
 
@@ -252,10 +255,12 @@ pub struct Preview {
     /// What was read. After editing it, call [`refresh`](Self::refresh).
     pub source: Source,
     pub changes: Vec<Change>,
-    /// What was left out and why, and anything else worth knowing.
+    /// What was left out and why, in the order of the source.
+    pub left_out: Vec<String>,
+    /// What is worth knowing about the rest, such as a row that is added with a remark.
     pub notes: Vec<String>,
-    /// How many of the notes, from the first, say that a row brings another number of devices
-    /// than it asks for. Those are to be seen before anything is brought in.
+    /// How many rows bring another number of devices than they ask for. What is said of those is
+    /// to be seen before anything is brought in.
     pub amounts: usize,
     /// Rows, hosts or entries that were not used.
     pub skipped: usize,
@@ -311,6 +316,7 @@ impl Preview {
             format,
             source,
             changes: Vec::new(),
+            left_out: Vec::new(),
             notes: Vec::new(),
             amounts: 0,
             skipped: 0,
@@ -360,10 +366,9 @@ impl Preview {
         self.withhold(&mut plan);
         self.changes = plan.changes;
         // They may repeat a word of the file.
-        self.notes = plan.amounts.into_lines();
-        self.amounts = self.notes.len();
-        self.notes.extend(plan.notes.into_lines());
-        for note in &mut self.notes {
+        self.notes = plan.notes.into_lines();
+        self.left_out = plan.left_out.into_lines();
+        for note in self.notes.iter_mut().chain(&mut self.left_out) {
             *note = hidden(note);
         }
         // Whatever stands in a name, nothing that is shown has it. The thing itself comes in.
@@ -377,7 +382,7 @@ impl Preview {
                 *words = hidden(words);
             }
         }
-        self.skipped = plan.skipped;
+        (self.amounts, self.skipped) = (plan.amounts, plan.skipped);
         self.missing_ports = plan.missing_ports;
     }
 

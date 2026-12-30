@@ -129,12 +129,15 @@ pub fn find(doc: &Document, typed: &str, open: Option<&Id>) -> Vec<Found> {
     let several: Vec<&str> = typed.split_whitespace().collect();
     for device in doc.devices.iter() {
         let kind = type_label(&device.device_type);
+        // Only its look says that a device is a tablet, or a dome camera.
+        let look = device.known_look().map(|l| l.label);
         let by_words = || {
             let at = if several.len() > 1 { stands(device) } else { return None };
             let room = at.as_ref().and_then(|(plan, at)| doc.outline_at(plan, *at)?.location_id.clone());
             let room = room.or_else(|| device.location_id.clone());
             let room = room.and_then(|id| doc.locations.get(id.as_str()));
             let mut all = vec![device.name.as_str(), kind];
+            all.extend(look);
             all.extend(words(device).map(|(_, text)| text));
             all.extend(room.map(|room| room.name.as_str()));
             all.extend(doc.rack_of(device).map(|rack| rack.name.as_str()));
@@ -149,8 +152,10 @@ pub fn find(doc: &Document, typed: &str, open: Option<&Id>) -> Vec<Found> {
             let text: String = best.2.trim().chars().take(60).collect();
             Some((best.0 + 4, Some(format!("{} {text}", best.1))))
         };
-        let kind =
-            || rank(kind, &typed).filter(|rank| *rank < 3).map(|rank| (rank + 4, Some(kind.to_owned())));
+        let kind = || {
+            let said = |text: &str| Some((rank(text, &typed).filter(|r| *r < 3)? + 4, Some(text.to_owned())));
+            said(kind).or_else(|| look.and_then(said))
+        };
         if let Some((rank, matched)) = own.or_else(other).or_else(kind).or_else(by_words) {
             let what = SpotThing::device(device.id.clone());
             let said = matched.into_iter().chain(doc.rack_of(device).map(in_rack)).collect();

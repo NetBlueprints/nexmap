@@ -94,6 +94,7 @@ pub struct Output {
     links: Vec<Link>,
     commands: Vec<Command>,
     notes: Notes,
+    left_out: Notes,
     skipped: usize,
     choices: HashMap<String, Target>,
     /// The device selected on the canvas. Output without a name is most likely
@@ -118,7 +119,7 @@ pub(crate) fn read(text: &str) -> Result<Output, ImportError> {
         return Err(ImportError::NoCommandOutput);
     }
     let mut notes = facts.notes;
-    let mut skipped = 0;
+    let (mut left_out, mut skipped) = (Notes::default(), 0);
     let mut links = Vec::new();
     let mut seen = Vec::new();
     if has_neighbours {
@@ -130,7 +131,7 @@ pub(crate) fn read(text: &str) -> Result<Output, ImportError> {
         for note in found.notes.into_lines() {
             notes.add(note);
         }
-        skipped = found.skipped;
+        (left_out, skipped) = (found.left_out, found.skipped);
         links = found.links;
         seen = found.devices;
     } else if facts.devices.iter().any(|d| d.name.is_empty()) {
@@ -174,7 +175,7 @@ pub(crate) fn read(text: &str) -> Result<Output, ImportError> {
     if devices.is_empty() {
         notes.add("No devices were found in that text.");
     }
-    Ok(Output { devices, links, commands, notes, skipped, choices: HashMap::new(), selected: None })
+    Ok(Output { devices, links, commands, notes, left_out, skipped, choices: HashMap::new(), selected: None })
 }
 
 /// An ARP table says which host has a hardware address, and a switch's MAC table
@@ -381,7 +382,8 @@ impl Output {
     }
 
     pub(crate) fn plan(&self, document: &Document) -> Plan {
-        let mut plan = Plan { notes: self.notes.clone(), skipped: self.skipped, ..Plan::default() };
+        let (notes, left_out) = (self.notes.clone(), self.left_out.clone());
+        let mut plan = Plan { notes, left_out, skipped: self.skipped, ..Plan::default() };
         let matches = self.matches(document);
         let mut landings: HashMap<&Id, Landing> = HashMap::new();
         let mut taken: HashSet<&Id> = HashSet::new();
@@ -390,7 +392,7 @@ impl Output {
             let landing = match &found.target {
                 Target::LeaveOut => {
                     if found.is_unclear() {
-                        plan.notes.add(format!(
+                        plan.left_out.add(format!(
                             "\"{}\" could be more than one device, so it is left out until you choose.",
                             pasted.name
                         ));

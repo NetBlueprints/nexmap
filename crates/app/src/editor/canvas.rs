@@ -146,6 +146,9 @@ pub struct Canvas {
     /// The view of the whole design, to go back to from one of its sites. No viewport for
     /// one that was fitted, as the room can change meanwhile.
     whole: Option<Option<Viewport>>,
+    /// What was last brought into view, and the view from before, for when an undo takes it
+    /// all away again. No viewport for one that was fitted.
+    came_from: Option<(Vec<Id>, Option<Viewport>)>,
     /// Something else fills its room, so there is nothing to draw. It keeps its place.
     pub(super) covered: bool,
     /// One site is shown by itself, and a bar over it says so.
@@ -219,7 +222,11 @@ impl Canvas {
     pub fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
         let events = cx.subscribe(&session, |this, _, event: &Event, cx| {
             match event {
-                Event::Reveal(ids) => this.reveal(ids, cx),
+                Event::Reveal(ids) => {
+                    let now = this.glide.map_or(this.viewport, |(_, to, _)| to);
+                    this.came_from = Some((ids.clone(), this.fitted_to.is_none().then_some(now)));
+                    this.reveal(ids, cx);
+                }
                 Event::Edited => this.after_edit(cx),
                 Event::Veiled => this.veiled(cx),
                 Event::SelectionChanged => {
@@ -244,6 +251,7 @@ impl Canvas {
             made_for: None,
             veil: Rc::default(),
             whole: None,
+            came_from: None,
             covered: false,
             session_focused: false,
             fitted_to: scene.bounds,
@@ -290,8 +298,20 @@ impl Canvas {
         }
     }
 
+    /// Nobody wants to look at where something was that an undo took away.
+    fn go_back(&mut self, cx: &mut Context<Self>) {
+        let is_undone = self.session.read(cx).editor().redo_label().is_some();
+        let gone = |(ids, _): &mut (Vec<Id>, _)| is_undone && self.scene.area_of(&*ids).is_none();
+        match self.came_from.take_if(gone) {
+            Some((_, Some(view))) => self.glide_to(view, cx),
+            Some((_, None)) => self.fit(cx),
+            None => {}
+        }
+    }
+
     fn after_edit(&mut self, cx: &mut Context<Self>) {
         self.renew_and_follow(cx);
+        self.go_back(cx);
         if let Some(stress) = &mut self.stress {
             stress.renew(self.session.read(cx).document(), &self.scene, cx.background_executor().now());
         }

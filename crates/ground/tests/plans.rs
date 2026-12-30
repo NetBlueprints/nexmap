@@ -491,6 +491,11 @@ fn everything_is_found_and_the_name_counts_most() {
     assert_eq!(switch.about, "Address 192.0.2.2, In Rack 1, Ground floor, Server room");
     assert_eq!(switch.at, Some((plan.clone(), at(1540., 260.))));
     assert_eq!(names("phone"), ["Front desk phone", "Conference phone"], "the one on this plan");
+    // Its look counts as what it is, as "every tablet" does in a rule.
+    let mut named = office();
+    named.devices.update("tablet", |t| t.name = "Kit 3".into());
+    let tablets = find::find(&named, "tablet", Some(&plan));
+    assert_eq!((tablets.len(), tablets[0].name.as_str()), (1, "Kit 3"));
     let kitchen = &found("KITCH")[0];
     assert_eq!(
         (kitchen.name.as_str(), kitchen.at.clone()),

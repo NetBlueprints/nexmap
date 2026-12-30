@@ -618,6 +618,7 @@ fn hotel_wifi(s: &mut Sketch) {
     s.add(T::AccessPoint, "AP Floor 1", 3.5, 3., "10.50.99.12");
     s.add(T::AccessPoint, "AP Floor 2", 5., 3., "10.50.99.13");
     s.add(T::Mobile, "Staff tablet", 1.5, 4., "10.50.10.31");
+    s.edit("Staff tablet", |d| d.look = Some("tablet".into()));
     s.add(T::Mobile, "Guest phone", 2.5, 4., "10.50.100.21");
     s.add(T::Laptop, "Guest laptop 1", 3.5, 4., "10.50.100.22");
     s.add(T::Laptop, "Guest laptop 2", 5., 4., "10.50.100.23");

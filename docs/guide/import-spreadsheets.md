@@ -169,11 +169,11 @@ VLAN ID,Name,Notes
 
 ## Words for types
 
-The **Type** column takes the name of a type, such as `Access point`, `Patch panel` or `camera`, in any case and with or without spaces. You can put the look in with it: `dome camera`. Shorthands such as `fw`, `sw`, `srv` and `nvr` work too.
+The **Type** column takes the name of a type, such as `Access point`, `Patch panel` or `camera`, in any case and with or without spaces. You can put the look in with it: `dome camera`. Shorthands such as `fw`, `sw`, `srv` and `nvr` work too, and so do the words that [Paste a parts list](rack-designer.md) knows, such as `Core switch` or `Rack server`. A `Tablet` is a smartphone with the look of a tablet, and `every tablet` in a [rule](rules.md) finds it.
 
 Every name you see on the screen is understood, and so is every name in an export, although a few differ: a **Desktop** is a `PC` in files, an **Internet provider** is an `ISP`, and a plain **Device** is a `Node`.
 
-A type that NexMap does not know becomes a plain device, and is listed under **Left out**. Change it later in the inspector.
+A type that NexMap does not know becomes a plain device, and is listed under **Worth knowing**. Change it later in the inspector.
 
 > [!TIP]
 > Not sure how to set out a table? Export **Devices** or **Links** from any project, and use that file as a pattern. What NexMap exports, it can read again.

@@ -232,6 +232,18 @@ pub(crate) fn device_word(text: &str) -> Option<DeviceType> {
     })
 }
 
+/// Whether it is the word for a tablet. It is of the type of the smartphones, and only its look
+/// says which of them it is, as in an import.
+pub(crate) fn is_tablet(text: &str) -> bool {
+    matches!(plain(text).as_str(), "tablet" | "ipad")
+}
+
+/// Whether the word that says what it is in a name is that of a tablet: "Staff tablet 2".
+fn names_tablet(name: &str) -> bool {
+    let word = |w: &&str| w.chars().any(char::is_alphabetic);
+    is_tablet(name) || name.split_whitespace().rfind(word).is_some_and(is_tablet)
+}
+
 /// The kind of service that a name is, without doubt.
 fn service_word(text: &str) -> Option<&'static known::Kind> {
     let own = plain(text);
@@ -1387,8 +1399,10 @@ impl Writer<'_> {
         };
         let id = found.unwrap_or_else(|| {
             let (x, y) = self.spot(parent.as_ref());
+            let tablet = kind == Some(DeviceType::Mobile) && names_tablet(name);
             let made = Device {
                 name: name.to_owned(),
+                look: tablet.then(|| "tablet".into()),
                 ..Device::new(kind.clone().unwrap_or(DeviceType::Generic), x, y, self.layer.clone())
             };
             let id = made.id.clone();
@@ -1537,7 +1551,17 @@ impl Writer<'_> {
             }
             Said::Device(kind, text) => {
                 d.device_type = kind;
+                // What is said counts for more than what it is called.
+                if d.device_type == DeviceType::Mobile {
+                    let was = d.look.as_deref() == Some("tablet");
+                    if is_tablet(&text) {
+                        d.look = Some("tablet".into());
+                    } else if was {
+                        d.look = None;
+                    }
+                }
                 if d.device_type != DeviceType::Generic
+                    && plain(&text) != "tablet"
                     && plain(&text) != plain(d.device_type.label())
                     && plain(&text) != plain(d.device_type.as_str())
                 {
@@ -2513,6 +2537,29 @@ UPS: 2 ports
 
     fn service<'a>(document: &'a Document, name: &str) -> &'a Service {
         document.services.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("no {name}"))
+    }
+
+    #[test]
+    fn a_tablet_is_one_however_it_is_said_and_no_smartphone() {
+        let (d, _) =
+            entered("Kitchen: tablet\nStaff tablet 2\nHall iPad\nOtto: phone\nOld tablet: smartphone\n");
+        for (name, look) in [
+            ("Kitchen", Some("tablet")),
+            ("Staff tablet 2", Some("tablet")),
+            ("Hall iPad", Some("tablet")),
+            ("Otto", None),
+            ("Old tablet", None),
+        ] {
+            let own = device(&d, name);
+            assert_eq!((&own.device_type, own.look.as_deref()), (&DeviceType::Mobile, look), "{name}");
+        }
+        assert_eq!(device(&d, "Kitchen").role, None);
+        // The list that is written says it as well.
+        let list = write(&d);
+        assert!(list.contains("Kitchen: tablet"), "{list}");
+        let (again, _) = entered(&list);
+        assert_eq!(device(&again, "Kitchen").look.as_deref(), Some("tablet"));
+        assert_eq!(device(&again, "Old tablet").look, None);
     }
 
     #[test]

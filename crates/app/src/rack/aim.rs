@@ -43,7 +43,9 @@ impl RackDesigner {
     /// The port or the cable that is meant. The cable is over the port.
     pub fn on_top(&self, port: Option<Near<PortRef>>, cable: Option<Near<Id>>) -> Option<Hit> {
         let Some(cable) = cable else { return port.map(|p| Hit::Port(p.what)) };
-        let Some(port) = port else { return Some(Hit::Cable(cable.what)) };
+        // Where there is no port, a cable in the hand is over the gear behind the others.
+        let in_hand = self.cable_from.is_some() || matches!(self.gesture, Gesture::Cable { .. });
+        let Some(port) = port else { return (!in_hand).then_some(Hit::Cable(cable.what)) };
         // Where a cable goes into a port, that is what is taken hold of.
         let known = self.document().rack_cables.get(cable.what.as_str());
         let own = known.is_some_and(|c| [&c.a_end, &c.b_end].contains(&&port.what));
@@ -336,5 +338,13 @@ pub(super) mod tests {
         for (at, port) in over {
             assert_eq!(is_at(&view, at, cx), Some(Hit::Port(port)));
         }
+        // Beside the ports it is over the gear, which then says why it takes none.
+        let mut gear = 0;
+        for Seen { at, .. } in on_floor(&view, cx) {
+            let hit = is_at(&view, at, cx);
+            assert!(!matches!(hit, Some(Hit::Cable(_))), "{hit:?}");
+            gear += usize::from(matches!(hit, Some(Hit::Device(_))));
+        }
+        assert!(gear > 0);
     }
 }

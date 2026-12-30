@@ -9,13 +9,15 @@ use nexmap_engine::{
     ip::Cidr,
 };
 use nexmap_model::{
-    Care, Device, DeviceType, Document, Face, Id, Interface, Lifecycle, Link, LinkMode, PortRef, RackCable,
-    Subnet, Vlan, is_secret_name, read_cell, secrets,
+    Care, Device, DeviceType, Document, Face, Id, Interface, Lifecycle, Link, LinkMode, PortRef,
+    RackAccessory, RackCable, Subnet, Vlan, is_secret_name, read_cell, secrets,
 };
+
+use nexmap_rack::parts_list::gear_named;
 
 use crate::{
     ImportError,
-    kinds::named_look,
+    kinds::named_kind,
     limits,
     merge::{
         devices::{describe_values, port_changes},
@@ -713,7 +715,8 @@ impl Table {
         }
         if let Some(field) = self.missing_column() {
             plan.skipped = self.rows.len();
-            plan.notes.add(format!("Choose which column holds \"{}\" to import these rows.", field.label()));
+            plan.left_out
+                .add(format!("Choose which column holds \"{}\" to import these rows.", field.label()));
             return plan;
         }
         match self.kind {
@@ -728,7 +731,7 @@ impl Table {
         if !unused.is_empty() {
             let named = unused.iter().take(20).map(|h| format!("\"{h}\"")).collect::<Vec<_>>().join(", ");
             let (these, are) = if unused.len() == 1 { ("column", "is") } else { ("columns", "are") };
-            plan.notes.add(format!("The {these} {named} {are} not matched to a field, so {are} left out."));
+            plan.notes.add(format!("The {these} {named} {are} not matched to a field, so {are} not used."));
         }
         plan
     }
@@ -742,11 +745,11 @@ impl Table {
             };
             if plan.changes.len() >= limits::MAX_DEVICES {
                 plan.skipped += self.rows.len() - i;
-                plan.notes.add(too_many_devices());
+                plan.left_out.add(too_many_devices());
                 break;
             }
             let kind = self.cell(row, Field::Type).and_then(|text| {
-                let kind = named_look(text);
+                let kind = named_kind(text);
                 if kind.is_none() {
                     plan.notes.add(format!(
                         "Row {n}: \"{}\" is not a type NexMap knows, so {name} becomes a generic device.",
@@ -757,7 +760,7 @@ impl Table {
             });
             // A list of parts has no types, and its items are often called by theirs.
             let is_part = self.column(Field::Quantity).is_some() && self.column(Field::Type).is_none();
-            let kind = kind.or_else(|| named_look(&name).filter(|_| is_part));
+            let kind = kind.or_else(|| named_kind(&name).filter(|_| is_part));
             let (kind, look) = kind.unwrap_or((DeviceType::Generic, None));
             let look = match self.cell(row, Field::Look) {
                 Some(text) => match kind.look_named(text) {
@@ -770,7 +773,7 @@ impl Table {
                         None
                     }
                 },
-                None => look.map(|look| look.key.to_owned()),
+                None => look.map(str::to_owned),
             };
             let status = self.cell(row, Field::Status).and_then(|text| {
                 let status = match text.to_lowercase().as_str() {
@@ -803,10 +806,15 @@ impl Table {
                 ..new_device(kind, name)
             };
             device.set_look(look.as_deref().unwrap_or_default());
+            // One of these has no type of its own.
+            let words = self.cell(row, Field::Type).or(is_part.then_some(device.name.as_str()));
+            let is_manager = words.and_then(gear_named).is_some_and(|gear| gear.cable_manager);
+            device.rack_accessory = is_manager.then_some(RackAccessory::CableManager);
             let mut amount = None;
             // Of three there are three, each with a name of its own.
             let asked = self.quantity(row).unwrap_or_else(|said| {
-                plan.amounts.add(format!(
+                plan.amounts += 1;
+                plan.notes.add(format!(
                     "Row {n}: \"{said}\" is not a whole number, so one {} is added.",
                     device.name
                 ));
@@ -815,10 +823,11 @@ impl Table {
             });
             let many = asked.min(MOST_OF_ONE).min(limits::MAX_DEVICES.saturating_sub(plan.changes.len()));
             if asked == 0 {
-                plan.skipped += 1;
-                plan.amounts.add(format!("Row {n} asks for 0 of {}, so it was skipped.", device.name));
+                plan.amounts += 1;
+                plan.skip(format!("Row {n} asks for 0 of {}, so it was skipped.", device.name));
             } else if many < asked {
-                plan.amounts.add(format!(
+                plan.amounts += 1;
+                plan.notes.add(format!(
                     "Row {n} asks for {} of {}, and {many} are added.",
                     thousands(asked),
                     device.name
@@ -952,7 +961,9 @@ impl Table {
             let cage = || said(fit::Module::find(module.as_ref()?.1?)?.name)?.kind;
             let kind = said_here.as_ref().and_then(|s| s.kind.clone()).or(connector).or_else(cage);
             let values = PortValues {
-                vlan: self.vlan_number(row, n, plan, "it was left blank").and_then(|v| u16::try_from(v).ok()),
+                vlan: self
+                    .vlan_or_blank(row, n, plan, "it was left blank")
+                    .and_then(|v| u16::try_from(v).ok()),
                 speed: self.short(row, Field::Speed).map(|s| speed_of(&s)),
                 ip: self.short(row, Field::Address),
                 notes: self.cell(row, Field::Notes).and_then(long),
@@ -1001,7 +1012,7 @@ impl Table {
             }
         }
         if virtual_ports > 0 {
-            plan.notes.add(format!(
+            plan.left_out.add(format!(
                 "{} left out, for no cable goes into one.",
                 count(virtual_ports, "virtual port was", "virtual ports were")
             ));
@@ -1187,18 +1198,22 @@ impl Table {
         Err(format!("no port of {} is named", found(text)?.name).into())
     }
 
-    fn vlan_number(&self, row: &[String], n: usize, plan: &mut Plan, otherwise: &str) -> Option<i64> {
-        let text = self.cell(row, Field::Vlan)?;
-        let Some(number) = vlan_number(text) else {
-            plan.notes.add(format!("Row {n}: VLAN \"{}\" is not a number, so {otherwise}.", tidy(text, 60)));
-            return None;
-        };
+    fn vlan_or_blank(&self, row: &[String], n: usize, plan: &mut Plan, otherwise: &str) -> Option<i64> {
+        let number = self.vlan_number(row, n, plan);
+        number.map_err(|why| plan.notes.add(format!("{why}, so {otherwise}."))).ok().flatten()
+    }
+
+    /// The number, if a row has one, or what stands there instead.
+    fn vlan_number(&self, row: &[String], n: usize, plan: &mut Plan) -> Result<Option<i64>, String> {
+        let Some(text) = self.cell(row, Field::Vlan) else { return Ok(None) };
+        let not_one = || format!("Row {n}: VLAN \"{}\" is not a number", tidy(text, 60));
+        let number = vlan_number(text).ok_or_else(not_one)?;
         if !(1..=4094).contains(&number) {
             plan.notes.add(format!(
                 "Row {n}: VLAN {number} is outside 1 to 4094. It is kept, but will be flagged."
             ));
         }
-        Some(number)
+        Ok(Some(number))
     }
 
     fn plan_subnets(&self, document: &Document, plan: &mut Plan) {
@@ -1218,7 +1233,7 @@ impl Table {
             let subnet = Subnet {
                 name: self.short(row, Field::Name),
                 gateway: self.short(row, Field::Gateway),
-                vlan_id: self.vlan_number(row, n, plan, &format!("{cidr} is added without one")),
+                vlan_id: self.vlan_or_blank(row, n, plan, &format!("{cidr} is added without one")),
                 zone: self.short(row, Field::Zone),
                 notes: self.cell(row, Field::Notes).and_then(long),
                 ..Subnet::new(cidr.clone())
@@ -1243,13 +1258,16 @@ impl Table {
         let have: HashMap<i64, &Vlan> = document.vlans.iter().map(|v| (v.vlan_id, v)).collect();
         for (i, row) in self.rows.iter().enumerate() {
             let n = self.number(i);
-            if self.cell(row, Field::Vlan).is_none() {
-                plan.skip(format!("Row {n} has no VLAN number, so it was skipped."));
-                continue;
-            }
-            let Some(number) = self.vlan_number(row, n, plan, "the row was skipped") else {
-                plan.skipped += 1;
-                continue;
+            let number = match self.vlan_number(row, n, plan) {
+                Ok(Some(number)) => number,
+                Ok(None) => {
+                    plan.skip(format!("Row {n} has no VLAN number, so it was skipped."));
+                    continue;
+                }
+                Err(why) => {
+                    plan.skip(format!("{why}, so the row was skipped."));
+                    continue;
+                }
             };
             let name = self.short(row, Field::Name);
             let id = format!("row|{n}");
@@ -1710,6 +1728,9 @@ mod tests {
         };
         let many = ["Server 1 server", "Server 2 server", "Edge box generic"];
         assert_eq!(names("Item\tQty\nServer\t2\nEdge box\t1\n"), many);
+        // The words of a pasted parts list are known here too.
+        assert_eq!(names("Item,Qty\nCore switch,1\n"), ["Core switch switch"]);
+        assert_eq!(names("Name,Type\ncs-1,Core switch\n"), ["cs-1 switch"]);
         assert_eq!(names("Qty,Description\n2 pcs,Server\n,Edge box\nx,\n"), many);
         // The number of the line is no name.
         assert_eq!(names("Item;Description;Qty\n1;Server;2\n2.;Edge box;1\n"), many);
@@ -1746,12 +1767,15 @@ mod tests {
         assert_eq!(said("Router"), Some("two is not a whole number, one is added"));
         assert_eq!((said("Printer 2"), said("NAS")), (None, None));
         assert_eq!(
-            preview.notes[..preview.amounts],
+            (preview.amounts, preview.left_out.as_slice()),
+            (5, ["Row 5 asks for 0 of Camera, so it was skipped.".to_owned()].as_slice())
+        );
+        assert_eq!(
+            preview.notes,
             [
                 "Row 2: \"1.5\" is not a whole number, so one Server is added.",
                 "Row 3: \"-3\" is not a whole number, so one Switch is added.",
                 "Row 4: \"two\" is not a whole number, so one Router is added.",
-                "Row 5 asks for 0 of Camera, so it was skipped.",
                 "Row 6 asks for 250 of Laptop, and 100 are added.",
             ]
         );

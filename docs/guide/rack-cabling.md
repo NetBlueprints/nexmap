@@ -12,7 +12,7 @@ Cable port to port, as it will be in life. NexMap draws each cable along the cab
 
 Ports in use have a lit ring. Point at a port to see what it is and whether it is free, and at a cable to see its kind, length, ends and modules. Where they cross, you get what is in front. A free port behind a cable is still a port: drag from it. While you hold a cable, ports it does not fit are faded. If you try one, NexMap says why, and what would work.
 
-**Cable tool** (<kbd>W</kbd>) saves you from hitting small ports. While it is on, drag from one device to another, and each takes its first free port that fits. That works for power cords as well: drag from a strip or a transfer switch to a device, or the other way.
+**Cable tool** (<kbd>W</kbd>) saves you from hitting small ports. While it is on, drag from one device to another, and each takes its first free port that fits. A power cord takes the nearest free outlet, unless the [lists](rack-handoff.md) plan another one for it. Drag from a strip or a transfer switch to a device, or the other way.
 
 ## Cable many ports
 
@@ -146,7 +146,7 @@ Put a horizontal manager within three units of the gear, and cords go through it
 
 ## Lengths
 
-**Estimate cable lengths** fills in every cable that has none, from where the gear sits. It allows for slack, and rounds up to lengths that are sold: 0.5, 1, 1.5, 2, 3, 5 metres and so on, or 1, 2, 3, 5, 7, 10 feet. It never changes a length you typed.
+**Estimate cable lengths** fills in every cable that has none. It measures the way from port to port as the cable is drawn in 3D: out to the side, up or down, and over the racks to another one. An outlet at the top of a tall power strip counts from up there. It allows 30 cm for slack, and rounds up to lengths that are sold: 0.5, 1, 1.5, 2, 3, 5 metres and so on, or 1, 2, 3, 5, 7, 10 feet. It never changes a length that is there already, whether you typed it or an earlier version of NexMap estimated it. To have one estimated anew, empty its **Length** and choose **Estimate cable lengths** again.
 
 Lengths are in metres, or in feet where people use feet. **Cable lengths** in the [settings](settings.md#canvas) changes that. A length keeps its real size when you do: 10 ft becomes 3.05 m. You can also type the unit, such as `10 ft` or `3 m`, whichever you use.
 

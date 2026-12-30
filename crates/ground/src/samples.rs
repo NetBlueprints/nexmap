@@ -103,6 +103,7 @@ pub fn office() -> Document {
     ] {
         device(d, id, name, kind, Some("meeting"));
     }
+    d.devices.update("tablet", |t| t.look = Some("tablet".into()));
     device(d, "spare", "Camera 3", DeviceType::Camera, None);
     device(d, "line", "Internet", DeviceType::Isp, None);
     doc

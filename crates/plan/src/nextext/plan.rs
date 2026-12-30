@@ -648,6 +648,15 @@ mod tests {
     }
 
     #[test]
+    fn a_tablet_is_no_smartphone_and_what_is_said_of_its_look_counts() {
+        let parsed = parse("tablet T\nsmartphone P\ntablet S look=handheld-scanner\n");
+        let made = plan(&Document::new("New"), &parsed).add_devices;
+        let looks: Vec<_> = made.iter().map(|d| d.shown_look().unwrap().key).collect();
+        assert_eq!((looks[0], looks[1]), ("tablet", "phone"), "{looks:?}");
+        assert_ne!(looks[2], "tablet");
+    }
+
+    #[test]
     fn unedited_text_changes_nothing() {
         let mut doc = branch();
         let before = doc.clone();

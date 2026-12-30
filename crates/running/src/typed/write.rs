@@ -276,6 +276,8 @@ impl<'a> Book<'a> {
         // "NAS" stays as it is, and "Access point" is no name.
         let small = if label.chars().any(char::is_lowercase) { label.to_lowercase() } else { label.clone() };
         let words = [small, label, kind.as_str().to_owned()];
+        let is_tablet = kind == DeviceType::Mobile && own.look.as_deref() == Some("tablet");
+        let words = if is_tablet { ["tablet".to_owned(), words[1].clone(), words[2].clone()] } else { words };
         let word = words.iter().find(|w| device_word(w).as_ref() == Some(&kind));
         match (kind == DeviceType::Generic, word) {
             (true, _) => said.push("device".into()),

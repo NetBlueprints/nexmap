@@ -29,6 +29,21 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - After a click on the tab of a rack or a room, Ctrl+V and all other keys work at once. Before, one had to click the
   drawing first.
 
+### Fixed
+
+- **Cable lengths go by where the port is.** They were taken from the lowest unit of each device, so a cord to the top of a
+  tall power strip came out far too short, and one to the outlet beside it too long. The way is now measured from port to
+  port, as the cable is drawn in 3D, plus slack. Lengths that a design has already stay as they are, those that were
+  estimated too: empty the ones you want estimated anew. Moving an end estimates it again, unless you typed the length.
+- The next power cord goes to the nearest free outlet that fits, for the second input of a transfer switch too, and it is
+  the one that the plan and the lists name. The list of power cords names it as well, as "not plugged in".
+- **Import a spreadsheet** knows the words that **Paste a parts list** knows, such as "Core switch".
+- A "Tablet" in an import, in NexText or in the list of Lifelines is a tablet, so "every tablet" finds it, and "every smartphone" does not.
+- An import lists what it leaves out apart from what it adds with a remark, both in the order of the sheet.
+- The test of a feed counts a transfer switch among the units that stay up, as it did among those that lose power.
+- Undoing **Add rack gear to the diagram** clears the selection and goes back to what you saw before.
+- The guide says how to start NexMap from the `.tar.gz`, and that a rule about workstations stands beside one about PCs.
+
 ## 0.7.3
 
 Small things that the last tests of 0.7.2 found.

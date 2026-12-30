@@ -22,12 +22,16 @@ use crate::{
     layout::{CHANNEL_MM, Row, UNIT_MM},
     parts::supplies_of,
     placement::{Fixing, Slot},
-    power::{RackPower, is_battery, is_outlet, keep_feeds, leads, planned_feeds, share_feeds},
+    power::{
+        RackPower, is_battery, is_outlet, keep_feeds, leads, nearest_outlet, planned_feeds, share_feeds,
+    },
     solid::Seat,
     trace::Wiring,
 };
 
+mod lengths;
 mod ways;
+pub use lengths::{Lengths, fill_lengths, stock_length, stock_lengths};
 pub(crate) use ways::{End, Way, Ways};
 
 /// A horizontal manager holds the cords of gear up to this many units away.
@@ -184,77 +188,6 @@ impl Lanes {
     }
 }
 
-/// Lengths patch cables are sold in, in feet or in metres.
-pub fn stock_lengths(unit: LengthUnit) -> [f64; 10] {
-    match unit {
-        LengthUnit::Feet => [1., 2., 3., 5., 7., 10., 15., 25., 35., 50.],
-        LengthUnit::Metres => [0.5, 1., 1.5, 2., 3., 5., 7.5, 10., 15., 20.],
-    }
-}
-
-/// The shortest cable on sale that is at least this many feet, or the longest one. In
-/// feet, as files have it, and a round number in `unit`.
-pub fn stock_length(feet: f64, unit: LengthUnit) -> f64 {
-    let stock = stock_lengths(unit).map(|length| unit.to_feet(length));
-    stock.into_iter().find(|s| feet <= *s).unwrap_or(stock[9])
-}
-
-/// Estimates cable lengths from where gear sits.
-pub struct Lengths<'a> {
-    fleet: &'a Fleet<'a>,
-    unit: LengthUnit,
-}
-
-impl<'a> Lengths<'a> {
-    pub fn new(fleet: &'a Fleet<'a>, unit: LengthUnit) -> Self {
-        Self { fleet, unit }
-    }
-
-    /// Feet of cable between two devices, rounded up to a length on sale. `None`
-    /// unless both are racked, and in one area: nobody can tell from the row how far one
-    /// room is from another. It allows for the height between them, 2.5 ft for
-    /// each cabinet crossed, and slack at the ends.
-    pub fn between(&self, a: &Id, b: &Id) -> Option<f64> {
-        Some(stock_length(self.needed(a, b)?, self.unit))
-    }
-
-    /// Whether a length is what would be estimated, in one unit or the other.
-    pub(crate) fn is_estimate(&self, feet: f64, a: &Id, b: &Id) -> bool {
-        let needed = self.needed(a, b);
-        needed.is_some_and(|n| LengthUnit::ALL.iter().any(|unit| stock_length(n, *unit) == feet))
-    }
-
-    fn needed(&self, a: &Id, b: &Id) -> Option<f64> {
-        let place = |id: &Id| {
-            let device = self.fleet.device(id)?;
-            Some((self.fleet.place_of(device.rack_id.as_ref()?.as_str())?, device.ru?))
-        };
-        let ((rack_a, ru_a), (rack_b, ru_b)) = (place(a)?, place(b)?);
-        if self.fleet.area_at(rack_a) != self.fleet.area_at(rack_b) {
-            return None;
-        }
-        let height = (i64::from(ru_a) - i64::from(ru_b)).unsigned_abs() as f64 * 1.75 / 12.;
-        let across = rack_a.abs_diff(rack_b) as f64 * 2.5;
-        let slack = if rack_a == rack_b { 3. } else { 6. };
-        Some(height + across + slack)
-    }
-}
-
-/// Fills in the length of every cable that has none and can be estimated.
-/// Lengths already recorded are kept. Returns how many were filled.
-pub fn fill_lengths(document: &mut Document, unit: LengthUnit) -> usize {
-    let fleet = Fleet::new(document);
-    let lengths = Lengths::new(&fleet, unit);
-    let missing = document.rack_cables.iter().filter(|c| c.length_ft.is_none());
-    let found: Vec<(Id, f64)> = missing
-        .filter_map(|c| Some((c.id.clone(), lengths.between(&c.a_end.device_id, &c.b_end.device_id)?)))
-        .collect();
-    for (id, feet) in &found {
-        document.rack_cables.update(id.as_str(), |c| c.length_ft = Some(*feet));
-    }
-    found.len()
-}
-
 /// Why two ports cannot be joined.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum ConnectError {
@@ -358,9 +291,8 @@ pub fn move_end(
     let lengths = Lengths::new(&fleet, unit);
     let old = document.rack_cables.get(cable).ok_or(ConnectError::NoPort)?;
     let (from, far) = plug.of(old);
-    let estimated =
-        old.length_ft.is_none_or(|feet| lengths.is_estimate(feet, &from.device_id, &far.device_id));
-    let length = lengths.between(&to.device_id, &far.device_id);
+    let estimated = old.length_ft.is_none_or(|feet| lengths.is_estimate(feet, from, far));
+    let length = lengths.between(&to, far);
     document.rack_cables.update(cable, |c| {
         match plug {
             Plug::A => c.a_end = to,
@@ -506,20 +438,15 @@ fn next_cords(document: &Document, supply: &PortRef, outlet: &PortRef) -> Option
         let own = |i: usize| (i == first).then_some(on);
         share_feeds(&(0..supplies.len()).map(own).collect::<Vec<_>>())
     };
-    let gap = |s: &Device| s.ru.unwrap_or(1).abs_diff(unit.ru.unwrap_or(1));
     let on_feed = |feed: Feed| {
         let only = Feed::BOTH.map(|f| f == feed);
         if here == only {
             return vec![source];
         }
         let own = document.devices.iter().filter(|d| d.rack_id.is_some() && d.rack_id == unit.rack_id);
-        let mut out: Vec<&Device> = own
-            .filter(|d| d.id != unit.id && !is_transfer_switch(d) && (is_pdu(d) || is_battery(d)))
+        own.filter(|d| d.id != unit.id && !is_transfer_switch(d) && (is_pdu(d) || is_battery(d)))
             .filter(|d| leads.feeds_on(&d.id) == only)
-            .collect();
-        // A UPS is where a strip is plugged in, and comes after the strips.
-        out.sort_by_key(|d| (!is_pdu(d), gap(d)));
-        out
+            .collect()
     };
     let sources = Feed::BOTH.map(on_feed);
     // With no strip in the rack a transfer switch is all there is.
@@ -548,17 +475,21 @@ fn next_cords(document: &Document, supply: &PortRef, outlet: &PortRef) -> Option
         if used.contains(&from) {
             continue;
         }
-        let takes = Some(connector(unit, inlet));
+        let takes = connector(unit, inlet);
         let sources = &sources[feeds[i] as usize];
         let own = plan.as_ref().and_then(|plan| plan.cord_in(&unit.id, &supplies[i].part.id));
         let planned = own.and_then(|cord| {
-            let plug = cord.plug.as_ref()?;
+            let plug = plan.as_ref()?.outlet_for(cord)?;
             let source = sources.iter().find(|s| s.id == plug.strip)?;
             let port = connector(source, source.interface(plug.port.as_str())?);
             let at = PortRef { device_id: plug.strip.clone(), iface_id: plug.port.clone() };
-            (!used.contains(&at) && takes.is_some_and(|takes| fits(port, takes))).then_some(at)
+            (!used.contains(&at) && fits(port, takes)).then_some(at)
         });
-        let free = |used: &HashSet<PortRef>| sources.iter().find_map(|s| first_free(s, used, takes));
+        // A UPS is where a strip is plugged in, and comes after the strips.
+        let free = |used: &HashSet<PortRef>| {
+            let (strips, batteries): (Vec<&Device>, Vec<&Device>) = sources.iter().partition(|s| is_pdu(s));
+            [strips, batteries].iter().find_map(|on| nearest_outlet(on, unit, used, takes))
+        };
         // The lists say that no outlet is free for it.
         let is_full = own.is_some_and(|c| plan.as_ref().is_some_and(|p| p.finds_no_outlet(c)));
         let Some(to) = planned.or_else(|| if is_full { None } else { free(&(&used | &meant)) }) else {
@@ -599,7 +530,7 @@ pub fn connect(
     unit: LengthUnit,
 ) -> Result<Id, ConnectError> {
     check_connect(document, &a, &b)?;
-    let length = Lengths::new(&Fleet::new(document), unit).between(&a.device_id, &b.device_id);
+    let length = Lengths::new(&Fleet::new(document), unit).between(&a, &b);
     let cable = RackCable { length_ft: length, ..RackCable::new(a, b, colour) };
     let id = cable.id.clone();
     document.rack_cables.insert(cable);
@@ -918,43 +849,6 @@ mod tests {
     }
 
     #[test]
-    fn a_length_covers_the_run_and_rounds_up_to_one_on_sale() {
-        assert_eq!([0.5, 4., 10., 999.].map(|feet| stock_length(feet, Feet)), [1., 5., 10., 50.]);
-        let far = Device { rack_id: Some("r2".into()), ..gear("c", 12) };
-        let doc = document(
-            [rack("r1", 42), rack("r2", 42)],
-            [
-                gear("a", 10),
-                gear("b", 12),
-                far,
-                device("off", Switch),
-                gear("x", i32::MIN),
-                gear("y", i32::MAX),
-            ],
-            [],
-        );
-        let fleet = Fleet::new(&doc);
-        let feet = |a: &str, b: &str| Lengths::new(&fleet, Feet).between(&a.into(), &b.into());
-        assert_eq!((feet("a", "b"), feet("a", "c"), feet("a", "off")), (Some(5.), Some(10.), None));
-        // In metres it is a length sold in metres, still kept in feet.
-        let metres = Lengths::new(&fleet, LengthUnit::Metres).between(&"a".into(), &"b".into());
-        assert_eq!(metres.map(|feet| LengthUnit::Metres.text(feet)), Some("1.5 m".into()));
-        assert_eq!(feet("x", "y"), Some(50.));
-    }
-
-    #[test]
-    fn filling_lengths_keeps_those_already_recorded() {
-        let mut cables = cords("a", "b", 2);
-        cables[0].length_ft = Some(99.);
-        cables[1].length_ft = None;
-        let mut doc = document([rack("r1", 42)], [gear("a", 40), gear("b", 30)], cables);
-        assert_eq!(fill_lengths(&mut doc, Feet), 1);
-        assert_eq!(doc.rack_cables.at(0).unwrap().length_ft, Some(99.));
-        assert_eq!(doc.rack_cables.at(1).unwrap().length_ft, Some(5.));
-        assert_eq!(fill_lengths(&mut doc, Feet), 0);
-    }
-
-    #[test]
     fn a_port_takes_one_cable() {
         let mut doc = document([rack("r1", 42)], [gear("a", 1), gear("b", 2)], []);
         connect(&mut doc, at("a", "a-0"), at("b", "b-0"), DEFAULT_COLOUR, Feet).unwrap();
@@ -1065,7 +959,7 @@ mod tests {
     #[test]
     fn an_end_moves_to_a_free_port_and_the_other_stays() {
         let mut doc = two();
-        let old = Lengths::new(&Fleet::new(&doc), Feet).between(&"a".into(), &"b".into());
+        let old = Lengths::new(&Fleet::new(&doc), Feet).between(&at("a", "a-0"), &at("b", "b-0"));
         doc.rack_cables.update("1", |c| c.length_ft = old);
         assert_eq!(move_end(&mut doc, "1", Plug::B, at("c", "c-4"), Feet), Ok(true));
         let moved = doc.rack_cables.get("1").unwrap().clone();
@@ -1107,6 +1001,89 @@ mod tests {
         doc.devices.insert(strip("pb", PowerFeed::B, 8, 11));
         let next = following(&doc, &from, &to);
         assert_eq!((next.len(), next[0].1.device_id.as_str()), (1, "pb"));
+    }
+
+    /// Draws the first input of a transfer switch where the plan has it. The other one was offered
+    /// the first outlet of its strip then, at the far end of the rack.
+    #[test]
+    fn a_half_drawn_transfer_switch_is_offered_the_outlet_that_the_lists_name() {
+        use crate::schedules::{Scope, power_cord_rows};
+        use nexmap_model::PowerFeed;
+        let add = |doc: &mut Document, key: &str, ru: i32| {
+            let gear = crate::catalogue::gear(key).unwrap();
+            crate::placement::mount_new(doc, gear, "r1", &gear.slot(ru, gear.span)).ok()
+        };
+        let (mut looked, mut stays) = (0, 0);
+        for seed in 0..400 {
+            let mut dice = Dice(seed);
+            // The first one is as it was found: the switch at U3 beside outlet 24 of 24.
+            let (ru, outlets) =
+                if seed == 0 { (3, 24) } else { (1 + dice.below(40) as i32, 4 + dice.below(30)) };
+            let strips = [strip("pa", PowerFeed::A, outlets, 42), strip("pb", PowerFeed::B, outlets, 42)];
+            let mut doc = document([rack("r1", 42)], strips, []);
+            let Some(switch) = add(&mut doc, "transfer", ru) else { continue };
+            for _ in 0..if seed == 0 { 0 } else { dice.below(12) } {
+                add(&mut doc, ["server-1u", "server-2u", "sw-24"][dice.below(3)], 1 + dice.below(40) as i32);
+            }
+            let planned = |doc: &Document| {
+                let fleet = Fleet::new(doc);
+                let rack = doc.racks.get("r1").unwrap();
+                RackPower::with_leads(rack, fleet.gear_in("r1"), &leads(doc))
+            };
+            let inlet = |doc: &Document, supply: &Id| {
+                let port = doc.devices.get(switch.as_str()).unwrap().ports_of(supply).next().unwrap();
+                PortRef { device_id: switch.clone(), iface_id: port.id.clone() }
+            };
+            let whole = planned(&doc);
+            let into = whole.into_switches();
+            // Either input first.
+            let first = &into[dice.below(2)];
+            let other = into.iter().find(|c| c.supply != first.supply).unwrap();
+            let (Some(plug), Some(meant)) = (&first.plug, &other.plug) else { continue };
+            let from = inlet(&doc, first.supply.as_ref().unwrap());
+            let to = PortRef { device_id: plug.strip.clone(), iface_id: plug.port.clone() };
+            connect(&mut doc, from.clone(), to.clone(), DEFAULT_COLOUR, Feet).unwrap();
+            let next = following(&doc, &from, &to);
+            let now = planned(&doc);
+            let own = now.cord_in(&switch, other.supply.as_ref().unwrap()).unwrap();
+            assert!(own.plug.is_none() && !own.drawn, "until it is drawn nothing comes in there");
+            // Gear that was planned in the switch may have the outlet now.
+            let Some(outlet) = now.outlet_for(own) else {
+                assert_eq!(next, [], "seed {seed}");
+                continue;
+            };
+            stays += usize::from(outlet == meant);
+            let is_there = PortRef { device_id: outlet.strip.clone(), iface_id: outlet.port.clone() };
+            assert_eq!(next, [(inlet(&doc, other.supply.as_ref().unwrap()), is_there)], "seed {seed}");
+            let name = &doc.devices.get(switch.as_str()).unwrap().name;
+            let rows = power_cord_rows(&doc, Scope::All);
+            let row = rows.iter().find(|r| r.device == *name && r.cord == "not plugged in").unwrap();
+            assert_eq!((&row.strip, &row.outlet), (&outlet.strip.to_string(), &outlet.outlet), "seed {seed}");
+            assert!(seed > 0 || meant.outlet == "C13-23" && outlet == meant, "{meant:?} {outlet:?}");
+            looked += 1;
+        }
+        assert!(looked > 200 && stays * 10 > looked * 9, "{stays} of {looked}");
+    }
+
+    /// With no plan to go by it is the nearest one that fits, not the first in the list.
+    #[test]
+    fn a_power_cord_is_offered_the_nearest_outlet_that_it_fits() {
+        use nexmap_model::PowerFeed;
+        let mut pdu = strip("pa", PowerFeed::A, 24, 42);
+        for (i, port) in pdu.interfaces.iter_mut().enumerate() {
+            let size = if i == 22 { "C19" } else { "C13" };
+            (port.name, port.kind) =
+                (format!("{size}-{}", i + 1), Some(format!("{size} outlet").as_str().into()));
+        }
+        let unit = racked("s", Server, 3, 1);
+        let inlet = Interface { kind: Some("C14 inlet".into()), ..Interface::new("PSU 1") };
+        let takes = connector(&unit, &inlet);
+        let near = |used: &[&str]| {
+            let used = used.iter().map(|p| at("pa", p)).collect();
+            nearest_outlet(&[&pdu], &unit, &used, takes).unwrap().iface_id.to_string()
+        };
+        assert_eq!(near(&[]), "pa-o24", "the large one is nearer, and for what needs it");
+        assert_eq!(near(&["pa-o24"]), "pa-o22");
     }
 
     #[test]

@@ -248,7 +248,7 @@ fn netbox_devices_keep_role_model_site_and_address() {
     let fw = named(&doc, "fw-1");
     assert_eq!((&fw.device_type, fw.location.as_deref()), (&DeviceType::Firewall, None));
     assert_eq!(preview.skipped, 2);
-    assert_eq!(preview.notes[0], "Entry 2 is not a device, so it was skipped.");
+    assert_eq!(preview.left_out[0], "Entry 2 is not a device, so it was skipped.");
 }
 
 #[test]
@@ -316,8 +316,8 @@ fn topology_files_keep_good_rows_and_explain_the_rest() {
     assert_eq!(links(&doc), ["7: - R1:", "R1: - SW1:"]);
     assert_eq!(named(&doc, "R1").management_ip.as_deref(), Some("10.0.0.1"));
     assert_eq!(preview.skipped, 7);
-    assert_eq!(preview.notes[0], "Device 2 is not a device, so it was skipped.");
-    assert_eq!(preview.notes[3], "Link 2 is not a link, so it was skipped.");
+    assert_eq!(preview.left_out[0], "Device 2 is not a device, so it was skipped.");
+    assert_eq!(preview.left_out[3], "Link 2 is not a link, so it was skipped.");
     assert!(said(&preview, "2 links name a device that is not in the file"));
 
     let (doc, preview) = import(r#"{"devices":[{"name":"R1"}],"links":{"a":1}}"#, &empty());
@@ -336,8 +336,10 @@ fn a_topology_link_to_a_repeated_name_is_not_guessed_at() {
     );
     let preview = read_text(&json, &empty()).unwrap();
     assert_eq!(preview.skipped, 2000);
-    assert!(preview.notes[0].contains("matches 2000 devices") && preview.notes[0].contains("and 1995 more"));
-    assert!(preview.notes.concat().len() < 200_000);
+    assert!(
+        preview.left_out[0].contains("matches 2000 devices") && preview.left_out[0].contains("and 1995 more")
+    );
+    assert!(preview.left_out.concat().len() < 200_000);
 }
 
 #[test]
@@ -528,7 +530,10 @@ fn a_password_in_a_drawing_is_in_no_word_of_the_preview() {
         assert!(!words.contains("Zebra99x"), "{words}");
     }
     let told: Vec<&str> = preview.withheld.iter().map(|w| w.words.as_str()).collect();
-    assert!(told.len() >= 3 && !format!("{told:?}{:?}", preview.notes).contains("Zebra99x"), "{told:?}");
+    assert!(
+        told.len() >= 3 && !format!("{told:?}{:?}{:?}", preview.notes, preview.left_out).contains("Zebra99x"),
+        "{told:?}"
+    );
     assert!(!nexmap_model::to_json(&doc).unwrap().contains("Zebra99x"));
 }
 

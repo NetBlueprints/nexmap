@@ -255,10 +255,11 @@ pub struct PowerCordRow {
     pub device: String,
     pub units: String,
     pub feed: String,
-    /// The strip, or "no free outlet", "not plugged in" for the second input of a transfer switch, or "no strip on feed B" where there is none to have one.
+    /// The strip, or "no free outlet", or "no strip on feed B" where there is none to have one.
     pub strip: String,
     pub outlet: String,
-    /// "drawn", or "planned" where nobody has drawn it and the outlet is the one it counts as in.
+    /// "drawn", "planned" where nobody has drawn it and the outlet is the one it counts as in, or
+    /// "not plugged in" for the second input of a transfer switch, with the outlet to put it in.
     pub cord: &'static str,
 }
 
@@ -301,8 +302,12 @@ pub fn power_cord_rows(document: &Document, scope: Scope) -> Vec<PowerCordRow> {
                 // Nothing says where it goes, with only a transfer switch drawn.
                 None if power.strips.is_empty() => continue,
                 None if power.finds_no_outlet(cord) => ("no free outlet".to_owned(), String::new()),
-                // Beside an input that is drawn, one that is not counts as nothing.
-                None if power.has_strip(cord.feed) => ("not plugged in".to_owned(), String::new()),
+                // Beside an input that is drawn, one that is not counts as nothing. The outlet is
+                // the one to put it in.
+                None if power.has_strip(cord.feed) => match power.outlet_for(cord) {
+                    Some(plug) => (fleet.name(&plug.strip).to_owned(), plug.outlet.clone()),
+                    None => ("not plugged in".to_owned(), String::new()),
+                },
                 None => (format!("no strip on feed {}", cord.feed), String::new()),
             };
             rows.push(PowerCordRow {
@@ -315,6 +320,7 @@ pub fn power_cord_rows(document: &Document, scope: Scope) -> Vec<PowerCordRow> {
                 cord: match cord {
                     c if c.drawn => "drawn",
                     c if c.plug.is_some() => "planned",
+                    c if power.outlet_for(c).is_some() => "not plugged in",
                     _ => "",
                 },
             });
