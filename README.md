@@ -55,6 +55,11 @@ office or a data centre, and it works without an account or a connection.
 | Arch, CachyOS, Manjaro | `.pkg.tar.zst` |
 | Any Linux | `.AppImage` or `.flatpak` |
 
+> [!NOTE]
+> **The Microsoft Store can be behind.** New versions are sent there by hand, so they arrive later
+> than here, and some are skipped. Sorry about that. If enough people use the Store version and ask
+> for it, this may become automatic. For every version as soon as it is out, use the `.exe`.
+
 The Windows installer and the macOS version are not signed yet, so the system warns you the first
 time. The release notes say how to open them.
 

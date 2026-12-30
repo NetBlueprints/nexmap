@@ -29,9 +29,11 @@ For Windows 11, or Windows 10 version 1809 or newer.
 1. Open **[NexMap in the Microsoft Store](https://apps.microsoft.com/detail/9n696c7gwktl)**, or open **Microsoft Store** from the Start menu and search for **NexMap**, by Net Blueprints.
 2. Choose **Get**. There is no warning and no question for an administrator.
 
-NexMap is then in the Start menu, `.nexmap` files open with it, and the Store brings new versions by itself. The Store counts one higher in front: version 0.7.3 is 1.7.3 there. **Help**, **About** has NexMap's own number.
+NexMap is then in the Start menu, `.nexmap` files open with it, and Windows installs new versions once the Store has them. The Store counts one higher in front: version 0.7.3 is 1.7.3 there. **Help**, **About** has NexMap's own number.
 
-It is the same app as the one below. You can change from one to the other, or have both: see [The Store and the installer](update.md#the-store-and-the-installer).
+**The Store can be behind.** New versions are sent to the Store by hand, so they arrive there later than on the download page, and some are skipped. Sorry about that. If enough people use the Store version and [ask for it](https://github.com/NetBlueprints/nexmap/issues), this may become automatic. If you want every version as soon as it is out, use the installer below.
+
+Apart from that it is the same app as the one below. You can change from one to the other, or have both: see [The Store and the installer](update.md#the-store-and-the-installer).
 
 ### With the installer
 
