@@ -13,7 +13,7 @@ You need not write down everything. What you leave open is listed under **Not wr
 > [!TIP]
 > If you never want to see this side, switch off **Lifelines: what runs on the machines** in the [settings](settings.md#canvas). Nothing new of it is offered then, not in the search either. Projects that have services keep it.
 
-If you know most of it already, the quickest way is a list: see [Type in what there is](typing.md).
+If you know most of it already, the quickest way is a list: see [Type in what there is](typing.md). If you have it in Excel, see [Import a table of services](import-services.md).
 
 ## Add a service
 

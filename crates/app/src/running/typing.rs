@@ -16,7 +16,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_import::looks_like_compose;
+use nexmap_import::{find_services, looks_like_compose};
 use nexmap_library::VersionReason;
 use nexmap_model::{Care, DeviceType, Secret, blanked, hidden, secrets};
 use nexmap_running::typed::{self, Told, What};
@@ -37,8 +37,12 @@ use crate::{
 /// Something was added.
 pub struct TypedIn;
 
-/// It turned out to be a Compose file, which has a window of its own.
-pub struct IsCompose(pub String);
+/// It turned out to be something that has a window of its own.
+pub enum Elsewhere {
+    Compose(String),
+    /// A table of services, copied from a spreadsheet.
+    Table(String),
+}
 
 /// What was typed and not added, by the design it is for. It is never written to a file, as
 /// nobody has looked it over yet.
@@ -85,7 +89,7 @@ pub struct TypedView {
 
 impl EventEmitter<Dismissed> for TypedView {}
 impl EventEmitter<TypedIn> for TypedView {}
-impl EventEmitter<IsCompose> for TypedView {}
+impl EventEmitter<Elsewhere> for TypedView {}
 
 impl Focusable for TypedView {
     /// One can begin to type as soon as it is there.
@@ -139,7 +143,7 @@ impl TypedView {
         let events = cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::Change) {
                 (this.leaves, this.again) = (false, false);
-                if this.is_compose(cx) {
+                if this.goes_elsewhere(cx) {
                     return;
                 }
                 this.go_on(window, cx);
@@ -194,16 +198,24 @@ impl TypedView {
         &self.told
     }
 
-    /// A Compose file is read by what knows how, which keeps no passwords.
-    fn is_compose(&mut self, cx: &mut Context<Self>) -> bool {
+    /// A Compose file and a table are read by what knows how, which keeps no passwords.
+    fn goes_elsewhere(&mut self, cx: &mut Context<Self>) -> bool {
         let text = self.text.read(cx).value().to_string();
-        let is_one = looks_like_compose(&text);
-        if is_one {
+        if looks_like_compose(&text) {
             // Not even for the next time.
             forget_unfinished(&self.session, cx);
-            cx.emit(IsCompose(text));
+            cx.emit(Elsewhere::Compose(text));
+            return true;
         }
-        is_one
+        let Some(at) = find_services(&text) else { return false };
+        let (typed, table) = text.split_at(at);
+        forget_unfinished(&self.session, cx);
+        // What was typed above it is still there the next time.
+        if !typed.trim().is_empty() {
+            cx.default_global::<Unfinished>().0.insert(self.session.entity_id(), typed.to_owned());
+        }
+        cx.emit(Elsewhere::Table(table.to_owned()));
+        true
     }
 
     /// Half a word is no mistake.

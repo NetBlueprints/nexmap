@@ -48,7 +48,7 @@ use crate::{
     project::{self, Kept, OldCopies, OriginalKept, Project, SaveState, StateChanged},
     rack::{Changes, PartsEditor, RackDesigner, RackEvent, ShowChange},
     running::{
-        Face, IsCompose, RunningEvent, RunningView, TypeIn, TypedIn, TypedView, forget_unfinished,
+        Elsewhere, Face, RunningEvent, RunningView, TypeIn, TypedIn, TypedView, forget_unfinished,
         is_unfinished,
         plan::{ComposeAdded, ComposeView, looks_like_compose, mark_of},
     },
@@ -1747,7 +1747,15 @@ impl Shell {
         let view = cx.new(|cx| TypedView::new(session, window, cx));
         let events = vec![
             self.dismisses(&view, window, cx),
-            cx.subscribe_in(&view, window, move |this, _, IsCompose(text), window, cx| {
+            cx.subscribe_in(&view, window, move |this, _, event: &Elsewhere, window, cx| {
+                let text = match event {
+                    Elsewhere::Compose(text) => text,
+                    Elsewhere::Table(text) => {
+                        this.uncover(window, cx);
+                        let table = Incoming::Text(text.clone());
+                        return this.transfer.update(cx, |t, cx| t.import(Some(table), window, cx));
+                    }
+                };
                 let view = cx.new(|cx| ComposeView::new(compose_for.clone(), None, window, cx));
                 view.update(cx, |view, cx| {
                     view.moved();
@@ -2493,6 +2501,13 @@ pub(crate) fn transfers(window: &mut Window, cx: &mut Context<Shell>) -> Entity<
     let transfer = cx.new(|_| Transfer::new());
     cx.subscribe_in(&transfer, window, |this, _, event: &TransferEvent, window, cx| match event {
         TransferEvent::OpenProject(path) => this.open_path(path.clone(), window, cx),
+        // They are seen where they are drawn.
+        TransferEvent::Services(made) => {
+            this.turn_to(Side::Services, window, cx);
+            if let Some(running) = this.running() {
+                running.update(cx, |running, cx| running.show_added(made, cx));
+            }
+        }
         TransferEvent::Compose(text) => {
             this.open_compose(None, None, window, cx);
             if let Some(view) = this.on_top::<ComposeView>() {

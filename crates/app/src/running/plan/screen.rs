@@ -608,6 +608,17 @@ impl Plan {
             )
             .child(
                 way(
+                    "plan-way-table",
+                    Icon::Table,
+                    "Bring in a table",
+                    "From Excel, CSV or the clipboard: what runs where, and needs what",
+                )
+                .on_click(cx.listener(|_, _, window, cx| {
+                    window.dispatch_action(Box::new(crate::editor::Import), cx);
+                })),
+            )
+            .child(
+                way(
                     "plan-way-compose",
                     Icon::Import,
                     "Paste a Compose file",
@@ -641,7 +652,7 @@ fn more(menu: PopupMenu) -> PopupMenu {
         .menu_with_icon("Paste a Compose file", icon(Icon::Import), Box::new(act::ReadCompose))
         .menu_with_icon("What helps most?", icon(Icon::Health), Box::new(act::WhatHelps))
         .menu_with_icon("Add people", icon(Icon::People), Box::new(act::AddPeople))
-        .menu_with_icon("Import", icon(Icon::Import), Box::new(crate::editor::Import))
+        .menu_with_icon("Import a table or file", icon(Icon::Table), Box::new(crate::editor::Import))
         .menu_with_icon("Export", icon(Icon::Export), Box::new(crate::editor::Export))
         .menu_with_icon("Logo", icon(Icon::Image), Box::new(keys::EditLogo))
         .separator()

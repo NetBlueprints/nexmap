@@ -1,6 +1,9 @@
 //! Tables: comma, semicolon or tab separated text, and what its columns mean.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use nexmap_engine::{
     LengthUnit,
@@ -25,6 +28,7 @@ use crate::{
     },
     names::{NameIndex, NameMatch, describe_ambiguous},
     preview::{Change, Edit, Group, Plan, PortValues, grid, new_device},
+    services,
     text::{count, long, same_text, short, thousands, tidy},
 };
 
@@ -37,6 +41,7 @@ pub enum TableKind {
     Cables,
     Subnets,
     Vlans,
+    Services,
 }
 
 /// Something NexMap can store from a column.
@@ -83,6 +88,10 @@ pub enum Field {
     LengthUnit,
     Label,
     Quantity,
+    RunsOn,
+    Needs,
+    Priority,
+    ServicePorts,
 }
 
 impl Field {
@@ -130,11 +139,15 @@ impl Field {
             Self::LengthUnit => "Unit of length",
             Self::Label => "Label",
             Self::Quantity => "Quantity",
+            Self::RunsOn => "Runs on",
+            Self::Needs => "Needs",
+            Self::Priority => "Priority",
+            Self::ServicePorts => "Ports",
         }
     }
 }
 
-type Headings = &'static [(Field, &'static [&'static str])];
+pub(crate) type Headings = &'static [(Field, &'static [&'static str])];
 
 /// Rows of a list of parts that ask for more are more likely a slip than so much gear.
 const MOST_OF_ONE: usize = 100;
@@ -356,8 +369,8 @@ const VLANS: Headings = &[
 ];
 
 impl TableKind {
-    pub const ALL: [Self; 6] =
-        [Self::Devices, Self::Links, Self::Ports, Self::Cables, Self::Subnets, Self::Vlans];
+    pub const ALL: [Self; 7] =
+        [Self::Devices, Self::Links, Self::Ports, Self::Cables, Self::Subnets, Self::Vlans, Self::Services];
 
     fn headings(self) -> Headings {
         match self {
@@ -367,6 +380,7 @@ impl TableKind {
             Self::Cables => CABLES,
             Self::Subnets => SUBNETS,
             Self::Vlans => VLANS,
+            Self::Services => services::HEADINGS,
         }
     }
 
@@ -378,7 +392,7 @@ impl TableKind {
     /// Fields without which a row says nothing.
     fn required(self) -> &'static [Field] {
         match self {
-            Self::Devices => &[Field::Name],
+            Self::Devices | Self::Services => &[Field::Name],
             Self::Links | Self::Cables => &[Field::Source, Field::Target],
             Self::Ports => &[Field::Device, Field::Port],
             Self::Subnets => &[Field::Cidr],
@@ -388,10 +402,13 @@ impl TableKind {
 
     fn detect(headings: &[String]) -> Self {
         let keys: Vec<String> = headings.iter().map(|h| heading_key(h)).collect();
+        let of_services: Vec<String> = headings.iter().map(|h| services::heading(h)).collect();
         let has = |names: &[&str]| keys.iter().any(|k| names.contains(&k.as_str()));
         let links = guess_columns(Self::Links, headings);
         let cables = guess_columns(Self::Cables, headings);
-        if has(&["cidr", "subnet", "prefix", "range", "ip_range"]) {
+        if services::are_these(&of_services) {
+            Self::Services
+        } else if has(&["cidr", "subnet", "prefix", "range", "ip_range"]) {
             Self::Subnets
         } else if [Field::Source, Field::Target].iter().all(|f| cables.contains_key(f))
             && !has(&[
@@ -440,13 +457,16 @@ const SIGN_IN: [&str; 6] = ["pass", "pin", "login", "key", "community", "snmp"];
 const ACCOUNTS: [&str; 7] = ["admin", "administrator", "root", "user", "ubnt", "cisco", "pi"];
 
 /// `Mgmt. IP ` and `mgmt_ip` are the same heading.
-fn heading_key(heading: &str) -> String {
+pub(crate) fn heading_key(heading: &str) -> String {
     let words = heading.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
     words.map(str::to_lowercase).collect::<Vec<_>>().join("_")
 }
 
 fn guess_columns(kind: TableKind, headings: &[String]) -> HashMap<Field, usize> {
     let mut keys: Vec<String> = headings.iter().map(|h| heading_key(h)).collect();
+    if kind == TableKind::Services {
+        keys = headings.iter().map(|h| services::heading(h)).collect();
+    }
     if kind == TableKind::Devices {
         let has = |name: &str| keys.iter().any(|k| k == name);
         // Beside a password, a user is a name to sign in with.
@@ -505,13 +525,28 @@ pub struct Table {
     /// Which row of the sheet each row is, from the first above the headings on. Blank ones
     /// are not read, and count.
     numbers: Vec<usize>,
+    /// By that number and the column, cells that are part of a larger one and hold what it says.
+    filled: HashSet<(usize, usize)>,
+    /// Another table on the same sheet, from its headings on, and what stands above those.
+    below: Vec<Vec<String>>,
+    /// Every sheet of a workbook that has several, and which one this is.
+    sheets: Arc<Vec<Sheet>>,
+    sheet: usize,
     cut: bool,
     /// Ports that a list of cables names and the design does not have are made.
     pub make_ports: bool,
     /// Columns under a title such as "Password" are read as well, once somebody has said so.
     pub keep_secrets: bool,
-    /// Something to say about where the rows are from.
-    pub(crate) note: Option<String>,
+    /// What somebody has said about services, their needs and their machines.
+    pub services: services::Choices,
+}
+
+/// The rows of one sheet, none of them blank.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Sheet {
+    pub name: String,
+    pub cells: Cells,
+    pub filled: HashSet<(usize, usize)>,
 }
 
 impl Table {
@@ -527,12 +562,14 @@ impl Table {
             let parted = text.lines().take(HEAD).find(|l| l.contains([',', ';', '\t']));
             parted.map_or(first, detect_delimiter)
         });
-        Self::from_cells(split_cells(text, delimiter, MOST_READ), delimiter)
+        let cells = split_cells(text, delimiter, MOST_READ);
+        Self::from_cells(Sheet { cells, ..Sheet::default() }, delimiter)
     }
 
     /// A table from its rows and their numbers in the sheet, with its headings somewhere among
     /// the first of them.
-    pub(crate) fn from_cells((numbers, mut cells): Cells, delimiter: char) -> Result<Self, ImportError> {
+    pub(crate) fn from_cells(sheet: Sheet, delimiter: char) -> Result<Self, ImportError> {
+        let Sheet { cells: (numbers, mut cells), filled, .. } = sheet;
         if cells.is_empty() {
             return Err(ImportError::NoHeadings);
         }
@@ -549,13 +586,59 @@ impl Table {
             rows: Vec::new(),
             columns: HashMap::new(),
             numbers,
+            filled,
+            below: Vec::new(),
+            sheets: Arc::default(),
+            sheet: 0,
             cut,
             make_ports: false,
             keep_secrets: false,
-            note: None,
+            services: services::Choices::default(),
         };
         table.begin_at(cells, row);
         Ok(table)
+    }
+
+    /// The first of some sheets that has headings as a table has them, or else the first.
+    pub(crate) fn from_sheets(sheets: Vec<Sheet>) -> Result<Self, ImportError> {
+        let is_table = |sheet: &Sheet| {
+            let rows = &sheet.cells.1;
+            rows.get(heading_row(rows)).is_some_and(|row| known_headings(row) > 1 && names_enough(row))
+        };
+        // A page of words is one column wide.
+        let is_wide = |sheet: &Sheet| sheet.cells.1.iter().filter(|row| row.len() > 1).take(3).count() > 2;
+        let at = sheets.iter().position(is_table).or_else(|| sheets.iter().position(is_wide)).unwrap_or(0);
+        let mut table = Self::from_cells(sheets.get(at).cloned().ok_or(ImportError::Empty)?, ',')?;
+        (table.sheets, table.sheet) = (Arc::new(sheets), at);
+        Ok(table)
+    }
+
+    /// Whether some rows do not say where their service runs, while others do.
+    pub fn has_blank_places(&self) -> bool {
+        let is_blank = |row: &&Vec<String>| self.cell(row, Field::RunsOn).is_none();
+        let is_named = |row: &&Vec<String>| self.cell(row, Field::Name).is_some();
+        let mut named = self.rows.iter().filter(is_named);
+        self.column(Field::RunsOn).is_some() && named.any(|row| is_blank(&row))
+    }
+
+    /// The names of the sheets, when there are several.
+    pub fn sheets(&self) -> Vec<&str> {
+        let all = self.sheets.iter().filter(|_| self.sheets.len() > 1);
+        all.map(|s| s.name.as_str()).collect()
+    }
+
+    pub fn sheet(&self) -> usize {
+        self.sheet
+    }
+
+    /// Reads another sheet, and matches all afresh.
+    pub fn set_sheet(&mut self, at: usize) {
+        let Some(sheet) = self.sheets.get(at).filter(|_| at != self.sheet) else { return };
+        if let Ok(mut table) = Self::from_cells(sheet.clone(), self.delimiter) {
+            (table.sheets, table.sheet) = (self.sheets.clone(), at);
+            table.keep_secrets = self.keep_secrets;
+            *self = table;
+        }
     }
 
     /// Takes one of the rows for the headings. What is above it is no part of the table.
@@ -565,10 +648,44 @@ impl Table {
         self.headings.iter_mut().for_each(|h| *h = tidy(h, limits::MAX_NAME));
         self.above = cells;
         self.rows = rows;
+        self.below = self.next_table().map_or(Vec::new(), |at| self.rows.split_off(at));
+        self.services.looked = false;
         self.kind = TableKind::detect(&self.headings);
         self.columns = guess_columns(self.kind, &self.headings);
         self.pass_by_numbers();
         self.look_at_cells();
+    }
+
+    /// Where another table begins below this one: after a gap, with headings of its own or
+    /// with a title above them.
+    fn next_table(&self) -> Option<usize> {
+        let first = self.heading_row() + 1;
+        let is_apart = |i: &usize| {
+            let at = first + i;
+            self.numbers
+                .get(at)
+                .zip(self.numbers.get(at - 1))
+                .is_some_and(|(now, last)| *now > last.saturating_add(1))
+        };
+        // More gaps than this are how the table is written.
+        (1..self.rows.len()).filter(is_apart).take(200).find(|i| {
+            let filled = |row: &[String]| row.iter().filter(|c| !c.trim().is_empty()).count();
+            let has_title = filled(&self.rows[*i]) == 1;
+            let row = self.rows.get(i + usize::from(has_title));
+            row.is_some_and(|row| {
+                let is_same = heading_row_is(row, &self.headings);
+                !is_same && filled(row) > 1 && known_headings(row) > 1 && names_enough(row)
+            })
+        })
+    }
+
+    /// The rows of the sheet that hold the headings of the tables below this one, as
+    /// [`Self::set_heading_row`] takes them, with their cells.
+    pub fn next_headings(&self) -> Option<(usize, &[String])> {
+        let filled = |row: &[String]| row.iter().filter(|c| !c.trim().is_empty()).count();
+        let has_title = filled(self.below.first()?) == 1;
+        let at = usize::from(has_title);
+        Some((self.heading_row() + 1 + self.rows.len() + at, self.below.get(at)?.as_slice()))
     }
 
     /// Two headings say too little, and the cells below them tell: a user may be the name to
@@ -630,24 +747,26 @@ impl Table {
 
     /// Reads the headings from another of the first rows, and matches all afresh.
     pub fn set_heading_row(&mut self, row: usize) {
-        if row == self.heading_row() || row >= self.first_rows().len() {
+        let is_next = self.next_headings().is_some_and(|(at, _)| at == row);
+        if row == self.heading_row() || row >= self.first_rows().len() && !is_next {
             return;
         }
         let mut cells = std::mem::take(&mut self.above);
         cells.push(std::mem::take(&mut self.headings));
         cells.append(&mut self.rows);
+        cells.append(&mut self.below);
         self.begin_at(cells, row);
     }
 
     /// The row of the sheet that one of the rows is, as the sheet counts them.
-    fn number(&self, row: usize) -> usize {
+    pub(crate) fn number(&self, row: usize) -> usize {
         let at = self.heading_row() + 1 + row;
         self.numbers.get(at).copied().unwrap_or(at + 1)
     }
 
     /// The first rows as they are in the file, among which are the headings.
     pub fn first_rows(&self) -> Vec<&[String]> {
-        let above = self.above.iter().chain([&self.headings]).chain(&self.rows);
+        let above = self.above.iter().chain([&self.headings]).chain(&self.rows).chain(&self.below);
         above.take(HEAD).map(Vec::as_slice).collect()
     }
 
@@ -667,10 +786,14 @@ impl Table {
             rows,
             columns,
             numbers,
+            filled: HashSet::new(),
+            below: Vec::new(),
+            sheets: Arc::default(),
+            sheet: 0,
             cut,
             make_ports: false,
             keep_secrets: false,
-            note: None,
+            services: services::Choices::default(),
         }
     }
 
@@ -682,6 +805,7 @@ impl Table {
     pub fn set_kind(&mut self, kind: TableKind) {
         self.kind = kind;
         self.columns = guess_columns(kind, &self.headings);
+        self.services.looked = false;
         self.look_at_cells();
         // A list of devices with a column "Connected to": each row is a link from its device.
         if kind == TableKind::Links
@@ -745,7 +869,7 @@ impl Table {
     }
 
     /// The raw cell, trimmed; `None` when it is blank or not matched to a column.
-    fn cell<'a>(&self, row: &'a [String], field: Field) -> Option<&'a str> {
+    pub(crate) fn cell<'a>(&self, row: &'a [String], field: Field) -> Option<&'a str> {
         let column = self.column(field)?;
         if !self.keep_secrets && self.is_secret(column) {
             return None;
@@ -805,7 +929,12 @@ impl Table {
         whole_number(cell).ok_or_else(|| tidy(cell, 30))
     }
 
-    fn short(&self, row: &[String], field: Field) -> Option<String> {
+    /// Whether a cell only repeats the larger one that it is part of.
+    pub(crate) fn is_filled(&self, row: usize, field: Field) -> bool {
+        self.column(field).is_some_and(|column| self.filled.contains(&(self.number(row), column)))
+    }
+
+    pub(crate) fn short(&self, row: &[String], field: Field) -> Option<String> {
         self.cell(row, field).and_then(short)
     }
 
@@ -824,8 +953,16 @@ impl Table {
 
     pub(crate) fn plan(&self, document: &Document) -> Plan {
         let mut plan = Plan::default();
-        if let Some(note) = &self.note {
-            plan.notes.add(note.clone());
+        if self.sheets.len() > 1 {
+            let others = count(self.sheets.len() - 1, "other sheet is", "other sheets are");
+            let name = tidy(&self.sheets[self.sheet].name, 60);
+            plan.notes.add(format!("This is the sheet \"{name}\". The {others} not read."));
+        }
+        if let Some((at, _)) = self.next_headings() {
+            let row = self.numbers.get(at).copied().unwrap_or(at + 1);
+            plan.notes.add(format!(
+                "Another table begins in row {row}, and is not read. To read it, choose that row for the names of the columns."
+            ));
         }
         if self.cut {
             plan.notes.add(format!(
@@ -849,6 +986,7 @@ impl Table {
             TableKind::Cables => self.plan_cables(document, &mut plan),
             TableKind::Subnets => self.plan_subnets(document, &mut plan),
             TableKind::Vlans => self.plan_vlans(document, &mut plan),
+            TableKind::Services => services::plan(self, document, &mut plan),
         }
         let unused = self.unused_columns();
         if !unused.is_empty() {
@@ -862,7 +1000,9 @@ impl Table {
     fn plan_devices(&self, document: &Document, plan: &mut Plan) {
         for (i, row) in self.rows.iter().enumerate() {
             let n = self.number(i);
-            let Some(name) = self.short(row, Field::Name) else {
+            // The rows beside a name that spans several of them are about one device.
+            let name = self.short(row, Field::Name).filter(|_| !self.is_filled(i, Field::Name));
+            let Some(name) = name else {
                 plan.skip(format!("Row {n} has no name, so it was skipped."));
                 continue;
             };
@@ -1686,6 +1826,13 @@ fn known_headings(row: &[String]) -> usize {
         !key.is_empty() && (known.into_iter().any(|k| *k == key) || TableKind::ALL.iter().any(of))
     };
     row.iter().take(limits::MAX_COLUMNS).filter(is_known).count()
+}
+
+/// Whether a row says the same as the headings, as where a page of paper begins.
+pub(crate) fn heading_row_is(row: &[String], headings: &[String]) -> bool {
+    let keys =
+        |row: &[String]| row.iter().map(|c| heading_key(c)).filter(|k| !k.is_empty()).collect::<Vec<_>>();
+    keys(row) == keys(headings)
 }
 
 /// Whether a row names all the columns that its kind of table cannot do without.

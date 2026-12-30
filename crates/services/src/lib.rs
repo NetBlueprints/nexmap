@@ -10,4 +10,4 @@ mod search;
 
 pub use data::{Group, How, Kind, Need, Port, all, find, of_image};
 pub use offer::{candidates, fills, new_service};
-pub use search::search;
+pub use search::{apart, search};

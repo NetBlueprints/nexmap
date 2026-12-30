@@ -10,8 +10,8 @@ use std::{
 use gpui_kit::{RenderImage, SharedString};
 use nexmap_engine::topology::display_name;
 use nexmap_import::{
-    Edit, Field, Format, Group, ImportError, Match, MatchedBy, Picture, Preview, Source, StencilChoice,
-    TableKind, Target, Totals, is_picture, looks_like_compose, read, read_picture, read_text,
+    Edit, Field, Format, Group, ImportError, Match, MatchedBy, Picture, Preview, Question, Source,
+    StencilChoice, TableKind, Target, Totals, is_picture, looks_like_compose, read, read_picture, read_text,
 };
 use nexmap_model::{DeviceType, Document, Id, hidden};
 use nexmap_plan::sites::is_site_zone;
@@ -115,12 +115,19 @@ pub enum Controls {
     None,
     Table {
         kind: TableKind,
-        /// The first rows of the file, and which of them holds the headings.
-        first: Vec<SharedString>,
+        /// The sheets of a workbook that has several, and the one that is read.
+        sheets: Vec<SharedString>,
+        sheet: usize,
+        /// The rows that may hold the headings, and which of them does.
+        first: Vec<(usize, SharedString)>,
         heading_row: usize,
         headings: Vec<SharedString>,
         columns: Vec<Column>,
         unused: Vec<String>,
+        /// Names in a table of services that only the person knows, the open ones first.
+        questions: Vec<Question>,
+        /// Whether a blank place is that of the row above, where some are blank.
+        blank_repeats: Option<bool>,
     },
     Drawing {
         pages: Vec<PageCard>,
@@ -316,13 +323,24 @@ fn controls(preview: &Preview, design: &Document) -> Controls {
             let headings = table.headings().iter().enumerate().map(|(i, h)| {
                 if h.is_empty() { format!("Column {}", i + 1).into() } else { hidden(h).into() }
             });
+            let (mut rows, mut numbers) = (table.first_rows(), Vec::from_iter(0..table.first_rows().len()));
+            if let Some((number, row)) = table.next_headings() {
+                rows.push(row);
+                numbers.push(number);
+            }
+            let is_services = table.kind() == TableKind::Services;
+            let has_blanks = is_services && (table.has_blank_places() || table.services.blank_repeats);
             Controls::Table {
                 kind: table.kind(),
-                first: in_short(&table.first_rows()),
+                sheets: table.sheets().into_iter().map(|name| hidden(name).into()).collect(),
+                sheet: table.sheet(),
+                first: numbers.into_iter().zip(in_short(&rows)).collect(),
                 heading_row: table.heading_row(),
                 headings: headings.collect(),
                 columns,
                 unused: table.unused_columns().into_iter().map(hidden).collect(),
+                questions: preview.questions.clone(),
+                blank_repeats: has_blanks.then_some(table.services.blank_repeats),
             }
         }
         Source::Drawing(drawing) => {
@@ -569,6 +587,8 @@ pub fn landed(before: &Document, after: &Document, updates: usize) -> (Totals, u
         subnets: after.subnets.iter().filter(|o| !before.subnets.contains(o.id.as_str())).count(),
         cables: after.rack_cables.iter().filter(|o| !before.rack_cables.contains(o.id.as_str())).count(),
         objects: objects().count() - zones,
+        services: after.services.iter().filter(|o| !before.services.contains(o.id.as_str())).count(),
+        people: after.people.iter().filter(|o| !before.people.contains(o.id.as_str())).count(),
         updates,
     };
     (totals, zones)
@@ -579,12 +599,14 @@ pub fn landed(before: &Document, after: &Document, updates: usize) -> (Totals, u
 pub fn summary(totals: &Totals, zones: usize, done: bool) -> String {
     let word = |now: &'static str, then: &'static str| if done { then } else { now };
     let parts: Vec<String> = [
+        (totals.services, "service", "services"),
         (totals.devices, "device", "devices"),
         (totals.links, "link", "links"),
         (totals.cables, "patch cable", "patch cables"),
         (totals.vlans, "VLAN", "VLANs"),
         (totals.subnets, "subnet", "subnets"),
         (totals.objects, "note or zone", "notes and zones"),
+        (totals.people, "person or team", "people and teams"),
     ]
     .into_iter()
     .filter(|(n, _, _)| *n > 0)

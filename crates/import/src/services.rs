@@ -1,0 +1,1394 @@
+//! A table of services: what each runs on, what it needs and who looks after it.
+//!
+//! People write names in such a table, and seldom twice the same way. A name is taken where it
+//! is that of something but for capitals and spaces. One that is only near, or fits nothing, is a
+//! [`Question`], which is asked once however often the name is there. Until somebody answers, it
+//! is left out and named.
+
+use std::{
+    collections::{HashMap, HashSet},
+    net::IpAddr,
+};
+
+use nexmap_model::{
+    Device, DeviceType, Document, Id, Lifecycle, Need, Person, PersonKind, Running, Service, ServicePort,
+    Target, TargetKind, carries_others,
+};
+
+use crate::{
+    csv::{Field, Table, heading_row_is},
+    kinds::{guess_type, named_kind},
+    limits,
+    preview::{Change, Edit, Group, Plan, ServiceValue, grid, new_device},
+    text::{count, long, same_text, short, tidy},
+};
+
+mod names;
+mod words;
+
+pub use words::find_services;
+pub(crate) use words::{HEADINGS, are_these, heading};
+
+use names::{Index, Thing, key, near};
+use words::{
+    Spot, Wanted, bare, is_internet, is_machine_list, is_online, is_open, kind_of, own_kind, ports, spots,
+    wanted,
+};
+
+/// What a name in the table means.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Meant {
+    /// Something in the design.
+    Device(Id),
+    Service(Id),
+    Internet,
+    /// The service in this row of the sheet.
+    Row(usize),
+    /// A machine that comes in with the table, by its name as it is looked for.
+    Machine(String),
+    NewService,
+    NewMachine,
+    LeaveOut,
+    /// Of names with a stroke between them, for the whole table.
+    Both,
+    OneIsEnough,
+}
+
+/// What a question is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Asked {
+    /// Something that is needed.
+    Need,
+    /// What something runs on, and perhaps is needed as well.
+    Place,
+    /// Whether "A/B" is both or either.
+    Together,
+}
+
+/// Something that a name could be.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offer {
+    pub meant: Meant,
+    pub name: String,
+    /// "server", or "row 12".
+    pub about: String,
+}
+
+/// Something that only the person knows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Question {
+    /// The same after a refresh, so that an answer stays.
+    pub key: String,
+    pub asked: Asked,
+    /// As the table has it.
+    pub name: String,
+    /// The rows of the sheet that it is in.
+    pub rows: Vec<usize>,
+    /// Everything it could be, the likeliest first.
+    pub offers: Vec<Offer>,
+    /// How many of those are likely.
+    pub near: usize,
+    pub answer: Option<Meant>,
+}
+
+/// What somebody has said about a table of services.
+#[derive(Clone, Debug, Default)]
+pub struct Choices {
+    /// The cells were looked at for columns whose headings say nothing.
+    pub(crate) looked: bool,
+    /// Columns that were only found that way.
+    guessed: Vec<Field>,
+    answers: HashMap<String, Meant>,
+    /// Where nothing stands in "Runs on", it is the same as in the row above.
+    pub blank_repeats: bool,
+}
+
+impl Question {
+    /// "row 12", or "rows 4, 7 and 9".
+    pub fn place(&self) -> String {
+        in_rows(&self.rows)
+    }
+}
+
+impl Choices {
+    /// Answers a [`Question`], or takes the answer back.
+    pub fn answer(&mut self, key: &str, meant: Option<Meant>) {
+        match meant {
+            Some(meant) => self.answers.insert(key.to_owned(), meant),
+            None => self.answers.remove(key),
+        };
+    }
+}
+
+/// Finds the columns that no heading names by what stands in them. Somebody who chooses another
+/// one is not talked into this again.
+pub(crate) fn recognise(table: &mut Table, document: &Document) {
+    if std::mem::replace(&mut table.services.looked, true) {
+        return;
+    }
+    table.services.guessed.clear();
+    let used: HashSet<usize> = table.kind().fields().filter_map(|f| table.column(f)).collect();
+    let free: Vec<usize> = (0..table.headings().len()).filter(|c| !used.contains(c)).collect();
+    // Enough to know, however long the table is.
+    let cells = |column: usize| -> Vec<&str> {
+        let rows = table.rows().iter().take(300).filter_map(|row| row.get(column));
+        rows.map(|c| c.trim()).filter(|c| !c.is_empty()).collect()
+    };
+    let mostly = |part: usize, all: usize| all > 1 && part * 5 >= all * 3;
+    let is_text = |c: &&&str| c.chars().any(char::is_alphabetic);
+    let name = table.column(Field::Name).or_else(|| {
+        free.iter().copied().find(|c| {
+            let all = cells(*c);
+            let own: HashSet<String> = all.iter().filter(is_text).map(|c| key(c)).collect();
+            all.len() * 5 >= table.rows().len().min(300) * 4 && mostly(own.len(), all.len())
+        })
+    });
+    let Some(name) = name else { return };
+    let free: Vec<usize> = free.into_iter().filter(|c| *c != name).collect();
+    let services: HashSet<String> = cells(name).into_iter().map(key).collect();
+    let there = document.services.iter().map(|s| &s.name);
+    let services: HashSet<String> = there.map(|n| key(n)).chain(services).collect();
+    let devices: HashSet<String> = document.devices.iter().map(|d| key(&d.name)).collect();
+    let is_place = |c: &&&str| devices.contains(&key(c)) || machine_word(c).is_some();
+    let place = free.iter().copied().find(|c| {
+        let all = cells(*c);
+        table.column(Field::RunsOn).is_none() && mostly(all.iter().filter(is_place).count(), all.len())
+    });
+    let known = |t: &str| services.contains(&key(t)) || devices.contains(&key(t));
+    let is_need = |c: &&&str| {
+        let all = wanted(c, &known);
+        !all.is_empty() && all.iter().any(|w| w.names.iter().any(|n| known(n)))
+    };
+    let needs = free.iter().copied().filter(|c| Some(*c) != place).find(|c| {
+        let all = cells(*c);
+        table.column(Field::Needs).is_none() && mostly(all.iter().filter(is_need).count(), all.len())
+    });
+    let found = [(Field::Name, Some(name)), (Field::RunsOn, place), (Field::Needs, needs)];
+    for (field, column) in found {
+        if column.is_some() && table.column(field).is_none() {
+            table.set_column(field, column);
+            table.services.guessed.push(field);
+        }
+    }
+}
+
+/// The type of machine that a word in a name stands for, as in "office-nas" and "LAPTOP-3".
+fn machine_word(name: &str) -> Option<DeviceType> {
+    use DeviceType::{EndUser, Laptop, Nas, Server, Storage, Vm};
+    let carries = |kind: &DeviceType| matches!(kind, Server | Nas | Storage | EndUser | Laptop | Vm);
+    let words = name.split(|c: char| !c.is_alphabetic()).filter(|w| w.len() > 1);
+    let own = words.filter_map(|w| match w.to_lowercase().as_str() {
+        // Too short for a type elsewhere, and plain where something runs on it.
+        "pi" | "rpi" | "raspi" | "pve" | "esx" | "esxi" | "hv" | "hyperv" | "vmhost" => Some(Server),
+        _ => named_kind(w).map(|(kind, _)| kind),
+    });
+    own.into_iter().find(carries).or_else(|| Some(guess_type(name, "")).filter(carries))
+}
+
+/// What a machine is by its name, as in a list of devices. Something runs on it, so it is a server
+/// where the name says nothing.
+fn machine_type(name: &str) -> DeviceType {
+    if words::is_cloud(name) {
+        return DeviceType::Cloud;
+    }
+    let named = || named_kind(name).map(|(kind, _)| kind);
+    let guess = || Some(guess_type(name, "")).filter(|kind| *kind != DeviceType::Generic);
+    machine_word(name).or_else(named).or_else(guess).unwrap_or(DeviceType::Server)
+}
+
+/// One row, as far as it can be read by itself.
+struct Row {
+    /// Its number in the sheet.
+    n: usize,
+    own: Service,
+    spots: Vec<Spot>,
+    needs: String,
+    owner: String,
+    /// Nothing but a name stands in it.
+    is_bare: bool,
+    /// The one in the design that it is.
+    same: Option<Id>,
+}
+
+impl Row {
+    fn key(&self) -> String {
+        key(&self.own.name)
+    }
+
+    fn id(&self) -> &Id {
+        self.same.as_ref().unwrap_or(&self.own.id)
+    }
+}
+
+/// More places than this nothing moves between.
+const MOST_SPOTS: usize = 20;
+/// So many names are held against all others. In a list that people wrote only a few are odd.
+const MOST_LOOKED_FOR: usize = 500;
+
+struct Reader<'a, 'b> {
+    table: &'a Table,
+    document: &'a Document,
+    running: Running<'a>,
+    plan: &'b mut Plan,
+    rows: Vec<Row>,
+    questions: Vec<Question>,
+    /// How many names were held against all others.
+    looked: usize,
+    /// The machines that come in, by name.
+    machines: HashMap<String, Id>,
+    /// Services that somebody has said are new, by the name that needs them.
+    others: HashMap<String, Id>,
+    people: Vec<Person>,
+}
+
+pub(crate) fn plan(table: &Table, document: &Document, plan: &mut Plan) {
+    for field in &table.services.guessed {
+        if let Some(column) = table.column(*field) {
+            plan.notes.add(format!(
+                "\"{}\" is taken for \"{}\" by what stands in it. Choose another column if it is not.",
+                tidy(&table.headings()[column], 60),
+                field.label()
+            ));
+        }
+    }
+    let (rows, questions) = (Vec::new(), Vec::new());
+    let (machines, others, people) = (HashMap::new(), HashMap::new(), Vec::new());
+    let looked = 0;
+    let mut reader = Reader {
+        table,
+        document,
+        running: Running::new(document),
+        plan,
+        rows,
+        questions,
+        looked,
+        machines,
+        others,
+        people,
+    };
+    reader.read();
+    reader.find_places();
+    reader.find_same();
+    reader.join_doubles();
+    reader.pass_by_addresses();
+    let needs = reader.find_needs();
+    reader.keepers();
+    reader.changes(needs);
+    reader.tell();
+}
+
+/// "Rows 4, 7 and 9", or how many when they are many.
+fn in_rows(rows: &[usize]) -> String {
+    match rows {
+        [one] => format!("row {one}"),
+        [all @ .., last] if rows.len() < 7 => {
+            let all: Vec<String> = all.iter().map(usize::to_string).collect();
+            format!("rows {} and {last}", all.join(", "))
+        }
+        all => format!("{} rows", all.len()),
+    }
+}
+
+impl Reader<'_, '_> {
+    /// Reads each row by itself.
+    fn read(&mut self) {
+        let table = self.table;
+        let heading = table.column(Field::Name).map(|c| heading(&table.headings()[c]));
+        let is_vms = heading.is_some_and(|h| is_machine_list(&h));
+        let mut titles = Vec::new();
+        let mut above: Option<String> = None;
+        let mut odd_kinds: Vec<(String, Vec<usize>)> = Vec::new();
+        for (i, row) in table.rows().iter().enumerate() {
+            let n = table.number(i);
+            if heading_row_is(row, table.headings()) {
+                continue;
+            }
+            let text = |field| table.cell(row, field).unwrap_or_default().to_owned();
+            let name = table.short(row, Field::Name).filter(|_| !table.is_filled(i, Field::Name));
+            let Some(name) = name else {
+                // More lines of the service above, as beside a cell that spans several rows.
+                let more = [Field::Needs, Field::Notes].map(text);
+                let filled = row.iter().filter(|c| !c.trim().is_empty()).count();
+                match self.rows.last_mut() {
+                    // "FINANCE" above the rows of a department.
+                    _ if filled < 2 && more[0].is_empty() => titles.push(n),
+                    Some(last) if more.iter().any(|t| !t.is_empty()) => {
+                        if last.needs.len() < limits::MAX_TEXT {
+                            last.needs.push('\n');
+                            last.needs.push_str(&more[0]);
+                        }
+                        let has_room = last.own.notes.as_ref().is_none_or(|t| t.len() < limits::MAX_TEXT);
+                        let more = long(&more[1]).filter(|m| has_room && last.own.notes.as_ref() != Some(m));
+                        if let Some(more) = more {
+                            last.own.notes =
+                                Some(last.own.notes.take().map_or(more.clone(), |t| t + "\n" + &more));
+                        }
+                    }
+                    _ => self.plan.skip(format!("Row {n} has no name, so it was skipped.")),
+                }
+                continue;
+            };
+            if self.rows.len() >= limits::MAX_SERVICES {
+                self.plan.skipped += table.rows().len() - i;
+                self.plan.left_out.add(format!(
+                    "Only the first {} services were read. Split the table to import the rest.",
+                    limits::MAX_SERVICES
+                ));
+                break;
+            }
+            let mut place = text(Field::RunsOn);
+            if place.is_empty() && table.services.blank_repeats {
+                place = above.clone().unwrap_or_default();
+            }
+            above = Some(place.clone());
+            let mut own = Service::new(name.clone());
+            let said = text(Field::Type);
+            let kind = kind_of(&said);
+            if let Some(kind) = kind {
+                own.kind = Some(kind.slug.to_owned());
+            } else if !said.is_empty() {
+                let said = tidy(&said, 60);
+                match odd_kinds.iter_mut().find(|(own, _)| same_text(own, &said)) {
+                    Some((_, rows)) => rows.push(n),
+                    None => odd_kinds.push((said, vec![n])),
+                }
+            }
+            if own.kind.is_none() {
+                let guess = if is_vms { Some("virtual-machine") } else { own_kind(&name).map(|k| k.slug) };
+                own.kind = guess.map(str::to_owned);
+                // The list says itself that it is one of virtual machines.
+                own.suggested = guess.filter(|_| !is_vms).map(|_| "kind".to_owned()).into_iter().collect();
+            }
+            self.address(&mut own, &text(Field::Address));
+            let (all, odd) = ports(&text(Field::ServicePorts));
+            own.ports = all;
+            if let Some(odd) = odd {
+                self.plan.left_out.add(format!("Row {n}: \"{}\" is not a port.", tidy(&odd, 40)));
+            }
+            own.status = self.status(&text(Field::Status), n);
+            own.notes = long(&text(Field::Notes));
+            let filled = row.iter().filter(|c| !c.trim().is_empty()).count();
+            // What is known of the machines is filled in when all of them are.
+            self.rows.push(Row {
+                n,
+                own,
+                spots: Vec::new(),
+                needs: text(Field::Needs),
+                owner: text(Field::Owner),
+                is_bare: filled < 2,
+                same: None,
+            });
+            if let Some(last) = self.rows.last_mut() {
+                last.spots = vec![Spot { name: place, way: Vec::new() }];
+            }
+        }
+        if !titles.is_empty() {
+            self.plan.notes.add(format!("What stands alone in {} is taken for a title.", in_rows(&titles)));
+        }
+        for (said, rows) in odd_kinds {
+            self.plan.notes.add(format!(
+                "\"{said}\" is not a kind of service NexMap knows ({}), so it is left blank.",
+                in_rows(&rows)
+            ));
+        }
+    }
+
+    fn address(&self, own: &mut Service, text: &str) {
+        let parts: Vec<&str> =
+            text.split([',', ';', '\n', ' ']).map(str::trim).filter(|p| !p.is_empty()).collect();
+        let is_ip = |t: &str| t.split('/').next().is_some_and(|t| t.parse::<IpAddr>().is_ok());
+        // A number and a name are two things that are known of it.
+        match parts.as_slice() {
+            [a, b] if is_ip(a) != is_ip(b) && [a, b].iter().all(|t| t.contains(['.', ':'])) => {
+                let (number, name) = if is_ip(a) { (a, b) } else { (b, a) };
+                (own.address, own.public_name) = (short(number), short(name));
+            }
+            _ => own.address = short(text).filter(|t| !words::is_nothing(t) && !is_open(t)),
+        }
+    }
+
+    fn status(&mut self, text: &str, n: usize) -> Option<Lifecycle> {
+        let lower: String = text.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
+        let status = match lower.as_str() {
+            "" | "poweredon" | "on" | "running" | "live" | "production" | "prod" | "up" | "ok" | "aktiv"
+            | "inuse" | "started" | "yes" => return None,
+            "undermaintenance" => Lifecycle::Maintenance,
+            "takenoutofuse" | "retired" | "outofuse" | "old" => Lifecycle::Decommissioned,
+            "geplant" | "gepland" | "future" => Lifecycle::Planned,
+            _ => {
+                let known = Lifecycle::ALL.iter().find(|s| same_text(s.as_str(), text));
+                if known.is_none() {
+                    let text = tidy(text, 60);
+                    self.plan.notes.add(format!(
+                        "Row {n}: \"{text}\" is not a status NexMap knows, so it counts as active."
+                    ));
+                }
+                known?.clone()
+            }
+        };
+        Some(status).filter(|s| *s != Lifecycle::Active)
+    }
+
+    /// The machines and what is on them that other things can run on.
+    fn carriers(&self) -> Vec<Thing> {
+        let mut out: Vec<Thing> = self.document.devices.iter().map(device_thing).collect();
+        let carries = |kind: &Option<String>| kind.as_deref().is_some_and(carries_others);
+        out.extend(self.document.services.iter().filter(|s| carries(&s.kind)).map(|s| self.service_thing(s)));
+        let there: HashSet<String> =
+            out.iter().filter(|t| matches!(t.meant, Meant::Service(_))).map(|t| key(&t.name)).collect();
+        let rows = self.rows.iter().filter(|r| carries(&r.own.kind) && !there.contains(&r.key()));
+        out.extend(rows.map(row_thing));
+        out
+    }
+
+    fn service_thing(&self, own: &Service) -> Thing {
+        let name = |t: &Target| {
+            let device = self.document.devices.get(t.device_id()?.as_str());
+            device.map(|d| &d.name)
+        };
+        let service = |t: &Target| self.document.services.get(t.service_id()?.as_str()).map(|s| &s.name);
+        let way = self.running.way_down(&own.id);
+        let way: Vec<&String> = way.into_iter().filter_map(|t| name(t).or_else(|| service(t))).collect();
+        Thing {
+            meant: Meant::Service(own.id.clone()),
+            name: own.name.clone(),
+            about: way.first().map_or("service".to_owned(), |on| format!("service on {on}")),
+            kind: own.kind.clone(),
+            device: None,
+            on: way.into_iter().map(|on| key(on)).collect(),
+        }
+    }
+
+    /// Finds what each row runs on, and which machines are missing.
+    fn find_places(&mut self) {
+        let mut index = Index::new(self.carriers());
+        let by_address: HashMap<String, Id> = self
+            .document
+            .devices
+            .iter()
+            .filter_map(|d| Some((crate::merge::host_of(d.management_ip.as_deref()?)?, d.id.clone())))
+            .collect();
+        let known = |t: &str| index.has(t);
+        let mut all: Vec<Vec<Spot>> = Vec::with_capacity(self.rows.len());
+        let mut open = Vec::new();
+        for row in &self.rows {
+            let cell = row.spots.first().map_or("", |s| s.name.as_str());
+            if is_open(cell) {
+                open.push(row.n);
+            }
+            let mut spots = spots(cell, &known);
+            spots.truncate(MOST_SPOTS);
+            all.push(spots);
+        }
+        if !open.is_empty() {
+            self.plan.notes.add(format!("Where they run is not known yet in {}.", in_rows(&open)));
+        }
+        for thing in &mut index.things {
+            if let Meant::Row(n) = thing.meant
+                && let Some(spot) = self.row(n).and_then(|i| all[i].first())
+            {
+                thing.on = [&spot.name].into_iter().chain(&spot.way).map(|w| key(w)).collect();
+            }
+        }
+        // The name that is there most often is the one that others are held against.
+        let mut names: Vec<(String, String, Vec<usize>)> = Vec::new();
+        let mut at: HashMap<String, usize> = HashMap::new();
+        for (row, spots) in self.rows.iter().zip(&all) {
+            for name in spots.iter().flat_map(|s| s.way.iter().chain([&s.name])) {
+                let i = *at.entry(key(name)).or_insert_with(|| {
+                    names.push((key(name), short(name).unwrap_or_default(), Vec::new()));
+                    names.len() - 1
+                });
+                if names[i].2.last() != Some(&row.n) {
+                    names[i].2.push(row.n);
+                }
+            }
+        }
+        names.sort_by_key(|(_, _, rows)| std::cmp::Reverse(rows.len()));
+        let mut found: HashMap<String, Meant> = HashMap::new();
+        for (own, name, rows) in names {
+            if own.is_empty() {
+                continue;
+            }
+            if is_online(&name) && !index.has(&name) {
+                found.insert(own, Meant::Internet);
+                continue;
+            }
+            let address = by_address.get(&own).filter(|_| !index.has(&name));
+            let meant = match (index.named(&name), address) {
+                (_, Some(id)) => Some(Meant::Device(id.clone())),
+                ([one], _) => Some(index.things[*one].meant.clone()),
+                ([], None) => {
+                    let mut near = self.near(&name, &index);
+                    // What runs on it is not the thing itself.
+                    near.retain(|i| !index.things[*i].on.contains(&own));
+                    // Docker is no machine, and nobody has said which one it is on.
+                    let is_program = own_kind(&name).is_some_and(|k| carries_others(k.slug))
+                        && machine_word(&name).is_none()
+                        && named_kind(&name).is_none();
+                    if near.is_empty() && !is_program {
+                        Some(Meant::NewMachine)
+                    } else if is_program && near.is_empty() && self.is_within(&all, &own) {
+                        None
+                    } else {
+                        self.ask(Asked::Place, &name, &rows, &index, near)
+                    }
+                }
+                (several, _) => {
+                    // A machine that is drawn and runs things as well is one.
+                    let drawn = several.iter().find(|i| self.is_drawn(&index.things[**i], several, &index));
+                    match drawn {
+                        Some(one) => Some(index.things[*one].meant.clone()),
+                        None if self.is_within(&all, &own) => None,
+                        None => {
+                            let several = several.to_vec();
+                            self.ask(Asked::Place, &name, &rows, &index, several)
+                        }
+                    }
+                }
+            };
+            let meant = match meant {
+                Some(Meant::NewMachine | Meant::NewService) => {
+                    self.add_machine(&own, &name);
+                    let thing = Thing {
+                        meant: Meant::Machine(own.clone()),
+                        about: "comes with the table".into(),
+                        kind: None,
+                        device: None,
+                        on: Vec::new(),
+                        name,
+                    };
+                    let meant = thing.meant.clone();
+                    index.add(thing);
+                    meant
+                }
+                Some(meant) => meant,
+                None => continue,
+            };
+            found.insert(own, meant);
+        }
+        for (i, spots) in all.into_iter().enumerate() {
+            let on = spots.iter().filter_map(|spot| place_of(&spot.name, &spot.way, &index, &found));
+            let mut on: Vec<Meant> = on.collect();
+            on.retain(|m| !matches!(m, Meant::LeaveOut) && *m != Meant::Row(self.rows[i].n));
+            let targets: Vec<Target> = on.iter().filter_map(|m| self.target(m)).collect();
+            for target in targets {
+                if !self.rows[i].own.runs_on.iter().any(|t| same(t, &target)) {
+                    self.rows[i].own.runs_on.push(target);
+                }
+            }
+        }
+        self.break_circles();
+    }
+
+    /// Whether a name only stands with what it is on, which then says enough.
+    fn is_within(&self, all: &[Vec<Spot>], own: &str) -> bool {
+        all.iter().flatten().filter(|s| key(&s.name) == own).all(|s| !s.way.is_empty())
+    }
+
+    /// Whether a service is the very thing that one of these devices shows.
+    fn is_drawn(&self, thing: &Thing, among: &[usize], index: &Index) -> bool {
+        let Meant::Service(id) = &thing.meant else { return false };
+        let drawn = self.document.services.get(id.as_str()).and_then(|s| s.device_id.as_ref());
+        drawn.is_some_and(|d| {
+            among.len() == 2 && among.iter().any(|i| index.things[*i].meant == Meant::Device(d.clone()))
+        })
+    }
+
+    fn add_machine(&mut self, own: &str, name: &str) {
+        let (name, _, _) = bare(name);
+        let mut device = new_device(machine_type(&name), name);
+        (device.x, device.y) = grid(self.machines.len());
+        self.machines.insert(own.to_owned(), device.id.clone());
+        let change =
+            Change { section: "Machines".into(), ..Change::device(format!("machine|{own}"), device) };
+        self.plan.changes.push(change);
+    }
+
+    /// Something that runs on itself in the end runs nowhere.
+    fn break_circles(&mut self) {
+        let by_id: HashMap<Id, usize> =
+            self.rows.iter().enumerate().map(|(i, r)| (r.own.id.clone(), i)).collect();
+        for i in 0..self.rows.len() {
+            let mut at = i;
+            for _ in 0..=self.rows.len().min(100) {
+                let on = self.rows[at]
+                    .own
+                    .runs_on
+                    .first()
+                    .and_then(Target::service_id)
+                    .and_then(|id| by_id.get(id));
+                match on {
+                    Some(next) if *next == i => {
+                        self.rows[i].own.runs_on.clear();
+                        let (n, name) = (self.rows[i].n, &self.rows[i].own.name);
+                        self.plan.left_out.add(format!(
+                            "Row {n}: {name} would run on itself in the end, so it is left without a place."
+                        ));
+                        break;
+                    }
+                    Some(next) => at = *next,
+                    None => break,
+                }
+            }
+        }
+    }
+
+    /// Where the row of this number is. They stay in the order of the sheet.
+    fn row(&self, n: usize) -> Option<usize> {
+        self.rows.binary_search_by_key(&n, |r| r.n).ok()
+    }
+
+    fn target(&self, meant: &Meant) -> Option<Target> {
+        match meant {
+            Meant::Device(id) => {
+                self.document.devices.contains(id.as_str()).then(|| Target::device(id.clone()))
+            }
+            Meant::Service(id) => {
+                self.document.services.contains(id.as_str()).then(|| Target::service(id.clone()))
+            }
+            Meant::Internet => Some(Target::internet()),
+            Meant::Row(n) => self.row(*n).map(|i| Target::service(self.rows[i].id().clone())),
+            // Once they are in, answers given before still hold.
+            Meant::Machine(own) => {
+                let there = || self.document.devices.iter().find(|d| key(&d.name) == *own);
+                self.machines.get(own).or_else(|| Some(&there()?.id)).cloned().map(Target::device)
+            }
+            _ => None,
+        }
+    }
+
+    /// What a name is near to, unless it is asked about already.
+    fn near(&mut self, name: &str, index: &Index) -> Vec<usize> {
+        let own = format!("name|{}", key(name));
+        if self.looked >= MOST_LOOKED_FOR || self.questions.iter().any(|q| q.key == own) {
+            return Vec::new();
+        }
+        self.looked += 1;
+        near(name, index)
+    }
+
+    /// Asks what a name means, if that was not asked yet, and gives the answer if there is one.
+    fn ask(
+        &mut self,
+        asked: Asked,
+        name: &str,
+        rows: &[usize],
+        index: &Index,
+        near: Vec<usize>,
+    ) -> Option<Meant> {
+        let own = format!("name|{}", key(name));
+        if let Some(question) = self.questions.iter_mut().find(|q| q.key == own) {
+            let new = rows.iter().filter(|n| !question.rows.contains(n)).copied().collect::<Vec<_>>();
+            question.rows.extend(new);
+            question.rows.sort_unstable();
+            return question.answer.clone();
+        }
+        let answer = self.table.services.answers.get(&own).cloned();
+        // Nobody answers more than this, and the rest is named all the same.
+        if self.questions.len() >= limits::MAX_QUESTIONS {
+            self.plan.left_out.add(format!("\"{}\" ({}) is left out.", tidy(name, 60), in_rows(rows)));
+            return answer;
+        }
+        let first: HashSet<usize> = near.iter().copied().collect();
+        let rest = (0..index.things.len()).filter(|i| !first.contains(i));
+        let offer = |i: usize| {
+            let Thing { meant, name, about, .. } = &index.things[i];
+            Offer { meant: meant.clone(), name: name.clone(), about: about.clone() }
+        };
+        self.questions.push(Question {
+            key: own,
+            asked,
+            name: tidy(name, 100),
+            rows: rows.to_vec(),
+            near: near.len(),
+            offers: near.iter().copied().chain(rest).take(limits::MAX_OFFERS).map(offer).collect(),
+            answer: answer.clone(),
+        });
+        answer
+    }
+
+    /// Finds the rows that are in the design already: those of the same name on the same machine,
+    /// and then the only one of its name.
+    fn find_same(&mut self) {
+        let mut named: HashMap<String, Vec<&Service>> = HashMap::new();
+        for own in self.document.services.iter() {
+            named.entry(key(&own.name)).or_default().push(own);
+        }
+        let running = &self.running;
+        let machine = |id: &Id| running.machine(id).map(|d| d.id.clone());
+        let mut taken: HashSet<Id> = HashSet::new();
+        for is_strict in [true, false] {
+            for row in self.rows.iter_mut().filter(|r| r.same.is_none()) {
+                let on = row.own.runs_on.first();
+                let home = on.and_then(|on| on.device_id().cloned().or_else(|| machine(on.service_id()?)));
+                let is_here = |own: &&&Service| {
+                    let there = own.runs_on.first();
+                    on.zip(there).is_some_and(|(a, b)| same(a, b))
+                        || home.is_some() && machine(&own.id) == home
+                };
+                let all = named.get(&row.key()).map_or(&[][..], Vec::as_slice);
+                let free: Vec<&&Service> = all.iter().filter(|s| !taken.contains(&s.id)).collect();
+                let found = match is_strict {
+                    true => free.iter().find(|s| is_here(s)),
+                    false => free.first().filter(|_| free.len() == 1 && all.len() == 1 || on.is_none()),
+                };
+                if let Some(own) = found {
+                    taken.insert(own.id.clone());
+                    row.same = Some(own.id.clone());
+                }
+            }
+        }
+        // Rows that others run on are now what the design calls them.
+        let ids: HashMap<Id, Id> =
+            self.rows.iter().filter_map(|r| Some((r.own.id.clone(), r.same.clone()?))).collect();
+        for target in self.rows.iter_mut().flat_map(|r| &mut r.own.runs_on) {
+            if let Some(id) = target.service_id().and_then(|id| ids.get(id)) {
+                *target = Target::service(id.clone());
+            }
+        }
+    }
+
+    /// Two rows about one service are one, unless they name two places.
+    fn join_doubles(&mut self) {
+        let mut first: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut gone: HashMap<Id, Id> = HashMap::new();
+        let mut out: Vec<Row> = Vec::with_capacity(self.rows.len());
+        for row in std::mem::take(&mut self.rows) {
+            let own = first.entry(row.key()).or_default();
+            let place = row.own.runs_on.first();
+            let is_one = |i: &&usize| {
+                let there = out[**i].own.runs_on.first();
+                place.zip(there).is_none_or(|(a, b)| same(a, b))
+            };
+            let Some(at) = own.iter().find(is_one).copied() else {
+                own.push(out.len());
+                out.push(row);
+                continue;
+            };
+            let to = &mut out[at];
+            self.plan.notes.add(format!(
+                "Rows {} and {} are both about {}, so they are taken together.",
+                to.n, row.n, to.own.name
+            ));
+            gone.insert(row.id().clone(), to.id().clone());
+            if to.needs.len() < limits::MAX_TEXT {
+                to.needs.push('\n');
+                to.needs.push_str(&row.needs);
+            }
+            to.is_bare &= row.is_bare;
+            if to.owner.is_empty() {
+                to.owner = row.owner;
+            }
+            if to.own.runs_on.is_empty() {
+                to.own.runs_on = row.own.runs_on;
+            }
+            to.own.address = to.own.address.take().or(row.own.address);
+            to.own.notes = to.own.notes.take().or(row.own.notes);
+            to.own.status = to.own.status.take().or(row.own.status);
+            if to.own.ports.is_empty() {
+                to.own.ports = row.own.ports;
+            }
+        }
+        for target in out.iter_mut().flat_map(|r| &mut r.own.runs_on) {
+            if let Some(id) = target.service_id().and_then(|id| gone.get(id)) {
+                *target = Target::service(id.clone());
+            }
+        }
+        self.rows = out;
+    }
+
+    /// Many tables write the address of the machine beside each service on it, as ours does. The
+    /// machine has it already.
+    fn pass_by_addresses(&mut self) {
+        let rows: HashMap<&Id, &Service> = self.rows.iter().map(|r| (r.id(), &r.own)).collect();
+        let below = |own: &Service| -> Option<String> {
+            let mut on = own.runs_on.first()?;
+            for _ in 0..MOST_SPOTS {
+                if let Some(device) = on.device_id() {
+                    let device = self.document.devices.get(device.as_str())?;
+                    return crate::merge::host_of(device.management_ip.as_deref()?);
+                }
+                let id = on.service_id()?;
+                let there = self.document.services.get(id.as_str());
+                let next = rows.get(id).copied().or(there)?;
+                let address = next.address.as_ref().or(there.and_then(|s| s.address.as_ref()));
+                if address.is_some() {
+                    return address.cloned();
+                }
+                on = next.runs_on.first()?;
+            }
+            None
+        };
+        let is_repeated = |r: &Row| r.own.address.is_some() && r.own.address == below(&r.own);
+        let repeated: Vec<bool> = self.rows.iter().map(is_repeated).collect();
+        for (row, _) in self.rows.iter_mut().zip(repeated).filter(|(_, is)| *is) {
+            row.own.address = None;
+        }
+    }
+
+    /// Everything that could be needed: what the design has, and what comes with the table.
+    fn things(&self) -> Vec<Thing> {
+        let same: HashSet<&Id> = self.rows.iter().filter_map(|r| r.same.as_ref()).collect();
+        let mut names: HashMap<&Id, &str> = HashMap::new();
+        names.extend(self.document.devices.iter().map(|d| (&d.id, d.name.as_str())));
+        names.extend(self.document.services.iter().map(|s| (&s.id, s.name.as_str())));
+        names.extend(self.rows.iter().map(|r| (r.id(), r.own.name.as_str())));
+        for edit in self.plan.changes.iter().flat_map(|c| &c.edits) {
+            if let Edit::AddDevice(device) = edit {
+                names.insert(&device.id, &device.name);
+            }
+        }
+        let mut out: Vec<Thing> = Vec::with_capacity(self.rows.len());
+        for row in &self.rows {
+            let on = row.own.runs_on.first().and_then(|t| names.get(t.id.as_ref()?));
+            out.push(Thing { on: on.map(|on| key(on)).into_iter().collect(), ..row_thing(row) });
+        }
+        let others = self.document.services.iter().filter(|s| !same.contains(&s.id));
+        out.extend(others.map(|s| self.service_thing(s)));
+        out.extend(self.document.devices.iter().map(device_thing));
+        for change in &self.plan.changes {
+            if let (Some(own), Some(Edit::AddDevice(device))) =
+                (change.id.strip_prefix("machine|"), change.edits.first())
+            {
+                out.push(Thing { meant: Meant::Machine(own.to_owned()), ..device_thing(device) });
+            }
+        }
+        out
+    }
+
+    /// Finds what each row needs. What is not clear is asked, and left out until then.
+    fn find_needs(&mut self) -> Vec<Vec<Need>> {
+        let index = Index::new(self.things());
+        let on: Vec<Option<Target>> = self.rows.iter().map(|r| r.own.runs_on.first().cloned()).collect();
+        let known = |t: &str| index.has(t) || is_internet(t);
+        let all: Vec<Vec<Wanted>> = self
+            .rows
+            .iter()
+            .map(|r| {
+                let mut all = wanted(&r.needs, &known);
+                all.truncate(limits::MAX_COMPOSE_LIST);
+                all
+            })
+            .collect();
+        let stroked: Vec<(usize, &Wanted)> = self
+            .rows
+            .iter()
+            .zip(&all)
+            .flat_map(|(r, all)| all.iter().filter(|w| w.stroke).map(|w| (r.n, w)))
+            .collect();
+        let together = "together".to_owned();
+        let stroke = self.table.services.answers.get(&together).cloned();
+        if let Some((_, first)) = stroked.first() {
+            let mut rows: Vec<usize> = stroked.iter().map(|(n, _)| *n).collect();
+            rows.dedup();
+            self.questions.push(Question {
+                key: together,
+                asked: Asked::Together,
+                name: tidy(&first.names.join("/"), 100),
+                rows,
+                offers: Vec::new(),
+                near: 0,
+                answer: stroke.clone(),
+            });
+        }
+        let mut open = Vec::new();
+        let mut out = Vec::with_capacity(all.len());
+        for (i, all) in all.into_iter().enumerate() {
+            let mut needs: Vec<Need> = Vec::new();
+            for own in all {
+                let each: Vec<Vec<String>> = match (own.stroke, &stroke) {
+                    (true, Some(Meant::Both)) => own.names.iter().map(|n| vec![n.clone()]).collect(),
+                    (true, None) => {
+                        // What the parts are is asked all the same, so that it is all asked at once.
+                        for name in &own.names {
+                            self.needed(i, name, &index, &on, &mut open);
+                        }
+                        continue;
+                    }
+                    _ => vec![own.names.clone()],
+                };
+                for names in each {
+                    let mut need = Need::new([]);
+                    for name in &names {
+                        if let Some(target) = self.needed(i, name, &index, &on, &mut open)
+                            && !need.any_of.iter().any(|t| same(t, &target))
+                        {
+                            need.any_of.push(target);
+                        }
+                    }
+                    let is_there = |n: &Need| same_all(&n.any_of, &need.any_of);
+                    if need.any_of.is_empty() || needs.iter().any(is_there) {
+                        continue;
+                    }
+                    need.optional = own.optional.then_some(true);
+                    need.notes = own.about.as_deref().and_then(short);
+                    needs.push(need);
+                }
+            }
+            out.push(needs);
+        }
+        open.dedup();
+        if !open.is_empty() {
+            self.plan.notes.add(format!("What they need is not known yet in {}.", in_rows(&open)));
+        }
+        out
+    }
+
+    /// The one thing that a name stands for, in a row.
+    fn needed(
+        &mut self,
+        i: usize,
+        name: &str,
+        index: &Index,
+        on: &[Option<Target>],
+        open: &mut Vec<usize>,
+    ) -> Option<Target> {
+        let n = self.rows[i].n;
+        if is_open(name) {
+            open.push(n);
+            return None;
+        }
+        let is_self = |thing: &Thing| thing.meant == Meant::Row(n);
+        let mut all: Vec<usize> = index.named(name).to_vec();
+        if all.is_empty() {
+            all = index.named_on(name);
+        }
+        if all.iter().any(|i| is_self(&index.things[*i])) {
+            all.retain(|i| !is_self(&index.things[*i]));
+            if all.is_empty() {
+                self.plan.notes.add(format!(
+                    "Row {n}: {} does not need itself, so that is passed over.",
+                    self.rows[i].own.name
+                ));
+                return None;
+            }
+        }
+        if all.is_empty() && is_internet(name) {
+            return Some(Target::internet());
+        }
+        // A service comes before a machine of its name, as in the typed list.
+        let is_service = |i: &usize| matches!(index.things[*i].meant, Meant::Row(_) | Meant::Service(_));
+        if all.iter().any(is_service) {
+            all.retain(is_service);
+        }
+        if all.len() > 1 {
+            let here = |i: &usize| match &index.things[*i].meant {
+                Meant::Row(n) => self.row(*n).and_then(|at| on[at].clone()),
+                Meant::Service(id) => {
+                    self.document.services.get(id.as_str()).and_then(|s| s.runs_on.first().cloned())
+                }
+                _ => None,
+            };
+            let own = on[i].as_ref();
+            let near: Vec<usize> = all
+                .iter()
+                .copied()
+                .filter(|t| own.zip(here(t).as_ref()).is_some_and(|(a, b)| same(a, b)))
+                .collect();
+            if near.len() == 1 {
+                all = near;
+            }
+        }
+        let meant = match all.as_slice() {
+            [one] => Some(index.things[*one].meant.clone()),
+            [] => {
+                let mut near = self.near(name, index);
+                near.retain(|i| !is_self(&index.things[*i]));
+                self.ask(Asked::Need, name, &[n], index, near)
+            }
+            _ => self.ask(Asked::Need, name, &[n], index, all),
+        }?;
+        match meant {
+            Meant::NewService => Some(Target::service(self.other(name))),
+            Meant::NewMachine => {
+                let own = key(name);
+                if !self.machines.contains_key(&own) {
+                    self.add_machine(&own, name);
+                }
+                self.machines.get(&own).cloned().map(Target::device)
+            }
+            meant => self.target(&meant).filter(|t| t.service_id() != Some(self.rows[i].id())),
+        }
+    }
+
+    /// A service that the table only names as something that is needed.
+    fn other(&mut self, name: &str) -> Id {
+        let own = key(name);
+        if let Some(id) = self.others.get(&own) {
+            return id.clone();
+        }
+        let mut made = Service::new(short(name).unwrap_or_default());
+        made.kind = own_kind(name).map(|k| k.slug.to_owned());
+        made.suggested = made.kind.iter().map(|_| "kind".to_owned()).collect();
+        let id = made.id.clone();
+        self.others.insert(own.clone(), id.clone());
+        let (label, to) = (made.name.clone(), "needed by others in the table".to_owned());
+        self.plan.changes.push(Change::new(
+            format!("other|{own}"),
+            Group::New,
+            "Services",
+            label,
+            to,
+            Edit::AddService(Box::new(made)),
+        ));
+        id
+    }
+
+    /// Finds who looks after each, and adds those that nobody knows yet.
+    fn keepers(&mut self) {
+        let mut known: HashMap<String, Id> = HashMap::new();
+        for own in self.document.people.iter() {
+            known.entry(key(&own.name)).or_insert_with(|| own.id.clone());
+            if let Some(contact) = own.contact.as_deref().filter(|c| c.contains('@')) {
+                known.entry(key(contact)).or_insert_with(|| own.id.clone());
+            }
+        }
+        for row in &mut self.rows {
+            for piece in row.owner.split([',', ';', '\n', '/', '&', '+']).take(20) {
+                let (name, contact) = person(piece);
+                if words::is_nothing(&name) || is_open(&name) {
+                    continue;
+                }
+                let ids = [Some(&name), contact.as_ref()].into_iter().flatten().map(|t| key(t));
+                let id = ids.clone().find_map(|k| known.get(&k).cloned()).unwrap_or_else(|| {
+                    let is_team = |w: &str| {
+                        const TEAMS: [&str; 11] = [
+                            "team",
+                            "it",
+                            "ict",
+                            "edv",
+                            "office",
+                            "helpdesk",
+                            "support",
+                            "department",
+                            "abteilung",
+                            "group",
+                            "operations",
+                        ];
+                        TEAMS.contains(&w.to_lowercase().as_str())
+                    };
+                    let kind = if name.split(|c: char| !c.is_alphanumeric()).any(is_team) {
+                        PersonKind::Team
+                    } else {
+                        PersonKind::Person
+                    };
+                    let made = Person { contact: contact.clone(), ..Person::new(name.clone(), kind) };
+                    let id = made.id.clone();
+                    self.people.push(made);
+                    id
+                });
+                for own in ids {
+                    known.entry(own).or_insert_with(|| id.clone());
+                }
+                if !row.own.keepers.contains(&id) {
+                    row.own.keepers.push(id);
+                }
+            }
+        }
+        let there: Vec<&str> = self.document.people.iter().map(|p| p.name.as_str()).collect();
+        for made in std::mem::take(&mut self.people) {
+            let near = there
+                .iter()
+                .find(|n| n.chars().count() > 4 && nexmap_services::apart(&key(n), &key(&made.name)) < 2);
+            let to = [
+                Some(if made.kind == PersonKind::Team { "team" } else { "person" }.to_owned()),
+                made.contact.clone(),
+            ];
+            let to = to.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            let about = near.map(|n| format!("{n} is there. The same?"));
+            let id = format!("person|{}", key(&made.name));
+            let change =
+                Change::new(id, Group::New, "People", made.name.clone(), to, Edit::AddPerson(Box::new(made)));
+            self.plan.changes.push(Change { about, ..change });
+        }
+    }
+
+    /// Makes a line of each row that is new, and one of each thing that a row says of a service
+    /// that is there.
+    fn changes(&mut self, needs: Vec<Vec<Need>>) {
+        let needed: HashSet<Id> =
+            needs.iter().flatten().flat_map(|n| &n.any_of).filter_map(|t| t.service_id().cloned()).collect();
+        let carrying: HashSet<Id> =
+            self.rows.iter().flat_map(|r| &r.own.runs_on).filter_map(|t| t.service_id().cloned()).collect();
+        let mut names: HashMap<Id, String> = HashMap::new();
+        names.extend(self.document.devices.iter().map(|d| (d.id.clone(), d.name.clone())));
+        names.extend(self.document.services.iter().map(|s| (s.id.clone(), s.name.clone())));
+        names.extend(self.document.people.iter().map(|p| (p.id.clone(), p.name.clone())));
+        names.extend(self.rows.iter().map(|r| (r.id().clone(), r.own.name.clone())));
+        for edit in self.plan.changes.iter().flat_map(|c| &c.edits) {
+            match edit {
+                Edit::AddDevice(own) => names.insert(own.id.clone(), own.name.clone()),
+                Edit::AddService(own) => names.insert(own.id.clone(), own.name.clone()),
+                Edit::AddPerson(own) => names.insert(own.id.clone(), own.name.clone()),
+                _ => None,
+            };
+        }
+        let drawn = Index::new(self.document.devices.iter().map(device_thing).collect());
+        let bare = self.rows.iter().filter(|r| r.is_bare).count();
+        let is_full = bare * 3 < self.rows.len();
+        for (mut row, needs) in std::mem::take(&mut self.rows).into_iter().zip(needs) {
+            let there = row.same.as_ref().and_then(|id| self.document.services.get(id.as_str()));
+            row.own.needs = needs;
+            if let Some(there) = there {
+                self.compare(&row, there, &names);
+                continue;
+            }
+            // A virtual machine that is drawn is the same thing.
+            if row.own.kind.as_deref() == Some("virtual-machine")
+                && let [one] = drawn.named(&row.own.name)
+                && let Meant::Device(id) = &drawn.things[*one].meant
+                && row.own.runs_on.first().and_then(Target::device_id) != Some(id)
+            {
+                row.own.device_id = Some(id.clone());
+            }
+            let id = row.own.id.clone();
+            let is_title = row.is_bare && is_full && !needed.contains(&id) && !carrying.contains(&id);
+            let (label, to) = (row.own.name.clone(), in_words(&row.own, &names));
+            let mut change = Change::new(
+                format!("row|{}", row.n),
+                Group::New,
+                "Services",
+                label,
+                to,
+                Edit::AddService(Box::new(row.own)),
+            );
+            if is_title {
+                (change.group, change.on) = (Group::Conflict, false);
+                change.about = Some("Only a name. A title?".into());
+            }
+            self.plan.changes.push(change);
+        }
+    }
+
+    /// What a row says of a service that is there. What is blank there is filled, and what says
+    /// otherwise waits for a tick.
+    fn compare(&mut self, row: &Row, there: &Service, names: &HashMap<Id, String>) {
+        let own = &row.own;
+        let mut out: Vec<(&str, &str, Option<String>, String, ServiceValue)> = Vec::new();
+        let on = |all: &[Target]| all.iter().map(|t| name_of(t, names)).collect::<Vec<_>>().join(", then ");
+        let was = |text: String| Some(text).filter(|t| !t.is_empty());
+        if !own.runs_on.is_empty() && !same_all(&own.runs_on, &there.runs_on) {
+            // One place says nothing against others that it can move to.
+            let is_part = own.runs_on.iter().all(|t| there.runs_on.iter().any(|o| same(o, t)))
+                && own.runs_on.first().zip(there.runs_on.first()).is_some_and(|(a, b)| same(a, b));
+            if !is_part {
+                out.push((
+                    "place",
+                    "runs on",
+                    was(on(&there.runs_on)),
+                    on(&own.runs_on),
+                    ServiceValue::RunsOn(own.runs_on.clone()),
+                ));
+            }
+        }
+        let has = |all: &[Need], need: &Need| all.iter().any(|n| same_all(&n.any_of, &need.any_of));
+        let new: Vec<Need> = own.needs.iter().filter(|n| !has(&there.needs, n)).cloned().collect();
+        if !new.is_empty() {
+            out.push((
+                "needs",
+                "needs as well",
+                None,
+                needs_in_words(&new, names),
+                ServiceValue::AddNeeds(new),
+            ));
+        }
+        let filled = |n: &&Need| !n.any_of.is_empty() && n.suggested != Some(true);
+        let is_open = self.questions.iter().any(|q| q.answer.is_none() && q.rows.contains(&row.n));
+        let less = there.needs.iter().filter(filled).any(|n| !has(&own.needs, n));
+        if less && !own.needs.is_empty() && !is_open {
+            let before: Vec<Need> = there.needs.iter().filter(filled).cloned().collect();
+            out.push((
+                "only",
+                "needs only",
+                was(needs_in_words(&before, names)),
+                needs_in_words(&own.needs, names),
+                ServiceValue::Needs(own.needs.clone()),
+            ));
+        }
+        let new: Vec<Id> = own.keepers.iter().filter(|k| !there.keepers.contains(k)).cloned().collect();
+        if !new.is_empty() {
+            let all = |ids: &[Id]| {
+                ids.iter().filter_map(|id| names.get(id).cloned()).collect::<Vec<_>>().join(", ")
+            };
+            out.push((
+                "keepers",
+                "looked after by",
+                was(all(&there.keepers)),
+                all(&own.keepers),
+                ServiceValue::Keepers(own.keepers.clone()),
+            ));
+        }
+        let differs =
+            |a: &Option<String>, b: &Option<String>| a.as_ref().filter(|a| b.as_ref() != Some(a)).cloned();
+        if let Some(now) = differs(&own.address, &there.address) {
+            out.push(("address", "address", there.address.clone(), now.clone(), ServiceValue::Address(now)));
+        }
+        if let Some(now) = differs(&own.public_name, &there.public_name) {
+            out.push((
+                "public",
+                "name people type",
+                there.public_name.clone(),
+                now.clone(),
+                ServiceValue::PublicName(now),
+            ));
+        }
+        if let Some(now) =
+            differs(&own.kind, &there.kind).filter(|_| own.suggested.is_empty() || there.kind.is_none())
+        {
+            let word = |slug: &str| nexmap_services::find(slug).map_or(slug, |k| k.name).to_owned();
+            out.push(("kind", "kind", there.kind.as_deref().map(word), word(&now), ServiceValue::Kind(now)));
+        }
+        if let Some(now) = own.status.clone().filter(|s| there.status.as_ref() != Some(s)) {
+            let before = there.status.as_ref().map_or("active", Lifecycle::as_str).to_owned();
+            out.push(("status", "status", Some(before), now.as_str().to_owned(), ServiceValue::Status(now)));
+        }
+        let numbers = |all: &[ServicePort]| all.iter().map(port_in_words).collect::<Vec<_>>();
+        let (now, before) = (numbers(&own.ports), numbers(&there.ports));
+        if now.iter().any(|p| !before.contains(p)) {
+            out.push((
+                "ports",
+                "ports",
+                was(before.join(", ")),
+                now.join(", "),
+                ServiceValue::Ports(own.ports.clone()),
+            ));
+        }
+        if let Some(now) = differs(&own.notes, &there.notes) {
+            out.push((
+                "notes",
+                "notes",
+                there.notes.as_deref().map(|t| tidy(t, 60)),
+                tidy(&now, 60),
+                ServiceValue::Notes(now),
+            ));
+        }
+        if out.is_empty() {
+            self.plan.known += 1;
+        }
+        for (what, words, from, to, value) in out {
+            let group = if from.is_some() { Group::Conflict } else { Group::New };
+            let edit = Edit::SetService { id: there.id.clone(), value };
+            let label = format!("{} {words}", there.name);
+            let change = Change::new(
+                format!("row|{}|{what}", row.n),
+                group,
+                "Services that are there",
+                label,
+                to,
+                edit,
+            );
+            self.plan.changes.push(Change { from, ..change });
+        }
+    }
+
+    /// Hands the questions over, those without an answer first.
+    fn tell(&mut self) {
+        if self.plan.known > 0 {
+            self.plan.notes.add(format!(
+                "{} in your design already, just as the table says.",
+                count(self.plan.known, "service is", "services are")
+            ));
+        }
+        self.questions.sort_by_key(|q| q.answer.is_some());
+        self.plan.questions = std::mem::take(&mut self.questions);
+    }
+}
+
+/// What a cell means that says where something runs. Where the last step says nothing, the one
+/// before it does.
+fn place_of(name: &str, way: &[String], index: &Index, found: &HashMap<String, Meant>) -> Option<Meant> {
+    let Some((next, rest)) = way.split_first() else { return found.get(&key(name)).cloned() };
+    let here = index.on_way(name, way).map(|t| t.meant.clone());
+    // One that somebody was asked about, or that is no name of a thing at all.
+    let said = || found.get(&key(name)).filter(|_| index.named(name).is_empty()).cloned();
+    here.or_else(said).or_else(|| place_of(next, rest, index, found))
+}
+
+fn device_thing(own: &Device) -> Thing {
+    Thing {
+        meant: Meant::Device(own.id.clone()),
+        name: own.name.clone(),
+        about: own.device_type.label().to_lowercase(),
+        kind: None,
+        device: Some(own.device_type.clone()),
+        on: Vec::new(),
+    }
+}
+
+fn row_thing(row: &Row) -> Thing {
+    Thing {
+        meant: Meant::Row(row.n),
+        name: row.own.name.clone(),
+        about: format!("row {}", row.n),
+        kind: row.own.kind.clone(),
+        device: None,
+        on: Vec::new(),
+    }
+}
+
+/// "Anna Berg <anna@example.net>" and "Anna Berg (ext. 214)" as the name and how to reach her.
+fn person(text: &str) -> (String, Option<String>) {
+    let text = tidy(text, limits::MAX_NAME);
+    let apart = text
+        .split_once(['<', '('])
+        .map(|(name, rest)| (name.trim().to_owned(), rest.trim_matches(['>', ')', ' ']).to_owned()));
+    match apart.filter(|(name, rest)| !name.is_empty() && !rest.is_empty()) {
+        Some((name, contact)) => (name, Some(contact)),
+        None => match text.split_once('@').filter(|_| !text.contains(' ')) {
+            Some((name, _)) => (name.to_owned(), Some(text.clone())),
+            None => (text, None),
+        },
+    }
+}
+
+fn same(a: &Target, b: &Target) -> bool {
+    (&a.kind, &a.id) == (&b.kind, &b.id)
+}
+
+/// Whether both name the same things, in whatever order.
+fn same_all(a: &[Target], b: &[Target]) -> bool {
+    a.len() == b.len() && a.iter().all(|t| b.iter().any(|o| same(o, t)))
+}
+
+fn name_of(target: &Target, names: &HashMap<Id, String>) -> String {
+    match &target.kind {
+        TargetKind::Internet => "the internet".into(),
+        _ => target.id.as_ref().and_then(|id| names.get(id).cloned()).unwrap_or_default(),
+    }
+}
+
+fn needs_in_words(all: &[Need], names: &HashMap<Id, String>) -> String {
+    let one = |n: &Need| n.any_of.iter().map(|t| name_of(t, names)).collect::<Vec<_>>().join(" or ");
+    all.iter().map(one).collect::<Vec<_>>().join(", ")
+}
+
+fn port_in_words(own: &ServicePort) -> String {
+    let last = own.to.map(|to| format!("-{to}")).unwrap_or_default();
+    let protocol = own.protocol.as_ref().map_or("tcp", |p| p.as_str());
+    format!("{}{last}/{protocol}", own.port.unwrap_or_default())
+}
+
+/// A new service in the words of the typed list.
+fn in_words(own: &Service, names: &HashMap<Id, String>) -> String {
+    let (better, needs): (Vec<Need>, Vec<Need>) = own.needs.iter().cloned().partition(Need::is_optional);
+    let on: Vec<String> = own.runs_on.iter().map(|t| name_of(t, names)).collect();
+    let keepers: Vec<String> = own.keepers.iter().filter_map(|id| names.get(id).cloned()).collect();
+    let said = |words: &str, text: String| (!text.is_empty()).then(|| format!("{words}{text}"));
+    let kind = own.kind.as_deref().and_then(nexmap_services::find).filter(|k| key(k.name) != key(&own.name));
+    [
+        kind.map(|k| k.name.to_owned()),
+        if on.is_empty() { Some("runs nowhere yet".into()) } else { said("runs on ", on.join(", then ")) },
+        said("needs ", needs_in_words(&needs, names)),
+        said("works better with ", needs_in_words(&better, names)),
+        said("looked after by ", keepers.join(", ")),
+        own.address.clone(),
+        own.public_name.clone(),
+        said("", own.ports.iter().map(port_in_words).collect::<Vec<_>>().join(", ")),
+        own.status.as_ref().map(|s| s.as_str().to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}

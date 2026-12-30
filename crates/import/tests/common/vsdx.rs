@@ -209,3 +209,34 @@ pub fn office() -> Vec<u8> {
         Page { name: "Frame", shapes: title, connects: String::new(), background: true },
     ])
 }
+
+/// The name of a sheet, its rows from A1 on, and the cells that are merged.
+type Sheet<'a> = (&'a str, &'a [&'a [&'a str]], &'a [&'a str]);
+
+#[allow(dead_code)]
+pub fn workbook(sheets: &[Sheet]) -> Vec<u8> {
+    let (mut book, mut links) = (String::new(), String::new());
+    let mut parts: Vec<(String, String)> = Vec::new();
+    for (i, (name, rows, merged)) in sheets.iter().enumerate() {
+        book += &format!(r#"<sheet name="{name}" r:id="r{i}"/>"#);
+        links += &format!(r#"<Relationship Id="r{i}" Target="worksheets/{i}.xml"/>"#);
+        let mut own = String::from("<worksheet><sheetData>");
+        for (n, row) in rows.iter().enumerate() {
+            own += &format!(r#"<row r="{}">"#, n + 1);
+            for (c, cell) in row.iter().enumerate().filter(|(_, c)| !c.is_empty()) {
+                let at = char::from(b'A' + c as u8);
+                own += &format!(r#"<c r="{at}{}" t="inlineStr"><is><t>{cell}</t></is></c>"#, n + 1);
+            }
+            own += "</row>";
+        }
+        let merged: String = merged.iter().map(|m| format!(r#"<mergeCell ref="{m}"/>"#)).collect();
+        own += &format!("</sheetData><mergeCells>{merged}</mergeCells></worksheet>");
+        parts.push((format!("xl/worksheets/{i}.xml"), own));
+    }
+    parts.push((
+        "xl/workbook.xml".into(),
+        format!(r#"<workbook xmlns:r="x"><sheets>{book}</sheets></workbook>"#),
+    ));
+    parts.push(("xl/_rels/workbook.xml.rels".into(), format!("<Relationships>{links}</Relationships>")));
+    zip(&parts.iter().map(|(name, text)| (name.as_str(), text.as_bytes())).collect::<Vec<_>>())
+}

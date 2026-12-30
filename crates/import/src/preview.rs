@@ -8,17 +8,19 @@ use std::{
 use nexmap_engine::fit::Plugged;
 use nexmap_engine::fit::check_link_among;
 use nexmap_model::{
-    CanvasObject, Care, Device, DeviceType, Document, Face, Found, Id, Interface, Layer, Link, LinkMode,
-    MAX_COORD, PortRef, RackCable, Subnet, Vlan, clear, hidden, is_secret_name, secrets, secrets_in, without,
+    CanvasObject, Care, Device, DeviceType, Document, Face, Found, Id, Interface, Layer, Lifecycle, Link,
+    LinkMode, MAX_COORD, Need, Person, PortRef, RackCable, Service, ServicePort, Subnet, Target, Vlan, clear,
+    hidden, is_secret_name, secrets, secrets_in, without,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Format,
-    csv::Table,
+    csv::{Table, TableKind},
     graph::Graph,
     kinds::fit_look,
     merge::Output,
+    services::{self, Question},
     text::{Notes, thousands, tidy},
     visio::Drawing,
 };
@@ -43,6 +45,23 @@ pub enum DeviceValue {
     Model(String),
     Serial(String),
     ManagementIp(String),
+}
+
+/// A new value for one field of a service.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ServiceValue {
+    Kind(String),
+    RunsOn(Vec<Target>),
+    /// Beside those it has.
+    AddNeeds(Vec<Need>),
+    /// In the place of those that somebody has filled.
+    Needs(Vec<Need>),
+    Keepers(Vec<Id>),
+    Address(String),
+    PublicName(String),
+    Ports(Vec<ServicePort>),
+    Status(Lifecycle),
+    Notes(String),
 }
 
 /// New values for a port. Blank fields are left as they are.
@@ -102,6 +121,12 @@ pub enum Edit {
     /// A patch cable between two ports. One without a colour gets that of its kind later.
     AddCable(Box<RackCable>),
     AddObject(Box<CanvasObject>),
+    AddService(Box<Service>),
+    SetService {
+        id: Id,
+        value: ServiceValue,
+    },
+    AddPerson(Box<Person>),
 }
 
 /// One line of a preview. It is applied when `on` is set and everything it
@@ -181,7 +206,17 @@ impl Change {
     fn adds(&self) -> bool {
         use Edit::*;
         let new = |edit: &Edit| {
-            matches!(edit, AddDevice(_) | AddLink(_) | AddVlan(_) | AddSubnet(_) | AddCable(_) | AddObject(_))
+            matches!(
+                edit,
+                AddDevice(_)
+                    | AddLink(_)
+                    | AddVlan(_)
+                    | AddSubnet(_)
+                    | AddCable(_)
+                    | AddObject(_)
+                    | AddService(_)
+                    | AddPerson(_)
+            )
         };
         self.edits.iter().any(new)
     }
@@ -239,6 +274,10 @@ pub(crate) struct Plan {
     pub skipped: usize,
     /// Cables left out as a port they name is not in the design.
     pub missing_ports: usize,
+    /// What only the person knows, about the names in a table of services.
+    pub questions: Vec<Question>,
+    /// Services of the table that are in the design just as it says.
+    pub known: usize,
 }
 
 impl Plan {
@@ -267,6 +306,9 @@ pub struct Preview {
     /// Cables of a list that are left out as a port they name is not in the design. See
     /// [`Table::make_ports`].
     pub missing_ports: usize,
+    /// What only the person knows, those without an answer first. See
+    /// [`Choices::answer`](crate::Choices::answer).
+    pub questions: Vec<Question>,
     /// What looks like a password in it.
     pub withheld: Vec<Withheld>,
     /// Changes that are nothing but a password.
@@ -291,6 +333,8 @@ pub struct Applied {
     /// The new patch cables that have no colour yet.
     pub plain_cables: Vec<Id>,
     pub objects: usize,
+    /// The new services, to bring into view.
+    pub services: Vec<Id>,
     /// Changes that were made, additions included.
     pub changes: usize,
     /// Those of them that only changed what was there.
@@ -306,6 +350,8 @@ pub struct Totals {
     pub subnets: usize,
     pub cables: usize,
     pub objects: usize,
+    pub services: usize,
+    pub people: usize,
     /// Edits to things already in the design.
     pub updates: usize,
 }
@@ -321,6 +367,7 @@ impl Preview {
             amounts: 0,
             skipped: 0,
             missing_ports: 0,
+            questions: Vec::new(),
             withheld: Vec::new(),
             rows_left_out: HashSet::new(),
             suspects: HashSet::new(),
@@ -340,6 +387,11 @@ impl Preview {
             } else {
                 self.choices.insert(change.id.clone(), change.on);
             }
+        }
+        if let Source::Table(table) = &mut self.source
+            && table.kind() == TableKind::Services
+        {
+            services::recognise(table, document);
         }
         let mut plan = match &self.source {
             Source::Table(table) => table.plan(document),
@@ -384,6 +436,11 @@ impl Preview {
         }
         (self.amounts, self.skipped) = (plan.amounts, plan.skipped);
         self.missing_ports = plan.missing_ports;
+        self.questions = plan.questions;
+        for question in &mut self.questions {
+            question.name = hidden(&question.name);
+            question.offers.iter_mut().for_each(|o| o.name = hidden(&o.name));
+        }
     }
 
     /// Finds what looks like a password, and shows none of it.
@@ -484,6 +541,8 @@ impl Preview {
                     Edit::AddSubnet(_) => &mut totals.subnets,
                     Edit::AddCable(_) => &mut totals.cables,
                     Edit::AddObject(_) => &mut totals.objects,
+                    Edit::AddService(_) => &mut totals.services,
+                    Edit::AddPerson(_) => &mut totals.people,
                     _ => continue,
                 };
                 *counter += 1;
@@ -543,9 +602,43 @@ impl Preview {
                 }
             }
         }
+        self.drop_left_out(document, &chosen);
         applied.changes = made.iter().filter(|m| **m).count();
         applied.updates = chosen.iter().zip(&made).filter(|(c, made)| **made && !c.adds()).count();
         applied
+    }
+
+    /// What comes in may run on, need or belong to something that somebody left out.
+    fn drop_left_out(&self, document: &mut Document, chosen: &[&Change]) {
+        let added = |edit: &Edit| match edit {
+            Edit::AddDevice(own) => Some(own.id.clone()),
+            Edit::AddService(own) => Some(own.id.clone()),
+            Edit::AddPerson(own) => Some(own.id.clone()),
+            _ => None,
+        };
+        let came: HashSet<Id> = chosen.iter().flat_map(|c| &c.edits).filter_map(added).collect();
+        let all = self.changes.iter().flat_map(|c| &c.edits).filter_map(added);
+        let gone: HashSet<Id> = all.filter(|id| !came.contains(id)).collect();
+        if gone.is_empty() {
+            return;
+        }
+        let touched = chosen.iter().flat_map(|c| &c.edits).filter_map(|edit| match edit {
+            Edit::AddService(own) => Some(&own.id),
+            Edit::SetService { id, .. } => Some(id),
+            _ => None,
+        });
+        let is_here = |t: &Target| t.id.as_ref().is_none_or(|id| !gone.contains(id));
+        for id in touched {
+            document.services.update(id.as_str(), |own| {
+                own.runs_on.retain(is_here);
+                own.keepers.retain(|id| !gone.contains(id));
+                own.needs.retain_mut(|need| {
+                    let was_filled = !need.any_of.is_empty();
+                    need.any_of.retain(is_here);
+                    !was_filled || !need.any_of.is_empty()
+                });
+            });
+        }
     }
 
     fn target_layer(&self, document: &mut Document) -> Id {
@@ -565,7 +658,20 @@ impl Preview {
 
 /// The name of something new that is a password by its name, with that in another field.
 fn keeps_one(edit: &Edit) -> Option<String> {
-    let Edit::AddDevice(own) = edit else { return None };
+    let own = match edit {
+        Edit::AddDevice(own) => own,
+        Edit::AddService(own) => {
+            let name = tidy(&own.name, 60);
+            let more = [&own.notes, &own.address, &own.public_name].into_iter().flatten();
+            let row: Vec<String> =
+                std::iter::once(name.clone()).chain(more.map(|t| t.replace(['\t', '\n'], " "))).collect();
+            let is_one = is_secret_name(&name)
+                && secrets(&own.name, Care::Strict).is_empty()
+                && !secrets(&row.join("\t"), Care::Strict).is_empty();
+            return is_one.then_some(name);
+        }
+        _ => return None,
+    };
     let name = tidy(&own.name, 60);
     if !is_secret_name(&name) {
         return None;
@@ -621,6 +727,15 @@ fn found_in(edit: &Edit) -> Vec<Found> {
         Edit::AddSubnet(own) => secrets_in(own, care),
         Edit::AddCable(own) => secrets_in(&**own, care),
         Edit::AddObject(own) => secrets_in(&**own, care),
+        Edit::AddService(own) => secrets_in(&**own, care),
+        Edit::AddPerson(own) => secrets_in(&**own, care),
+        Edit::SetService { value, .. } => match value {
+            ServiceValue::Address(t) => text("address", t),
+            ServiceValue::PublicName(t) => text("name", t),
+            ServiceValue::Notes(t) => text("notes", t),
+            ServiceValue::AddNeeds(all) | ServiceValue::Needs(all) => secrets_in(all, care),
+            _ => Vec::new(),
+        },
         Edit::SetLink { .. } => Vec::new(),
     }
 }
@@ -658,8 +773,46 @@ fn cleared(edit: &Edit, keep: impl Fn(&Found) -> bool) -> Option<Edit> {
         Edit::AddSubnet(own) => Edit::AddSubnet(clear(own, care, keep)?),
         Edit::AddCable(own) => Edit::AddCable(Box::new(clear(&**own, care, keep)?)),
         Edit::AddObject(own) => Edit::AddObject(Box::new(clear(&**own, care, keep)?)),
+        Edit::AddService(own) => Edit::AddService(Box::new(clear(&**own, care, keep)?)),
+        Edit::AddPerson(own) => Edit::AddPerson(Box::new(clear(&**own, care, keep)?)),
+        Edit::SetService { id, value } => {
+            let value = match value {
+                ServiceValue::Address(t) => ServiceValue::Address(text("address", t)?),
+                ServiceValue::PublicName(t) => ServiceValue::PublicName(text("name", t)?),
+                ServiceValue::Notes(t) => ServiceValue::Notes(text("notes", t)?),
+                ServiceValue::AddNeeds(all) => ServiceValue::AddNeeds(clear(all, care, keep)?),
+                ServiceValue::Needs(all) => ServiceValue::Needs(clear(all, care, keep)?),
+                _ => return None,
+            };
+            Edit::SetService { id: id.clone(), value }
+        }
         Edit::SetLink { .. } => return None,
     })
+}
+
+impl ServiceValue {
+    fn set(self, own: &mut Service) {
+        // What somebody's table says is no guess of ours any more.
+        let mut said = |field: &str| own.suggested.retain(|f| f != field);
+        match self {
+            Self::Kind(kind) => {
+                said("kind");
+                own.kind = Some(kind);
+            }
+            Self::RunsOn(all) => own.runs_on = all,
+            Self::AddNeeds(all) => own.needs.extend(all),
+            Self::Needs(all) => {
+                own.needs.retain(|n| n.any_of.is_empty() || n.suggested == Some(true));
+                own.needs.extend(all);
+            }
+            Self::Keepers(all) => own.keepers = all,
+            Self::Address(text) => own.address = Some(text),
+            Self::PublicName(text) => own.public_name = Some(text),
+            Self::Ports(all) => own.ports = all,
+            Self::Status(status) => own.status = Some(status),
+            Self::Notes(text) => own.notes = Some(text),
+        }
+    }
 }
 
 impl LinkValues {
@@ -805,6 +958,14 @@ fn apply_edit(document: &mut Document, edit: &Edit, layer: &Id, applied: &mut Ap
         Edit::AddSubnet(subnet) => {
             applied.subnets += 1;
             document.subnets.insert(subnet.clone()).is_none()
+        }
+        Edit::AddService(own) => {
+            applied.services.push(own.id.clone());
+            document.services.insert((**own).clone()).is_none()
+        }
+        Edit::AddPerson(own) => document.people.insert((**own).clone()).is_none(),
+        Edit::SetService { id, value } => {
+            document.services.update(id.as_str(), |own| value.clone().set(own)).is_some()
         }
         // Those go in once every port is there.
         Edit::AddCable(_) => false,

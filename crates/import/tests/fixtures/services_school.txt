@@ -1,0 +1,48 @@
+IT-Dienste Schule am Hang — Stand Herbst							
+
+Nr.	Dienst / Service	Läuft auf	Braucht	Verantwortlich	Prio	Adresse	Bemerkung
+1	Active Directory	SRV-DC01	-	Hr. Lindqvist	1	10.20.0.10	Anmeldung für alle
+2	DNS	SRV-DC01		Hr. Lindqvist	1	10.20.0.10	
+3	DHCP	SRV-DC01	DNS	Hr. Lindqvist	1		
+4	DNS 2	SRV-DC02	AD	Hr. Lindqvist	2	10.20.0.11	zweiter Server
+5	Fileserver	SRV-FILE	Active Directory, DNS	IT-Team	1	10.20.0.20	Homes + Tausch
+6	Druckserver	SRV-FILE	Active Directory; Fileserver	IT-Team	3		
+7	Papercut	SRV-FILE	Druckserver, SQL Server	IT-Team	3	http://print.example.net	
+8	SQL Server	SRV-DB	AD	IT-Team	1	10.20.0.30	
+9	Schulverwaltung	SRV-DB	SQL Server, Active Directory	Fr. Okafor	1		Zeugnisse!
+10	Stundenplan	SRV-APP	SQL Server, Webserver	Fr. Okafor	1	plan.example.net	
+11	Vertretungsplan	SRV-APP	Stundenplan	Fr. Okafor	1		Bildschirme im Flur
+12	Webserver	SRV-APP	DNS	IT-Team	2		
+13	Moodle	SRV-APP	Webserver, MariaDB, Active Directory	Fr. Okafor	2	learn.example.net	
+14	MariaDB	SRV-APP	keine	IT-Team	2		
+15	Library catalogue	SRV-APP	MariaDB	Ms Reyes	3		English is fine here
+16	Bibliothek Ausleihe	SRV-APP	Library catalogue	Ms Reyes	3		
+17	Backup	NAS-KELLER	Fileserver, SQL-Server	IT-Team	2	10.20.0.40	nachts
+18	Offsite Backup	Cloud	Backup, Internet	IT-Team	3		
+19	E-Mail	Cloud	Internet	Hr. Lindqvist	1	mail.example.net	
+20	Videokonferenz	Cloud	Internet, E-Mail	Hr. Lindqvist	3		
+21	WLAN Controller	SRV-NET	DNS, DHCP	Hr. Lindqvist	2	10.20.0.50	
+22	RADIUS	SRV-NET	Active Directory, WLAN-Controller	Hr. Lindqvist	2		
+23	WLAN Gäste	SRV-NET	WLAN Controller, Internet	Hr. Lindqvist	3		
+24	Webfilter	SRV-NET	DNS, Internet	Hr. Lindqvist	2		Pflicht
+25	Telefonanlage	PBX-01	Internet, DHCP	Sekretariat	1	10.20.0.60	
+26	Voicemail	PBX-01	Telefonanlage, E-Mail	Sekretariat	3		
+27	Alarm / Durchsage	PBX-01	Telefonanlage	Sekretariat	1		
+28	Türen	SRV-TUER	SQL Server	Hausmeister	1		
+29	Kameras	NAS-KELLER	-	Hausmeister	2		14 Tage
+30	Heizung	SRV-TUER	Internet	Hausmeister	2		
+31	Kasse Mensa	SRV-APP	SQL Server, Internet	Mensa	2		
+32	Bestellung Mensa	SRV-APP	Kasse Mensa, Webserver	Mensa	3		
+33	Inventar	SRV-APP	Active Directory, MariaDB	IT-Team	3		
+34	Softwareverteilung	SRV-DEPLOY	AD, Fileserver, DHCP	IT-Team	2		
+35	WSUS	SRV-DEPLOY	Internet	IT-Team	3		
+36	Virenschutz	SRV-DEPLOY	Internet, SQL Server	IT-Team	2		
+37	Monitoring	SRV-NET	DNS, E-Mail	IT-Team	2		
+38	Homepage	Cloud	Internet	Ms Reyes	3	www.example.net	
+39	Schülerzeitung	Cloud	Homepage	Ms Reyes	3		
+40	Lizenzserver	SRV-DC02	AD	IT-Team	3		
+
+Geräte							
+Name	Standort	Typ					
+Beamer Aula	Aula	Projector					
+Kopierer 1	Flur EG	Printer					

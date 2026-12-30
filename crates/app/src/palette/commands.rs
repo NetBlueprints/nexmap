@@ -166,7 +166,7 @@ commands! {
         "Topology outline" Docs Project "text list screen reader accessibility read summary" => k::ShowOutline;
         "Version history" History Project "earlier versions restore snapshot named backup" => k::ShowHistory;
         "Compare with a file" Compare Project "colleague diff changes other" => k::CompareFile;
-        "Import" Import Project "csv drawio visio configuration picture floor plan" => e::Import;
+        "Import" Import Project "csv excel xlsx spreadsheet table services drawio visio configuration picture floor plan" => e::Import;
         "Export" Export Project "pdf svg png print document drawing schedule packet" => e::Export;
         "Logo" Image Project "brand company organisation picture letterhead light dark" => k::EditLogo;
         "Protect with a password" Lock Project "encrypt secure change remove" => transfer::SetPassword;

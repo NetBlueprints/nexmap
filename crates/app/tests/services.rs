@@ -901,6 +901,31 @@ fn a_list_that_was_not_added_is_there_the_next_time(cx: &mut TestAppContext) {
     assert!(bench.shell.read_with(cx, |s, _| s.project().is_none()));
 }
 
+/// A table pasted into the list goes to where tables are read, and what came of it is seen in
+/// Lifelines. What was typed above it is not lost.
+#[gpui_kit::test]
+fn a_table_pasted_into_the_list_is_read_as_one(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, Document::new("Typed"));
+    bench.shell.update_in(cx, |s, window, cx| s.type_in(&TypeIn, window, cx));
+    settle(cx);
+    type_in(cx, "core: switch");
+    press(cx, "enter");
+    let table = "Service\tRuns on\tNeeds\nDNS\tdc1\t\nMail\tdc1\tDNS\n";
+    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(table.into())));
+    press(cx, "secondary-v");
+    settle(cx);
+    assert!(bounds(cx, "typing-add").is_none() && bounds(cx, "import-list").is_some());
+    cx.update(|window, cx| window.click("import-apply", cx));
+    settle(cx);
+    let document = bench.document(cx);
+    assert_eq!((document.services.len(), document.devices.len()), (2, 1));
+    assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Services));
+    bench.shell.update_in(cx, |s, window, cx| s.type_in(&TypeIn, window, cx));
+    settle(cx);
+    let view = bench.shell.read_with(cx, |s, _| s.on_top::<nexmap_app::running::TypedView>()).unwrap();
+    assert_eq!(view.read_with(cx, |v, cx| v.text(cx)).trim(), "core: switch");
+}
+
 /// Nobody is held in the field: Shift and Tab goes back, Ctrl and Tab goes on, and so does
 /// Tab after Escape.
 #[gpui_kit::test]

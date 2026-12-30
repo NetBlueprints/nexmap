@@ -48,6 +48,8 @@ fn samples() -> Vec<(Vec<u8>, &'static str)> {
         (TOPOLOGY.into(), "x.json"),
         (vsdx::office(), "x.vsdx"),
     ];
+    let services = [SERVICES_SCHOOL, SERVICES_WIKI, SERVICES_MACHINES, SERVICES_COMPANY];
+    all.extend(services.map(|t| (t.as_bytes().to_vec(), "x.csv")));
     all.extend(TABLES.iter().map(|t| (t.as_bytes().to_vec(), "x.csv")));
     all.extend(COMMAND_OUTPUT.iter().map(|t| (t.as_bytes().to_vec(), "x.txt")));
     all
@@ -351,7 +353,28 @@ fn crafted_text_is_read_in_reasonable_time() {
         })
         .collect();
     let edges = "<edge source=\"a\" target=\"b\"/>".repeat(200_000);
+    let apps = |row: &dyn Fn(usize) -> String| {
+        "Service,Runs on,Needs,Owner\n".to_owned() + &(0..20_000).map(row).collect::<String>()
+    };
     let cases = vec![
+        ("services in a row", apps(&|i| format!("s{i},s{},s{},p{i}\n", i + 1, i + 1))),
+        (
+            "services with odd needs",
+            apps(&|i| format!("service {i},host {i},\"servce {i}, sevrice {i}/x{i}\",\n")),
+        ),
+        ("one service again and again", apps(&|i| format!("Mail,host{},Mail or DNS,\n", i % 7))),
+        ("brackets", apps(&|_| format!("a,b,{},\n", "(".repeat(300)))),
+        (
+            "a long way",
+            format!("Service,Runs on,Needs\nMail,{},{}\n", repeat("a > ", 200_000), repeat("b / ", 200_000)),
+        ),
+        (
+            "many needs",
+            format!(
+                "Service,Runs on,Needs\nMail,a,\"{}\"\n",
+                (0..200_000).map(|i| format!("n{i}, ")).collect::<String>()
+            ),
+        ),
         (
             "slashes",
             "sw1#show lldp neighbors detail\n".to_owned() + &long("Neighbor ", "/", 4_000).repeat(400),

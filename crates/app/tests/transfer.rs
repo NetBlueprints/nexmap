@@ -1037,6 +1037,50 @@ fn the_line_with_the_headings_can_be_chosen(cx: &mut TestAppContext) {
     assert_eq!(names, ["core", "edge"]);
 }
 
+/// Names in a table of services that are not clear are asked, and nothing waits for the answers.
+#[gpui_kit::test]
+fn a_table_of_services_asks_what_a_name_means(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, Document::new("Empty"));
+    let list =
+        "Service\tRuns on\tNeeds\nDNS\tdc1\t\nMail\tdc1\tDSN\nWiki\t\tMail/DNS\nTill\tnas\tHeadquarters\n";
+    let view = bench.import(cx, Input::Text(list.into()));
+    let open = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.questions().iter().filter(|q| q.answer.is_none()).count())
+    };
+    let services = |cx: &mut VisualTestContext| {
+        let design = bench.design(cx);
+        let mut all: Vec<_> = design
+            .services
+            .iter()
+            .map(|s| {
+                (s.name.clone(), s.runs_on.len(), s.needs.iter().map(|n| n.any_of.len()).collect::<Vec<_>>())
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    assert_eq!(open(cx), 3);
+    click(cx, "likely-together One is enough");
+    click(cx, "likely-name|dsn DNS");
+    assert_eq!(open(cx), 1);
+    // None of the machines, and then all of them.
+    click(cx, "import-section-0");
+    assert_eq!(view.read_with(cx, |v, _| v.review().unwrap().totals.devices), 0);
+    click(cx, "import-section-0");
+    view.update(cx, |view, cx| view.repeat_blanks(true, cx));
+    settle(cx);
+    button(cx, "import-apply");
+    let all = services(cx);
+    let said = |name: &str| all.iter().find(|s| s.0 == name).map(|s| (s.1, s.2.clone())).unwrap();
+    assert_eq!(said("Mail"), (1, vec![1]));
+    assert_eq!(said("Wiki"), (1, vec![2]));
+    assert_eq!(said("Till"), (1, vec![]));
+    assert_eq!(bench.design(cx).devices.len(), 2);
+    // One step takes all of it back.
+    bench.undo(cx);
+    assert!(bench.design(cx).services.is_empty() && bench.design(cx).devices.is_empty());
+}
+
 #[gpui_kit::test]
 fn a_page_of_a_drawing_can_be_left_out(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, Document::new("Empty"));

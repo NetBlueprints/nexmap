@@ -21,6 +21,7 @@ pub mod limits;
 mod merge;
 mod names;
 mod preview;
+mod services;
 mod text;
 mod visio;
 mod xlsx;
@@ -38,8 +39,10 @@ pub use graph::Graph;
 pub use merge::{Match, MatchedBy, Output, PastedDevice, Target};
 pub use nexmap_picture::{Picture, is_picture};
 pub use preview::{
-    Applied, Change, DeviceValue, Edit, Group, LinkValues, PortValues, Preview, Source, Totals, Withheld,
+    Applied, Change, DeviceValue, Edit, Group, LinkValues, PortValues, Preview, ServiceValue, Source, Totals,
+    Withheld,
 };
+pub use services::{Asked, Choices, Meant, Offer, Question, find_services};
 pub use visio::{Drawing, Page, Shape, ShapeRole, StencilChoice, StencilUse};
 
 /// A kind of file or text that can be imported.

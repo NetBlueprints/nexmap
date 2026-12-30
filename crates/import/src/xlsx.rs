@@ -1,14 +1,16 @@
-//! Excel workbooks: the first sheet that holds something, as a table.
+//! Excel workbooks: their sheets, one of them as a table.
 //!
 //! Only what is written in the cells is read. Formulas give the value that Excel left
 //! beside them, and links to other files are never followed.
 
+use std::collections::HashSet;
+
 use crate::{
     ImportError,
     archive::Archive,
-    csv::{self, Table},
+    csv::{self, Sheet, Table},
     limits,
-    text::{count, tidy},
+    text::tidy,
     visio::Parts,
     xml::{Node, Visit},
 };
@@ -31,15 +33,25 @@ pub(crate) fn read(archive: Archive<'_>) -> Result<Table, ImportError> {
     let dates = parts.xml("xl/styles.xml")?.map(|s| date_styles(&s)).unwrap_or_default();
     let since_1904 = book.child("workbookPr").and_then(|p| p.attr("date1904")).is_some_and(is_true);
 
+    // Together no more is read than of one, so many sheets cost no more than a long one.
+    let (mut read, mut left) = (Vec::new(), csv::MOST_READ);
     let sheets: Vec<&Node> = book.descendants_named("sheet").filter(|s| s.attr("state").is_none()).collect();
     for sheet in &sheets {
         let Some(target) = sheet.attr("r:id").and_then(|id| targets.get(id)) else { continue };
-        let Some(page) = parts.xml(target)? else { continue };
+        let page = match parts.xml(target) {
+            Ok(Some(page)) => page,
+            // What is there already is worth more than one sheet that is too large.
+            Err(_) if !read.is_empty() => continue,
+            page => match page? {
+                Some(page) => page,
+                None => continue,
+            },
+        };
         let (mut numbers, mut rows) = (Vec::new(), Vec::new());
         let mut number = 0;
         for row in page.descendants_named("row") {
             // Blank rows are not always written, so each may say where it is.
-            number = row.attr("r").and_then(|r| r.parse().ok()).unwrap_or(number + 1);
+            number = row.attr("r").and_then(|r| r.parse().ok()).unwrap_or(usize::saturating_add(number, 1));
             let mut cells: Vec<String> = Vec::new();
             for cell in row.children_named("c") {
                 // Blank cells are not written, so each says where it is.
@@ -55,7 +67,7 @@ pub(crate) fn read(archive: Archive<'_>) -> Result<Table, ImportError> {
             if cells.iter().any(|c| !c.trim().is_empty()) {
                 rows.push(cells);
                 numbers.push(number);
-                if rows.len() >= csv::MOST_READ {
+                if rows.len() >= left {
                     break;
                 }
             }
@@ -63,17 +75,47 @@ pub(crate) fn read(archive: Archive<'_>) -> Result<Table, ImportError> {
         if rows.is_empty() {
             continue;
         }
-        let mut table = Table::from_cells((numbers, rows), ',')?;
-        if sheets.len() > 1 {
-            let others = count(sheets.len() - 1, "other sheet was", "other sheets were");
-            table.note = Some(format!(
-                "This is the sheet \"{}\". The {others} not read. To import one, copy its cells and paste them here.",
-                tidy(sheet.attr("name").unwrap_or_default(), 60)
-            ));
+        let filled = fill_merged(&page, &numbers, &mut rows);
+        left -= rows.len();
+        let name = tidy(sheet.attr("name").unwrap_or_default(), limits::MAX_NAME);
+        read.push(Sheet { name, cells: (numbers, rows), filled });
+        if left == 0 {
+            break;
         }
-        return Ok(table);
     }
-    Err(ImportError::Empty)
+    Table::from_sheets(read)
+}
+
+/// Only the first of some cells that are merged holds what all of them say, so the ones below it
+/// get it as well. One across is a title or a wide text, and stays where it is.
+fn fill_merged(page: &Node, numbers: &[usize], rows: &mut [Vec<String>]) -> HashSet<(usize, usize)> {
+    let mut filled = HashSet::new();
+    let ranges = page.descendants_named("mergeCell").filter_map(|m| m.attr("ref")?.split_once(':'));
+    for (from, to) in ranges {
+        let row =
+            |cell: &str| cell.trim_start_matches(|c: char| c.is_ascii_alphabetic()).parse::<usize>().ok();
+        let (Some(column), Some(first), Some(last)) = (column(from), row(from), row(to)) else { continue };
+        let Ok(top) = numbers.binary_search(&first) else { continue };
+        let text = rows[top].get(column).filter(|t| !t.trim().is_empty() && t.len() < limits::MAX_NAME * 4);
+        let Some(text) = text.cloned() else { continue };
+        if column >= limits::MAX_COLUMNS {
+            continue;
+        }
+        for (at, number) in numbers.iter().enumerate().skip(top + 1).take_while(|(_, n)| **n <= last) {
+            // They cannot overlap in a sheet that a program wrote.
+            if filled.len() >= csv::MOST_READ {
+                return filled;
+            }
+            if rows[at].len() <= column {
+                rows[at].resize(column + 1, String::new());
+            }
+            if rows[at][column].trim().is_empty() {
+                rows[at][column].clone_from(&text);
+                filled.insert((*number, column));
+            }
+        }
+    }
+    filled
 }
 
 /// Looks, widths and pictures are most of a workbook, and none of them is needed.
@@ -86,7 +128,6 @@ fn visit(node: &Node) -> Visit {
         | "cols"
         | "sheetViews"
         | "extLst"
-        | "mergeCells"
         | "hyperlinks"
         | "conditionalFormatting"
         | "dataValidations"

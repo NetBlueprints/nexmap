@@ -589,8 +589,9 @@ fn every_import_is_explained() {
         missing.need(&pages, "import.md", "importing a", import_name(format));
     }
     for table in TableKind::ALL {
+        let page = if table == TableKind::Services { "import-services.md" } else { "import-spreadsheets.md" };
         for field in table.fields() {
-            missing.need(&pages, "import-spreadsheets.md", "the column", field.label());
+            missing.need(&pages, page, "the column", field.label());
         }
     }
     // Every command it reads has to be on the page, as it is typed.

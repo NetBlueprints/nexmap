@@ -36,6 +36,11 @@ pub const CONFIG: &str = fixture!("config");
 pub const NXOS_SESSION: &str = fixture!("nxos_session");
 pub const ARISTA_SESSION: &str = fixture!("arista_session");
 
+pub const SERVICES_SCHOOL: &str = fixture!("services_school");
+pub const SERVICES_WIKI: &str = fixture!("services_wiki");
+pub const SERVICES_MACHINES: &str = fixture!("services_machines");
+pub const SERVICES_COMPANY: &str = fixture!("services_company");
+
 pub const COMMAND_OUTPUT: &[&str] = &[
     CDP_DETAIL_IOS,
     CDP_DETAIL_NXOS,

@@ -15,7 +15,8 @@ use gpui_kit::{
 use nexmap_art::{Icon, Scene};
 use nexmap_engine::fit::{Between, Case};
 use nexmap_import::{
-    Field, Group, Picture, Preview, Source, StencilChoice, TableKind, Target, Totals, limits::MAX_INPUT_BYTES,
+    Asked, Field, Group, Meant, Offer, Picture, Preview, Question, Source, StencilChoice, Table, TableKind,
+    Target, Totals, limits::MAX_INPUT_BYTES,
 };
 use nexmap_library::VersionReason;
 use nexmap_model::{CanvasObject, DeviceType, Document, Id, ObjectContent, Point, Rect};
@@ -45,12 +46,18 @@ const ROW: f32 = 34.;
 const SPEAKERS: usize = 200;
 /// Devices offered while looking for one by name.
 const OFFERED: usize = 8;
+/// Names that are asked about at a time.
+const ASKED: usize = 25;
+/// Everything a name could be is in its menu up to this many. More are found by typing.
+const LISTED: usize = 40;
 
 pub enum ImportEvent {
     Close,
     Imported {
         /// What to look at afterwards.
         shown: Vec<Id>,
+        /// Those that came with a table of them.
+        services: Vec<Id>,
         words: SharedString,
     },
     /// Leave this file out, and go on to the next.
@@ -108,7 +115,14 @@ enum Line {
     Row(usize),
 }
 
-/// Looking for the device that some output came from.
+/// Something that is chosen by typing its name.
+#[derive(Clone)]
+enum Fit {
+    Device(Id),
+    Meant(Meant),
+}
+
+/// Looking for the device that some output came from, or for what a name in a table means.
 struct Matching {
     key: String,
     input: Entity<InputState>,
@@ -515,7 +529,7 @@ impl ImportWindow {
         match added {
             Some(id) => {
                 let words = format!("Added {}, under your drawing.", self.name);
-                cx.emit(ImportEvent::Imported { shown: vec![id], words: words.into() });
+                cx.emit(ImportEvent::Imported { shown: vec![id], services: Vec::new(), words: words.into() });
             }
             None => {
                 self.problem.get_or_insert("The picture could not be added.".into());
@@ -628,7 +642,8 @@ impl ImportWindow {
                     }
                     Ok((preview, changed, applied, _, answers)) => {
                         let same = this.session.read(cx).editor().revision() == this.revision;
-                        let (mut shown, mut came) = (Vec::new(), Default::default());
+                        let (mut shown, mut services, mut came) =
+                            (Vec::new(), Vec::new(), Default::default());
                         let done = this.session.update(cx, |session, cx| {
                             session.edit_large(VersionReason::BeforeImport, "Import", cx, |design| {
                                 let before = design.clone();
@@ -645,12 +660,12 @@ impl ImportWindow {
                                     });
                                 }
                                 came = landed(&before, design, applied.updates);
-                                shown = applied.devices;
+                                (shown, services) = (applied.devices, applied.services);
                             })
                         });
                         if done {
                             let words = summary(&came.0, came.1, true).into();
-                            cx.emit(ImportEvent::Imported { shown, words });
+                            cx.emit(ImportEvent::Imported { shown, services, words });
                         } else {
                             this.problem.get_or_insert("The design already holds all of this.".into());
                             this.preview = Some(preview);
@@ -717,8 +732,8 @@ impl ImportWindow {
         let typed = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => cx.notify(),
             InputEvent::PressEnter { .. } => {
-                if let Some((id, _)) = this.offers(cx).0.into_iter().next() {
-                    this.settle_match(Target::Existing(id), window, cx);
+                if let Some((fit, _)) = this.offers(cx).0.into_iter().next() {
+                    this.settle_match(fit, window, cx);
                 }
             }
             _ => {}
@@ -728,11 +743,28 @@ impl ImportWindow {
         cx.notify();
     }
 
-    fn settle_match(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+    fn settle_match(&mut self, fit: Fit, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(matching) = self.matching.take() {
             self.list_focus.focus(window, cx);
-            self.match_to(matching.key, target, cx);
+            match fit {
+                Fit::Device(id) => self.match_to(matching.key, Target::Existing(id), cx),
+                Fit::Meant(meant) => self.settle_name(matching.key, Some(meant), cx),
+            }
         }
+    }
+
+    /// Says what a name in a table of services means, everywhere it stands.
+    pub fn settle_name(&mut self, key: String, meant: Option<Meant>, cx: &mut Context<Self>) {
+        self.with_table(move |table| table.services.answer(&key, meant), cx);
+    }
+
+    fn with_table(&mut self, change: impl FnOnce(&mut Table) + Send + 'static, cx: &mut Context<Self>) {
+        let change = |preview: &mut Preview| {
+            if let Source::Table(table) = &mut preview.source {
+                change(table);
+            }
+        };
+        self.adjust(change, cx);
     }
 
     /// Says which device of the design some output came from.
@@ -747,16 +779,22 @@ impl ImportWindow {
         );
     }
 
-    /// The devices of the design that fit what is typed, and how many there are.
-    fn offers(&self, cx: &App) -> (Vec<(Id, SharedString)>, usize) {
+    /// What fits the words that are typed, and how many there are.
+    fn offers(&self, cx: &App) -> (Vec<(Fit, SharedString)>, usize) {
         let Some(matching) = &self.matching else { return (Vec::new(), 0) };
         let typed = matching.input.read(cx).value().trim().to_lowercase();
+        if let Some(question) = self.questions().iter().find(|q| q.key == matching.key) {
+            let fits = question.offers.iter().filter(|o| o.name.to_lowercase().contains(&typed));
+            let all = fits.clone().count();
+            let fits = fits.take(OFFERED).map(|o| (Fit::Meant(o.meant.clone()), offered(o)));
+            return (fits.collect(), all);
+        }
         let named = self.design.devices.iter().filter_map(|d| {
             let name = nexmap_engine::topology::display_name(d);
             let found = typed.is_empty()
                 || name.to_lowercase().contains(&typed)
                 || d.management_ip.as_deref().is_some_and(|ip| ip.starts_with(&typed));
-            found.then(|| (d.id.clone(), SharedString::from(name.to_owned())))
+            found.then(|| (Fit::Device(d.id.clone()), SharedString::from(name.to_owned())))
         });
         let mut named: Vec<_> = named.collect();
         let all = named.len();
@@ -965,13 +1003,27 @@ impl ImportWindow {
                 cx,
             )));
         }
+        let questions = self.questions();
+        if !questions.is_empty() {
+            out = out.child(self.render_questions(questions, cx));
+        }
         // A row that brings another number than it asks for is said before anything else.
         if review.amounts > 0 {
             out = out.child(self.render_notes(review, cx));
         }
         out = match &review.controls {
             Controls::None => out,
-            Controls::Table { kind, first, heading_row, headings, columns, .. } => {
+            Controls::Table {
+                kind,
+                sheets,
+                sheet,
+                first,
+                heading_row,
+                headings,
+                columns,
+                blank_repeats,
+                ..
+            } => {
                 let kinds = [
                     (TableKind::Devices, "Devices"),
                     (TableKind::Links, "Links"),
@@ -979,6 +1031,7 @@ impl ImportWindow {
                     (TableKind::Cables, "Cables"),
                     (TableKind::Subnets, "Subnets"),
                     (TableKind::Vlans, "VLANs"),
+                    (TableKind::Services, "Services"),
                 ];
                 let this = cx.entity().downgrade();
                 let choose = move |kind: TableKind, _: &mut Window, cx: &mut App| {
@@ -989,8 +1042,10 @@ impl ImportWindow {
                         segments("import-kind", "What the rows are", &kinds, *kind, cx, choose).flex_wrap(),
                     ),
                 )
+                .when(sheets.len() > 1, |el| el.child(self.render_sheets(sheets, *sheet, cx)))
                 .child(self.render_heading_row(first, *heading_row, cx))
                 .child(self.render_columns(headings, columns, cx))
+                .children(blank_repeats.map(|on| self.render_blanks(on, cx)))
             }
             Controls::Drawing { pages, stencils, with_notes } => {
                 let this = cx.entity().downgrade();
@@ -1098,8 +1153,175 @@ impl ImportWindow {
         );
     }
 
-    fn render_heading_row(&self, first: &[SharedString], row: usize, cx: &Context<Self>) -> Div {
-        let picks: Vec<(usize, SharedString)> = first.iter().cloned().enumerate().collect();
+    /// Reads another sheet of the workbook.
+    pub fn set_sheet(&mut self, sheet: usize, cx: &mut Context<Self>) {
+        self.with_table(move |table| table.set_sheet(sheet), cx);
+    }
+
+    fn render_sheets(&self, sheets: &[SharedString], sheet: usize, cx: &Context<Self>) -> Div {
+        let picks: Vec<(usize, SharedString)> = sheets.iter().cloned().enumerate().collect();
+        let this = cx.entity().downgrade();
+        let choose = move |sheet: usize, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.set_sheet(sheet, cx));
+        };
+        div().flex().flex_col().gap_1p5().child(eyebrow("The sheet", cx)).child(menu(
+            "import-sheet",
+            "The sheet that is read",
+            &sheet,
+            picks,
+            choose,
+        ))
+    }
+
+    /// Takes a blank "Runs on" for that of the row above, or for not known.
+    pub fn repeat_blanks(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.with_table(move |table| table.services.blank_repeats = on, cx);
+    }
+
+    fn render_blanks(&self, on: bool, cx: &Context<Self>) -> Div {
+        let this = cx.entity().downgrade();
+        let change = move |on, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.repeat_blanks(on, cx));
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(toggle("import-blanks", "Blank means as above", on, cx, change))
+            .child(quiet("Some rows do not say what the service runs on.", cx))
+    }
+
+    pub fn questions(&self) -> &[Question] {
+        match self.review.as_ref().map(|r| &r.controls) {
+            Some(Controls::Table { questions, .. }) => questions,
+            _ => &[],
+        }
+    }
+
+    /// The names that only the person knows. Nothing waits for them: until then they are left out.
+    fn render_questions(&self, questions: &[Question], cx: &mut Context<Self>) -> Div {
+        let open = questions.iter().filter(|q| q.answer.is_none()).count();
+        let words = match open {
+            0 => "All of them have an answer.".to_owned(),
+            _ => "Answer what you know. What stays open is left out, and nothing else.".to_owned(),
+        };
+        let title = match open {
+            0 => "What these names mean".to_owned(),
+            n => format!("What these names mean ({n} open)"),
+        };
+        div()
+            .debug_selector(|| "import-questions".into())
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().flex().flex_col().gap_1().child(eyebrow(title, cx)).child(quiet(words, cx)))
+            .children(questions.iter().take(ASKED).map(|q| self.render_question(q, cx)))
+            .when(questions.len() > ASKED, |el| {
+                el.child(quiet(format!("And {} more after these.", questions.len() - ASKED), cx))
+            })
+    }
+
+    fn render_question(&self, question: &Question, cx: &mut Context<Self>) -> Div {
+        #[derive(Clone, PartialEq)]
+        enum To {
+            Meant(Option<Meant>),
+            Search,
+        }
+        let mut picks: Vec<(To, SharedString)> = Vec::new();
+        let mut pick = |meant: Meant, words: SharedString| picks.push((To::Meant(Some(meant)), words));
+        let (near, others) = question.offers.split_at(question.near.min(question.offers.len()));
+        let is_short = others.len() <= LISTED;
+        if question.asked == Asked::Together {
+            pick(Meant::Both, "Both are needed".into());
+            pick(Meant::OneIsEnough, "One of them is enough".into());
+        } else {
+            for offer in near {
+                pick(offer.meant.clone(), offered(offer));
+            }
+            if question.asked == Asked::Need {
+                pick(Meant::NewService, "A new service".into());
+            }
+            pick(Meant::NewMachine, "A new machine".into());
+            pick(Meant::LeaveOut, "Leave it out".into());
+            // One that was found by typing is shown as well.
+            let chosen = |o: &&Offer| is_short || question.answer.as_ref() == Some(&o.meant);
+            for offer in others.iter().filter(chosen) {
+                pick(offer.meant.clone(), offered(offer));
+            }
+            if !is_short {
+                picks.push((To::Search, "Find something else…".into()));
+            }
+        }
+        if question.answer.is_some() {
+            picks.push((To::Meant(None), "Ask again".into()));
+        }
+        let (this, own) = (cx.entity().downgrade(), question.key.clone());
+        let choose = move |to: To, window: &mut Window, cx: &mut App| {
+            let own = own.clone();
+            let _ = this.update(cx, |this, cx| match to {
+                To::Meant(meant) => this.settle_name(own, meant, cx),
+                To::Search => this.look_for(own, window, cx),
+            });
+        };
+        let name = match question.asked {
+            Asked::Together => format!("{} and the like", question.name),
+            _ => question.name.clone(),
+        };
+        // The likeliest is one press away, and is never taken without it.
+        let is_open = question.answer.is_none();
+        let is_two = question.asked == Asked::Together;
+        let likely: Vec<(Meant, SharedString, SharedString)> = match (is_open, is_two) {
+            (false, _) => Vec::new(),
+            (true, true) => vec![
+                (Meant::Both, "Both are needed".into(), "Each of them, wherever it is written so".into()),
+                (Meant::OneIsEnough, "One is enough".into(), "Either, wherever it is written so".into()),
+            ],
+            (true, false) => {
+                let one = |o: &Offer| (o.meant.clone(), o.name.clone().into(), offered(o));
+                near.iter().take(2).map(one).collect()
+            }
+        };
+        let likely = likely.into_iter().map(|(meant, name, about)| {
+            let own = question.key.clone();
+            let id = format!("{own} {name}");
+            Button::new(key("likely", &id))
+                .debug_selector(move || format!("likely-{id}"))
+                .outline()
+                .small()
+                .max_w_full()
+                .label(name)
+                .tooltip(about)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settle_name(own.clone(), Some(meant.clone()), cx);
+                }))
+        });
+        let others = (!is_open || !is_two).then(|| {
+            div().flex_1().min_w(px(120.)).child(menu(
+                key("question", &question.key),
+                format!("{name} is"),
+                &To::Meant(question.answer.clone()),
+                picks,
+                choose,
+            ))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap_2()
+                    .child(mono(name.clone()).min_w_0().truncate())
+                    .child(quiet(question.place(), cx).flex_none()),
+            )
+            .child(div().flex().flex_wrap().gap_1p5().children(likely).children(others))
+            .children(self.render_search(&question.key, cx))
+    }
+
+    fn render_heading_row(&self, first: &[(usize, SharedString)], row: usize, cx: &Context<Self>) -> Div {
+        let picks = first.to_vec();
         let this = cx.entity().downgrade();
         let choose = move |row: usize, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.set_heading_row(row, cx));
@@ -1354,7 +1576,6 @@ impl ImportWindow {
                 To::Search => this.look_for(name, window, cx),
             });
         };
-        let looking = self.matching.as_ref().filter(|m| m.key == speaker.key);
         div()
             .flex()
             .flex_col()
@@ -1375,39 +1596,46 @@ impl ImportWindow {
                     ))),
             )
             .child(quiet(speaker.how, cx).when(unclear, |el| el.text_color(Tone::Warning.colour(cx))))
-            .children(looking.map(|matching| {
-                let (offered, all) = self.offers(cx);
-                let more = crate::ui::cut_short(offered.len(), all);
-                div()
-                    .p_2()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .rounded(theme.radius)
-                    .border_1()
-                    .border_color(theme.border)
-                    .child(TextField::new(&matching.input).small().aria_label("Find a device"))
-                    .children(offered.into_iter().map(|(id, name)| {
-                        div()
-                            .id(key("offer", &id))
-                            .role(Role::Button)
-                            .aria_label(name.clone())
-                            .tab_index(0)
-                            .px_2()
-                            .py_1()
-                            .rounded(px(3.))
-                            .border_1()
-                            .border_color(transparent_black())
-                            .cursor_pointer()
-                            .hover(|el| el.bg(theme.muted))
-                            .focus_visible(|el| el.border_color(theme.ring))
-                            .child(mono(name))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.settle_match(Target::Existing(id.clone()), window, cx);
-                            }))
-                    }))
-                    .children(more.map(|words| quiet(words, cx).px_2()))
-            }))
+            .children(self.render_search(&speaker.key, cx))
+    }
+
+    /// Where something is looked for by name, under what it is looked for.
+    fn render_search(&self, own: &str, cx: &mut Context<Self>) -> Option<Div> {
+        let matching = self.matching.as_ref().filter(|m| m.key == own)?;
+        let theme = cx.theme();
+        let (offered, all) = self.offers(cx);
+        let more = crate::ui::cut_short(offered.len(), all);
+        Some(
+            div()
+                .p_2()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.border)
+                .child(TextField::new(&matching.input).small().aria_label("Find it by its name"))
+                .children(offered.into_iter().enumerate().map(|(i, (fit, name))| {
+                    div()
+                        .id(("offer", i))
+                        .role(Role::Button)
+                        .aria_label(name.clone())
+                        .tab_index(0)
+                        .px_2()
+                        .py_1()
+                        .rounded(px(3.))
+                        .border_1()
+                        .border_color(transparent_black())
+                        .cursor_pointer()
+                        .hover(|el| el.bg(theme.muted))
+                        .focus_visible(|el| el.border_color(theme.ring))
+                        .child(mono(name))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.settle_match(fit.clone(), window, cx);
+                        }))
+                }))
+                .children(more.map(|words| quiet(words, cx).px_2())),
+        )
     }
 
     fn render_list(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -1801,6 +2029,11 @@ impl ImportWindow {
                 {
                     sum += &format!(" {}.", not_used(unused.len()));
                 }
+                let open = self.questions().iter().filter(|q| q.answer.is_none()).count();
+                if open > 0 {
+                    let names = super::save::count(open, "name is", "names are");
+                    sum += &format!(" {names} still open.");
+                }
                 let words = review.doubles().map_or(sum.clone(), |doubles| format!("{sum} {doubles}"));
                 quiet(words, cx).text_color(cx.theme().foreground)
             }
@@ -1852,6 +2085,11 @@ impl ImportWindow {
     }
 }
 
+/// "Pi-hole, row 4", as names may be there twice.
+fn offered(offer: &Offer) -> SharedString {
+    format!("{}, {}", offer.name, offer.about).into()
+}
+
 fn not_used(columns: usize) -> String {
     format!("{} not used", super::save::count(columns, "column is", "columns are"))
 }
@@ -1885,6 +2123,29 @@ fn source_icon(format: nexmap_import::Format) -> Icon {
     }
 }
 
+/// Ticks everything of a section at once, as "none of these machines". Conflicts are left as they
+/// are, like with the button for all.
+fn all_of(section: usize, review: &Review, this: &Entity<ImportWindow>) -> Option<Button> {
+    let own = review.rows.iter().enumerate();
+    let own = own.filter(|(_, r)| r.section == section && r.group != Group::Conflict);
+    let own: Vec<usize> = own.map(|(i, _)| i).collect();
+    if own.len() < 2 || review.sections.len() < 2 {
+        return None;
+    }
+    let every = own.iter().all(|i| review.rows[*i].on);
+    let this = this.downgrade();
+    let button = Button::new(("import-section", section))
+        .debug_selector(move || format!("import-section-{section}"))
+        .ghost()
+        .xsmall()
+        .label(if every { "Untick these" } else { "Tick these" })
+        .on_click(move |_, _, cx| {
+            let own = own.clone();
+            let _ = this.update(cx, |this, cx| this.tick_all(own, !every, cx));
+        });
+    Some(button)
+}
+
 fn render_line(
     at: usize,
     line: Line,
@@ -1907,7 +2168,8 @@ fn render_line(
                 .pb_1p5()
                 .border_b_1()
                 .border_color(theme.table_row_border)
-                .child(eyebrow(name, cx).truncate())
+                .child(eyebrow(name, cx).flex_1().min_w_0().truncate())
+                .children(all_of(section, review, this))
                 .into_any_element();
         }
         Line::Row(row) => row,

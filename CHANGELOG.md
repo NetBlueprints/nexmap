@@ -2,6 +2,23 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Lifelines
+
+- **Bring in a table of services**: from Excel, as CSV, or copied and pasted. NexMap finds the columns for the name, what
+  it runs on, what it needs, who looks after it, its address and notes, in five languages and by what stands in them, and
+  each can be chosen by hand. Several needs in one cell are read the way people write them.
+- **It asks where a name is not clear**, once for the whole table, with what it could be a press away. Nothing waits for the
+  answers, and nothing that is only near is taken by itself.
+- **Machines that are not in your design come along**, unless you untick them. A list of virtual machines from your
+  hypervisor works too.
+- **The same table again doubles nothing.** Where it says something else than your design, you see both and decide.
+
+### Import
+
+- **Choose the sheet** of a workbook, or a second table further down on it. A cell that spans several rows counts for each.
+
 ## 0.8.0
 
 Where everything stands: your floor plans, with your devices and racks on them.

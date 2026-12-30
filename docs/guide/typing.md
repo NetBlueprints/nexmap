@@ -10,7 +10,7 @@ The quickest way to write down a whole network: a list with a line for each thin
 
 Never done it? **Try the example** puts a small network into the field, for you to change. **Begin with what is there** writes your design as such a list.
 
-Close the window at any time. What you typed is there when you come back, until you close NexMap. It is in no file before you add it. Lines that look like passwords are named above the result and left out, unless you tick them: see [Passwords in a design](privacy.md#passwords-in-a-design). A [Compose file](services.md#read-a-docker-compose-file) opens in its own window.
+Close the window at any time. What you typed is there when you come back, until you close NexMap. It is in no file before you add it. Lines that look like passwords are named above the result and left out, unless you tick them: see [Passwords in a design](privacy.md#passwords-in-a-design). A [Compose file](services.md#read-a-docker-compose-file) and a [table of services](import-services.md) open in their own windows.
 
 It is one step for **Undo**. If something is in the design already, a line with its name adds to it, and is no second one. So you can type the names first and the rest another day.
 

@@ -1,7 +1,7 @@
 //! What the app shows and exports, its import understands.
 
 use nexmap_export::{csv, diagram::Scope};
-use nexmap_import::{Preview, Source, Table, TableKind, read_text};
+use nexmap_import::{Meant, Preview, Source, Table, TableKind, read_text};
 use nexmap_model::*;
 
 use crate::editor::{device_looks, device_types};
@@ -115,4 +115,44 @@ fn the_lists_the_app_exports_are_read_back_the_same() {
     preview.apply(&mut to);
     assert_eq!(text(csv::inventory(&to, &Scope::Whole)), devices);
     assert_eq!(text(csv::links(&to, &Scope::Whole)), links);
+}
+
+/// Our own list of services has more columns than can be read back, and those that can say the
+/// same again.
+#[test]
+fn the_list_of_services_is_read_back_the_same() {
+    let from = nexmap_running::examples::office();
+    let list = text(nexmap_export::services::table(&from));
+    let asked = |p: &Preview| p.questions.iter().map(|q| q.name.clone()).collect::<Vec<_>>();
+    let same = read(&list, &from);
+    assert_eq!(table(&same).kind(), TableKind::Services);
+    assert_eq!((asked(&same).len(), same.changes.as_slice()), (0, [].as_slice()));
+
+    let mut to = Document::new("Back");
+    let mut preview = read(&list, &to);
+    // Two devices that the list only names as something that is needed.
+    assert_eq!(asked(&preview), ["Printer", "Entrance"]);
+    for question in preview.questions.clone() {
+        let Source::Table(table) = &mut preview.source else { panic!("a table") };
+        table.services.answer(&question.key, Some(Meant::NewMachine));
+    }
+    preview.refresh(&to);
+    preview.apply(&mut to);
+    let told = |list: &str| {
+        let preview = read(list, &Document::new("Told"));
+        let table = table(&preview);
+        let kept =
+            ["name", "kind", "runs_on", "address", "ports", "needs", "looked_after_by", "status", "notes"];
+        let kept: Vec<usize> =
+            kept.iter().map(|k| table.headings().iter().position(|h| h == k).unwrap()).collect();
+        table
+            .rows()
+            .iter()
+            .map(|r| kept.iter().map(|c| r[*c].clone()).collect())
+            .collect::<Vec<Vec<String>>>()
+    };
+    let back = text(nexmap_export::services::table(&to));
+    for (before, after) in told(&list).iter().zip(told(&back)) {
+        assert_eq!(*before, after);
+    }
 }

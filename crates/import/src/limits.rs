@@ -19,6 +19,12 @@ pub const MAX_DEVICES: usize = 20_000;
 /// Links taken from a diagram or JSON file.
 pub const MAX_LINKS: usize = 50_000;
 
+/// Services taken from a table.
+pub const MAX_SERVICES: usize = 2_000;
+/// Questions asked about the names in one, and what each may be answered with.
+pub const MAX_QUESTIONS: usize = 100;
+pub const MAX_OFFERS: usize = 1_000;
+
 /// How deep XML elements may nest.
 pub const MAX_XML_DEPTH: usize = 64;
 /// Elements kept from one XML document.

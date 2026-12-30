@@ -32,7 +32,7 @@ Lines that look like passwords are left out and named, each with a box to keep i
 
 | Kind | Files | What comes in |
 | --- | --- | --- |
-| Spreadsheet | `.xlsx`, `.csv`, `.tsv`, or rows copied from a spreadsheet | Devices, links, ports, rack cables, subnets or VLANs: see [Import a spreadsheet](import-spreadsheets.md) |
+| Spreadsheet | `.xlsx`, `.csv`, `.tsv`, or rows copied from a spreadsheet | Devices, links, ports, rack cables, subnets or VLANs: see [Import a spreadsheet](import-spreadsheets.md). What runs on your machines: see [Import a table of services](import-services.md) |
 | Command output | `.txt`, `.log`, or pasted | Neighbours, ports, VLANs, addresses, models: see [Import from switches and routers](import-from-devices.md) |
 | Visio | `.vsdx` | Shapes, connectors, frames and text |
 | draw.io | `.drawio`, `.xml` | Shapes and connectors |

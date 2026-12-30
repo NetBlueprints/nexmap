@@ -93,6 +93,8 @@ const MOST_CARDS: usize = 3;
 /// What this asks of the shell.
 pub enum TransferEvent {
     OpenProject(PathBuf),
+    /// Services came in with a table.
+    Services(Vec<Id>),
     /// A Docker Compose file came where lists and drawings do.
     Compose(String),
 }
@@ -411,7 +413,7 @@ impl Transfer {
                     this.queue.extend(paths.iter().cloned().map(Input::File));
                     this.count_later(cx);
                 }
-                ImportEvent::Imported { shown, words } => {
+                ImportEvent::Imported { shown, services, words } => {
                     this.close(window, cx);
                     let Some(place) = &this.place else { return };
                     if !shown.is_empty() {
@@ -432,6 +434,9 @@ impl Transfer {
                         },
                         cx,
                     );
+                    if !services.is_empty() {
+                        cx.emit(TransferEvent::Services(services.clone()));
+                    }
                     this.import_next(window, cx);
                 }
                 ImportEvent::OpenProject(path) => {

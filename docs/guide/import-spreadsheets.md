@@ -2,7 +2,7 @@
 
 Take the Excel workbook as it is (`.xlsx`), save any other sheet as CSV, or copy the rows and paste them. One of the first lines has to name the columns. A title, a date or an empty line above it is passed over. Then choose **Import**: see [Import](import.md). An empty drawing has a button for it: **Bring in a spreadsheet**.
 
-From a workbook, NexMap reads the first sheet that holds something, and says so if there are others. To take another one, copy its cells and paste them. An older `.xls`, or a workbook with a password, has to be saved as CSV in Excel first.
+From a workbook, NexMap reads the first sheet that holds such a table. If there are others, choose another under **The sheet**. An older `.xls`, or a workbook with a password, has to be saved as CSV in Excel first.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/importtable-dark.webp"><img src="images/importtable-light.webp" alt="A table being imported: which column holds what on the left, and the devices it would add on the right"></picture>
 
@@ -10,7 +10,7 @@ From a workbook, NexMap reads the first sheet that holds something, and says so 
 
 NexMap guesses what the rows are and which column holds what. Correct it on the left:
 
-- **Each row is one of your**: Devices, Links, Ports, Cables, Subnets or VLANs.
+- **Each row is one of your**: Devices, Links, Ports, Cables, Subnets, VLANs or Services. For the last, see [Import a table of services](import-services.md).
 - **The names of the columns are in**: the line that NexMap took for the headings. If it is the wrong one, choose another.
 - **Match the columns**: choose the column for each field, or **None**. A sample from the column stands under it.
 

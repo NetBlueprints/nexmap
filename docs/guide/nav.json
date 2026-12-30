@@ -266,6 +266,11 @@
           "summary": "Which columns NexMap knows, with samples."
         },
         {
+          "file": "import-services.md",
+          "title": "Import a table of services",
+          "summary": "What runs where and what it needs, from Excel."
+        },
+        {
           "file": "import-from-devices.md",
           "title": "Import from switches and routers",
           "summary": "Paste what a switch prints."

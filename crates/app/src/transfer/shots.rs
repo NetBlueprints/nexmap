@@ -57,6 +57,10 @@ fn plans() -> Vec<Input> {
     vec![Input::File(path), Input::Text(CSV.into()), Input::Text(OUTPUT.into())]
 }
 
+fn nothing_yet() -> Document {
+    Document::new("Home and office")
+}
+
 type Set = fn(&mut Transfer, &mut Window, &mut Context<Transfer>);
 
 /// How the design is kept: in no file, in one, or in one with a password.
@@ -294,6 +298,9 @@ pub fn shots() -> Vec<Shot> {
         choose(t, cx, |c| c.reach = Reach::Selection);
     });
 
+    let apps: Set = |t, w, cx| t.import(Some(Input::Text(APPS.into())), w, cx);
+    add("import-services", WIDE, nothing_yet, Plain, apps);
+    add("import-services-small", SMALL, nothing_yet, Plain, apps);
     add("import", WIDE, harbour, Nowhere, |t, w, cx| t.import(None, w, cx));
     add("import-plan", WIDE, harbour, Nowhere, |t, w, cx| t.import_all(plans(), w, cx));
     add("import-plan-small", SMALL, harbour, Nowhere, |t, w, cx| t.import_all(plans(), w, cx));
@@ -434,6 +441,7 @@ fn later(
         .detach();
 }
 
+const APPS: &str = include_str!("../../../import/tests/fixtures/services_wiki.txt");
 const CSV: &str = include_str!("samples/devices.csv");
 const OUTPUT: &str = include_str!("samples/switches.txt");
 

@@ -94,6 +94,29 @@ fn nearly(asked: &[char], word: &[char]) -> bool {
         || (a.len() >= 2 && w.len() >= 2 && a[0] == w[1] && a[1] == w[0] && w[2..].starts_with(&a[2..]))
 }
 
+/// How many letters have to change to make one word of another, up to three.
+pub fn apart(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if a.len().abs_diff(b.len()) > 2 {
+        return 3;
+    }
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    let mut last = row.clone();
+    for i in 0..a.len() {
+        let mut next = vec![i + 1];
+        for j in 0..b.len() {
+            let mut least = (row[j] + usize::from(a[i] != b[j])).min(row[j + 1] + 1).min(next[j] + 1);
+            // Two letters that changed places.
+            if i > 0 && j > 0 && a[i] == b[j - 1] && a[i - 1] == b[j] {
+                least = least.min(last[j - 1] + 1);
+            }
+            next.push(least);
+        }
+        last = std::mem::replace(&mut row, next);
+    }
+    row[b.len()].min(3)
+}
+
 /// The kinds that fit what is typed, the best first. Nothing typed gives nothing.
 pub fn search(typed: &str, most: usize) -> Vec<&'static Kind> {
     // Nobody types more, and a pasted page is no name.

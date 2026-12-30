@@ -21,7 +21,7 @@ use nexmap_engine::{
     ip::{Cidr, parse_ip},
 };
 use nexmap_model::*;
-use nexmap_services as known;
+use nexmap_services::{self as known, apart};
 
 mod plain;
 mod read;
@@ -755,29 +755,6 @@ fn without(text: &str, size: &str) -> String {
     };
     let bare = cut(&cut(text, size), &size.replace(' ', ""));
     bare.split_whitespace().collect::<Vec<_>>().join(" ").trim_matches(['·', '-', ' ', ',']).to_owned()
-}
-
-/// How many letters have to change to make one word of another, up to three.
-fn apart(a: &str, b: &str) -> usize {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    if a.len().abs_diff(b.len()) > 2 {
-        return 3;
-    }
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    let mut last = row.clone();
-    for i in 0..a.len() {
-        let mut next = vec![i + 1];
-        for j in 0..b.len() {
-            let mut least = (row[j] + usize::from(a[i] != b[j])).min(row[j + 1] + 1).min(next[j] + 1);
-            // Two letters that changed places.
-            if i > 0 && j > 0 && a[i] == b[j - 1] && a[i - 1] == b[j] {
-                least = least.min(last[j - 1] + 1);
-            }
-            next.push(least);
-        }
-        last = std::mem::replace(&mut row, next);
-    }
-    row[b.len()].min(3)
 }
 
 /// The word that somebody most likely meant.

@@ -1,0 +1,353 @@
+//! Tables of services.
+
+// Helpers outside a test function may unwrap too.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+#[path = "common/vsdx.rs"]
+#[allow(dead_code)]
+mod vsdx;
+
+use common::*;
+use nexmap_import::{Asked, Field, Group, Meant, Preview, Source, Table, TableKind, read, read_text};
+use nexmap_model::{Device, DeviceType, Document, Id, Service, Target};
+
+fn table(preview: &mut Preview) -> &mut Table {
+    match &mut preview.source {
+        Source::Table(table) => table,
+        other => panic!("not a table: {other:?}"),
+    }
+}
+
+/// Everything about the services of a design in words, sorted.
+fn told(doc: &Document) -> Vec<String> {
+    let name = |t: &Target| match (t.device_id(), t.service_id()) {
+        (Some(id), _) => doc.devices.get(id.as_str()).unwrap().name.clone(),
+        (_, Some(id)) => doc.services.get(id.as_str()).unwrap().name.clone(),
+        _ => "internet".into(),
+    };
+    let one = |s: &Service| {
+        let on: Vec<String> = s.runs_on.iter().map(name).collect();
+        let needs = s.needs.iter().map(|n| {
+            let sign = if n.is_optional() { "?" } else { "" };
+            n.any_of.iter().map(name).collect::<Vec<_>>().join("|") + sign
+        });
+        let keepers = s.keepers.iter().map(|k| doc.people.get(k.as_str()).unwrap().name.clone());
+        let parts =
+            [on.join(">"), needs.collect::<Vec<_>>().join(","), keepers.collect::<Vec<_>>().join(",")];
+        format!("{}: {}", s.name, parts.join("; "))
+    };
+    let mut all: Vec<String> = doc.services.iter().map(one).collect();
+    all.sort();
+    all
+}
+
+fn open(preview: &Preview) -> Vec<&str> {
+    preview.questions.iter().filter(|q| q.answer.is_none()).map(|q| q.name.as_str()).collect()
+}
+
+fn answer(preview: &mut Preview, doc: &Document, name: &str, meant: Meant) {
+    let key =
+        preview.questions.iter().find(|q| q.name == name).unwrap_or_else(|| panic!("{name}")).key.clone();
+    table(preview).services.answer(&key, Some(meant));
+    preview.refresh(doc);
+}
+
+const SMALL: &str = "Service;Runs on;Needs;Owner;Address\n\
+    DNS;pi;;Mia Holm;192.0.2.3\n\
+    Mail;srv01;DNS, internet;Mia Holm;mail.example.net\n\
+    Files;srv01;dns;IT team;\n\
+    Print;srv-01;Files or Mail;;\n";
+
+#[test]
+fn a_plain_table_is_read_without_a_question() {
+    let (doc, preview) = import_file(SMALL.as_bytes(), "services.csv", &empty());
+    assert_eq!(open(&preview), Vec::<&str>::new());
+    assert_eq!(
+        told(&doc),
+        [
+            "DNS: pi; ; Mia Holm",
+            "Files: srv01; DNS; IT team",
+            "Mail: srv01; DNS,internet; Mia Holm",
+            "Print: srv01; Files|Mail; "
+        ]
+    );
+    // One machine, however it is written.
+    assert_eq!((doc.devices.len(), doc.people.len()), (2, 2));
+    assert!(doc.devices.iter().all(|d| d.device_type == DeviceType::Server));
+    let line = preview.changes.iter().find(|c| c.label == "Mail").unwrap();
+    assert_eq!(
+        line.to,
+        "runs on srv01 · needs DNS, the internet · looked after by Mia Holm · mail.example.net"
+    );
+}
+
+#[test]
+fn the_same_table_twice_doubles_nothing_and_a_changed_one_shows_was_and_now() {
+    let (doc, _) = import_file(SMALL.as_bytes(), "services.csv", &empty());
+    let again = read(SMALL.as_bytes(), Some("services.csv"), &doc).unwrap();
+    assert!(again.changes.is_empty(), "{:?}", again.changes);
+    assert!(said(&again, "4 services are in your design already"));
+
+    let other = SMALL.replace("Files;srv01;dns", "Files;srv02;Mail").replace("192.0.2.3", "192.0.2.4");
+    let mut changed = read(other.as_bytes(), Some("services.csv"), &doc).unwrap();
+    let lines: Vec<_> =
+        changed.changes.iter().map(|c| (c.label.as_str(), c.from.as_deref(), c.to.as_str(), c.on)).collect();
+    assert_eq!(
+        lines,
+        [
+            ("srv02", None, "Server", true),
+            ("DNS address", Some("192.0.2.3"), "192.0.2.4", false),
+            ("Files runs on", Some("srv01"), "srv02", false),
+            ("Files needs as well", None, "Mail", true),
+            ("Files needs only", Some("DNS"), "Mail", false),
+        ]
+    );
+    for change in &mut changed.changes {
+        change.on = true;
+    }
+    let mut doc = doc;
+    changed.apply(&mut doc);
+    assert_eq!(told(&doc)[1], "Files: srv02; Mail; IT team");
+    assert!(read(other.as_bytes(), Some("services.csv"), &doc).unwrap().changes.is_empty());
+}
+
+#[test]
+fn what_is_left_out_leaves_no_loose_end() {
+    let mut preview = read(SMALL.as_bytes(), Some("services.csv"), &empty()).unwrap();
+    for change in &mut preview.changes {
+        change.on = !["srv01", "Mail", "Mia Holm"].contains(&change.label.as_str());
+    }
+    let mut doc = empty();
+    preview.apply(&mut doc);
+    assert_eq!(told(&doc), ["DNS: pi; ; ", "Files: ; DNS; IT team", "Print: ; Files; "]);
+}
+
+#[test]
+fn a_name_that_is_only_near_is_asked_once() {
+    let csv = "Service,Runs on,Needs\nDNS,DC01,\nMail,DC01,DNS\nWiki,DCO1,Datenbank\nShop,DC01,\"DSN, Datenbank\"\nTill,DC01,DSN\n";
+    let mut preview = read(csv.as_bytes(), Some("a.csv"), &empty()).unwrap();
+    let asked: Vec<_> =
+        preview.questions.iter().map(|q| (q.name.as_str(), q.rows.as_slice(), q.near)).collect();
+    assert_eq!(asked, [("DCO1", &[4][..], 1), ("Datenbank", &[4, 5], 0), ("DSN", &[5, 6], 1)]);
+    assert_eq!(preview.questions[2].place(), "rows 5 and 6");
+    let doc = empty();
+    answer(&mut preview, &doc, "DCO1", Meant::Machine("dc01".into()));
+    answer(&mut preview, &doc, "DSN", Meant::Row(2));
+    answer(&mut preview, &doc, "Datenbank", Meant::NewService);
+    assert!(open(&preview).is_empty());
+    let mut doc = empty();
+    preview.apply(&mut doc);
+    assert_eq!(doc.services.len(), 6);
+    assert_eq!(told(&doc)[3], "Shop: DC01; DNS,Datenbank; ");
+    // The answers hold when what they are about is in the design.
+    preview.refresh(&doc);
+    assert!(open(&preview).is_empty() && preview.changes.is_empty(), "{:?}", preview.changes);
+}
+
+#[test]
+fn strokes_are_asked_once_for_the_table() {
+    let csv = "Service,Runs on,Needs\nDC1,a1,\nDC2,b1,\nMail,a1,DC1/DC2\nWiki,b1,DC1/2\n";
+    let doc = empty();
+    let mut preview = read(csv.as_bytes(), Some("a.csv"), &doc).unwrap();
+    assert_eq!(preview.questions.len(), 1);
+    assert_eq!(
+        (preview.questions[0].asked, preview.questions[0].rows.as_slice()),
+        (Asked::Together, &[4, 5][..])
+    );
+    for (meant, needs) in [(Meant::Both, "DC1,DC2"), (Meant::OneIsEnough, "DC1|DC2")] {
+        answer(&mut preview, &doc, "DC1/DC2", meant);
+        let mut doc = empty();
+        preview.apply(&mut doc);
+        assert_eq!(told(&doc)[2..], [format!("Mail: a1; {needs}; "), format!("Wiki: b1; {needs}; ")]);
+    }
+}
+
+#[test]
+fn columns_without_a_name_are_known_by_their_cells() {
+    let csv = "Was,Kiste,Basis\nDNS,nas,-\nMail,srv1,DNS\nWiki,srv1,\"DNS, Mail\"\n";
+    let mut preview = read(csv.as_bytes(), Some("a.csv"), &empty()).unwrap();
+    table(&mut preview).set_kind(TableKind::Services);
+    preview.refresh(&empty());
+    let columns = [Field::Name, Field::RunsOn, Field::Needs].map(|f| table(&mut preview).column(f));
+    assert_eq!(columns, [Some(0), Some(1), Some(2)]);
+    assert!(said(&preview, "\"Basis\" is taken for \"Needs\" by what stands in it"));
+    // Somebody who says no is not asked again.
+    table(&mut preview).set_column(Field::Needs, None);
+    preview.refresh(&empty());
+    assert_eq!(table(&mut preview).column(Field::Needs), None);
+}
+
+#[test]
+fn a_list_of_virtual_machines_carries_what_runs_on_them() {
+    let list = "VM,Host,IP,Powerstate\nvm-app,pve3,192.0.2.20,poweredOn\nvm-db,pve3,192.0.2.21,poweredOff\n";
+    let mut doc = empty();
+    doc.devices.insert(Device { name: "PVE3".into(), ..device("PVE3", DeviceType::Server) });
+    let (doc, preview) = import_file(list.as_bytes(), "vms.csv", &doc);
+    assert!(said(&preview, "\"poweredOff\" is not a status"));
+    assert!(
+        doc.services.iter().all(|s| s.kind.as_deref() == Some("virtual-machine") && s.suggested.is_empty())
+    );
+    let (doc, preview) =
+        import_file(b"Application,Server,Requires\nShop,VM-APP,vm-db\nDB,vm-db,\n", "b.csv", &doc);
+    assert!(preview.questions.is_empty(), "{:?}", preview.questions);
+    assert_eq!(told(&doc), ["DB: vm-db; ; ", "Shop: vm-app; vm-db; ", "vm-app: PVE3; ; ", "vm-db: PVE3; ; "]);
+    assert_eq!(doc.devices.len(), 1);
+}
+
+#[test]
+fn a_row_may_go_on_below_and_a_title_is_no_service() {
+    let csv = "Service,Runs on,Needs,Notes\nOffice,,,\nMail,srv1,DNS,\n,,Files,old\nFiles,,,\nDNS,srv1,,\nWiki,srv1,Mail,\nFiles,srv1,DNS,\n";
+    let (doc, preview) = import_file(csv.as_bytes(), "a.csv", &empty());
+    let title = preview.changes.iter().find(|c| c.label == "Office").unwrap();
+    assert_eq!((title.on, title.group), (false, Group::Conflict));
+    assert_eq!(
+        told(&doc),
+        ["DNS: srv1; ; ", "Files: srv1; DNS; ", "Mail: srv1; DNS,Files; ", "Wiki: srv1; Mail; "]
+    );
+    assert!(said(&preview, "Rows 5 and 8 are both about Files"), "{:?}", preview.notes);
+}
+
+#[test]
+fn passwords_stay_out() {
+    let text =
+        "Service\tRuns on\tNotes\nMail\tsrv1\tadmin password: Winter2026!\nWi-Fi password\t\tkuh-gras-99!\n";
+    let preview = read_text(text, &empty()).unwrap();
+    assert!(!preview.withheld.is_empty());
+    let mut doc = empty();
+    preview.apply(&mut doc);
+    let all = format!("{doc:?}{:?}{:?}", preview.notes, preview.left_out);
+    assert!(!all.contains("Winter2026") && !format!("{doc:?}").contains("kuh-gras"));
+}
+
+#[test]
+fn a_second_table_below_can_be_read_instead() {
+    let csv = "Our services\n\nService,Runs on\nMail,srv1\n\nMachines\nVM,Host\nvm1,srv1\nvm2,srv1\n";
+    let mut preview = read(csv.as_bytes(), Some("a.csv"), &empty()).unwrap();
+    assert_eq!(preview.totals().services, 1);
+    assert!(said(&preview, "Another table begins in row 7"), "{:?}", preview.notes);
+    let (row, _) = table(&mut preview).next_headings().unwrap();
+    table(&mut preview).set_heading_row(row);
+    preview.refresh(&empty());
+    assert_eq!(preview.totals().services, 2);
+    table(&mut preview).set_heading_row(1);
+    preview.refresh(&empty());
+    assert_eq!(preview.totals().services, 1);
+}
+
+#[test]
+fn odd_tables_are_read_without_harm() {
+    let id = Id::from("x");
+    let mut doc = empty();
+    doc.services.insert(Service {
+        id: id.clone(),
+        runs_on: vec![Target::service(id)],
+        ..Service::new("Loop")
+    });
+    for csv in [
+        "Service,Runs on,Needs\nA,B,A\nB,A,B\nLoop,Loop,Loop\n",
+        "Service,Runs on\nA,A\n",
+        "Service,Needs\n???,???\n-,-\n.,.\n",
+        "Service,Runs on,Needs\nA,docker,\"((,/,//)\"\n",
+        "Service,Runs on,Needs\nA,/,/\nB,a/b/c,a/b/c\n",
+        "Service,Runs on,Needs\nß,ẞ,İ or ı optional\n",
+    ] {
+        let preview = read(csv.as_bytes(), Some("a.csv"), &doc).unwrap();
+        let mut doc = doc.clone();
+        preview.apply(&mut doc);
+        let _ = nexmap_model::Running::new(&doc);
+    }
+}
+
+/// A sheet of a school, as Excel writes it, behind one that says something else.
+fn school() -> Vec<u8> {
+    let rows: Vec<Vec<&str>> = SERVICES_SCHOOL.lines().map(|l| l.split('\t').collect()).collect();
+    let rows: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
+    vsdx::workbook(&[("Info", &[&["As of autumn"]], &[]), ("Dienste", &rows, &[])])
+}
+
+/// Every messy table comes in with few questions, twice without doubling anything, and shows each
+/// thing that somebody changes in it later.
+#[test]
+fn messy_tables_of_forty_services() {
+    let machines = import_file(SERVICES_MACHINES.as_bytes(), "vms.csv", &empty()).0;
+    assert_eq!((machines.devices.len(), machines.services.len()), (3, 10));
+    let tables: [(Vec<u8>, &str, Document, &[&str]); 3] = [
+        (school(), "it.xlsx", empty(), &["AD"]),
+        (
+            SERVICES_WIKI.into(),
+            "wiki.txt",
+            empty(),
+            &["Postgres/Authentik", "DNS", "Cadddy", "Harddisk space", "Prowlar", "Mosquito", "Sambaa"],
+        ),
+        (SERVICES_COMPANY.into(), "apps.csv", machines, &["Payment provider"]),
+    ];
+    for (bytes, file, design, asked) in tables {
+        let first = read(&bytes, Some(file), &design).unwrap();
+        assert_eq!(open(&first), asked, "{file}");
+        assert_eq!(first.totals().services, 40, "{file}");
+        let mut doc = design.clone();
+        first.apply(&mut doc);
+        let on = doc.services.iter().filter(|s| !s.runs_on.is_empty()).count();
+        assert!(on >= design.services.len() + 25, "{file}: {on}");
+
+        let mut again = read(&bytes, Some(file), &doc).unwrap();
+        assert!(again.changes.is_empty(), "{file}: {:?}", again.changes);
+        assert_eq!(open(&again), asked, "{file}");
+        // The questions can be answered then as well: that only adds to what is there.
+        for name in asked {
+            let question = again.questions.iter().find(|q| q.name == *name).unwrap();
+            let meant = match question.offers.first().filter(|_| question.near > 0) {
+                _ if question.asked == Asked::Together => Meant::Both,
+                Some(offer) => offer.meant.clone(),
+                None => Meant::NewService,
+            };
+            answer(&mut again, &doc, name, meant);
+        }
+        assert!(open(&again).is_empty());
+        assert!(!again.changes.is_empty());
+        assert!(again.changes.iter().all(|c| c.on && c.from.is_none()), "{file}: {:?}", again.changes);
+        again.apply(&mut doc);
+        let last = read(&bytes, Some(file), &doc).unwrap();
+        assert!(last.changes.is_empty(), "{file}: {:?}", last.changes);
+    }
+}
+
+#[test]
+fn blank_places_can_mean_the_same_as_above() {
+    let mut preview = read(SERVICES_WIKI.as_bytes(), Some("wiki.txt"), &empty()).unwrap();
+    table(&mut preview).services.blank_repeats = true;
+    preview.refresh(&empty());
+    let mut doc = empty();
+    preview.apply(&mut doc);
+    assert!(doc.services.iter().all(|s| !s.runs_on.is_empty()));
+    assert!(told(&doc).iter().any(|l| l.starts_with("Loki: helium; NFS share")));
+}
+
+#[test]
+fn what_a_messy_table_says_is_what_comes_in() {
+    let (doc, _) = import_file(&school(), "it.xlsx", &empty());
+    let all = told(&doc);
+    for line in [
+        "Papercut: SRV-FILE; Druckserver,SQL Server; IT-Team",
+        "Offsite Backup: internet; Backup,internet; IT-Team",
+        "Alarm / Durchsage: PBX-01; Telefonanlage; Sekretariat",
+        "Lizenzserver: SRV-DC02; ; IT-Team",
+    ] {
+        assert!(all.iter().any(|l| l == line), "{line} in {all:#?}");
+    }
+    let nas = doc.devices.iter().find(|d| d.name == "NAS-KELLER").unwrap();
+    assert_eq!(nas.device_type, DeviceType::Nas);
+    let machines = import_file(SERVICES_MACHINES.as_bytes(), "vms.csv", &empty()).0;
+    let (doc, _) = import_file(SERVICES_COMPANY.as_bytes(), "apps.csv", &machines);
+    let all = told(&doc);
+    for line in [
+        "Payroll: VM-ERP-01; ERP,ERP database; Lena Vogt",
+        "Reports: VM-ERP-01; ERP database; Lena Vogt",
+        "Active Directory: VM-DC1>VM-DC2; DNS; ICT",
+        "Remote desktop: VM-TS1>VM-TS2; Active Directory,File shares,License server; ICT",
+        "CRM: VM-WEB; CRM database,Single sign-on; Aiko Tanaka",
+    ] {
+        assert!(all.iter().any(|l| l == line), "{line} in {all:#?}");
+    }
+}

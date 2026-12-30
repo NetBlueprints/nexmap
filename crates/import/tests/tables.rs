@@ -538,7 +538,7 @@ fn a_workbook_as_excel_writes_it_is_read() {
         ),
         (
             "xl/_rels/workbook.xml.rels",
-            br#"<Relationships><Relationship Id="r1" Target="worksheets/a.xml"/><Relationship Id="r2" Target="/xl/worksheets/b.xml"/></Relationships>"#.as_slice(),
+            br#"<Relationships><Relationship Id="r1" Target="worksheets/a.xml"/><Relationship Id="r2" Target="/xl/worksheets/b.xml"/><Relationship Id="r3" Target="worksheets/c.xml"/></Relationships>"#.as_slice(),
         ),
         (
             "xl/sharedStrings.xml",
@@ -549,6 +549,7 @@ fn a_workbook_as_excel_writes_it_is_read() {
             br#"<styleSheet><numFmts><numFmt numFmtId="170" formatCode="[Red]dd/mm/yyyy"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="170"/></cellXfs></styleSheet>"#.as_slice(),
         ),
         ("xl/worksheets/a.xml", b"<worksheet><sheetData><row><c><v>1</v></c></row></sheetData></worksheet>".as_slice()),
+        ("xl/worksheets/c.xml", br#"<worksheet><sheetData><row><c t="inlineStr"><is><t>Label the cables</t></is></c></row></sheetData></worksheet>"#.as_slice()),
         (
             "xl/worksheets/b.xml",
             br#"<worksheet><cols><col/></cols><sheetData>
@@ -565,10 +566,37 @@ fn a_workbook_as_excel_writes_it_is_read() {
     let fields = [&nas.serial, &nas.warranty_expiry].map(Option::as_deref);
     assert_eq!(fields, [Some("40017"), Some("2026-12-27")]);
     assert!(
-        said(&preview, "This is the sheet \"Kit & more\". The 1 other sheet was not read."),
+        said(&preview, "This is the sheet \"Kit & more\". The 1 other sheet is not read."),
         "{:?}",
         preview.notes
     );
+}
+
+#[test]
+fn the_sheet_with_a_table_is_read_and_another_can_be_chosen() {
+    let file = vsdx::workbook(&[
+        ("Read me", &[&["All we have"], &["Ask the office"]], &[]),
+        (
+            "Kit",
+            &[&["Room", "Name", "Type"], &["Cellar", "sw-1", "switch"], &["", "nas-1", "nas"]],
+            &["A2:A3"],
+        ),
+        ("Networks", &[&["VLAN", "Name"], &["10", "Office"]], &["A1:XFD1048576", "bad", "B9:A1"]),
+    ]);
+    let (doc, mut preview) = import_file(&file, "kit.xlsx", &empty());
+    // A cell that spans two rows says it for both.
+    assert_eq!(
+        ["sw-1", "nas-1"].map(|n| named(&doc, n).location.clone()),
+        [Some("Cellar".into()), Some("Cellar".into())]
+    );
+    assert!(said(&preview, "This is the sheet \"Kit\". The 2 other sheets are not read."));
+    assert_eq!(
+        (table(&mut preview).sheets().join(", "), table(&mut preview).sheet()),
+        ("Read me, Kit, Networks".to_owned(), 1)
+    );
+    table(&mut preview).set_sheet(2);
+    preview.refresh(&empty());
+    assert_eq!((table(&mut preview).kind(), preview.totals().vlans), (TableKind::Vlans, 1));
 }
 
 #[test]

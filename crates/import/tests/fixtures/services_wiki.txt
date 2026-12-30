@@ -1,0 +1,47 @@
+Application	Where it lives	Depends on	Who to call	How bad is it?	Comments
+Caddy (reverse proxy)	argon	"DNS
+internet"	Jo Hartmann	critical	Everything web goes through it
+Pi-hole	neon	internet	Jo Hartmann	critical	192.0.2.53
+Unbound	neon	internet	Jo Hartmann	critical	
+Authentik	argon	"- Postgres
+- Redis
+- Caddy"	Jo Hartmann	critical	sign-in for the rest
+Postgres	argon	none	Priya N.	critical	nightly dump to the nas
+Redis	argon		Priya N.	high	
+Gitea	argon	Postgres, Authentik, Cadddy	Priya N.	high	
+CI runners	krypton	Gitea	Priya N.	medium	
+Registry	krypton	Gitea; Authentik; Harddisk space	Priya N.	medium	
+Nextcloud	argon	"Postgres
+Redis
+Authentik
+NFS share"	Sam	high	
+Collabora	argon	Nextcloud	Sam	low	
+NFS share	xenon		Sam	critical	
+Samba	xenon	Authentik (optional)	Sam	high	
+Backups	xenon	NFS share and Postgres	Sam	high	restic, tested in May
+Offsite copy	n/a, in the cloud	Backups, internet	Sam	medium	
+Immich	argon	Postgres, Redis, NFS share, Caddy	Sam	medium	
+Immich machine learning	krypton	Immich	Sam	low	GPU
+Jellyfin	krypton	NFS share	Sam	low	
+Sonarr		Jellyfin, internet, Prowlar	Sam	low	
+Radarr		Jellyfin, internet, Prowlar	Sam	low	
+Prowlarr		internet	Sam	low	
+Home Assistant	helium	Zigbee2MQTT, Mosquitto	Jo Hartmann	high	the family notices
+Mosquitto	helium		Jo Hartmann	high	
+Zigbee2MQTT	helium	Mosquito	Jo Hartmann	high	
+Node-RED	helium	Home Assistant, Mosquitto	Jo Hartmann	medium	
+Frigate		Mosquitto, NFS share	Jo Hartmann	medium	cameras
+InfluxDB		-	Priya N.	low	
+Grafana		InfluxDB, Prometheus, Authentik	Priya N.	low	
+Prometheus		DNS	Priya N.	medium	
+Loki		NFS share	Priya N.	low	
+Alertmanager		Prometheus, mail relay	Priya N.	medium	
+Uptime Kuma	neon	DNS, internet	Priya N.	medium	
+Vaultwarden	argon	Caddy, Postgres	Jo Hartmann	critical	
+Paperless	argon	Postgres, Redis, NFS-Share	Sam	medium	
+Mail relay	argon	internet, DNS	Jo Hartmann	medium	
+Wiki	argon	Postgres / Authentik	Priya N.	low	you are reading it
+VPN	router	internet	Jo Hartmann	high	
+Printing	neon	Sambaa	Sam	low	
+Minecraft		internet	the kids	low	do not switch off on Saturdays
+Guest portal		Caddy, Pihole	Jo Hartmann	low	

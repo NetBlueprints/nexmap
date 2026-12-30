@@ -1,0 +1,11 @@
+VM,Powerstate,Host,Primary IP Address,CPUs,Memory,OS according to the configuration file
+VM-ERP-01,poweredOn,esx-a.example.net,198.51.100.11,8,65536,Microsoft Windows Server 2022 (64-bit)
+VM-ERP-DB,poweredOn,esx-a.example.net,198.51.100.12,8,131072,Microsoft Windows Server 2022 (64-bit)
+VM-DC1,poweredOn,esx-a.example.net,198.51.100.5,2,8192,Microsoft Windows Server 2019 (64-bit)
+VM-DC2,poweredOn,esx-b.example.net,198.51.100.6,2,8192,Microsoft Windows Server 2019 (64-bit)
+VM-FILE,poweredOn,esx-b.example.net,198.51.100.20,4,16384,Microsoft Windows Server 2019 (64-bit)
+VM-WEB,poweredOn,esx-b.example.net,198.51.100.30,2,4096,Debian GNU/Linux 12 (64-bit)
+VM-TS1,poweredOn,esx-c.example.net,198.51.100.41,8,65536,Microsoft Windows Server 2022 (64-bit)
+VM-TS2,poweredOn,esx-c.example.net,198.51.100.42,8,65536,Microsoft Windows Server 2022 (64-bit)
+VM-SCAN,poweredOn,esx-c.example.net,198.51.100.50,4,8192,Ubuntu Linux (64-bit)
+VM-OLD,poweredOff,esx-c.example.net,,2,4096,Microsoft Windows Server 2008 R2 (64-bit)

@@ -1,0 +1,48 @@
+"Applications of the warehouse, exported 2026-11-02";;;;;;;
+;;;;;;;
+Department;Application;Server;Requires;Contact person;Criticality;URL;Ports
+FINANCE;;;;;;;
+Finance;ERP;vm-erp-01;ERP database, Active Directory;Lena Vogt <lena.vogt@example.com>;1 - must not stop;https://erp.example.com;443
+Finance;ERP database;vm-erp-db;Active Directory;Lena Vogt;1 - must not stop;;1433
+Finance;Payroll;vm-erp-01;ERP + ERP database;Lena Vogt;2 - one day;;
+Finance;Bank transfer;VM-ERP-01;ERP, Internet;Lena Vogt;2 - one day;;
+Finance;Reports;vm-erp-01;ERP database;lena.vogt@example.com;3 - one week;;
+Finance;Travel costs;SaaS;Internet, Single sign-on;Lena Vogt;3 - one week;;
+WAREHOUSE;;;;;;;
+Warehouse;Stock control;vm-erp-01;ERP database, Scanner gateway;Tomasz Zielinski;1 - must not stop;;8443
+Warehouse;Scanner gateway;vm-scan;Wi-Fi, Active Directory;Tomasz Zielinski;1 - must not stop;;5000-5010
+Warehouse;Label printing;vm-scan;Stock control, Print server;Tomasz Zielinski;1 - must not stop;;9100
+Warehouse;Shipping;vm-web;Stock control, Internet;Tomasz Zielinski;1 - must not stop;https://ship.example.com;443
+Warehouse;Truck gate;vm-scan;Stock control;Tomasz Zielinski;2 - one day;;
+Warehouse;Scales;vm-scan;Stock control;Tomasz Zielinski;2 - one day;;
+Warehouse;Wi-Fi;wlc-1;DHCP;ICT;1 - must not stop;;
+OFFICE;;;;;;;
+Office;Active Directory;vm-dc1, vm-dc2;DNS;ICT;1 - must not stop;;389, 636
+Office;DNS;vm-dc1;;ICT;1 - must not stop;;53/udp
+Office;DHCP;vm-dc1;Active Directory;ICT;1 - must not stop;;67/udp
+Office;File shares;vm-file;Active Directory;ICT;2 - one day;;445
+Office;Print server;vm-file;Active Directory;ICT;2 - one day;;
+Office;Remote desktop;vm-ts1/vm-ts2;Active Directory, File shares, License server;ICT;1 - must not stop;;3389
+Office;License server;vm-ts1;Active Directory;ICT;2 - one day;;
+Office;E-mail;Microsoft 365;Internet, Single sign-on;ICT;1 - must not stop;;
+Office;Single sign-on;vm-dc2;Active Directory, Internet;ICT;1 - must not stop;;
+Office;Phones;pbx;Internet, DHCP;ICT;1 - must not stop;;5060 udp
+Office;Contact center;pbx;Phones, CRM;ICT;2 - one day;;
+Office;Fax;pbx;Phones;ICT;4;;
+SALES;;;;;;;
+Sales;CRM;vm-web;CRM database, Single sign on;Aiko Tanaka;2 - one day;https://crm.example.com;443
+Sales;CRM database;vm-web;;Aiko Tanaka;2 - one day;;5432
+Sales;Web shop;vm-web;Stock control, Payment provider, E-mail;Aiko Tanaka;1 - must not stop;https://shop.example.com;443
+Sales;Newsletter;SaaS;CRM;Aiko Tanaka;4;;
+Sales;Price lists;vm-web;ERP;Aiko Tanaka;3 - one week;;
+Sales;Catalogue;vm-web;Web shop;Aiko Tanaka;3 - one week;;
+IT;;;;;;;
+IT;Backup;nas-backup;File shares, ERP database, CRM-Database;ICT;2 - one day;;
+IT;Backup copy;Cloud;Backup, Internet;ICT;3 - one week;;
+IT;Monitoring;vm-web;DNS, E-mail;ICT;2 - one day;;
+IT;Updates;vm-file;Internet;ICT;3 - one week;;
+IT;Remote support;SaaS;Internet;ICT;3 - one week;;
+IT;Virus protection;vm-file;Internet;ICT;2 - one day;;
+IT;Ticket system;vm-web;E-mail, Active Directory;ICT;3 - one week;;
+IT;Password safe;vm-file;Active Directory;ICT;2 - one day;;
+IT;Old archive;VM-OLD;;ICT;4;;
