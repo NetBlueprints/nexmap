@@ -13,8 +13,9 @@ use nexmap_rack::{
     Analysis, Fleet, Focus, Side, analyse,
     cabling::{CablePath, cable_paths},
     faceplate::{Detail, Faceplate, Led, Part, Port, Tag, face_seen},
+    gear::passes_through,
     layout::{Row, Shown, Zone, cabinet_size, slot_rect},
-    placement::{Fixing, Slot},
+    placement::{Fixing, Slot, is_covered},
 };
 
 /// The racks in a row, with the gear in each.
@@ -26,6 +27,8 @@ pub struct Floor {
     pub gear: Vec<Vec<Id>>,
     /// Ports with a cable in them.
     pub cabled: HashSet<PortRef>,
+    /// Panels with something mounted behind them.
+    covered: HashSet<Id>,
     /// How many notes each rack has.
     pub notes: HashMap<Id, usize>,
 }
@@ -48,9 +51,15 @@ impl Floor {
                 gear.into_iter().map(|d| d.id.clone()).collect()
             })
             .collect();
+        let covered = racks.iter().flat_map(|r| {
+            let gear = fleet.gear_in(r.as_str());
+            let covered = gear.iter().filter(|d| is_covered(d, gear.iter().copied()));
+            covered.map(|d| d.id.clone()).collect::<Vec<_>>()
+        });
+        let covered = covered.collect();
         let cabled = document.rack_cables.iter().flat_map(|c| [c.a_end.clone(), c.b_end.clone()]).collect();
         let notes = nexmap_rack::notes::counts(document).into_iter().map(|(id, n)| (id.clone(), n)).collect();
-        Self { row, racks, gear, cabled, notes, document: document.clone() }
+        Self { row, racks, gear, cabled, covered, notes, document: document.clone() }
     }
 
     pub fn rack(&self, index: usize) -> Option<&Rack> {
@@ -101,7 +110,9 @@ impl Floor {
     pub fn seen_at(&self, index: usize, device: &Device, view: Side) -> Option<Rect> {
         let (rack, cabinet) = (self.rack(index)?, self.cabinet(index)?);
         let slot = Slot::of(device);
-        if slot.side != view && (slot.fixing == Fixing::Rail || !slot.full_depth) {
+        let shows =
+            slot.full_depth || passes_through(&device.device_type) && !self.covered.contains(&device.id);
+        if slot.side != view && (slot.fixing == Fixing::Rail || !shows) {
             return None;
         }
         let mut rect = slot_rect(rack, &slot);

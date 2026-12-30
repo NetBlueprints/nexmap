@@ -10,11 +10,11 @@ use nexmap_engine::{
     fit::is_stack_link,
     topology::{Belongs, stacks_as_one},
 };
-use nexmap_model::{Device, DeviceType, Document, Id, Link, Point, PortRef};
+use nexmap_model::{Device, DeviceType, Document, Id, Interface, Link, Point, PortRef};
 
 use crate::{
-    gear::{belongs_on_diagram, home_layer, is_parked, plural},
-    trace::compare_with_diagram,
+    gear::{belongs_on_diagram, home_layer, is_parked, is_power_port, passes_through, plural},
+    trace::{TraceEnd, Via, Wiring, compare_with_diagram},
 };
 
 const GRID: f64 = 16.;
@@ -93,6 +93,19 @@ fn plan_from(
         });
     }
 
+    // A panel that is on the diagram too: the cables that lead no further than there.
+    for (from, to) in to_panels(document, &on_diagram) {
+        let new = index.contains_key(&from.0.id) || index.contains_key(&to.0.id);
+        (if new { &mut links } else { &mut between }).push(Link {
+            source_iface_id: Some(from.1.id.clone()),
+            target_iface_id: Some(to.1.id.clone()),
+            bandwidth: from.1.speed.clone(),
+            source_interface: Some(from.1.name.clone()),
+            target_interface: Some(to.1.name.clone()),
+            ..Link::new(from.0.id.clone(), to.0.id.clone(), from.0.layer_id.clone())
+        });
+    }
+
     if waiting.is_empty() {
         return DiagramPlan { between, ..DiagramPlan::default() };
     }
@@ -120,6 +133,47 @@ fn plan_from(
         .map(|(d, p)| (d.id.clone(), Point { x: snap(p.x - left + origin.x), y: snap(p.y - top + origin.y) }))
         .collect();
     DiagramPlan { places, links, between }
+}
+
+type End<'a> = (&'a Device, &'a Interface);
+
+/// The runs from a drawn device that end at a drawn panel, and that no line shows.
+fn to_panels<'a>(
+    document: &'a Document,
+    on_diagram: &impl Fn(&Id) -> Option<&'a Device>,
+) -> Vec<(End<'a>, End<'a>)> {
+    let wiring = Wiring::new(document);
+    let mut out = Vec::new();
+    for end in document.rack_cables.iter().flat_map(|c| [&c.a_end, &c.b_end]) {
+        let Some(device) = on_diagram(&end.device_id).filter(|d| !passes_through(&d.device_type)) else {
+            continue;
+        };
+        let Some(port) = device.interface(end.iface_id.as_str()).filter(|p| !is_power_port(device, p)) else {
+            continue;
+        };
+        let trace = wiring.trace(end);
+        if trace.end == TraceEnd::Reached {
+            continue;
+        }
+        let far = trace.hops.iter().skip(1).rev().filter(|h| matches!(h.via, Via::Cable(_))).find_map(|h| {
+            let panel = on_diagram(&h.port.device_id).filter(|d| passes_through(&d.device_type))?;
+            Some((panel, panel.interface(h.port.iface_id.as_str())?))
+        });
+        let Some(far) = far else { continue };
+        let drawn = document.links.iter().any(|l| {
+            let names = |own: &Id, port: &Interface, id: &Id, at: &Option<Id>| {
+                id == own && at.as_ref().is_none_or(|at| *at == port.id)
+            };
+            names(&device.id, port, &l.source_id, &l.source_iface_id)
+                && names(&far.0.id, far.1, &l.target_id, &l.target_iface_id)
+                || names(&device.id, port, &l.target_id, &l.target_iface_id)
+                    && names(&far.0.id, far.1, &l.source_id, &l.source_iface_id)
+        });
+        if !drawn {
+            out.push(((device, port), far));
+        }
+    }
+    out
 }
 
 impl DiagramPlan {
@@ -321,6 +375,20 @@ mod tests {
         assert_eq!(doc.devices.get("ups").unwrap().rack_id, Some("r1".into()));
         let then = plan_these(&doc, &HashSet::from(["sw".into()]));
         assert_eq!((then.places.len(), then.links.len()), (1, 1), "joined as it is cabled");
+    }
+
+    #[test]
+    fn a_panel_on_the_diagram_is_joined_as_far_as_its_cables_go() {
+        let mut doc = doc(vec![cable("1", ("sw", "sw-0"), ("pp", "pp-0"))]);
+        plan(&doc).apply(&mut doc);
+        assert!(doc.links.is_empty(), "the panel is in the rack only");
+        let plan = plan_these(&doc, &HashSet::from(["pp".into()]));
+        assert_eq!((plan.places.len(), plan.links.len()), (1, 1));
+        plan.apply(&mut doc);
+        let link = doc.links.iter().next().unwrap();
+        assert_eq!(link.target_iface_id.as_ref().map(|p| p.as_str()), Some("pp-0"));
+        assert!(compare_with_diagram(&doc).matches(), "the cable is there for it");
+        assert!(super::plan(&doc).is_empty(), "and it is not offered again");
     }
 
     #[test]

@@ -28,7 +28,7 @@ use nexmap_rack::{
     },
     models::{Model, apply_model, models_for},
     mounting::{self, MOST_LIFT_MM, millimetres, on_wall, usual_lift},
-    placement::{Fixing, Slot, place, resize_rack},
+    placement::{Fixing, Slot, belongs_in_a_rack, place, resize_rack},
     power::{kilowatts, strip_rating},
     trace::{is_fully_wired, wired_through},
 };
@@ -1238,12 +1238,13 @@ impl RackDesigner {
         let chosen = if rail { slot.channel() } else { slot.width };
         section("Placement", cx)
             .when(!mounted, |el| {
-                el.child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("Waiting under Unplaced gear. Press it there, then a lit slot."),
-                )
+                let waits = self.floor.device(id).is_some_and(belongs_in_a_rack);
+                let words = match waits {
+                    true => "Waiting under Unplaced gear. Press it there, then a lit slot.",
+                    false => "It does not go in a rack. A cable from one can go to it.",
+                };
+                el.child(div().text_sm().text_color(cx.theme().muted_foreground).child(words))
+                    .when(!waits && !self.floor.racks.is_empty(), |el| el.child(self.plug_button(id, cx)))
             })
             .when(mounted, |el| {
                 el.child(
@@ -1302,6 +1303,30 @@ impl RackDesigner {
                     },
                 ))
             })
+    }
+
+    /// Joins what stands outside the racks, where there is no port of it to press.
+    fn plug_button(&self, id: &Id, cx: &mut Context<Self>) -> Button {
+        let held = self.cable_from.as_ref().filter(|from| from.device_id != *id);
+        let label = match held {
+            Some(from) => {
+                let (device, port) = self.port_name(from);
+                format!("Connect it to {device} {port}")
+            }
+            None => "Connect it to a port".into(),
+        };
+        let tip = match held {
+            Some(_) => "The cable in your hand goes to its first free port that fits",
+            None => "A cable from its first free port. Then choose the port at the other end",
+        };
+        let id = id.clone();
+        Button::new("rack-plug-outside")
+            .outline()
+            .small()
+            .icon(icon(Icon::Cable))
+            .label(label)
+            .tooltip(tip)
+            .on_click(cx.listener(move |this, _, _, cx| this.plug_in_outside(&id, cx)))
     }
 
     fn feed_choice(

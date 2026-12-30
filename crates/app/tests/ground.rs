@@ -1000,6 +1000,28 @@ fn a_search_goes_over_all_floors_and_says_what_is_not_placed(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_line_to_a_panel_leads_to_the_switch_and_back(cx: &mut TestAppContext) {
+    let mut design = samples::cabled();
+    let layer = design.layers.at(0).unwrap().id.clone();
+    let to_desk =
+        |c: &nexmap_model::RackCable| [&c.a_end, &c.b_end].iter().any(|e| e.device_id.as_str() == "desk-1");
+    let cable = design.rack_cables.iter().find(|c| to_desk(c)).unwrap().id.clone();
+    design.rack_cables.remove(cable.as_str());
+    let line = nexmap_model::Link::new("phone".into(), "panel".into(), layer);
+    design.links.insert(nexmap_model::Link { target_iface_id: Some("back-1".into()), ..line });
+    let (bench, cx) = open(cx, design);
+    let floors = bench.floors(cx);
+    floors.update(cx, |f, cx| f.choose(vec!["spot-phone".into()], cx));
+    settle(cx);
+    assert_eq!(floors.read_with(cx, |f, _| f.is_joined_to()), ["Switch 1 port 7"]);
+    assert!(bounds(cx, "no-cable").is_none(), "the row says which piece has none");
+    click(cx, "joined-0");
+    assert_eq!(floors.read_with(cx, |f, _| f.picked().to_vec()), ["spot-rack-1".into()]);
+    click(cx, "floor-led-back");
+    assert_eq!(floors.read_with(cx, |f, _| f.picked().to_vec()), ["spot-phone".into()]);
+}
+
+#[gpui_kit::test]
 fn a_device_says_what_it_is_joined_to(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, peopled());
     let floors = bench.floors(cx);

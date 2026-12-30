@@ -113,7 +113,7 @@ A copy gets new names. Addresses, serial numbers and asset tags stay with the or
 
 Click a rack's name to choose the rack itself, for example to delete it. Hold <kbd>Shift</kbd> or <kbd>Ctrl</kbd> to [choose several](rack-areas.md#move-racks-from-room-to-room). The right mouse button has a menu for gear, racks and rooms.
 
-Deleting a rack does not delete its gear. That waits under **Unplaced gear**, as do devices you drew that could go in a rack.
+Deleting a rack does not delete its gear. That waits under **Unplaced gear**, as do devices you drew that could go in a rack. A phone, a camera or a printer is not among them, but [a cable can go to it](rack-cabling.md#to-something-outside-the-racks).
 
 The bin beside a device there deletes the device itself. If it is on the diagram too, NexMap first says so, with the number of its links, and asks. Leave a device in the list if it is only not meant for a rack.
 
@@ -132,7 +132,7 @@ Units are counted from 1 at the bottom. A device's place reads like U20, or U20-
 
 A design that is only racks has **Add a network diagram** at the very top. The empty drawing then offers **Put your rack gear on it**.
 
-In a project with both sides, a line at the bottom says when the racks hold gear that the diagram lacks. Choose **Preview**, or **Add rack gear to the diagram**. NexMap adds the gear beside what you have drawn, joined the way it is cabled. Nothing already drawn moves. Power strips, patch panels and cable managers stay in the rack.
+In a project with both sides, a line at the bottom says when the racks hold gear that the diagram lacks. Choose **Preview**, or **Add rack gear to the diagram**. NexMap adds the gear beside what you have drawn, joined the way it is cabled. Nothing already drawn moves. Power strips, patch panels and cable managers stay in the rack. If you put a patch panel on the diagram yourself, cables that end at it become links to it.
 
 For one device, whatever it is, select it in the rack and choose **Put on the diagram** in the inspector. It is still the same device, now in both places. **Belongs**, also in the inspector, says [where a device belongs](devices.md#network-rack-or-both).
 

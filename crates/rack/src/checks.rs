@@ -38,7 +38,14 @@ pub(crate) const NOTES: [&str; 4] = [BETWEEN, AS_IS, TOO_LONG, CAUTION];
 pub(crate) fn check_cabling(fleet: &Fleet, wiring: &Wiring, circuits: &[Circuit]) -> Vec<Finding> {
     let mut out = Vec::new();
     let mut found = |code, message: String, objects: Vec<Id>| out.push(Finding { code, message, objects });
-    let graph = Graph::new(circuits, |id| fleet.device(id).is_some_and(passes_frames));
+    let passes = |id: &Id| fleet.device(id).is_some_and(passes_frames);
+    // A phone in a room always hangs on one switch, and so do the forty beside it. That is no weak
+    // point of the racks, but a ring that it closes is one.
+    let outside = |id: &Id| {
+        fleet.device(id).is_some_and(|d| !fleet.is_mounted(d) && !crate::placement::belongs_in_a_rack(d))
+    };
+    let graph = Graph::new(circuits, passes, |_| true);
+    let racked = Graph::new(circuits, passes, |id| !outside(id));
 
     for &i in &graph.loops {
         let Circuit { a, b, cables, .. } = &circuits[i];
@@ -52,7 +59,7 @@ pub(crate) fn check_cabling(fleet: &Fleet, wiring: &Wiring, circuits: &[Circuit]
             objects,
         );
     }
-    let (cuts, bridges) = graph.weak_points();
+    let (cuts, bridges) = racked.weak_points();
     for id in cuts {
         let name = fleet.name(id);
         found(
@@ -162,7 +169,7 @@ pub(crate) fn check_cabling(fleet: &Fleet, wiring: &Wiring, circuits: &[Circuit]
         }
         let mounted = [a.0, b.0].map(|d| fleet.is_mounted(d));
         for (device, mounted) in [a.0, b.0].into_iter().zip(mounted) {
-            if !mounted {
+            if !mounted && crate::placement::belongs_in_a_rack(device) {
                 let objects = vec![cable.id.clone(), device.id.clone()];
                 found(
                     "rack-endpoint-unmounted",
@@ -206,14 +213,15 @@ struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
-    fn new(circuits: &'a [Circuit], passes: impl Fn(&Id) -> bool) -> Self {
+    fn new(circuits: &'a [Circuit], passes: impl Fn(&Id) -> bool, counts: impl Fn(&Id) -> bool) -> Self {
         let mut index: HashMap<&Id, usize> = HashMap::new();
         let mut ids: Vec<&Id> = Vec::new();
         let mut edges: HashMap<(usize, usize), usize> = HashMap::new();
         let mut order = Vec::new();
         let mut stacks = Vec::new();
         for (i, circuit) in circuits.iter().enumerate() {
-            if !circuit.carries.is_network() {
+            if !circuit.carries.is_network() || ![&circuit.a, &circuit.b].iter().all(|e| counts(&e.device_id))
+            {
                 continue;
             }
             let [a, b] = [&circuit.a.device_id, &circuit.b.device_id].map(|id| {
@@ -473,6 +481,10 @@ mod tests {
             codes(vec![switch("a"), off], vec![cable("1", ("a", "a-0"), ("b", "b-0"))]),
             ["rack-endpoint-unmounted"]
         );
+        // A phone in a room is where it belongs, and two of them on one switch are no weak point.
+        let phone = |id| with_ports(device(id, nexmap_model::DeviceType::IpPhone), 1);
+        let cords = vec![cable("1", ("a", "a-0"), ("b", "b-0")), cable("2", ("a", "a-1"), ("c", "c-0"))];
+        assert_eq!(codes(vec![switch("a"), phone("b"), phone("c")], cords), Vec::<&str>::new());
         assert_eq!(
             codes(vec![switch("a")], vec![cable("1", ("a", "a-0"), ("b", "b-0"))]),
             ["rack-cable-dangling"]

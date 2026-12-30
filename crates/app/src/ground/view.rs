@@ -1370,6 +1370,8 @@ impl Floors {
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
         if let Some(led) = self.led.take() {
             self.stand_again(led.from, cx);
+            // It was about where one has just been.
+            self.said = None;
             cx.notify();
         }
     }

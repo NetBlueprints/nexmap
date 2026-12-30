@@ -69,7 +69,7 @@ Ports are optional. Add them to record speeds, VLANs and addresses, and to [cabl
 2. Click the arrow at its end for the rest: **Media**, such as RJ45, SFP+ or LC, and which **Face** it is on. NexMap goes by it for [what fits what](rack-cabling.md#what-fits-what).
 3. **Suggest an address** takes the next free address that suits the port.
 
-**Where it leads** shows everything along the cable: from this port, through patch panels, to the device at the end. The button beside it copies the port's full path, such as `HQ/28/RK001/SW01/Gi1/0/13`.
+**Where it leads** shows everything along the cable: from this port, through patch panels, to the device at the end. If there is only a line on the diagram, and it ends at a patch panel, it says where the cables go on to from there, and so does the documentation you export. The button beside it copies the port's full path, such as `HQ/28/RK001/SW01/Gi1/0/13`.
 
 A patch panel's ports pass straight through from front to rear. **Wire every port through to the rear** pairs them all up. **Remove this port** takes its cables too. Links stay, and keep its name in words.
 

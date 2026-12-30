@@ -1327,6 +1327,15 @@ pub(crate) fn in_order(before: &Document, after: &Document, added: &[Id]) -> Opt
     if ours { order(after) } else { None }
 }
 
+/// How many zones [`in_order`] draws for a list that goes into an empty design, one round each site.
+pub(crate) fn zones_to_come(before: &Document, after: &Document) -> usize {
+    let fresh = before.devices.is_empty() && before.objects.is_empty() && after.racks.is_empty();
+    if !fresh || !(12..=3_000).contains(&after.devices.len()) {
+        return 0;
+    }
+    Some(sites::split(after, Level::Site).places()).filter(|n| *n > 1).unwrap_or(0)
+}
+
 /// The place a device is in, for the overview to begin with.
 pub(super) fn key_of(document: &Document, level: Level, device: &Id) -> Option<String> {
     let split = sites::split(document, level);

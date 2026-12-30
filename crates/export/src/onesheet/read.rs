@@ -1164,12 +1164,9 @@ fn wires(
         }
         // Into a panel, and out of it wherever that leads.
         let start = PortRef { device_id: device.clone(), iface_id: port?.clone() };
-        let partner = document.devices.get(device.as_str())?.interface(port?.as_str())?.through_to.clone();
-        let behind = partner.map(|p| PortRef { device_id: device.clone(), iface_id: p });
-        let far =
-            [Some(start), behind].into_iter().flatten().find_map(|s| wiring.trace(&s).far_end().cloned())?;
-        let at = *by_id.get(&far.device_id)?;
-        Some((at, port_at.get(&(at, far.iface_id.as_str())).copied()))
+        let (far, port) = wiring.leads_on(&start)?;
+        let at = *by_id.get(&far.id)?;
+        Some((at, port_at.get(&(at, port.id.as_str())).copied()))
     };
     let port = |(at, port): (usize, Option<usize>)| port.and_then(|p| gear[at].ports.get(p));
     let speed_of = |device: &Id, port: Option<&Id>| {

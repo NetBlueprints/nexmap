@@ -222,12 +222,15 @@ pub fn is_transfer_switch(device: &Device) -> bool {
 }
 
 /// What a device is called by its kind. Files keep a power strip and a transfer switch as a UPS,
-/// which they are not.
+/// which they are not, and a card terminal or a kiosk as a till.
 pub fn kind_label(device: &Device) -> &str {
     match device {
         d if is_transfer_switch(d) => "Transfer switch",
         d if is_pdu(d) => "Power strip",
-        d => d.device_type.label(),
+        d => match d.known_look() {
+            Some(look) if d.device_type == DeviceType::PointOfSale => look.label,
+            _ => d.device_type.label(),
+        },
     }
 }
 

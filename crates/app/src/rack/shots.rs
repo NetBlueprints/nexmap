@@ -442,6 +442,29 @@ pub fn shots() -> Vec<Shot> {
             this.hover = Some(super::floor::Hit::Port(to));
         }
     });
+    add("outside", 1440., 900., with_a_phone, |this, _, cx| {
+        this.show_single(true, cx);
+        this.reveal(&"phone".into(), cx);
+    });
+    add("outside-held", 1440., 900., with_a_phone, |this, _, cx| {
+        this.show_single(true, cx);
+        if let Some(end) = port(this.document(), "patch-02", 30) {
+            this.pick_port(end, cx);
+        }
+        this.reveal(&"phone".into(), cx);
+    });
+    add("outside-joined", 1440., 900., with_a_phone, |this, _, cx| {
+        this.show_single(true, cx);
+        if let Some(end) = port(this.document(), "patch-02", 30) {
+            this.pick_port(end, cx);
+        }
+        this.plug_in_outside(&"phone".into(), cx);
+    });
+    add("panel-behind", 1440., 900., with_a_phone, |this, _, cx| {
+        this.show_single(true, cx);
+        this.show_side(Side::Rear, cx);
+        this.zoom(2.4, Some(nexmap_model::Point { x: 300., y: 130. }), cx);
+    });
     add("cable-move", 1440., 900., site, |this, _, cx| {
         this.show_single(true, cx);
         let ends = (port(this.document(), "core-01", 1), port(this.document(), "dist-03", 30));
@@ -761,6 +784,15 @@ pub(super) fn named(document: &Document, name: &str) -> Id {
 pub(super) fn select(this: &mut RackDesigner, name: &str, cx: &mut Context<RackDesigner>) {
     let id = named(this.document(), name);
     this.reveal(&id, cx);
+}
+
+/// The site, and a phone in one of its rooms, which no rack shows.
+pub(super) fn with_a_phone() -> Document {
+    let mut d = site();
+    let layer = d.layers.at(0).map(|l| l.id.clone()).unwrap_or_default();
+    let phone = Device::new(DeviceType::IpPhone, 0., 0., layer);
+    d.devices.insert(Device { id: "phone".into(), name: "Phone room 3".into(), ..phone });
+    d
 }
 
 fn port(document: &Document, device: &str, index: usize) -> Option<PortRef> {

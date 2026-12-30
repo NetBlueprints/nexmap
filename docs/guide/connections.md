@@ -29,7 +29,7 @@ Click a link to select it. The inspector shows its details.
 | --- | --- | --- |
 | Identity | **Label** | Its own name. Without one, the drawing shows its speed and VLANs. |
 | | **Type**, **Speed** | Such as fibre and 10G. |
-| Ends | **Start**, **End** | The port it uses at each end. Ports that the cable would [not fit](rack-cabling.md#what-fits-what) say so, and cannot be chosen. |
+| Ends | **Start**, **End** | The port it uses at each end. Ports that the cable would [not fit](rack-cabling.md#what-fits-what) say so, and cannot be chosen. One that another line or a cable has already says **in use**. You can still choose it, and NexMap says what has it. At a port of a patch panel, a line below says where the cable goes on to, such as "On to sw-1 Gi1/0/5". |
 | Line | | See the next part. |
 | VLANs | | Switch VLANs on and off, or type them: see [VLANs](vlans.md). |
 | Details | **Native VLAN** | The VLAN that a trunk carries without a number. |

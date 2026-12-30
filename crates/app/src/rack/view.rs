@@ -828,6 +828,12 @@ impl RackDesigner {
     pub fn reveal(&mut self, device: &Id, cx: &mut Context<Self>) {
         let Some(device) = self.floor.device(device).cloned() else { return };
         self.session.update(cx, |s, cx| s.select(HashSet::from([device.id.clone()]), false, cx));
+        let racks = &self.document().racks;
+        if device.ru.is_none() || device.rack_id.as_ref().is_none_or(|r| !racks.contains(r.as_str())) {
+            // No rack shows it, so the details are the only place where it can be seen.
+            (self.inspector_open, self.tab) = (Some(true), Tab::Details);
+            return cx.notify();
+        }
         if let Some(rack) = device.rack_id.clone() {
             self.go_to_rack(rack, cx);
         }

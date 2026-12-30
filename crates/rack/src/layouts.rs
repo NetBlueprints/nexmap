@@ -11,9 +11,9 @@ use std::{collections::HashSet, sync::LazyLock};
 use nexmap_model::{Device, DeviceType, Id, PartKind, Point, PortLayout, Redundancy};
 
 use crate::{
-    gear::Side,
+    gear::{Side, is_full_depth},
     parts::{self, PartError, Spec},
-    placement::Slot,
+    placement::{Slot, belongs_in_a_rack},
 };
 
 /// A part on offer, for the list in the editor of ports and parts.
@@ -186,6 +186,15 @@ pub static PARTS: [ReadyPart; 32] = {
         ReadyPart { hot: true, ..part("fans", "Fan tray", Fans, "Fans", (0, "", ""), "") },
     ]
 };
+
+impl ReadyPart {
+    /// Whether a device can have it. A telephone has no supplies to swap and no line cards.
+    pub fn suits(&self, device: &Device) -> bool {
+        use PartWord::*;
+        let in_a_rack = self.hot || matches!(self.kind, Storage | Management | Stacking | Uplinks | LineCard);
+        !in_a_rack || belongs_in_a_rack(device) || is_full_depth(&device.device_type)
+    }
+}
 
 pub fn ready_part(key: &str) -> Option<&'static ReadyPart> {
     PARTS.iter().find(|p| p.key == key)

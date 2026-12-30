@@ -1,9 +1,11 @@
 //! What a device is joined to, as far as the design knows: the cables that are drawn in the racks,
 //! followed through patch panels, and the lines of the diagram.
 
+use std::cell::LazyCell;
+
 use nexmap_model::{Device, Document, Id, Interface, Link, PortRef, SpotThing};
 use nexmap_rack::{
-    gear::is_power_port,
+    gear::{is_power_port, passes_through},
     trace::{TraceEnd, Via, Wiring},
 };
 
@@ -33,7 +35,8 @@ pub struct Joined {
     pub far: Id,
     /// The far device and its port, such as "Switch 1 port 7".
     pub to: String,
-    /// The panels on the way, with their ports.
+    /// The panels on the way, with their ports. A line of the diagram has the one it is drawn to,
+    /// where cables lead on from that.
     pub over: Vec<String>,
     /// Whether somebody said which port it is at, there or here.
     pub port: bool,
@@ -69,8 +72,9 @@ pub fn joined(doc: &Document, device: &Device) -> Vec<Joined> {
     // The far port of each cable that is known to its end, by the own port.
     let mut known: Vec<(Id, Id)> = Vec::new();
     let has = doc.rack_cables.iter().any(|c| [&c.a_end, &c.b_end].iter().any(|e| e.device_id == device.id));
+    // Many a device has no cable and no line to a panel, and needs none of this.
+    let wiring = LazyCell::new(|| Wiring::new(doc));
     if has {
-        let wiring = Wiring::new(doc);
         for port in &device.interfaces {
             let start = PortRef { device_id: device.id.clone(), iface_id: port.id.clone() };
             let trace = wiring.trace(&start);
@@ -101,6 +105,24 @@ pub fn joined(doc: &Document, device: &Device) -> Vec<Joined> {
             pick(&link.source_iface_id, &link.target_iface_id),
             pick(&link.target_iface_id, &link.source_iface_id),
         );
+        let how = match () {
+            () if link.inferred == Some(true) => How::Seen,
+            () if is_wireless(link) => How::Air,
+            () => How::Line,
+        };
+        // A line to a port of a panel goes on along the cable from there. The first piece is still
+        // only drawn, so it is a line all the same.
+        let is_panel = doc.devices.get(far.as_str()).is_some_and(|d| passes_through(&d.device_type));
+        let panel = (far_id.clone().filter(|_| how == How::Line && is_panel))
+            .map(|iface_id| PortRef { device_id: far.clone(), iface_id });
+        let beyond = panel.and_then(|panel| {
+            let (to, port) = wiring.leads_on(&panel).filter(|(to, _)| to.id != device.id)?;
+            Some((panel, PortRef { device_id: to.id.clone(), iface_id: port.id.clone() }))
+        });
+        let (far, far_id) = match &beyond {
+            Some((_, end)) => (&end.device_id, Some(end.iface_id.clone())),
+            None => (far, far_id),
+        };
         // What a cable says already is not said twice.
         let said = known.iter().any(|(port, to)| to == far && own_id.as_ref().is_none_or(|own| own == port));
         if said {
@@ -116,16 +138,12 @@ pub fn joined(doc: &Document, device: &Device) -> Vec<Joined> {
         } else {
             (&link.target_interface, &link.source_interface)
         };
-        let far_port = words(far_id, far, far_word);
+        let far_port = words(far_id, far, if beyond.is_some() { &None } else { far_word });
         let own = words(own_id, &device.id, own_word);
         let port = far_port.is_some() || own.is_some();
         let to = at(&name(far), far_port.as_deref());
-        let how = match () {
-            () if link.inferred == Some(true) => How::Seen,
-            () if is_wireless(link) => How::Air,
-            () => How::Line,
-        };
-        out.push(Joined { how, own, far: far.clone(), to, over: Vec::new(), port });
+        let over = beyond.iter().map(|(panel, _)| named(panel)).collect();
+        out.push(Joined { how, own, far: far.clone(), to, over, port });
     }
     out.sort_by_key(|j| j.how);
     out

@@ -22,7 +22,8 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **The rooms of your list are the rooms you draw.** If you imported devices with their rooms, choose the name of a room as
   you draw it, and all that belongs there does. What stood there before is written into the room in the same step.
 - **Search all floors at once** for a device, a rack, a room or somebody, by name, address or serial number. Enter goes
-  there. What is not placed yet is found too, and a chosen device says what it is joined to, such as "Switch 1 port 7".
+  there. What is not placed yet is found too, and a chosen device says what it is joined to, such as "Switch 1 port 7",
+  also over a patch panel. A click goes there, and **Back to** returns.
 - **Show in Whereabouts** leads from a device, a rack, a room or Lifelines to where it stands, and **Back to** returns
   to where you were, after every link from one side to another.
 - **Work on many things at once**: drag a frame round them with Shift held, then line them up, space them
@@ -65,8 +66,23 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
   cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
   before, and lists the notes that it leaves out.
+- **A cable can go from a rack to something outside it**, such as a phone or a camera: the cable tool finds it by name,
+  and its details in Racks have **Connect it to a port**. They told you to put it in a slot before, from a list where it
+  never was. The lists and Lifelines know such a cable, but no line is drawn to it in the rack.
+- **A line on the diagram that ends at a patch panel is followed to the switch**, in the details of a port and of a
+  link, and in the documentation. A port that something has already says "in use", and NexMap says what has it.
+- **A patch panel can be seen from behind**, with each rear port behind its front one, also in 3D and in what you export.
+  Rear ports were set out from the left before, so the estimated length of a new cable to one can differ a little.
+- **Add rack gear to the diagram** and **Put on the diagram** join a switch to a patch panel that is on the diagram, where
+  its cable ends at that panel. **Drawn against patched** counts such a link as patched.
+- **Connect** in the line "Next" stays where it is while messages come and go, so you can press it again and again.
+- **Ports and parts** of a phone or a camera is a plain box, without the ears of a rack unit and without parts that such
+  a device cannot have. Its examples for hardware are gone too. A card terminal is no longer listed as a till.
+- A phone or a camera with a cable was listed as a fault for being in no rack, and lowered the score. Now it does neither.
 - The next power cord goes to the nearest free outlet that fits, for the second input of a transfer switch too, and it is
   the one that the plan and the lists name. The list of power cords names it as well, as "not plugged in".
+- **Import a spreadsheet** takes a column such as "Used by", "User", "Assigned to" or "Person" for the owner. It says at
+  the top and at the bottom which columns are not used, and before the import how many zones it will draw round sites.
 - **Import a spreadsheet** knows the words that **Paste a parts list** knows, such as "Core switch".
 - A "Tablet" in an import, in NexText or in the list of Lifelines is a tablet, so "every tablet" finds it, and
   "every smartphone" does not.

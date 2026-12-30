@@ -644,6 +644,44 @@ fn a_device_says_what_it_is_joined_to_and_no_more() {
 }
 
 #[test]
+fn a_line_to_a_panel_goes_on_along_the_cable_from_there() {
+    use nexmap_ground::joined::{How, joined};
+    use nexmap_model::Link;
+    let mut doc = nexmap_ground::samples::cabled();
+    // The desk has only a line now, to the back of the panel whose front is cabled to the switch.
+    let own: Vec<Id> = (doc.rack_cables.iter())
+        .filter(|c| [&c.a_end, &c.b_end].iter().any(|e| e.device_id.as_str() == "desk-1"))
+        .map(|c| c.id.clone())
+        .collect();
+    own.iter().for_each(|id| drop(doc.rack_cables.remove(id.as_str())));
+    let old: Vec<Id> =
+        doc.links.iter().filter(|l| l.target_id.as_str() == "desk-1").map(|l| l.id.clone()).collect();
+    old.iter().for_each(|id| drop(doc.links.remove(id.as_str())));
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    let line = |from: &str, port: Option<&str>| {
+        let link = Link::new(from.into(), "panel".into(), layer.clone());
+        Link { target_iface_id: port.map(Into::into), ..link }
+    };
+    doc.links.insert(line("desk-1", Some("back-1")));
+    doc.links.insert(line("desk-2", Some("back-3")));
+    doc.links.insert(line("desk-3", None));
+    doc.links.insert(Link { link_type: Some("Wi-Fi".into()), ..line("phone", Some("back-1")) });
+    let of = |id: &str| joined(&doc, doc.devices.get(id).unwrap());
+    let [desk] = &of("desk-1")[..] else { panic!("one row") };
+    assert_eq!((desk.how, desk.to.as_str(), desk.far.as_str()), (How::Line, "Switch 1 port 7", "switch"));
+    assert_eq!(desk.over, ["Panel A port 1"]);
+    // Where no cable goes on, nobody said the port, or it is no cable at all, it ends at the panel.
+    for (id, how, to) in [
+        ("desk-2", How::Line, "Panel A port 3"),
+        ("desk-3", How::Line, "Panel A"),
+        ("phone", How::Air, "Panel A port 1"),
+    ] {
+        let [one] = &of(id)[..] else { panic!("{id}") };
+        assert_eq!((one.how, one.to.as_str(), one.over.len()), (how, to, 0), "{id}");
+    }
+}
+
+#[test]
 fn an_empty_floor_begins_where_a_plan_is_missing() {
     let mut doc = office();
     let first = plans::begin(&mut doc, plans::FIRST).unwrap();

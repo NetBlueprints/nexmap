@@ -356,6 +356,50 @@ fn enter_in_the_find_box_walks_through_the_matches(cx: &mut TestAppContext) {
     let _ = view;
 }
 
+/// A phone stands in a room, and its cable goes to a panel or a switch in the rack.
+#[gpui_kit::test]
+fn a_phone_outside_the_racks_is_found_and_cabled(cx: &mut TestAppContext) {
+    let mut document = design();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for (id, name) in [("ph1", "Phone room 1"), ("ph2", "Phone room 2")] {
+        let phone = Device::new(DeviceType::IpPhone, 0., 0., layer.clone());
+        document.devices.insert(Device { id: id.into(), name: name.into(), ..phone });
+    }
+    let (session, view, _, cx) = open(document, cx);
+    let choose = |text: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("/");
+        cx.simulate_input(text);
+        settle(cx);
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click("rack-plug-outside", cx);
+        });
+        settle(cx);
+    };
+    // From the phone to a port in the rack.
+    choose("room 1", cx);
+    let at = at_port(&view, "sw", 3, cx);
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    let first = cables(&session, cx);
+    assert_eq!((first[0].0.device_id.as_str(), &first[0].1), ("ph1", &port("sw", 3)));
+    cx.simulate_keystrokes("/ escape w");
+    settle(cx);
+    // And with the cable tool, from a port to the phone. That it was drawn without ports makes no difference.
+    let at = at_port(&view, "sw", 12, cx);
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    choose("room 2", cx);
+    let second = cables(&session, cx);
+    assert_eq!((&second[1].0, second[1].1.device_id.as_str()), (&port("sw", 12), "ph2"));
+    session.read_with(cx, |s, _| {
+        assert_eq!(s.document().devices.get("ph2").unwrap().interfaces.len(), 2);
+        assert_eq!(nexmap_rack::checks::cabling_findings(s.document()), []);
+    });
+}
+
 #[gpui_kit::test]
 fn a_failed_feed_can_be_shown_and_restored(cx: &mut TestAppContext) {
     let (_, view, _, cx) = open(design(), cx);

@@ -17,7 +17,7 @@ The front and the back are drawn to scale. The right side has what you can add, 
 
 ## Add parts
 
-Press a part under **Parts**. It goes into the first free place, and brings its ports.
+Press a part under **Parts**. It goes into the first free place, and brings its ports. For a phone, a camera and others that do not live in a rack, the list has only what such a device can have.
 
 | Group | What there is |
 | --- | --- |

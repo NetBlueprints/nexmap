@@ -35,6 +35,12 @@ fn words(one: &Joined) -> (&'static str, String) {
         How::Cable => ("Cable", format!("{from}{to}{over}, by cable.")),
         How::Halfway => ("Ends here", format!("{from}{to}{over}. Nobody said where it goes on from there.")),
         How::Air => ("Wi-Fi", format!("{from}{to}, by Wi-Fi.")),
+        How::Line if !one.over.is_empty() => (
+            "Partly drawn",
+            format!(
+                "{from}{to}{over}. The way to the panel is drawn on the diagram, and no cable is recorded for it yet."
+            ),
+        ),
         How::Line if one.port => {
             ("On the diagram", format!("{from}{to}. It is drawn on the diagram, and no cable is known yet."))
         }
@@ -62,6 +68,8 @@ impl Floors {
             How::Air => !gives,
             _ => false,
         });
+        // The row says itself which piece is cabled and which is not.
+        let halfway = all.iter().any(|one| one.how == How::Line && !one.over.is_empty());
         let shown = if open { all.len() } else { FEW.min(all.len()) };
         let rest = all.len() - shown;
         let rows: Vec<_> =
@@ -74,7 +82,9 @@ impl Floors {
             .gap_1()
             .child(crate::tour::mark("tour-joined"))
             .child(eyebrow("Joined to", cx))
-            .when(!sure, |el| el.child(quiet("No cable known yet", cx).debug_selector(|| "no-cable".into())))
+            .when(!sure && !halfway, |el| {
+                el.child(quiet("No cable known yet", cx).debug_selector(|| "no-cable".into()))
+            })
             .child(
                 div()
                     .id("joined")
@@ -127,7 +137,13 @@ impl Floors {
             How::Power => Icon::Power,
         };
         let far = one.far.clone();
-        let bare = one.how == How::Line && !one.port;
+        let under = match one.how {
+            How::Line if !one.over.is_empty() => {
+                Some(format!("Over {}, no cable to it yet", one.over.join(" and ")))
+            }
+            How::Line if !one.port => Some("Drawn on the diagram, no port yet".to_owned()),
+            _ => None,
+        };
         div()
             .id(("joined", i))
             .relative()
@@ -135,7 +151,7 @@ impl Floors {
             .role(Role::ListItem)
             .aria_label(sentence.clone())
             .tab_index(0)
-            .h(px(if bare { 38. } else { 24. }))
+            .h(px(if under.is_some() { 38. } else { 24. }))
             .flex_none()
             .flex()
             .items_center()
@@ -155,9 +171,7 @@ impl Floors {
                     .flex_1()
                     .min_w_0()
                     .child(div().truncate().text_sm().child(one.to.clone()))
-                    .when(bare, |el| {
-                        el.child(quiet("Drawn on the diagram, no port yet", cx).text_xs().truncate())
-                    }),
+                    .children(under.map(|words| quiet(words, cx).text_xs().truncate())),
             )
             .child(div().flex_none().text_xs().text_color(muted).child(word))
             .on_click(cx.listener(move |this, _, window, cx| {

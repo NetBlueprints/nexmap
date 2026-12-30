@@ -14,7 +14,7 @@ NexMap guesses what the rows are and which column holds what. Correct it on the 
 - **The names of the columns are in**: the line that NexMap took for the headings. If it is the wrong one, choose another.
 - **Match the columns**: choose the column for each field, or **None**. A sample from the column stands under it.
 
-**Columns not used** lists the rest. They are not lost from your file. They are only not brought in.
+A line at the top, and one at the bottom, says which columns are not used, such as "1 column is not used: Colour". They are not lost from your file. They are only not brought in. If one of them matters, match it to a field.
 
 [<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-bring-in-a-list-dark.webp"><img src="images/film-bring-in-a-list-light.webp" alt="Film, no sound: rows copied from a spreadsheet become seven devices and six links, laid out in rows"></picture>](https://nexmap.xyz/docs/desktop/import-spreadsheets/#film-bring-in-a-list)
 
@@ -43,7 +43,7 @@ yard-1,camera,Example,V2,cctv,Yard,10.20.30.11,Faces the gate,dome
 | **Status** | status, state, lifecycle. `Planned`, `Active`, `Maintenance` and `Decommissioned` are read. |
 | **Serial number** | serial, serial number, serial no |
 | **Asset tag** | asset tag, asset, asset number |
-| **Owner** | owner, owned by |
+| **Owner** | owner, owned by, used by, user, assigned to, person. Beside a column such as **Password**, a user is taken for a name to sign in with, and left out. |
 | **Warranty ends** | warranty expiry, warranty ends, warranty |
 | **Quantity** | qty, quantity, count, amount, pcs, pieces |
 
@@ -54,7 +54,7 @@ Rows without a name are skipped. Notes count the rows as your sheet does, with t
 - **A name that is in your design already** counts as a conflict and is not ticked. Tick it to add it as a second device of that name.
 - **An address that is in your design already**, or **a name or an address that stands twice in the table**, is said in amber beside the row. The row stays ticked, as many sites use the same addresses. Untick what you don't want twice.
 
-Into an empty design, a list of a dozen devices or more comes in order: each site stands by itself with a zone round it, if the list says where things are. When the links come afterwards, everything is arranged in rows under the way in. What you have moved yourself by then stays where it is.
+Into an empty design, a list of a dozen devices or more comes in order: each site stands by itself with a zone round it, if the list says where things are. The line at the bottom says how many zones that will be. When the links come afterwards, everything is arranged in rows under the way in. What you have moved yourself by then stays where it is.
 
 ## Links
 

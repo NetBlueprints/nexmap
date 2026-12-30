@@ -224,6 +224,21 @@ impl<'a> Wiring<'a> {
         Trace { hops, end }
     }
 
+    /// Where a line of the diagram that ends at a port of a panel goes on to: along the cable in
+    /// that port, or along the one behind it. A run that is complete comes first. `None` where
+    /// no cable goes on from there, and for a port of anything else.
+    pub fn beyond(&self, port: &PortRef) -> Option<Trace> {
+        let (device, iface) = self.port(port).filter(|(d, _)| passes_through(&d.device_type))?;
+        let behind = self.partner(device, iface).map(|partner| self.trace(&partner));
+        let ways = [Some(self.trace(port)), behind].into_iter().flatten().filter(|t| t.hops.len() > 1);
+        ways.min_by_key(|t| t.far_end().is_none())
+    }
+
+    /// The device and the port at the far end of such a line, once the run is complete.
+    pub fn leads_on(&self, port: &PortRef) -> Option<(&'a Device, &'a Interface)> {
+        self.port(self.beyond(port)?.far_end()?)
+    }
+
     /// Every complete run between two devices, once each, in the order their
     /// cables appear in the file.
     pub fn circuits(&self) -> Vec<Circuit> {
@@ -381,7 +396,24 @@ pub(crate) fn compare(fleet: &Fleet, circuits: Vec<Circuit>) -> Comparison {
             }
         }
     }
+    let wiring = Wiring::new(document);
+    // A line that ends at a panel has the part of the run up to there.
+    let as_far = |link: &nexmap_model::Link| {
+        let (a, b) = exact(link)?;
+        let trace = wiring.trace(&a);
+        let hops = trace.hops.iter().position(|h| h.port == b).filter(|at| *at > 0)? + 1;
+        let is_panel =
+            |at: &PortRef| fleet.device(&at.device_id).is_some_and(|d| passes_through(&d.device_type));
+        let cables = Trace { hops: trace.hops[..hops].to_vec(), end: trace.end }.cables().cloned().collect();
+        (is_panel(&a) || is_panel(&b)).then_some(Circuit { a, b, cables, hops, carries: Carries::Frames })
+    };
     for (slot, link) in matched.iter().zip(&links) {
+        if slot.is_none()
+            && let Some(part) = as_far(link)
+        {
+            out.cabled.push((link.id.clone(), part));
+            continue;
+        }
         match slot {
             Some(i) => out.cabled.push((link.id.clone(), circuits[*i].clone())),
             None if touched.contains(&link.source_id) || touched.contains(&link.target_id) => {
@@ -529,6 +561,22 @@ mod tests {
         assert_eq!(t.far_end(), Some(&at("srv", "srv-0")));
         assert_eq!(t.cables().count(), 3);
         assert_eq!((&t.hops[1].via, &t.hops[2].via), (&Via::Cable("1".into()), &Via::Panel));
+    }
+
+    #[test]
+    fn a_line_that_is_drawn_to_a_panel_is_followed_through_it() {
+        let far = |cables: Vec<RackCable>, port: &str| {
+            let doc = document([], [end("sw", Switch), panel("a", 2), end("ap", AccessPoint)], cables);
+            let wiring = Wiring::new(&doc);
+            wiring.leads_on(&at("a", port)).map(|(d, p)| format!("{} {}", d.id, p.id))
+        };
+        let patched = || vec![cable("1", ("sw", "sw-1"), ("a", "af1"))];
+        for port in ["af1", "ar1"] {
+            assert_eq!(far(patched(), port).as_deref(), Some("sw sw-1"), "{port}");
+        }
+        assert_eq!(far(patched(), "af2"), None, "no cable goes on from there");
+        let doc = document([], [end("sw", Switch), end("ap", AccessPoint)], []);
+        assert_eq!(Wiring::new(&doc).beyond(&at("sw", "sw-0")), None, "a switch is an end");
     }
 
     #[test]

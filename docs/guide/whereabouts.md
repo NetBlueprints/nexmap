@@ -92,6 +92,7 @@ Choose a device, and **Joined to** at the right says where its cables go, such a
 
 - **Cable** is a cable drawn in the racks. **Ends here** is one that leads to this port, where nobody said how it goes on.
 - **On the diagram** is a link of the diagram without a cable yet. Where nobody said the port either, it says **Drawn on the diagram, no port yet**.
+- **Partly drawn** is a line to a port of a patch panel, and a cable from there. It names the device at the far end, and the panel on the way. No cable is recorded for the way to the panel yet.
 - **Wi-Fi** is a wireless link, and **Power** is a power cord.
 - **No cable known yet** means that nobody has drawn one. NexMap does not guess.
 

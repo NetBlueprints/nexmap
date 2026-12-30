@@ -784,7 +784,7 @@ impl FieldInput {
     ) -> Self {
         let value = field.shared(session.read(cx).document(), &ids);
         let differs = value.is_none();
-        let hint = hint(&field, frame, differs);
+        let hint = hint(&field, frame, differs, session.read(cx).document(), &ids);
         let value = value.unwrap_or_default();
         let (input, typing) = if field.long() {
             let state = cx.new(|cx| TextareaState::new(window, cx).placeholder(hint).default_value(value));
@@ -860,7 +860,7 @@ impl FieldInput {
     fn reload(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         let value = self.field.shared(self.session.read(cx).document(), &self.ids);
         let differs = value.is_none();
-        let hint = hint(&self.field, self.frame, differs);
+        let hint = hint(&self.field, self.frame, differs, self.session.read(cx).document(), &self.ids);
         if differs != self.differs {
             self.differs = differs;
             self.input.hint(hint, window, cx);
@@ -955,10 +955,21 @@ impl Render for FieldInput {
 }
 
 /// An example beside a labelled field. In a table it would look like a value.
-fn hint(field: &Field, frame: Frame, differs: bool) -> &'static str {
+fn hint(field: &Field, frame: Frame, differs: bool, document: &Document, ids: &[Id]) -> &'static str {
+    use nexmap_model::DeviceType::*;
+    // Cores and an operating system are no example for a telephone.
+    let is_computer = |id: &Id| {
+        document.devices.get(id.as_str()).is_some_and(|d| {
+            matches!(
+                d.device_type,
+                Server | Nas | Storage | EndUser | Laptop | Vm | Container | VideoRecorder
+            )
+        })
+    };
     match (differs, frame) {
         (true, _) => "They differ",
         (_, Frame::Bare) => "–",
+        _ if matches!(field, Field::Inside | Field::System) && !ids.iter().any(is_computer) => "",
         _ => field.placeholder(),
     }
 }

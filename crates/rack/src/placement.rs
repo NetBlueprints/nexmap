@@ -122,6 +122,18 @@ impl Slot {
     }
 }
 
+/// Whether the back of a panel cannot be seen, as something is mounted behind it. Panels are
+/// thin, so both have room.
+pub fn is_covered<'a>(device: &Device, gear: impl IntoIterator<Item = &'a Device>) -> bool {
+    let own = Slot::of(device);
+    let behind = |other: Slot| {
+        let beside =
+            [own.width, other.width] == [Width::Left; 2] || [own.width, other.width] == [Width::Right; 2];
+        other.fixing == Fixing::Rack && other.side != own.side && own.shares_units(&other) && !beside
+    };
+    !own.full_depth && gear.into_iter().any(|other| behind(Slot::of(other)))
+}
+
 /// Why a unit cannot go in a slot. The message can be shown as it is.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum Blocked {
@@ -547,6 +559,11 @@ impl Space<'_> {
 /// rack, or drawn on the network and never racked.
 pub fn unplaced(document: &Document) -> Vec<&Device> {
     let fleet = Fleet::new(document);
+    document.devices.iter().filter(|d| !fleet.is_mounted(d) && belongs_in_a_rack(d)).collect()
+}
+
+/// Whether gear is for a rack, or was in one. A phone or a camera is not, wherever its cable goes.
+pub fn belongs_in_a_rack(device: &Device) -> bool {
     let was_racked = |d: &Device| {
         d.ru_span.is_some() || d.rack_id.is_some() || d.rack_accessory.is_some() || crate::gear::is_parked(d)
     };
@@ -571,7 +588,7 @@ pub fn unplaced(document: &Document) -> Vec<&Device> {
             || d.device_type == nexmap_model::DeviceType::PatchPanel;
         for_a_rack && usually
     };
-    document.devices.iter().filter(|d| !fleet.is_mounted(d) && (rack_gear(d) || was_racked(d))).collect()
+    rack_gear(device) || was_racked(device)
 }
 
 #[cfg(test)]
