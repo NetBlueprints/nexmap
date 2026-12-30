@@ -168,8 +168,9 @@ something plain and write it back.
 
 **`wall-outlet` is reserved** as a type of device: a network outlet in a wall. It is known to 0.8.0 as something
 a run passes through, between two ports that name each other in `throughTo`; no version makes it yet. 0.8.0 follows a
-cable through it, never says that it is missing from the diagram or from a rack, and counts it as a
-device of a type it does not know. 0.3.0 to 0.7.3 keep it, and take it for the end of the run. The word must not be used
+cable through it, never says that it is missing from the diagram or from a rack, takes one with
+nothing plugged in for no fault, never offers to remove a cable that leads to one, and counts it as a device of a type it
+does not know. 0.3.0 to 0.7.3 keep it, and take it for the end of the run. The word must not be used
 for anything else. [`outlets.nexmap`](../crates/rack/tests/outlets.nexmap) is a sample with some, and does not change.
 
 **Any other change makes a new format**, even a new field that may be absent:
