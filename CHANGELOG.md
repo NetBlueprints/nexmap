@@ -24,6 +24,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   your own project.
 - **Draw, measure and set a scale without a mouse**: on a floor, the arrow keys move a cross and Enter sets a point.
 - **A file dropped right after a key was pressed** is taken now. Before, nothing happened until the pointer had moved.
+- After a click on the tab of a rack or a room, Ctrl+V and all other keys work at once. Before, one had to click the
+  drawing first.
 
 ## 0.7.3
 

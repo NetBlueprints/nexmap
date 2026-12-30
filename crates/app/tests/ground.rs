@@ -367,6 +367,17 @@ fn floors_are_gone_through_and_put_in_order(cx: &mut TestAppContext) {
     assert_eq!(now[..3], [all[1].clone(), all[2].clone(), all[0].clone()]);
 }
 
+/// The keys go on working after a click on a floor in the list.
+#[gpui_kit::test]
+fn a_key_is_for_the_drawing_right_after_a_click_on_a_floor(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, peopled());
+    click(cx, "floor-above");
+    press(cx, "r");
+    let floors = bench.floors(cx);
+    let (floor, tool) = floors.read_with(cx, |f, _| (f.floor().cloned(), f.tool()));
+    assert_eq!((floor, tool), (Some("above".into()), Tool::Room));
+}
+
 #[gpui_kit::test]
 fn without_a_scale_nothing_has_a_length(cx: &mut TestAppContext) {
     let mut doc = samples::office();

@@ -1391,7 +1391,10 @@ impl RackDesigner {
                 .focus_visible(|el| el.text_color(ink))
                 .children(colour.map(|c| div().size(px(7.)).flex_none().rounded(px(1.)).bg(c)))
                 .child(div().max_w(px(170.)).truncate().child(name.to_uppercase()))
-                .on_click(cx.listener(move |this, _, _, cx| this.go_to_room(place.clone(), cx))),
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    this.back_to_drawing(event, window, cx);
+                    this.go_to_room(place.clone(), cx);
+                })),
         )
     }
 }

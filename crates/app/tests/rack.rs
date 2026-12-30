@@ -694,6 +694,23 @@ fn ports_are_joined_from_lists_with_labels_that_count_up(cx: &mut TestAppContext
     let _ = view;
 }
 
+/// The keys go on working after a click on the tab of a rack, and not only after one on the drawing.
+#[gpui_kit::test]
+fn what_is_copied_is_pasted_right_after_a_click_on_a_tab(cx: &mut TestAppContext) {
+    let (session, _, _, cx) = open(design(), cx);
+    let before = count(&session, cx);
+    session.update(cx, |s, cx| s.select(HashSet::from(["sw".into()]), false, cx));
+    cx.simulate_keystrokes("secondary-c");
+    let tab = cx.debug_bounds("rack-tab-r2").expect("the tab").center();
+    cx.simulate_click(tab, Modifiers::default());
+    settle(cx);
+    cx.simulate_keystrokes("secondary-v");
+    settle(cx);
+    assert_eq!(count(&session, cx), before + 1);
+    let pasted = selected(&session, cx).iter().map(|id| slot(&session, id.as_str(), cx).0).next();
+    assert_eq!(pasted, Some("r2".into()));
+}
+
 #[gpui_kit::test]
 fn gear_and_racks_are_copied_with_the_cables_inside_them(cx: &mut TestAppContext) {
     let mut document = design();

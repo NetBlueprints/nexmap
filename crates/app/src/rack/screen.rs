@@ -372,8 +372,10 @@ impl RackDesigner {
                         let picked = self.picked.contains(&id);
                         let on = (self.rack.as_ref() == Some(&id) || picked) && self.area.is_none();
                         let to = id.clone();
+                        let selector = id.to_string();
                         let tab = div()
                             .id(key("rack-tab", super::library::element_name(&id)))
+                            .debug_selector(move || format!("rack-tab-{selector}"))
                             .role(Role::Tab)
                             .aria_label(name.clone())
                             .aria_selected(on)
@@ -396,7 +398,8 @@ impl RackDesigner {
                                 mark.here(&id).left_0().right_0().top_auto().bottom(px(-2.)).h(px(2.))
                             }))
                             .child(name)
-                            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                                this.back_to_drawing(event, window, cx);
                                 let held = event.modifiers();
                                 let (range, add) = (held.shift, held.secondary(cx));
                                 match this.floor.place_of(&to) {
@@ -429,6 +432,14 @@ impl RackDesigner {
             )
             .child(div().flex_1())
             .child(div().flex_none().overflow_hidden().px_4().children(self.render_summary(cx)))
+    }
+
+    /// After a click on a tab the keys are for the racks again, so that Ctrl+V pastes there. Whoever
+    /// goes through the tabs with the keyboard stays among them.
+    pub(super) fn back_to_drawing(&self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(event, ClickEvent::Keyboard(_)) {
+            self.focus.focus(window, cx);
+        }
     }
 
     pub(super) fn render_inspector(&mut self, cx: &mut Context<Self>) -> Div {

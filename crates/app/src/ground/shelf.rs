@@ -236,7 +236,13 @@ impl Floors {
                     .on_drop(cx.listener(move |this, carried: &CarriedFloor, _, cx| {
                         this.drop_floor(&carried.0, &dropped, cx);
                     }))
-                    .on_click(cx.listener(move |this, _, _, cx| this.show_floor(&to, cx)))
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        // The keys are for the drawing again, unless somebody came here with them.
+                        if !matches!(event, ClickEvent::Keyboard(_)) {
+                            this.focus.focus(window, cx);
+                        }
+                        this.show_floor(&to, cx);
+                    }))
                     .into_any_element(),
             );
         }
