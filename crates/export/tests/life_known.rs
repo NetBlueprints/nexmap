@@ -1718,10 +1718,10 @@ fn three_answers() {
     in_every_group(false);
 }
 
-/// The same, and whether people without needs notice, and what is cut off later or perhaps.
+/// The same, and the parts a network falls into.
 #[test]
 #[ignore = "until the parts are told"]
-fn who_notices_and_what_is_cut_off_later() {
+fn and_the_parts() {
     in_every_group(true);
 }
 
@@ -1809,11 +1809,7 @@ fn in_every_group(all: bool) {
             continue;
         }
         let (asked, answers, _, mut found) = compare(has, rounds(400), seed());
-        let is_later = |what: &str| {
-            ["notices", "cut later", "cut off or not", "parts", "without internet"]
-                .iter()
-                .any(|k| what.starts_with(k))
-        };
+        let is_later = |what: &str| what.starts_with("parts");
         found.retain(|what, _| all || !is_later(what));
         let wrong: usize = found.values().map(|f| f.0).sum();
         bad += wrong;
@@ -2416,4 +2412,18 @@ fn a_cloud_is_not_cut_off_by_our_line() {
         let clouds: Vec<_> = ask.cut.iter().filter(is_cloud).map(|i| &design.things[*i].name).collect();
         assert!(clouds.is_empty(), "{name}: {} names {clouds:?}", ask.sentence(&design));
     }
+}
+
+/// The internet is no device, so a service out there takes none with it.
+#[test]
+#[ignore = "the internet counts as a device that stops with the last service on it (dark in plan/ask.rs)"]
+fn the_internet_is_no_device_that_stops() {
+    let p = Plan {
+        devs: vec![own(DeviceType::Nas)],
+        svcs: vec![Svc { hosts: vec![To::Net], ..Svc::default() }],
+        ..Plan::default()
+    };
+    let design = Design::new(&document(&p));
+    let ask = Ask::new(&design, &keys(&Broken { svc: vec![0], ..Broken::default() })).unwrap();
+    assert_eq!(ask.sentence(&design), "Nothing else stops.");
 }
