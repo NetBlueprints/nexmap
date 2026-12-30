@@ -55,21 +55,24 @@ pub enum What {
 }
 
 /// What follows the pointer meanwhile.
-pub struct Ghost(pub SharedString);
+pub struct Ghost(pub SharedString, pub Point<Pixels>);
 
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        div()
-            .px_2()
-            .py_1()
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(crate::theme::Signal::of(cx).spark)
-            .bg(theme.popover)
-            .text_color(theme.foreground)
-            .text_xs()
-            .child(self.0.clone())
+        // It is drawn where the row would be, which may be long. The name belongs to the pointer.
+        div().pl(self.1.x + px(12.)).pt(self.1.y + px(10.)).child(
+            div()
+                .px_2()
+                .py_1()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(crate::theme::Signal::of(cx).spark)
+                .bg(theme.popover)
+                .text_color(theme.foreground)
+                .text_xs()
+                .child(self.0.clone()),
+        )
     }
 }
 

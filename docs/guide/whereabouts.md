@@ -4,6 +4,8 @@ The diagram shows how things are joined, and the racks show what is in them. **W
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/whereabouts-dark.webp"><img src="images/whereabouts-light.webp" alt="The ground floor of an office with its floor plan under it: rooms with names and sizes, desks, a camera and two racks where they stand, and at the left what is not placed yet"></picture>
 
+[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-where-everything-stands-dark.webp"><img src="images/film-where-everything-stands-light.webp" alt="Film, no sound: a floor plan is dropped in and gets its size, a rack and four devices go to their places, and one of them leads to the rack and back"></picture>](https://nexmap.xyz/docs/desktop/whereabouts/#film-where-everything-stands)
+
 > Want to try it first? **Take the tour** in the menu with three dots shows it on a small sample. **Small office** among the [ready-made designs](examples.md) has a floor of its own to play with.
 
 ## Begin

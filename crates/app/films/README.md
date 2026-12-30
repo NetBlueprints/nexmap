@@ -42,6 +42,7 @@ A line is one step. `#` begins a note.
 | `look TARGET 1.5` | Goes that much closer. `look all` goes back. |
 | `click`, `double`, `menu`, `point TARGET` | Click, double-click, right-click, or only go there |
 | `drag TARGET to TARGET` | With more than one `to`, by way of the others |
+| `drop FILE on TARGET` | Brings a file that lies beside the script in from outside the window |
 | `scroll TARGET by 0,-300` | Turns the wheel |
 | `zoom TARGET by 150` | Holds Ctrl and turns the wheel |
 | `key ctrl-k` | Presses keys, and shows them |
@@ -49,7 +50,7 @@ A line is one step. `#` begins a note.
 | `copy TEXT` | Puts text on the clipboard, as if it was copied elsewhere. ` / ` begins a new line. |
 | `wait 0.5` | Seconds |
 | `poster` | This moment is the still picture |
-| `check links 5` | Stops when there are not so many `devices`, `links`, `subnets`, `addresses`, `racks`, `racked` devices, `cables`, `modules`, `parts`, `failed` devices or open `tasks` |
+| `check links 5` | Stops when there are not so many `devices`, `links`, `subnets`, `addresses`, `racks`, `racked` devices, `cables`, `modules`, `parts`, `failed` devices, open `tasks` or things that are `placed` on a floor |
 
 A target is one of these. Add ` + 0,40` to any of them for so many pixels to the right and down.
 
@@ -58,11 +59,12 @@ A target is one of these. Add ` + 0,40` to any of them for so many pixels to the
 | `library-switch` | The name a tour or a test knows it by, or the id of a button. Give something new a name with `tour::mark`. |
 | `fix-*` | The first whose id begins like this |
 | `"Search gear"` | What a screen reader calls it |
-| `device:SW-1` | A device by its name: on the diagram, in the rack, or waiting for a place |
+| `device:SW-1` | A device by its name: on the diagram, in the rack, on a floor, or waiting for a place |
+| `rack:Rack 1` | A rack by its name, on a floor or waiting for a place on one |
 | `port:SW-1/Gi1/0/1` | A port |
 | `link:FW-1/SW-1` | The middle of a link |
 | `unit:9` | A unit of the rack at hand |
-| `place:0,120` | A place on the drawing |
+| `place:0,120` | A place on the drawing or on the floor |
 | `part:0.5,0.3` | So far across and down the window |
 
 ## Keep them calm

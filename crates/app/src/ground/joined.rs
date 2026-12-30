@@ -130,7 +130,8 @@ impl Floors {
         let bare = one.how == How::Line && !one.port;
         div()
             .id(("joined", i))
-            .debug_selector(move || format!("joined-{i}"))
+            .relative()
+            .child(crate::tour::mark(format!("joined-{i}")))
             .role(Role::ListItem)
             .aria_label(sentence.clone())
             .tab_index(0)

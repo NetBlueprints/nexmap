@@ -2970,6 +2970,7 @@ impl Shell {
                         .focus_visible(|el| el.border_color(theme.ring))
                         .relative()
                         .when(side == Side::Services, |el| el.child(crate::tour::mark("to-lifelines")))
+                        .when(side == Side::Floors, |el| el.child(crate::tour::mark("to-floors")))
                         .child(icon(glyph(side)).size(px(13.)))
                         .map(|el| {
                             if on || !tight {

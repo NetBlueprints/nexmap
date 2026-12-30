@@ -71,6 +71,7 @@ pub struct Painter {
     colours: Colours,
     options: Arc<usvg::Options<'static>>,
     pointer: Option<usvg::Tree>,
+    file: Option<usvg::Tree>,
     trees: HashMap<String, Option<Arc<usvg::Tree>>>,
 }
 
@@ -96,7 +97,13 @@ impl Painter {
             <path d="{arrow}" fill="{fill}" stroke="{edge}" stroke-width="1.7" stroke-linejoin="round"/></g></svg>"#
         );
         let pointer = usvg::Tree::from_str(&pointer, &options).ok();
-        Self { colours, options, pointer, trees: HashMap::new() }
+        // A sheet with a corner turned down, as a system shows a file that is carried.
+        let file = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><path d="M9 3h28l16 16v42H9z" fill="{}" stroke="{}" stroke-width="2.4" stroke-linejoin="round"/><path d="M37 3v16h16M19 48V30h24v18zM31 30v18" fill="none" stroke="{}" stroke-width="2.4"/></svg>"#,
+            edge, fill, fill
+        );
+        let file = usvg::Tree::from_str(&file, &options).ok();
+        Self { colours, options, pointer, file, trees: HashMap::new() }
     }
 
     fn tree(&mut self, key: &str, make: impl FnOnce(&Colours) -> String) -> Option<Arc<usvg::Tree>> {
@@ -215,6 +222,12 @@ impl Painter {
             tile(at, &mut |map, at| {
                 disc(map, at, 25. - 3. * held, 0.24 * held, None);
                 disc(map, at, 25. - 3. * held, 0.6 * held, Some(2.));
+            });
+        }
+        if let Some(file) = self.file.as_ref().filter(|_| moment.file) {
+            tile(at, &mut |map, at| {
+                let to = sk::Transform::from_translate(at.0 + 14., at.1 + 18.);
+                resvg::render(file, to, &mut map.as_mut());
             });
         }
         if let Some(pointer) = &self.pointer {

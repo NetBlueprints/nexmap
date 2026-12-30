@@ -482,8 +482,14 @@ fn a_scale_is_set_by_two_points_or_left_for_later(cx: &mut TestAppContext) {
     // The upper wall of the large office is 13.60 long: from 22 to 294 of the 420 mm.
     let wide = plan_of(&bench.document(cx), 0).width;
     let at = |mm: f64| mm / 420. * wide;
+    let end = |cx: &mut VisualTestContext| {
+        let place = nexmap_model::Point { x: at(294.), y: at(22.) };
+        floors.read_with(cx, |f, _| f.window_at(place))
+    };
+    let before = end(cx);
     bench.click_at(cx, at(22.), at(22.));
     assert!(bounds(cx, "scale-length").is_none());
+    assert_eq!(end(cx), before, "the other end stays where it was aimed at");
     bench.click_at(cx, at(294.), at(22.));
     assert!(bounds(cx, "scale-length").is_some());
     type_in(cx, "a lot");

@@ -234,9 +234,9 @@ impl Floors {
                     .child(icon(Icon::Layers).size(px(14.)).text_color(if open { spark } else { muted }))
                     .child(div().flex_1().min_w_0().truncate().child(name.clone()))
                     .child(div().text_size(px(10.5)).text_color(muted).child(things.to_string()))
-                    .on_drag(CarriedFloor(id, name), |carried, _, _, cx| {
+                    .on_drag(CarriedFloor(id, name), |carried, grabbed, _, cx| {
                         let name = carried.1.clone();
-                        cx.new(|_| Ghost(name))
+                        cx.new(|_| Ghost(name, grabbed))
                     })
                     .drag_over::<CarriedFloor>(move |style, _, _, _| style.border_color(spark))
                     .on_drop(cx.listener(move |this, carried: &CarriedFloor, _, cx| {
@@ -308,7 +308,8 @@ impl Floors {
         Some(
             div()
                 .id(SharedString::from(format!("waiting-{selector}")))
-                .debug_selector(move || format!("waiting-{selector}"))
+                .relative()
+                .child(crate::tour::mark(format!("waiting-{selector}")))
                 .role(Role::ListItem)
                 .aria_label(format!("{name}. {about}. Not placed yet"))
                 .aria_selected(held)
@@ -350,9 +351,9 @@ impl Floors {
                                 .child(about),
                         ),
                 )
-                .on_drag(Carried(what.clone(), name), |carried, _, _, cx| {
+                .on_drag(Carried(what.clone(), name), |carried, grabbed, _, cx| {
                     let name = carried.1.clone();
-                    cx.new(|_| Ghost(name))
+                    cx.new(|_| Ghost(name, grabbed))
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let held = this.hand.as_ref().is_some_and(|h| h.what.is(&what));

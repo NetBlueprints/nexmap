@@ -51,6 +51,7 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - Undoing **Add rack gear to the diagram** clears the selection and goes back to what you saw before.
 - The guide says how to start NexMap from the `.tar.gz`, and that a rule about workstations stands beside one about PCs.
 - **A file dropped right after a key was pressed** is taken now. Before, nothing happened until the pointer had moved.
+- In Lifelines, the name of what you drag from the list is beside the pointer. It could be far from it.
 - The buttons of the first start can be read on a computer that is set to light. **Skip** was black on black there.
 - After a click on the tab of a rack or a room, Ctrl+V and all other keys work at once. Before, one had to click the
   drawing first.

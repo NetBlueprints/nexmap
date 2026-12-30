@@ -2,12 +2,12 @@
 //! would from a person. Time is counted in frames and nothing looks at a clock, so a film
 //! is the same on any computer.
 
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{collections::VecDeque, path::Path, sync::Arc, time::Duration};
 
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, AssetSource, Entity, HeadlessAppContext, InputEvent as _, Keystroke,
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformTextSystem,
-    ScrollDelta, ScrollEvent, component,
+    AnyWindowHandle, AppContext as _, AssetSource, Entity, ExternalPaths, FileDropEvent, HeadlessAppContext,
+    InputEvent as _, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformTextSystem, ScrollDelta, ScrollEvent, component,
     component::ThemeMode,
     point, px, size,
     test::{TestQueryExt as _, TestWindowExt as _},
@@ -44,6 +44,8 @@ pub struct Moment {
     pub pointer: At,
     /// From 0 to 1: whether the button is down.
     pub held: f32,
+    /// Whether a file from outside the window is in the hand.
+    pub file: bool,
     /// Whether somebody is typing. What a letter changes is there at once, as on a desk.
     pub typing: bool,
     /// Where it was pressed, and how long ago in seconds.
@@ -99,6 +101,7 @@ pub struct Player {
     pointer: At,
     down: bool,
     held: f32,
+    file: bool,
     typing: bool,
     presses: VecDeque<(At, u64)>,
     caption: Option<(Arc<str>, u64)>,
@@ -181,6 +184,7 @@ impl Player {
             pointer: (WINDOW.0 * 0.62, WINDOW.1 * 0.72),
             down: false,
             held: 0.,
+            file: false,
             typing: false,
             presses: VecDeque::new(),
             caption: None,
@@ -203,6 +207,8 @@ impl Player {
         player.cx.update(|cx| {
             settings::change(cx, |s| {
                 s.tours.insert(nexmap_app::running::HINT.to_owned());
+                // What the system of this computer says would make another film of it elsewhere.
+                s.cable_lengths = settings::CableLengths::Metres;
             });
         });
         Ok(player)
@@ -284,6 +290,7 @@ impl Player {
                 self.release(MouseButton::Left, 1, viewer)?;
                 self.rest(0.35, viewer)?;
             }
+            Step::Drop(file, target) => self.drop_file(file, target, viewer)?,
             Step::Scroll(target, x, y) => {
                 let at = self.find(target)?;
                 self.move_to(at, viewer)?;
@@ -401,6 +408,7 @@ impl Player {
             camera: self.camera,
             pointer: self.pointer,
             held: self.held,
+            file: self.file,
             typing: self.typing,
             keys: keys.collect(),
             presses: self.presses.iter().map(|(at, since)| (*at, seconds(now - since))).collect(),
@@ -417,7 +425,37 @@ impl Player {
         Ok(())
     }
 
+    /// Comes back from another window with a file, as the system would bring it.
+    fn drop_file(
+        &mut self,
+        file: &Path,
+        target: &Target,
+        viewer: &mut Option<&mut Viewer>,
+    ) -> Result<(), Error> {
+        if !file.exists() {
+            return Err(format!("{} is not there", file.display()).into());
+        }
+        let to = self.find(target)?;
+        self.in_sight(to)?;
+        self.move_to((to.0, WINDOW.1 - 1.), viewer)?;
+        self.rest(0.2, viewer)?;
+        let at = |(x, y): At| point(px(x), px(y));
+        let paths = ExternalPaths([file.to_owned()].into_iter().collect());
+        self.send(FileDropEvent::Entered { position: at(self.pointer), paths }.to_platform_input())?;
+        self.file = true;
+        self.move_to(to, viewer)?;
+        self.rest(0.35, viewer)?;
+        self.file = false;
+        self.send(FileDropEvent::Submit { position: at(to) }.to_platform_input())?;
+        self.send(FileDropEvent::Ended.to_platform_input())?;
+        self.rest(0.4, viewer)
+    }
+
     fn pointer_event(&mut self) -> Result<(), Error> {
+        if self.file {
+            let position = point(px(self.pointer.0), px(self.pointer.1));
+            return self.send(FileDropEvent::Pending { position }.to_platform_input());
+        }
         let event = MouseMoveEvent {
             position: point(px(self.pointer.0), px(self.pointer.1)),
             pressed_button: self.down.then_some(MouseButton::Left),
@@ -624,6 +662,9 @@ impl Player {
             .collect::<Vec<_>>()
         })?;
         names.extend(more);
+        for plan in self.document()?.floor_plans.iter() {
+            names.push(format!("a floor of {} by {}", plan.width, plan.height));
+        }
         Ok(names.join("\n"))
     }
 
@@ -654,6 +695,7 @@ impl Player {
                 devices().flat_map(|d| d.interfaces.iter()).filter(|p| p.module.is_some()).count()
             }
             Count::Parts => devices().map(|d| d.parts.len()).sum(),
+            Count::Placed => document.spots.len(),
             Count::Tasks => {
                 let shell = self.shell.clone();
                 self.cx.update(|cx| shell.read(cx).open_tasks(cx))
@@ -704,9 +746,12 @@ impl Player {
                 }
                 all.first().copied()
             }
-            Target::Device(_) | Target::Port(..) | Target::Link(..) | Target::Unit(_) | Target::Place(..) => {
-                self.on_the_drawing(target)?
-            }
+            Target::Device(_)
+            | Target::Rack(_)
+            | Target::Port(..)
+            | Target::Link(..)
+            | Target::Unit(_)
+            | Target::Place(..) => self.on_the_drawing(target)?,
         };
         let at = at.ok_or_else(|| format!("{target:?} is not on the screen"))?;
         Ok((at.x.into(), at.y.into()))
@@ -726,6 +771,34 @@ impl Player {
             .read_with(&self.cx, |shell, _| (shell.showing(), shell.diagram(), shell.racks(), shell.parts()));
         let (showing, diagram, racks, parts) = shell;
         let (diagram, in_racks) = (diagram.ok_or("no design is open")?, showing == Some(Side::Racks));
+        if showing == Some(Side::Floors) {
+            let floors = self.shell.read_with(&self.cx, |shell, _| shell.floors());
+            let floors = floors.ok_or("there are no floors")?;
+            let thing = match target {
+                Target::Place(x, y) => {
+                    let at = nexmap_model::Point { x: *x, y: *y };
+                    return Ok(Some(floors.read_with(&self.cx, |f, _| f.window_at(at))));
+                }
+                Target::Device(name) => device(name)?.id.clone(),
+                Target::Rack(name) => {
+                    let found = document.racks.iter().find(|r| r.name == *name);
+                    found.ok_or_else(|| format!("no rack is called {name}"))?.id.clone()
+                }
+                _ => return Ok(None),
+            };
+            return Ok(match document.spots.iter().find(|s| s.what.id == thing) {
+                Some(spot) => {
+                    let at = nexmap_model::Point { x: spot.x, y: spot.y };
+                    Some(floors.read_with(&self.cx, |f, _| f.window_at(at)))
+                }
+                // It waits at the left for its place.
+                None => {
+                    self.look_around()?;
+                    let id = format!("waiting-{}", thing.as_str());
+                    self.cx.update(|cx| tour::found(&id, cx)).map(|at| at.center())
+                }
+            });
+        }
         Ok(match target {
             Target::Device(name) if in_racks => {
                 let device = device(name)?;

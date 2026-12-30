@@ -1113,7 +1113,7 @@ impl Floors {
         self.measured.clear();
         if tool.is_task() {
             // What was typed for another wall would be taken for this one.
-            self.fits = true;
+            (self.fits, self.card_ends) = (true, 0.);
             self.said = None;
         }
         if tool != Tool::Select {
