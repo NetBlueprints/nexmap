@@ -7,7 +7,7 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 use nexmap_engine::topology::display_name;
-use nexmap_model::{Device, Document, Face, Id, Interface, PortRef};
+use nexmap_model::{Device, Document, Face, Id, Interface, Link, PortRef};
 use nexmap_plan::address::suggest_port_address;
 use nexmap_rack::{
     cabling::remove_dangling,
@@ -45,6 +45,52 @@ pub fn full_path(document: &Document, device: &Device) -> String {
 /// A port in full, such as "HQ/28/RK001/SW01/Gi1/0/13".
 pub fn port_path(document: &Document, device: &Device, port: &Interface) -> String {
     format!("{}/{}", full_path(document, device), port.name)
+}
+
+type LinkEnd<'a> = (&'a Id, Option<&'a Id>);
+
+/// A link as seen from each of its ends: that end, and the other.
+fn ends_of(link: &Link) -> [(LinkEnd<'_>, LinkEnd<'_>); 2] {
+    let a = (&link.source_id, link.source_iface_id.as_ref());
+    let b = (&link.target_id, link.target_iface_id.as_ref());
+    [(a, b), (b, a)]
+}
+
+/// Where the cables lead from a port of a patch panel, such as "sw-1 Gi1/0/5".
+pub fn leads_on(document: &Document, panel: &Id, port: &Id) -> Option<String> {
+    let at = PortRef { device_id: panel.clone(), iface_id: port.clone() };
+    let wiring = Wiring::around(document, &at);
+    wiring.leads_on(&at).map(|(d, p)| format!("{} {}", display_name(d), p.name))
+}
+
+/// What has a port already, for a link that is to end there: another line of the diagram, or a
+/// cable to something else. In a panel a line may end where a cable goes on.
+pub fn taken_by(document: &Document, link: &Link, source: bool, port: &Id) -> Option<String> {
+    let (own, far) =
+        if source { (&link.source_id, &link.target_id) } else { (&link.target_id, &link.source_id) };
+    let device = document.devices.get(own.as_str())?;
+    let through = passes_through(&device.device_type);
+    let behind = through.then(|| wired_through(device, device.interface(port.as_str())?)).flatten();
+    let same = |p: &Id| p == port || behind.is_some_and(|b| b.id == *p);
+    let name = |id: &Id| document.devices.get(id.as_str()).map_or("Missing", display_name);
+    let others = document.links.iter().filter(|l| l.id != link.id).flat_map(ends_of);
+    let mut there = others.filter(|(end, _)| end.0 == own && end.1.is_some_and(same));
+    if let Some((_, (other, _))) = there.next() {
+        return Some(format!("the line to {}", name(other)));
+    }
+    let at = |p: &Id| PortRef { device_id: own.clone(), iface_id: p.clone() };
+    let wiring = Wiring::around(document, &at(port));
+    let ends: Vec<PortRef> = [Some(port), behind.map(|b| &b.id)]
+        .into_iter()
+        .flatten()
+        .filter_map(|p| wiring.trace(&at(p)).hops.into_iter().skip(1).last())
+        .map(|hop| hop.port)
+        .collect();
+    let free = if through { ends.len() < 2 } else { ends.is_empty() };
+    if free || ends.iter().any(|e| e.device_id == *far) {
+        return None;
+    }
+    Some(format!("a cable to {}", name(&ends.first()?.device_id)))
 }
 
 /// Wires a port through to another on the same device, or to nothing. Whatever
@@ -434,13 +480,15 @@ impl Inspector {
         let (muted, hover, ring) = (theme.muted_foreground, theme.accent, theme.ring);
         let block = div().flex().flex_col().gap_1().child(eyebrow("Where it leads", cx));
         let Some(run) = run(document, device, port) else {
-            let link = document.links.iter().find(|l| {
-                let at = |d: &Id, p: &Option<Id>| *d == device.id && p.as_ref() == Some(&port.id);
-                at(&l.source_id, &l.source_iface_id) || at(&l.target_id, &l.target_iface_id)
-            });
-            let far = link.and_then(|l| document.devices.get(l.far_end(&device.id)?.as_str()));
-            let text = match far {
-                Some(far) => format!("No cable is recorded. The diagram links it to {}.", display_name(far)),
+            let ends = document.links.iter().flat_map(ends_of);
+            let far = ends.filter(|(own, _)| own.0 == &device.id && own.1 == Some(&port.id)).map(|e| e.1);
+            let text = far.filter_map(|far| Some((document.devices.get(far.0.as_str())?, far.1))).next();
+            let text = match text {
+                Some((far, at)) => {
+                    let on = at.and_then(|at| leads_on(document, &far.id, at));
+                    let on = on.map_or(String::new(), |on| format!(" From there it goes on to {on}."));
+                    format!("No cable is recorded. The diagram links it to {}.{on}", display_name(far))
+                }
                 None => "Nothing is plugged in.".into(),
             };
             return block.child(div().text_xs().text_color(muted).child(text)).into_any_element();
@@ -521,7 +569,7 @@ mod tests {
     };
     use nexmap_rack::trace::Via;
 
-    use super::{couple, port_path, remove_port, run};
+    use super::{couple, leads_on, port_path, remove_port, run, taken_by};
 
     fn end(device: &str, port: &str) -> PortRef {
         PortRef { device_id: device.into(), iface_id: format!("{device}-{port}").into() }
@@ -578,6 +626,30 @@ mod tests {
         assert_eq!(names("PP2", 1), back);
         let sw = document.devices.get("SW01").unwrap();
         assert!(run(&document, sw, &sw.interfaces[1]).is_none());
+    }
+
+    #[test]
+    fn a_port_in_use_is_said_to_be_and_a_line_to_a_panel_is_followed() {
+        let mut document = cabled();
+        document.rack_cables.retain(|c| c.b_end.device_id != "SRV".into());
+        let layer = document.layers.at(0).unwrap().id.clone();
+        let mut phone = |id: &str, port: &str| {
+            let phone = Device::new(DeviceType::IpPhone, 0., 0., layer.clone());
+            document.devices.insert(Device { id: id.into(), name: id.into(), ..phone });
+            let link = Link::new(id.into(), "PP2".into(), layer.clone());
+            let link = Link { id: format!("to-{id}").into(), target_iface_id: Some(port.into()), ..link };
+            document.links.insert(link.clone());
+            link
+        };
+        let (first, second) = (phone("P1", "PP2-1"), phone("P2", "PP2-3"));
+        assert_eq!(leads_on(&document, &"PP2".into(), &"PP2-1".into()).as_deref(), Some("SW01 1"));
+        let taken = |link: &Link, port: &str| taken_by(&document, link, false, &port.into());
+        assert_eq!(taken(&first, "PP2-1"), None, "where its own cable goes on");
+        for port in ["PP2-1", "PP2-2"] {
+            assert_eq!(taken(&second, port).as_deref(), Some("the line to P1"), "{port}");
+        }
+        // Cables on both sides of a jack are a run of their own.
+        assert_eq!(taken_by(&cabled(), &second, false, &"PP2-1".into()).as_deref(), Some("a cable to SRV"));
     }
 
     #[test]

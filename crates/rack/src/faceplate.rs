@@ -8,10 +8,11 @@ use nexmap_engine::fit::{Connector, Flow, Mode, PowerSize, Serial, bare_connecto
 use nexmap_model::{Device, DeviceType, Id, Interface, PartKind, Point, Rect};
 
 use crate::{
-    gear::{Side, has_word, is_cable_manager, is_power_shelf},
+    gear::{Side, has_word, is_cable_manager, is_power_shelf, passes_through},
     layout::{UNIT_MM, face_size},
     parts::{self, Placed, arrange},
-    placement::{Fixing, Slot},
+    placement::{Fixing, Slot, belongs_in_a_rack},
+    trace::wired_through,
 };
 
 /// Ports beyond this many are not drawn. No real unit comes close.
@@ -903,6 +904,12 @@ fn draw(device: &Device, side: Side, detail: Detail, guess: bool) -> Faceplate {
     let (width, height) = face_size(&slot);
     let style = Style::of(device);
     let whole = Rect { x: 0., y: 0., width, height };
+    if side == Side::Rear
+        && matches!(style, Style::Patch | Style::Angled | Style::Cassettes)
+        && let Some(face) = behind(device, detail)
+    {
+        return face;
+    }
     let arranged = (!device.parts.is_empty()).then(|| arrange(device, side));
     let own = |p: &&Interface| Side::of(p.side.as_ref()) == side;
     let ports: Vec<&Interface> = match &arranged {
@@ -944,6 +951,47 @@ fn draw(device: &Device, side: Side, detail: Detail, guess: bool) -> Faceplate {
         (_, Side::Rear) => rear(&mut p, area, style),
     }
     p.face.latched()
+}
+
+/// A panel from behind: the front the other way round, with the port at the back of each jack,
+/// or its bare end where it is not wired through. `None` where the back has something of its
+/// own.
+fn behind(device: &Device, detail: Detail) -> Option<Faceplate> {
+    let at_back = |p: &&Interface| parts::own_side(device, p) == Side::Rear;
+    let front = face(device, Side::Front, detail);
+    let turned = |r: Rect| Rect { x: front.width - r.x - r.width, ..r };
+    let whole = Rect { x: 0., y: 0., width: front.width, height: front.height };
+    let mut parts = vec![Part { rect: whole, material: Material::Steel, radius: 1. }];
+    let mut ports = Vec::new();
+    for jack in &front.ports {
+        let rect = turned(jack.rect);
+        match device.interface(jack.id.as_str()).and_then(|p| wired_through(device, p)).filter(at_back) {
+            Some(port) => ports.push(Port {
+                id: port.id.clone(),
+                rect,
+                socket: Socket::of(device, port),
+                module: None,
+                latch_up: false,
+            }),
+            None => {
+                parts.push(Part { rect, material: Material::Jack, radius: 1. });
+                let slot = inset(rect, rect.width.min(rect.height) * 0.25);
+                parts.push(Part { rect: slot, material: Material::Recess, radius: 0. });
+            }
+        }
+    }
+    if detail == Detail::Low {
+        let blocks = front.parts.iter().filter(|p| p.material == Material::PortBlock);
+        parts.extend(blocks.map(|p| Part { rect: turned(p.rect), ..*p }));
+    } else if device.interfaces.iter().filter(at_back).count() != ports.len() {
+        return None;
+    }
+    if device.parts.iter().any(|p| Side::of(p.side.as_ref()) == Side::Rear) {
+        return None;
+    }
+    let leds = Vec::new();
+    let face = Faceplate { parts, ports, leds, label: None, tags: Vec::new(), ..front };
+    Some(face.latched())
 }
 
 /// Room the ports of a part need, side by side at their real size.
@@ -1126,13 +1174,15 @@ fn rear_middle(p: &mut Painter, mut area: Area) {
 }
 
 /// What a viewer standing at `view` sees of a mounted device: its front, its
-/// back when it is mounted on the other side and reaches this one, or nothing.
+/// back when it is mounted on the other side and can be seen from this one, or nothing.
+/// Whether something stands before it is for [`crate::placement::is_covered`].
 pub fn face_seen(device: &Device, view: Side, detail: Detail) -> Option<Faceplate> {
     let slot = Slot::of(device);
     if slot.side == view {
         Some(face(device, Side::Front, detail))
     } else {
-        (slot.fixing == Fixing::Rack && slot.full_depth).then(|| face(device, Side::Rear, detail))
+        (slot.fixing == Fixing::Rack && (slot.full_depth || passes_through(&device.device_type)))
+            .then(|| face(device, Side::Rear, detail))
     }
 }
 
@@ -1152,7 +1202,8 @@ fn ears(p: &mut Painter, area: &mut Area, width: crate::gear::Width) {
     if width != Left {
         flanges.push(area.right(14., 3.));
     }
-    if !p.full {
+    // What stands on a desk or hangs on a wall has none.
+    if !p.full || !belongs_in_a_rack(p.device) {
         return;
     }
     for ear in flanges {
@@ -2034,11 +2085,27 @@ mod tests {
         assert_eq!(face_seen(&d, Side::Rear, Detail::Full).unwrap().ports.len(), 2);
         assert!(face_seen(&d, Side::Front, Detail::Full).unwrap().ports.is_empty());
         assert_eq!(port_side(&d, &d.interfaces[0]), Side::Rear);
-        let panel = Device { device_type: PatchPanel, ..d };
-        assert!(
-            face_seen(&panel, Side::Front, Detail::Full).is_none(),
-            "a panel does not reach the other side"
-        );
+        let blank = Device { device_type: DeviceType::Generic, interfaces: Vec::new(), ..d };
+        assert!(face_seen(&blank, Side::Front, Detail::Full).is_none(), "it does not reach the other side");
+    }
+
+    #[test]
+    fn a_panel_from_behind_is_its_front_the_other_way_round() {
+        let mut d = Device { device_type: PatchPanel, ..with_ports(racked("d", Switch, 1, 1), 24) };
+        let bare = face_seen(&d, Side::Rear, Detail::Full).unwrap();
+        assert!(bare.ports.is_empty() && bare.parts.len() > 24, "the ends of its jacks");
+        crate::trace::wire_panel(&mut d);
+        let [front, back] = [Side::Front, Side::Rear].map(|s| face_seen(&d, s, Detail::Full).unwrap());
+        assert_eq!((front.ports.len(), back.ports.len()), (24, 24));
+        for jack in &front.ports {
+            let through = d.interface(jack.id.as_str()).unwrap().through_to.clone().unwrap();
+            let behind = back.ports.iter().find(|p| p.id == through).unwrap();
+            let (a, b) = (jack.centre(), behind.centre());
+            assert!((a.x + b.x - front.width).abs() < 0.01 && (a.y - b.y).abs() < 0.01);
+        }
+        // A port at the back that belongs to no jack: they are set out as they are.
+        d.interfaces.push(Interface { side: Some(nexmap_model::Face::Rear), ..Interface::new("X") });
+        assert_eq!(face(&d, Side::Rear, Detail::Full).ports.len(), 25);
     }
 
     #[test]

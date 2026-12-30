@@ -132,7 +132,7 @@ Units are counted from 1 at the bottom. A device's place reads like U20, or U20-
 
 A design that is only racks has **Add a network diagram** at the very top. The empty drawing then offers **Put your rack gear on it**.
 
-In a project with both sides, a line at the bottom says when the racks hold gear that the diagram lacks. Choose **Preview**, or **Add rack gear to the diagram**. NexMap adds the gear beside what you have drawn, joined the way it is cabled. Nothing already drawn moves. Power strips, patch panels and cable managers stay in the rack.
+In a project with both sides, a line at the bottom says when the racks hold gear that the diagram lacks. Choose **Preview**, or **Add rack gear to the diagram**. NexMap adds the gear beside what you have drawn, joined the way it is cabled. Nothing already drawn moves. Power strips, patch panels and cable managers stay in the rack. If you put a patch panel on the diagram yourself, cables that end at it become links to it.
 
 For one device, whatever it is, select it in the rack and choose **Put on the diagram** in the inspector. It is still the same device, now in both places. **Belongs**, also in the inspector, says [where a device belongs](devices.md#network-rack-or-both).
 

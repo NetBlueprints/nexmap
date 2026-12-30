@@ -1625,7 +1625,7 @@ impl PartsEditor {
                 ),
             )
             .children(redundancy)
-            .child(div().relative().flex().flex_col().child(crate::tour::mark("parts-list")).child(eyebrow("Add a part", cx)).children(PARTS.iter().map(
+            .child(div().relative().flex().flex_col().child(crate::tour::mark("parts-list")).child(eyebrow("Add a part", cx)).children(PARTS.iter().filter(|p| p.suits(device)).map(
                 |part| {
                     line(key("parts-add", part.key), part.label.into(), "".into(), cx)
                         .relative()
@@ -1919,7 +1919,10 @@ impl Render for PartsEditor {
         let spark = Signal::of(cx).spark;
         let slot = Slot::of(&device);
         let supplies = parts::supplies_of(&device).len();
-        let mut about = vec![nexmap_rack::gear::kind_label(&device).to_owned(), format!("{}U", slot.span)];
+        let mut about = vec![nexmap_rack::gear::kind_label(&device).to_owned()];
+        if nexmap_rack::placement::belongs_in_a_rack(&device) {
+            about.push(format!("{}U", slot.span));
+        }
         about.push(match parts::port_count(&device.parts, &device.interfaces) {
             1 => "1 port".into(),
             n => format!("{n} ports"),

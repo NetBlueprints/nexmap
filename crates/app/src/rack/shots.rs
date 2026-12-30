@@ -460,6 +460,11 @@ pub fn shots() -> Vec<Shot> {
         }
         this.plug_in_outside(&"phone".into(), cx);
     });
+    add("panel-behind", 1440., 900., with_a_phone, |this, _, cx| {
+        this.show_single(true, cx);
+        this.show_side(Side::Rear, cx);
+        this.zoom(2.4, Some(nexmap_model::Point { x: 300., y: 130. }), cx);
+    });
     add("cable-move", 1440., 900., site, |this, _, cx| {
         this.show_single(true, cx);
         let ends = (port(this.document(), "core-01", 1), port(this.document(), "dist-03", 30));
@@ -782,7 +787,7 @@ pub(super) fn select(this: &mut RackDesigner, name: &str, cx: &mut Context<RackD
 }
 
 /// The site, and a phone in one of its rooms, which no rack shows.
-fn with_a_phone() -> Document {
+pub(super) fn with_a_phone() -> Document {
     let mut d = site();
     let layer = d.layers.at(0).map(|l| l.id.clone()).unwrap_or_default();
     let phone = Device::new(DeviceType::IpPhone, 0., 0., layer);

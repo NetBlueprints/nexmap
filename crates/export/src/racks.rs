@@ -18,7 +18,7 @@ use nexmap_rack::{
     },
     mounting::{self, bracket, lift, millimetres, on_wall},
     notes as rack_notes,
-    placement::{Fixing, Slot},
+    placement::{Fixing, Slot, is_covered},
     power::kilowatts,
     schedules::{self, Scope},
     solid::Seat,
@@ -317,6 +317,9 @@ fn cabinet(fleet: &Fleet, rack: &Rack, view: Side, cables: &Cables, full: bool) 
     for device in order {
         let Some(face) = face_seen(device, view, detail) else { continue };
         let slot = Slot::of(device);
+        if slot.side != view && is_covered(device, gear.iter().copied()) {
+            continue;
+        }
         let mut at = device_rect(rack, device);
         if slot.side != view {
             // Walking round the rack swaps left and right.

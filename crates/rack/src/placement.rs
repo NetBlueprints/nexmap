@@ -122,6 +122,18 @@ impl Slot {
     }
 }
 
+/// Whether the back of a panel cannot be seen, as something is mounted behind it. Panels are
+/// thin, so both have room.
+pub fn is_covered<'a>(device: &Device, gear: impl IntoIterator<Item = &'a Device>) -> bool {
+    let own = Slot::of(device);
+    let behind = |other: Slot| {
+        let beside =
+            [own.width, other.width] == [Width::Left; 2] || [own.width, other.width] == [Width::Right; 2];
+        other.fixing == Fixing::Rack && other.side != own.side && own.shares_units(&other) && !beside
+    };
+    !own.full_depth && gear.into_iter().any(|other| behind(Slot::of(other)))
+}
+
 /// Why a unit cannot go in a slot. The message can be shown as it is.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum Blocked {

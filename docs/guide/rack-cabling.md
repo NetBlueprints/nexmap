@@ -126,7 +126,7 @@ Cables from older files that do not fit stay as they are. The [suggestions](rack
 
 ## Patch panels
 
-A patch panel's front port is wired to a rear port, where the building's cable ends. A run passes straight through.
+A patch panel's front port is wired to a rear port, where the building's cable ends. A run passes straight through. From behind, a panel shows its rear ports, each behind its front one, so port 1 is on the right. One that is not wired shows the bare ends of its jacks.
 
 - **Wire a patch panel front to back** pairs every free front port with a rear one, and adds rear ports that are missing. The button on the panel says **Wire front to back**.
 - In the panel's list of ports, click **Not wired** to wire one port by hand.

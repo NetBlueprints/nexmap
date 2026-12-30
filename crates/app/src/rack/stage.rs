@@ -1084,10 +1084,11 @@ impl RackDesigner {
                     .children(self.render_legend(cx))
                     .children(self.render_kinds(cx))
                     .children(below)
-                    .children(self.render_run(cx))
                     .when(quiet && !self.alone, |el| el.child(self.offer.clone()))
                     // Over a window it is shown beside that instead.
-                    .children(self.dialog.is_none().then(|| self.render_notice(cx)).flatten()),
+                    .children(self.dialog.is_none().then(|| self.render_notice(cx)).flatten())
+                    // Lowest, so that its button stays under the pointer when a word comes up.
+                    .children(self.render_run(cx)),
             )
             .children(self.tour_marks(cx))
             .children(self.render_renaming(cx))

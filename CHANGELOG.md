@@ -53,6 +53,15 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **A cable can go from a rack to something outside it**, such as a phone or a camera: the cable tool finds it by name,
   and its details in Racks have **Connect it to a port**. They told you to put it in a slot before, from a list where it
   never was. The lists and Lifelines know such a cable, but no line is drawn to it in the rack.
+- **A line on the diagram that ends at a patch panel is followed to the switch**, in the details of a port and of a
+  link, and in the documentation. A port that something has already says "in use", and NexMap says what has it.
+- **A patch panel can be seen from behind**, with each rear port behind its front one, also in 3D and in what you export.
+  Rear ports were set out from the left before, so the estimated length of a new cable to one can differ a little.
+- **Add rack gear to the diagram** and **Put on the diagram** join a switch to a patch panel that is on the diagram, where
+  its cable ends at that panel. **Drawn against patched** counts such a link as patched.
+- **Connect** in the line "Next" stays where it is while messages come and go, so you can press it again and again.
+- **Ports and parts** of a phone or a camera is a plain box, without the ears of a rack unit and without parts that such
+  a device cannot have. Its examples for hardware are gone too. A card terminal is no longer listed as a till.
 - A phone or a camera with a cable was listed as a fault for being in no rack, and lowered the score. Now it does neither.
 - The next power cord goes to the nearest free outlet that fits, for the second input of a transfer switch too, and it is
   the one that the plan and the lists name. The list of power cords names it as well, as "not plugged in".

@@ -261,6 +261,7 @@ pub(super) fn shots() -> Vec<Shot> {
     ] {
         shots.extend(layout_shot(ready));
     }
+    shots.extend(phone_shot());
     shots
 }
 
@@ -277,6 +278,15 @@ fn editor(
         let view = cx.new(|cx| PartsEditor::new(session, device.into(), window, cx));
         view.update(cx, |this, cx| set(this, window, cx));
         view.into()
+    })
+}
+
+/// What stands on a desk, in the editor.
+fn phone_shot() -> [Shot; 2] {
+    Shot::both("ports-phone", 1440., 900., |window, cx| {
+        cx.set_reduce_motion(true);
+        let session = cx.new(|_| Session::new(super::shots::with_a_phone()));
+        cx.new(|cx| PartsEditor::new(session, "phone".into(), window, cx)).into()
     })
 }
 

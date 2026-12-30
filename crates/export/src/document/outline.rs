@@ -14,7 +14,7 @@ use nexmap_engine::{
     topology::display_name,
     validate,
 };
-use nexmap_model::{Device, DeviceType, Document, Id, Rack, Subnet};
+use nexmap_model::{Device, DeviceType, Document, Id, PortRef, Rack, Subnet};
 use nexmap_plan::colour::parse_vlan_list;
 use nexmap_rack::{
     Fleet, areas,
@@ -23,6 +23,7 @@ use nexmap_rack::{
     mounting,
     power::kilowatts,
     schedules::Scope,
+    trace::Wiring,
 };
 
 use crate::{
@@ -649,10 +650,18 @@ fn end<'a>(
     (display_name(device), name, port.and_then(|p| p.speed.as_deref()).unwrap_or_default())
 }
 
+/// ", on to sw-1 Gi1/0/5" for a link that ends at a port of a patch panel, where a cable goes on.
+fn onward(wiring: &Wiring, panel: &Id, port: Option<&Id>, from: &Id) -> String {
+    let at = port.map(|p| PortRef { device_id: panel.clone(), iface_id: p.clone() });
+    let far = at.and_then(|at| wiring.leads_on(&at)).filter(|(d, _)| d.id != *from);
+    far.map_or(String::new(), |(d, p)| format!(", on to {} {}", display_name(d), p.name))
+}
+
 fn connections(document: &Document) -> Option<Section> {
     if document.links.is_empty() {
         return None;
     }
+    let wiring = Wiring::new(document);
     let mut rows: Vec<Vec<String>> = document
         .links
         .iter()
@@ -665,9 +674,9 @@ fn connections(document: &Document) -> Option<Section> {
             let speed = filled(l.bandwidth.as_deref()).or(filled(Some(a.2))).or(filled(Some(b.2)));
             vec![
                 a.0.to_owned(),
-                a.1.to_owned(),
+                a.1.to_owned() + &onward(&wiring, &l.source_id, l.source_iface_id.as_ref(), &l.target_id),
                 b.0.to_owned(),
-                b.1.to_owned(),
+                b.1.to_owned() + &onward(&wiring, &l.target_id, l.target_iface_id.as_ref(), &l.source_id),
                 own(&l.name),
                 speed.unwrap_or_default().to_owned(),
                 own(&l.link_type),
@@ -702,15 +711,21 @@ fn port_maps(document: &Document) -> Option<Section> {
     }
     // What is at the far end of each port, by the port's id or by its typed name.
     let mut far: HashMap<(&str, String), Vec<String>> = HashMap::new();
+    let wiring = Wiring::new(document);
     let describe = |(device, port, _): (&str, &str, &str), suffix: &str| {
         format!("{device} {port}").trim().to_owned() + suffix
     };
     for l in document.links.iter() {
         let a = end(document, &l.source_id, l.source_iface_id.as_ref(), &l.source_interface);
         let b = end(document, &l.target_id, l.target_iface_id.as_ref(), &l.target_interface);
-        for (id, iface, own, other) in
-            [(&l.source_id, &l.source_iface_id, a, b), (&l.target_id, &l.target_iface_id, b, a)]
-        {
+        let on = [
+            onward(&wiring, &l.source_id, l.source_iface_id.as_ref(), &l.target_id),
+            onward(&wiring, &l.target_id, l.target_iface_id.as_ref(), &l.source_id),
+        ];
+        for (id, iface, own, other, on) in [
+            (&l.source_id, &l.source_iface_id, a, b, &on[1]),
+            (&l.target_id, &l.target_iface_id, b, a, &on[0]),
+        ] {
             let key = match iface.as_ref().filter(|i| {
                 document.devices.get(id.as_str()).is_some_and(|d| d.interface(i.as_str()).is_some())
             }) {
@@ -718,7 +733,7 @@ fn port_maps(document: &Document) -> Option<Section> {
                 None if own.1.is_empty() => continue,
                 None => format!("name:{}", own.1.to_lowercase()),
             };
-            far.entry((id.as_str(), key)).or_default().push(describe(other, ""));
+            far.entry((id.as_str(), key)).or_default().push(describe(other, on));
         }
     }
     for c in document.rack_cables.iter() {
@@ -1026,6 +1041,27 @@ mod tests {
         let ports = find(&o, "acc-01").table.as_ref().unwrap();
         assert_eq!(ports.rows[24][4], "core-01 Twe1/0/2; core-01 Twe1/0/2 (patch cable)");
         assert_eq!(find(&o, "cr1-a").table.as_ref().unwrap().rows[0][..2], ["U22", "pp-a"]);
+    }
+
+    #[test]
+    fn a_line_to_a_panel_is_followed_to_the_switch() {
+        let mut d = office();
+        let panel = d.devices.get("pp-a").unwrap().clone();
+        let wiring = Wiring::new(&d);
+        let far = |p: &nexmap_model::Interface| {
+            let (far, port) =
+                wiring.leads_on(&PortRef { device_id: panel.id.clone(), iface_id: p.id.clone() })?;
+            Some((p.clone(), format!("{} {}", display_name(far), port.name)))
+        };
+        let (jack, on) = panel.interfaces.iter().find_map(far).unwrap();
+        let phone = crate::testing::device(&d, "phone", DeviceType::IpPhone, 0., 0.);
+        let link = nexmap_model::Link::new(phone.id.clone(), panel.id.clone(), phone.layer_id.clone());
+        d.devices.insert(phone);
+        d.links.insert(nexmap_model::Link { target_iface_id: Some(jack.id.clone()), ..link });
+        let o = outline(&d, "2026-03-14");
+        let rows = &find(&o, "connections").table.as_ref().unwrap().rows;
+        let row = rows.iter().find(|r| r[2] == display_name(&panel)).unwrap();
+        assert_eq!(row[3], format!("{}, on to {on}", jack.name));
     }
 
     #[test]

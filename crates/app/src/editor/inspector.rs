@@ -30,7 +30,7 @@ use super::{
     ink::{CHOICES, Ink, vlan_ink},
     library::{self, art, described, look},
     offers::offers,
-    ports::port_path,
+    ports::{leads_on, port_path, taken_by},
     rule_notes::RuleNotes,
     session::{Event, Session},
     spots::{Spot, spot},
@@ -1274,10 +1274,24 @@ impl Inspector {
             (*end.0, *end.1) = (Some(id.clone()), Some(name.to_owned()));
             link
         };
+        // Ports with anything at them, as only those have to be looked at closely.
+        let own = device.map(|d| &d.id);
+        let lines = document.links.iter().flat_map(|l| {
+            [(&l.source_id, l.source_iface_id.as_ref()), (&l.target_id, l.target_iface_id.as_ref())]
+        });
+        let cables = document.rack_cables.iter().flat_map(|c| [&c.a_end, &c.b_end]);
+        let ends = lines.chain(cables.map(|e| (&e.device_id, Some(&e.iface_id))));
+        let used: std::collections::HashSet<&Id> =
+            ends.filter(|(d, _)| Some(*d) == own).filter_map(|(_, p)| p).collect();
+        let in_use = |p: &nexmap_model::Interface| {
+            [Some(&p.id), p.through_to.as_ref()].into_iter().flatten().any(|p| used.contains(p))
+                && taken_by(document, link, source, &p.id).is_some()
+        };
         picks.extend(ports.iter().map(|p| {
             let with = with(&p.id, &p.name);
             let label = match fit::check_link(document, &with) {
                 Err(_) => format!("{} (does not fit)", p.name),
+                Ok(()) if in_use(p) => format!("{} (in use)", p.name),
                 Ok(()) if fit::link_between(document, &with).is_some() => {
                     format!("{} (with something in between)", p.name)
                 }
@@ -1297,6 +1311,7 @@ impl Inspector {
         let label: &'static str = if source { "Start" } else { "End" };
         let assigned = if source { &link.source_iface_id } else { &link.target_iface_id };
         let path = device.zip(assigned.as_ref()).and_then(|(d, p)| Some((d, d.interface(p.as_str())?)));
+        let on = path.and_then(|(d, p)| leads_on(document, &d.id, &p.id));
         let path = path.map(|(d, p)| port_path(document, d, p));
         let muted = cx.theme().muted_foreground;
         div()
@@ -1315,7 +1330,7 @@ impl Inspector {
                 move |key, _, cx| {
                     let port = names.iter().find(|(id, _)| id == key.as_ref()).cloned();
                     session.update(cx, |session, cx| {
-                        let mut misfit = None;
+                        let (mut misfit, mut taken) = (None, None);
                         session.edit("Port", cx, |document| {
                             let Some(mut changed) = document.links.get(id.as_str()).cloned() else { return };
                             {
@@ -1330,6 +1345,9 @@ impl Inspector {
                                     (l.target_iface_id, l.target_interface) = (id, name);
                                 }
                             }
+                            let port =
+                                if source { &changed.source_iface_id } else { &changed.target_iface_id };
+                            taken = port.as_ref().and_then(|p| taken_by(document, &changed, source, p));
                             match fit::check_link(document, &changed) {
                                 Ok(()) => drop(document.links.insert(changed)),
                                 Err(why) => misfit = Some(why),
@@ -1337,11 +1355,15 @@ impl Inspector {
                         });
                         if let Some(why) = misfit {
                             session.remark(why.to_string(), cx);
+                        } else if let Some(taken) = taken {
+                            // It may be meant, as when a line is drawn anew before the old one goes.
+                            session.remark(format!("That port has {taken} already."), cx);
                         }
                     });
                 },
             ))
             .children(path.map(|p| div().font_family(MONO).text_size(px(10.5)).text_color(muted).child(p)))
+            .children(on.map(|on| div().text_xs().text_color(muted).child(format!("On to {on}"))))
     }
 
     /// What goes in between the two ports of a link, where that takes something.
