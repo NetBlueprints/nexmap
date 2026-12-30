@@ -20,6 +20,7 @@ pub mod floors;
 pub mod fonts;
 mod fronts;
 pub mod labels;
+pub mod layers;
 pub mod logo;
 mod names;
 pub mod onesheet;

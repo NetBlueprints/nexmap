@@ -53,6 +53,7 @@ body.read{grid-template:auto minmax(0,1fr)/minmax(0,1fr)}
 .read #stage,.read aside{display:none}
 #sheet .net,#sheet .thing,.way{break-inside:avoid}
 #sheet section.card,#sheet details{break-inside:auto}
+#sheet.sifted section.card{break-inside:avoid}
 #sheet h3{break-after:avoid;margin:20px 0 8px}
 #sheet .big{font:600 24px/1.25 Geist,system-ui,sans-serif;margin:0}
 #sheet p{margin:4px 0}
@@ -76,7 +77,7 @@ summary .quiet{font-weight:400;float:right}
 summary::after{content:"";display:block;clear:both}
 .ports,.tolls,.plain{margin:0}
 #sheet .ports li{align-items:center;border-radius:0}
-.ports .port{flex:0 0 46px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ports .port{flex:0 1 auto;min-width:46px;max-width:45%;overflow-wrap:anywhere}
 .ports .free .port{flex-basis:auto}
 .ports .free{display:flex;gap:10px;padding:5px 4px}
 .cable{flex:0 0 34px}

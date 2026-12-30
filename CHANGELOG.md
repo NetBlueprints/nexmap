@@ -132,7 +132,19 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **The score of a rack with cables to phones, cameras or access points in the rooms rises**, for many racks by up to 25
   points. They count neither as faults nor as weak points of the rack any more. Nor does a cable without a length where
   NexMap cannot estimate it, such as one to a phone or to another room. It told you to put the phone in a rack for that.
-- **A drawing without names** lists its places from A on, names several VLANs of one device by their letters alone, so
+- **What is on a hidden layer is in no drawing**, as the preview shows it. The interactive page and the lists of a PDF
+  could still name such things. **Things on hidden layers** puts them in, and says how many there are.
+- **Include takes any room, floor or site**, with everything in it: devices that stand there or in a rack there, and what
+  is in the rooms of a floor. Before, it took only rooms with racks, and only what is in these.
+- **Lists say which columns they have.** The preview shows the first ones, and the file had more, such as owners and serial
+  numbers. **Columns** names all of them, and leaves out owners, serial numbers, prices or notes if you want. NexMap
+  remembers that.
+- **The export window lists what is really in the handoff package**, such as no Sheet where names are off.
+- A search for a device to add ranks by what people mean: "cabinet", "enclosure" and "comms cabinet" find a rack first,
+  and "card reader" a card terminal. A new one is named by what you chose, so a card terminal is not called "Till".
+- Long names of ports are written out in the interactive page, and its search keeps a card in one piece. The overview of a
+  PDF shows the whole name of a place. Without names, the name of a zone is not drawn where **Names when clicked** is on.
+- **A drawing without names** calls a room "Room A" and a site "Site A", lists them from A on, names several VLANs of one device by their letters alone, so
   that these stay clear of what is beside them, and says "Without names" in the title block of a blueprint, not "Untitled".
 - Undoing **Add rack gear to the diagram** clears the selection and goes back to what you saw before.
 - The guide says how to start NexMap from the `.tar.gz`, and that a rule about workstations stands beside one about PCs.

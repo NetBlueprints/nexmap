@@ -649,7 +649,7 @@ impl ImportWindow {
                             })
                         });
                         if done {
-                            let words = summary(&came.0, came.1).into();
+                            let words = summary(&came.0, came.1, true).into();
                             cx.emit(ImportEvent::Imported { shown, words });
                         } else {
                             this.problem.get_or_insert("The design already holds all of this.".into());
@@ -1795,7 +1795,7 @@ impl ImportWindow {
             }
             (_, Some(review)) if review.rows.is_empty() => quiet("There is nothing to import.", cx),
             (_, Some(review)) => {
-                let mut sum = summary(&review.totals, review.zones);
+                let mut sum = summary(&review.totals, review.zones, false);
                 if let Controls::Table { unused, .. } = &review.controls
                     && !unused.is_empty()
                 {

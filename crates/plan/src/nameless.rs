@@ -51,10 +51,27 @@ impl Nameless {
         document.project.name = String::new();
         // In the order that people see them in.
         let mut names = (0..).map(|i| format!("Place {}", letters(i)));
-        for (row, name) in crate::places::tree(doc, &HashSet::new()).iter().zip(&mut names) {
-            if let Some(id) = ids.get(&row.id) {
-                document.locations.update(id.as_str(), |l| l.name = name);
-            }
+        // Each kind has letters of its own, so that a drawing of rooms begins at A and nobody looks
+        // for the ones that are missing.
+        let mut taken: HashMap<&str, usize> = HashMap::new();
+        for row in crate::places::tree(doc, &HashSet::new()) {
+            let Some(id) = ids.get(&row.id) else { continue };
+            let word = match doc.locations.get(row.id.as_str()).map(|l| &l.kind) {
+                Some(LocationKind::Site) => "Site",
+                Some(LocationKind::Building) => "Building",
+                Some(LocationKind::Floor) => "Floor",
+                Some(LocationKind::Room) => "Room",
+                Some(LocationKind::Row) => "Row",
+                _ => "Place",
+            };
+            let name = if word == "Place" {
+                names.next().unwrap_or_default()
+            } else {
+                let i = taken.entry(word).or_default();
+                *i += 1;
+                format!("{word} {}", letters(*i - 1))
+            };
+            document.locations.update(id.as_str(), |l| l.name = name);
         }
         let mut it = Self { document, ids, written: HashMap::new() };
         it.places_in_words(doc, names);

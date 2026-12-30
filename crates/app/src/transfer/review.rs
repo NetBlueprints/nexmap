@@ -574,8 +574,10 @@ pub fn landed(before: &Document, after: &Document, updates: usize) -> (Totals, u
     (totals, zones)
 }
 
-/// What an import adds and changes, in words, with the zones that it draws round sites.
-pub fn summary(totals: &Totals, zones: usize) -> String {
+/// What an import adds and changes, in words, with the zones that it draws round places. `done` once
+/// it has.
+pub fn summary(totals: &Totals, zones: usize, done: bool) -> String {
+    let word = |now: &'static str, then: &'static str| if done { then } else { now };
     let parts: Vec<String> = [
         (totals.devices, "device", "devices"),
         (totals.links, "link", "links"),
@@ -590,16 +592,19 @@ pub fn summary(totals: &Totals, zones: usize) -> String {
     .collect();
     let adds = match parts.as_slice() {
         [] => String::new(),
-        [only] => format!("Adds {only}."),
-        [first @ .., last] => format!("Adds {} and {last}.", first.join(", ")),
+        [only] => format!("{} {only}.", word("Adds", "Added")),
+        [first @ .., last] => format!("{} {} and {last}.", word("Adds", "Added"), first.join(", ")),
     };
     let changes = match totals.updates {
         0 => String::new(),
-        n => format!("Makes {} to what is there.", save::count(n, "change", "changes")),
+        n => {
+            let makes = word("Makes", "Made");
+            format!("{makes} {} to what is there.", save::count(n, "change", "changes"))
+        }
     };
     let drawn = match zones {
         0 => String::new(),
-        n => format!("Draws a zone round each of the {n} sites."),
+        n => format!("{} a zone round each of the {n} places.", word("Draws", "Drew")),
     };
     let said: Vec<String> = [adds, drawn, changes].into_iter().filter(|s| !s.is_empty()).collect();
     if said.is_empty() { "Nothing is ticked.".into() } else { said.join(" ") }
@@ -635,10 +640,10 @@ mod tests {
     #[test]
     fn a_summary_reads_as_a_sentence() {
         let totals = Totals { devices: 1, links: 2, vlans: 3, ..Default::default() };
-        assert_eq!(summary(&totals, 0), "Adds 1 device, 2 links and 3 VLANs.");
-        assert_eq!(summary(&Totals::default(), 0), "Nothing is ticked.");
+        assert_eq!(summary(&totals, 0, false), "Adds 1 device, 2 links and 3 VLANs.");
+        assert_eq!(summary(&Totals::default(), 0, false), "Nothing is ticked.");
         let totals = Totals { updates: 1, ..Default::default() };
-        assert_eq!(summary(&totals, 0), "Makes 1 change to what is there.");
+        assert_eq!(summary(&totals, 0, false), "Makes 1 change to what is there.");
     }
 
     #[test]
@@ -647,13 +652,17 @@ mod tests {
         let csv = format!("Name,Type,Site\n{}", rows.collect::<String>());
         let design = Document::new("Test");
         let Ok(read) = digest(Input::Text(csv), &design, None) else { panic!("a list") };
-        let before = summary(&read.review.totals, read.review.zones);
-        assert_eq!(before, "Adds 14 devices. Draws a zone round each of the 2 sites.");
+        let before = summary(&read.review.totals, read.review.zones, false);
+        assert_eq!(before, "Adds 14 devices. Draws a zone round each of the 2 places.");
         let mut after = design.clone();
         let applied = read.preview.apply(&mut after);
         let after = crate::editor::in_order(&design, &after, &applied.devices).expect("in order");
         let (totals, zones) = landed(&design, &after, 0);
-        assert_eq!(summary(&totals, zones), before);
+        assert_eq!(summary(&totals, zones, false), before);
+        assert_eq!(
+            summary(&totals, zones, true),
+            "Added 14 devices. Drew a zone round each of the 2 places."
+        );
     }
 
     /// Whatever is read, nothing that the window shows has a password in it, also where that

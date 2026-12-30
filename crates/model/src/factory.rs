@@ -38,6 +38,19 @@ impl DeviceType {
         self.as_str() == "wall-outlet"
     }
 
+    /// The same for one in this look. Some looks are a thing of their own: nobody calls a card
+    /// terminal a till, and the real one would become "Till 2" beside it.
+    pub fn label_in(&self, look: Option<&str>) -> &str {
+        match (self, look) {
+            (Self::PointOfSale, Some("card")) => "Card terminal",
+            (Self::PointOfSale, Some("kiosk")) => "Kiosk",
+            (Self::DoorController, Some("reader")) => "Card reader",
+            (Self::DoorController, Some("keypad")) => "Keypad",
+            (Self::DoorController, Some("lock")) => "Smart lock",
+            _ => self.label(),
+        }
+    }
+
     /// The short name a new device of this type gets.
     pub fn label(&self) -> &str {
         match self {

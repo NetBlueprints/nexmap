@@ -2486,6 +2486,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "cat5e",
       "asIs": true,
       "fromElsewhere": {
@@ -2514,6 +2516,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "cat6",
       "asIs": true,
       "fromElsewhere": {
@@ -2542,6 +2546,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "cat6a",
       "asIs": true,
       "fromElsewhere": {
@@ -2570,6 +2576,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "cat8",
       "asIs": true,
       "fromElsewhere": {
@@ -2598,6 +2606,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "om3",
       "asIs": true,
       "fromElsewhere": {
@@ -2626,6 +2636,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "om4",
       "asIs": true,
       "fromElsewhere": {
@@ -2654,6 +2666,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "om5",
       "asIs": true,
       "fromElsewhere": {
@@ -2682,6 +2696,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "os2",
       "asIs": true,
       "fromElsewhere": {
@@ -2710,6 +2726,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "dac",
       "asIs": true,
       "fromElsewhere": {
@@ -2738,6 +2756,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "aoc",
       "asIs": true,
       "fromElsewhere": {
@@ -2766,6 +2786,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "breakout",
       "asIs": true,
       "fromElsewhere": {
@@ -2794,6 +2816,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "stacking",
       "asIs": true,
       "fromElsewhere": {
@@ -2822,6 +2846,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "power",
       "asIs": true,
       "fromElsewhere": {
@@ -2850,6 +2876,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "console",
       "asIs": true,
       "fromElsewhere": {
@@ -2878,6 +2906,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "coax",
       "asIs": true,
       "fromElsewhere": {
@@ -2906,6 +2936,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "usb",
       "asIs": true,
       "fromElsewhere": {
@@ -2934,6 +2966,8 @@
       "color": "#22d3ee",
       "label": "A-001",
       "lengthFt": 6.5,
+      "estimatedFt": 6.5,
+      "givenFt": 6.5,
       "kind": "phone",
       "asIs": true,
       "fromElsewhere": {

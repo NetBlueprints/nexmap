@@ -7,6 +7,7 @@ use nexmap_model::{
     Align, Anchor as Target, Block, CanvasObject, Dash, Document, Mark, ObjectContent, Point, Projection,
     Rect, ShapeKind, Span,
 };
+use nexmap_plan::sites::is_site_zone;
 
 use super::{DiagramOptions, Floor, Look, Placed, floor_shape, in_scope, on_view};
 use crate::{
@@ -296,7 +297,9 @@ pub(super) fn draw(
                     base.edge(colour::or(stroke.as_deref(), look.edge), 1.2)
                 };
                 items.push(floor_shape(shape, r, floor, paint));
-                if let Some(label) = names::filled(label.as_deref()) {
+                // One round a place says its name, which a page has only for whoever clicks.
+                let unsaid = !options.labels && options.names_on_click && is_site_zone(&object.id);
+                if let Some(label) = names::filled(label.as_deref()).filter(|_| !unsaid) {
                     // What the letters really stand on. In 3D the name is above the zone, on
                     // the paper, and elsewhere a pale fill lets the paper through.
                     let paper = look.paper.unwrap_or(WHITE);

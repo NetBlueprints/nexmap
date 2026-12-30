@@ -13,6 +13,13 @@ pub fn new_name(doc: &Document, kind: &DeviceType, role: Option<&str>) -> String
     name_for(doc, kind, role, type_label(kind), &mut names_in_use(doc))
 }
 
+/// The name of a new device in this look.
+pub fn new_name_in(doc: &Document, kind: &DeviceType, look: Option<&str>) -> String {
+    let own = kind.label_in(look);
+    let like = if own == kind.label() { type_label(kind) } else { own };
+    name_for(doc, kind, None, like, &mut names_in_use(doc))
+}
+
 /// Like [`new_name`], counting on from `like` when no rule covers the device. The
 /// name joins `taken`.
 pub(crate) fn name_for(
@@ -38,6 +45,14 @@ mod tests {
 
     use super::*;
     use crate::testing::*;
+
+    #[test]
+    fn a_card_terminal_is_no_till() {
+        let doc = design("pos:Till", "");
+        assert_eq!(new_name_in(&doc, &DeviceType::PointOfSale, Some("card")), "Card terminal");
+        assert_eq!(new_name_in(&doc, &DeviceType::PointOfSale, Some("tablet")), "Till 2");
+        assert_eq!(new_name_in(&doc, &DeviceType::PointOfSale, None), "Till 2");
+    }
 
     #[test]
     fn a_naming_rule_decides_what_a_new_device_is_called() {

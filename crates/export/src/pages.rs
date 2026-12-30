@@ -16,6 +16,7 @@ use crate::{
     diagram::{self, DiagramOptions, NAME_SIZE, Scope},
     draw::{Affine, Drawing, Item, Paint, Text},
     fonts::Font,
+    layers,
     names::{self, filled},
     pdf, progress, rules,
     sheet::{self, Flow, Head, Page},
@@ -438,6 +439,7 @@ fn key_line(page: &mut Drawing, y: f64, body: Rect, list: Option<&str>, dashed: 
 /// The overview of a design by site: a card for each, with its page, and the links
 /// between them. Returns the size its smallest text prints at.
 fn site_map(
+    document: &Document,
     page: &mut Drawing,
     split: &Split,
     overview: &sites::Overview,
@@ -463,12 +465,21 @@ fn site_map(
         let edge = Paint::fill(WHITE).edge(crate::colour::EDGE, 1.2);
         items.push(Item::rect(x, y, card.width, card.height, 5., edge));
         items.push(Item::rect(x, y + 14., 3., 20., 0., Paint::fill(SPARK)));
-        let name = Text::new(x + 16., y + 32., 17., group.name.clone()).font(Font::SansSemi);
+        // Rooms of one floor have the same way to them, and are told apart by their own name.
+        let (name, way) = sites::name_and_way(document, group);
+        let (name_at, more_at) = if way.is_empty() { (32., 55.) } else { (27., 63.) };
+        let name = Text::new(x + 16., y + name_at, 17., name).font(Font::SansSemi);
         items.push(Item::Text(name.fit(card.width - 30.)));
+        if !way.is_empty() {
+            let way = Text::new(x + 16., y + 43., 10.5, way).colour(MUTED);
+            items.push(Item::Text(way.fit(card.width - 30.)));
+        }
         let devices = names::plural(group.devices.len(), "device");
         let far = split.neighbours(i).len();
         let far = if far == 0 { "no links to others".to_owned() } else { format!("links to {far}") };
-        items.push(Item::Text(Text::new(x + 16., y + 55., 13., format!("{devices}, {far}")).colour(MUTED)));
+        items.push(Item::Text(
+            Text::new(x + 16., y + more_at, 13., format!("{devices}, {far}")).colour(MUTED),
+        ));
         if let Some(number) = page_of(i) {
             let text = Text::new(x + 16., y + 86., 13.5, format!("Page {number}")).font(Font::MonoSemi);
             items.push(Item::Text(text.colour(SPARK)));
@@ -579,7 +590,9 @@ pub(crate) fn build(design: &Document, options: &DiagramOptions, print: &PdfOpti
     let by_view = print.pages == Pages::Views && !design.views.is_empty();
     let shown = by_view.then(|| as_viewed(design));
     let taken = Taken::new(shown.as_ref().unwrap_or(design), options);
-    let (document, options) = (taken.document.as_ref(), taken.options.as_ref());
+    // Areas, and links from one to another, are told of only as far as they are drawn.
+    let seen = layers::without(&taken.document);
+    let (document, options) = (seen.as_ref(), taken.options.as_ref());
     let whole = taken.scene();
     let mut notes = whole.notes;
     let head = Head::of(document);
@@ -636,7 +649,7 @@ pub(crate) fn build(design: &Document, options: &DiagramOptions, print: &PdfOpti
                 Pages::Views => {
                     "There is no saved view, so the pages are sheets of one drawing. Keep one under Views first.".into()
                 }
-                _ => "There are no zones or sites to split by, so the pages are sheets of one drawing.".into(),
+                _ => "A page for each zone needs two zones with a name, or devices in two sites, so the pages are sheets of one drawing.".into(),
             };
             notes.push(what);
             Pages::Sheets
@@ -700,7 +713,7 @@ pub(crate) fn build(design: &Document, options: &DiagramOptions, print: &PdfOpti
                 Cut::Sites(split) => {
                     // The areas are those of the split, in its order.
                     let number = |group: usize| page_of.get(group).map(|(_, n)| *n);
-                    site_map(&mut overview, split, &sites::overview(document, split), &number, body)
+                    site_map(document, &mut overview, split, &sites::overview(document, split), &number, body)
                 }
                 _ => {
                     place(&mut overview, &whole.drawing, view, body, LARGEST);
@@ -807,7 +820,7 @@ pub(crate) fn build(design: &Document, options: &DiagramOptions, print: &PdfOpti
         }
     }
     notes.extend(small_print(&infos));
-    let told = rules::told(document, options);
+    let told = rules::told(&taken.document, options);
     notes.extend(rules::left_out(design, told.len(), options.labels));
     let rules = rules_pages(&told, print.page, &head);
     infos.extend(rules.iter().map(|_| info("Declared rules", None)));
@@ -965,7 +978,7 @@ mod tests {
         d.objects.retain(|_| false);
         let print = PdfOptions { pages: Pages::Areas, ..Default::default() };
         let notes = build(&d, &DiagramOptions::default(), &print).notes;
-        assert!(notes[0].contains("no zones or sites"), "{notes:?}");
+        assert!(notes[0].contains("needs two zones"), "{notes:?}");
     }
 
     #[test]

@@ -10,7 +10,7 @@ use nexmap_model::{
     CanvasObject, Device, Document, Editor, Id, Link, MAX_COORD, MergeKey, Point, Rect, View,
 };
 use nexmap_plan::{
-    naming::new_name,
+    naming::new_name_in,
     sites::{self, Level, Split},
 };
 
@@ -853,7 +853,7 @@ impl Session {
 
     /// A device centred on a point, named by the design's naming rules.
     fn new_device(&self, Kind { device_type, look }: Kind, at: Point, layer: Id) -> Device {
-        let name = new_name(self.document(), &device_type, None);
+        let name = new_name_in(self.document(), &device_type, look);
         let mut device = Device::new(device_type, at.x, at.y, layer);
         device.set_look(look.unwrap_or_default());
         device.x -= device.width / 2.;
