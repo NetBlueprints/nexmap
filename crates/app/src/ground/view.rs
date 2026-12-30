@@ -19,6 +19,7 @@ use nexmap_ground::{
     Refusal,
     find::Found,
     lay::{self, Crowd},
+    order::{self, Edge, Way},
     outlines::{self, Draft},
     placing::{self, Offer, Waiting},
     plans,
@@ -570,8 +571,10 @@ impl Floors {
         };
         let next: HashSet<Id> = match self.picked.as_slice() {
             [one] => device(one).into_iter().collect(),
-            _ => HashSet::new(),
+            many => many.iter().filter_map(device).collect(),
         };
+        // One device among racks is not all that is chosen, so the details are not of that.
+        let next = if self.picked.len() > 1 && next.len() < 2 { HashSet::new() } else { next };
         self.session.update(cx, |session, cx| {
             session.finish_typing(cx);
             session.choose_only(next, cx);
@@ -931,6 +934,46 @@ impl Floors {
             placing::move_by(doc, &spots, by);
             Ok(())
         });
+        self.ask_about_picked();
+    }
+
+    pub(super) fn align_picked(&mut self, edge: Edge, cx: &mut Context<Self>) {
+        let words =
+            ("Align on the plan", "Choose two or more things to line them up.", "They are lined up already.");
+        self.put_in_order(2, words, cx, |doc, spots| order::align(doc, spots, edge));
+    }
+
+    /// Makes the gaps the same. The outer two stay.
+    pub(super) fn space_out(&mut self, way: Way, cx: &mut Context<Self>) {
+        let words = (
+            "Space out on the plan",
+            "Choose three or more things to space them out.",
+            "They are evenly spaced already.",
+        );
+        self.put_in_order(3, words, cx, |doc, spots| order::space(doc, spots, way));
+    }
+
+    fn put_in_order(
+        &mut self,
+        least: usize,
+        (step, too_few, already): (&str, &str, &str),
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut Document, &HashSet<Id>) -> bool,
+    ) {
+        let spots = self.chosen_ids();
+        if spots.len() < least {
+            self.say(too_few.to_owned(), Tone::Info, cx);
+            return;
+        }
+        if self.change(step, cx, |doc| Ok(edit(doc, &spots))) == Some(true) {
+            audio::play(Sound::Snap, cx);
+            self.ask_about_picked();
+        } else {
+            self.say(already.to_owned(), Tone::Info, cx);
+        }
+    }
+
+    fn ask_about_picked(&mut self) {
         let things: Vec<SpotThing> =
             self.picked.iter().filter_map(|id| self.spot(id)).map(|s| s.what.clone()).collect();
         self.ask_about(&things);

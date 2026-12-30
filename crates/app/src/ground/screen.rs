@@ -10,7 +10,10 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_ground::{plans, units};
+use nexmap_ground::{
+    order::{Edge, Way},
+    plans, units,
+};
 use nexmap_model::{LocationKind, SpotKind};
 use nexmap_plan::text::plural;
 
@@ -461,7 +464,7 @@ impl Floors {
         let (spots, room) = (self.picked.len(), self.room.is_some());
         let rack =
             self.picked.last().and_then(|id| self.spot(id)).is_some_and(|s| s.what.kind == SpotKind::Rack);
-        let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+        let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
             let menu = menu.action_context(focus).min_w(px(230.));
             if room {
                 return menu
@@ -479,6 +482,7 @@ impl Floors {
                     .menu_with_icon("Turn to the right", icon(Icon::Redo), Box::new(act::TurnRight))
                     .menu_with_icon("Turn to the left", icon(Icon::Undo), Box::new(act::TurnLeft))
                     .separator();
+                let menu = if spots > 1 { lined_up(menu, spots, window, cx) } else { menu };
                 let show = if rack {
                     ("Open in Racks", Icon::Rack)
                 } else {
@@ -531,6 +535,25 @@ impl Floors {
             .into_any_element(),
         )
     }
+}
+
+/// Lining up what is chosen, as on the diagram.
+fn lined_up(menu: PopupMenu, spots: usize, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    let menu = menu.submenu_with_icon(Some(icon(Icon::AlignLeft)), "Align", window, cx, |menu, _, _| {
+        menu.menu_with_icon("Left", icon(Icon::AlignLeft), Box::new(act::AlignLeft))
+            .menu_with_icon("Centre", icon(Icon::AlignCentre), Box::new(act::AlignCentre))
+            .menu_with_icon("Right", icon(Icon::AlignRight), Box::new(act::AlignRight))
+            .separator()
+            .menu_with_icon("Top", icon(Icon::AlignTop), Box::new(act::AlignTop))
+            .menu_with_icon("Middle", icon(Icon::AlignMiddle), Box::new(act::AlignMiddle))
+            .menu_with_icon("Bottom", icon(Icon::AlignBottom), Box::new(act::AlignBottom))
+    });
+    if spots < 3 {
+        return menu.separator();
+    }
+    menu.menu_with_icon("Space evenly across", icon(Icon::DistributeHorizontal), Box::new(act::SpaceAcross))
+        .menu_with_icon("Space evenly down", icon(Icon::DistributeVertical), Box::new(act::SpaceDown))
+        .separator()
 }
 
 /// What can be done here that has no button of its own.
@@ -626,6 +649,14 @@ impl Floors {
             SayRoom => |this, window, cx| this.rename_room(window, cx);
             TurnRight => |this, window, cx| this.turn_picked(45., cx);
             TurnLeft => |this, window, cx| this.turn_picked(-45., cx);
+            AlignLeft => |this, window, cx| this.align_picked(Edge::Left, cx);
+            AlignCentre => |this, window, cx| this.align_picked(Edge::Centre, cx);
+            AlignRight => |this, window, cx| this.align_picked(Edge::Right, cx);
+            AlignTop => |this, window, cx| this.align_picked(Edge::Top, cx);
+            AlignMiddle => |this, window, cx| this.align_picked(Edge::Middle, cx);
+            AlignBottom => |this, window, cx| this.align_picked(Edge::Bottom, cx);
+            SpaceAcross => |this, window, cx| this.space_out(Way::Across, cx);
+            SpaceDown => |this, window, cx| this.space_out(Way::Down, cx);
             Find => |this, window, cx| this.begin_finding(window, cx);
             ShowDrawn => |this, window, cx| this.show_drawn(cx);
             OpenMenu => |this, window, cx| this.open_menu_here(window, cx);

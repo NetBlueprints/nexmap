@@ -35,6 +35,10 @@ fn shown(make: fn() -> Document, then: Then) -> impl Fn(&mut Window, &mut App) -
     }
 }
 
+fn several(f: &mut Floors, things: &[&str], cx: &mut Context<Floors>) {
+    f.choose(things.iter().map(|id| format!("spot-{id}").into()).collect(), cx);
+}
+
 /// Two thousand things on one floor.
 fn crowded() -> Document {
     let mut doc = samples::large();
@@ -281,6 +285,12 @@ pub fn shots() -> Vec<Shot> {
         ("43-search", people, WIDE, |f, w, cx| search(f, "desk", w, cx)),
         ("43-search-small", people, SMALL, |f, w, cx| search(f, "desk", w, cx)),
         ("44-search-none", office, WIDE, |f, w, cx| search(f, "gate", w, cx)),
+        ("47-several", office, WIDE, |f, _, cx| several(f, &["desk-1", "desk-2", "ap"], cx)),
+        ("47-several-small", office, SMALL, |f, _, cx| {
+            several(f, &["desk-1", "desk-2", "ap"], cx);
+            f.panel_open = Some(true);
+        }),
+        ("48-several-racks", office, WIDE, |f, _, cx| several(f, &["rack-1", "rack-2", "printer"], cx)),
         ("21-measured", office, WIDE, |f, _, cx| {
             f.use_tool(Tool::Measure, cx);
             f.measured = vec![Place { x: 640., y: 1000. }, Place { x: 1420., y: 1000. }];

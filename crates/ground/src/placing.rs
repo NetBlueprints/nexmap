@@ -115,7 +115,7 @@ fn may_stand(doc: &Document, what: &SpotThing) -> Result<(), Refusal> {
 }
 
 /// Keeps a point on what there is to see of the plan.
-fn inside(all: Rect, p: Point) -> Point {
+pub(crate) fn inside(all: Rect, p: Point) -> Point {
     let p = sane(p);
     Point { x: p.x.clamp(all.x, all.x + all.width), y: p.y.clamp(all.y, all.y + all.height) }
 }

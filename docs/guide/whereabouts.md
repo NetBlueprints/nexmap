@@ -114,11 +114,20 @@ Choose a device, and **Joined to** at the right says where its cables go, such a
 
 ## Move, turn and take away
 
-**Choose and move things** (<kbd>V</kbd>) is the tool for all of this. Drag what you want to move, or use the arrow keys: a short step each, and a longer one with <kbd>Shift</kbd>. Hold <kbd>Shift</kbd> and click to choose several.
+**Choose and move things** (<kbd>V</kbd>) is the tool for all of this. Drag what you want to move, or use the arrow keys: a short step each, and a longer one with <kbd>Shift</kbd>. Hold <kbd>Shift</kbd> and click to choose several, or hold it and drag a frame round them.
 
 **Turn to the right** (<kbd>T</kbd>) and **Turn to the left** (<kbd>Shift</kbd>+<kbd>T</kbd>) say which way the front looks. It is shown for what has a direction, such as a camera, a screen or a rack.
 
 The blue shape in front of a camera is only its direction. It does not show how far or how wide the camera sees.
+
+With several chosen, the details at the right say how many there are and offer:
+
+- **Align** at the left, the centre, the right, the top, the middle or the bottom, and **Space evenly** across or down, which needs three or more. Racks go by their sides, everything else by its middle. The menu of a right click has the same.
+- **Turn left** and **Turn right**, for all of them.
+- **Change all**: the kind, the status, the room, the owner and more, for all the devices among them. What you leave alone stays as it is.
+- **Take them off the plan**.
+
+Each of these is one step, so one undo takes it back.
 
 **Take off the plan** (<kbd>Delete</kbd>) puts a thing back under **Not placed yet**. It stays in your project.
 

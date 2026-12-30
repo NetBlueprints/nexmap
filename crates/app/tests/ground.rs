@@ -973,3 +973,59 @@ fn a_floor_is_exported_and_presented(cx: &mut TestAppContext) {
     assert!(bench.shell.read_with(cx, |s, _| s.presentation()).is_none());
     assert_eq!(bench.document(cx), before);
 }
+
+#[gpui_kit::test]
+fn several_things_are_lined_up_and_changed_together(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, samples::office());
+    let floors = bench.floors(cx);
+    let picked = |cx: &mut VisualTestContext| floors.read_with(cx, |f, _| f.picked().len());
+    let at = |doc: &Document, id: &str| doc.spot_of(&device(id)).map(|s| (s.x, s.y)).unwrap();
+    let (from, to) = (bench.at(cx, 130., 90.), bench.at(cx, 470., 190.));
+    let held = Modifiers { shift: true, ..Modifiers::default() };
+    cx.simulate_mouse_down(from, MouseButton::Left, held);
+    for t in [0.2, 0.6, 1.] {
+        cx.simulate_mouse_move(from + (to - from) * t, MouseButton::Left, held);
+        settle(cx);
+    }
+    cx.simulate_mouse_up(to, MouseButton::Left, held);
+    settle(cx);
+    assert_eq!(picked(cx), 2, "the frame takes both desks");
+    let access = bench.at(cx, 740., 240.);
+    cx.simulate_click(access, held);
+    settle(cx);
+    assert_eq!(picked(cx), 3);
+
+    // One step each, and one undo each.
+    let before = bench.document(cx);
+    click(cx, "align-bottom");
+    let doc = bench.document(cx);
+    assert_eq!(["desk-1", "desk-2", "ap"].map(|id| at(&doc, id)), [(200., 240.), (380., 240.), (740., 240.)]);
+    click(cx, "align-bottom");
+    assert!(bench.words(cx).contains("lined up already"), "{}", bench.words(cx));
+    click(cx, "space-across");
+    assert_eq!(at(&bench.document(cx), "desk-2"), (470., 240.));
+    bench.undo(cx);
+    bench.undo(cx);
+    assert_eq!(bench.document(cx).spots, before.spots);
+
+    // What is written in the details goes to all of them.
+    click(cx, "field-Owner");
+    type_in(cx, "Facilities");
+    press(cx, "enter");
+    let doc = bench.document(cx);
+    for id in ["desk-1", "desk-2", "ap"] {
+        assert_eq!(doc.devices.get(id).unwrap().owner.as_deref(), Some("Facilities"), "{id}");
+    }
+    assert_eq!(doc.devices.get("desk-3").unwrap().owner, None);
+    bench.undo(cx);
+    assert!(bench.document(cx).devices.iter().all(|d| d.owner.is_none()));
+
+    // Racks are lined up with them, and what is said of devices is not for racks.
+    let spots = |ids: &[&str]| ids.iter().map(|id| Id::from(format!("spot-{id}"))).collect::<Vec<_>>();
+    floors.update(cx, |f, cx| f.choose(spots(&["rack-1", "rack-2"]), cx));
+    settle(cx);
+    assert!(bounds(cx, "align-top").is_some() && bounds(cx, "field-Owner").is_none());
+    press(cx, "delete");
+    let doc = bench.document(cx);
+    assert!(doc.spot_of(&SpotThing::rack("rack-1".into())).is_none() && doc.racks.contains("rack-1"));
+}

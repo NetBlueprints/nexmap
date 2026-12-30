@@ -429,6 +429,14 @@ commands! {
         "Say which room it is" Edit Nothing "name rename room" => g::SayRoom;
         "Turn to the right" Redo Nothing "rotate clockwise front direction" => g::TurnRight;
         "Turn to the left" Undo Nothing "rotate front direction" => g::TurnLeft;
+        "Align left" AlignLeft Several "line up" => g::AlignLeft;
+        "Align centre" AlignCentre Several "center line up" => g::AlignCentre;
+        "Align right" AlignRight Several "line up" => g::AlignRight;
+        "Align top" AlignTop Several "line up" => g::AlignTop;
+        "Align middle" AlignMiddle Several "line up" => g::AlignMiddle;
+        "Align bottom" AlignBottom Several "line up" => g::AlignBottom;
+        "Space out across" DistributeHorizontal Several "distribute evenly horizontal" => g::SpaceAcross;
+        "Space out down" DistributeVertical Several "distribute evenly vertical" => g::SpaceDown;
         "Take off the plan" Trash Nothing "delete remove walls room" => g::Delete;
         "Show where it is drawn" Topology Nothing "diagram rack device open" => g::ShowDrawn;
         "The next floor" ChevronDown Nothing "down page" => g::NextFloor;

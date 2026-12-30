@@ -15,6 +15,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   there. What is not placed yet is found too, and a chosen device says what it is joined to, such as "Switch 1 port 7".
 - **Show in Whereabouts** leads from a device, a rack, a room or Lifelines to where it stands, and **Back to** returns
   to where you were, after every link from one side to another.
+- **Work on many things at once**: drag a frame round them with Shift held, then line them up, space them
+  evenly, turn them, take them off the plan, or change their status, room or owner together.
 - **Take a floor with you as a PDF, PNG or SVG**, with a scale bar, the day and a legend that counts what is there. A PDF
   has a page for each floor, and so has the handoff package. **Present** shows the floors too.
 - **A safe copy leaves floor plans out** unless you want them in it, and their pictures unless you want those too. Then

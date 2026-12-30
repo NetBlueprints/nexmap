@@ -318,6 +318,14 @@ These work on the floors, where you say where everything stands.
 | Say which room it is | <kbd>F2</kbd> | <kbd>F2</kbd> |
 | Turn to the right | <kbd>T</kbd> | <kbd>T</kbd> |
 | Turn to the left | <kbd>Shift</kbd>+<kbd>T</kbd> | <kbd>Shift</kbd>+<kbd>T</kbd> |
+| Align left | - | - |
+| Align centre | - | - |
+| Align right | - | - |
+| Align top | - | - |
+| Align middle | - | - |
+| Align bottom | - | - |
+| Space out across | - | - |
+| Space out down | - | - |
 | Take off the plan | <kbd>Delete</kbd> | <kbd>Fn Delete</kbd> |
 | Show where it is drawn | - | - |
 | The next floor | <kbd>Page Down</kbd> | <kbd>Page Down</kbd> |

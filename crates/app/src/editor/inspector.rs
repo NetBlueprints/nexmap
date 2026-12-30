@@ -19,7 +19,7 @@ use nexmap_model::{
     Anchor, Arrow, CanvasObject, Dash, Device, DeviceType, Document, Id, Leader, Lifecycle, LineStyle, Link,
     LinkMode, ObjectContent, Routing,
 };
-use nexmap_plan::{address::suggest_address, colour::parse_vlan_list, places};
+use nexmap_plan::{address::suggest_address, colour::parse_vlan_list, places, text::plural};
 use nexmap_rack::joining::{ask_link, settle_link};
 
 use super::{
@@ -91,6 +91,9 @@ pub struct Inspector {
     pub(super) focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
+
+/// The heading over what several devices can be given at once, beside a floor.
+const CHANGE_ALL: &str = "Change all";
 
 pub fn tone_of(severity: Severity) -> Tone {
     match severity {
@@ -1715,6 +1718,13 @@ impl Inspector {
         .into_iter()
         .flatten()
         .collect();
+        if self.on_floors {
+            // What is chosen and how it is laid out is said over it, for the floor.
+            let mut out = vec![self.papers(&plural(devices.len(), "device").into(), false, cx)];
+            let shared = self.shared(&devices, window, cx);
+            out.push(self.section(CHANGE_ALL, None, |_| shared, cx));
+            return out;
+        }
         let muted = cx.theme().muted_foreground;
         let mut out = vec![self.heading(
             icon(Icon::Select).text_color(muted).into_any_element(),
@@ -1758,28 +1768,13 @@ impl Inspector {
             out.push(self.section("Arrange", None, |_| arrange, cx));
         }
         if !devices.is_empty() {
-            let shared: Vec<AnyElement> = vec![self.type_choice(&devices, cx).into_any_element()]
-                .into_iter()
-                .chain(self.look_choice(&devices, window, cx))
-                .chain([
-                    row()
-                        .child(self.field(Field::Vendor, &devices, window, cx))
-                        .child(self.field(Field::Model, &devices, window, cx))
-                        .into_any_element(),
-                    self.field(Field::Role, &devices, window, cx),
-                    self.status_choice(&devices, cx).into_any_element(),
-                    self.belongs_choice(&devices, cx).into_any_element(),
-                    self.place_choice(&devices, window, cx),
-                    row()
-                        .child(self.field(Field::Place, &devices, window, cx))
-                        .child(self.field(Field::Owner, &devices, window, cx))
-                        .into_any_element(),
-                    row()
-                        .child(self.size_choice(&devices, cx))
-                        .child(self.name_choice(&devices, cx))
-                        .into_any_element(),
-                ])
-                .collect();
+            let mut shared = self.shared(&devices, window, cx);
+            shared.push(
+                row()
+                    .child(self.size_choice(&devices, cx))
+                    .child(self.name_choice(&devices, cx))
+                    .into_any_element(),
+            );
             let title = SharedString::from(format!("{} devices", devices.len()));
             out.push(self.papers(&title, false, cx));
             out.push(self.section("Devices", None, |_| shared, cx));
@@ -1791,6 +1786,27 @@ impl Inspector {
             body.extend(self.vlans(&wires, window, cx));
             out.push(self.section(name, None, |_| body, cx));
         }
+        out
+    }
+
+    /// What several devices can be given at once, wherever they are drawn.
+    fn shared(&self, devices: &[Id], window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = vec![self.type_choice(devices, cx).into_any_element()];
+        out.extend(self.look_choice(devices, window, cx));
+        out.extend([
+            row()
+                .child(self.field(Field::Vendor, devices, window, cx))
+                .child(self.field(Field::Model, devices, window, cx))
+                .into_any_element(),
+            self.field(Field::Role, devices, window, cx),
+            self.status_choice(devices, cx).into_any_element(),
+            self.belongs_choice(devices, cx).into_any_element(),
+            self.place_choice(devices, window, cx),
+            row()
+                .child(self.field(Field::Place, devices, window, cx))
+                .child(self.field(Field::Owner, devices, window, cx))
+                .into_any_element(),
+        ]);
         out
     }
 

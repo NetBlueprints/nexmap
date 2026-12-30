@@ -10,6 +10,7 @@
 //! * [`part`]: only what a plan shows of its picture, for others
 //! * [`outlines`]: drawing rooms and changing them
 //! * [`placing`]: putting things down, moving them, and what is not placed yet
+//! * [`order`]: lining them up and spacing them out
 //! * [`sheet`]: what is under the pointer, and what it snaps to
 //! * [`lay`]: how it is shown at a size, with a free place for every name
 //! * [`find`]: where something is
@@ -18,6 +19,7 @@
 pub mod find;
 pub mod joined;
 pub mod lay;
+pub mod order;
 pub mod outlines;
 pub mod part;
 pub mod picture;

@@ -12,7 +12,11 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 use nexmap_engine::LengthUnit;
-use nexmap_ground::{lay, placing, plans, units};
+use nexmap_ground::{
+    lay,
+    order::{Edge, Way},
+    placing, plans, units,
+};
 use nexmap_model::{Id, Rack, RoomOutline, Spot, SpotKind, SpotThing};
 use nexmap_plan::text::plural;
 
@@ -93,6 +97,12 @@ impl Floors {
             // All that the diagram says of it, under where it stands.
             return frame
                 .child(self.standing(spot, cx).flex_none().border_b_1().border_color(cx.theme().border))
+                .child(div().flex_1().min_h_0().child(self.inspector.clone()));
+        }
+        if self.picked.len() > 1 && self.session.read(cx).selection().len() > 1 {
+            // What the diagram lets one change for several devices, under what is done here.
+            return frame
+                .child(self.about_several(cx).flex_none().border_b_1().border_color(cx.theme().border))
                 .child(div().flex_1().min_h_0().child(self.inspector.clone()));
         }
         let rack = one.and_then(|s| Some((self.doc.racks.get(s.what.id.as_str())?.clone(), s)));
@@ -222,8 +232,39 @@ impl Floors {
     }
 
     fn about_several(&mut self, cx: &mut Context<Self>) -> Div {
+        let racks = self.picked.iter().filter_map(|id| self.spot(id));
+        let racks = racks.filter(|s| s.what.kind == SpotKind::Rack).count();
+        let devices = self.picked.len() - racks;
+        let kinds = [(devices, "device"), (racks, "rack")];
+        let kinds: Vec<String> =
+            kinds.into_iter().filter(|(n, _)| *n > 0).map(|(n, kind)| plural(n, kind)).collect();
+        let line = |id: &'static str, glyph, name, line| {
+            icon_button(id, glyph, name)
+                .debug_selector(move || id.into())
+                .on_click(cx.listener(move |this, _, _, cx| this.align_picked(line, cx)))
+        };
+        let few = self.picked.len() < 3;
+        let space = |id: &'static str, glyph, name, way| {
+            icon_button(id, glyph, name)
+                .debug_selector(move || id.into())
+                .disabled(few)
+                .on_click(cx.listener(move |this, _, _, cx| this.space_out(way, cx)))
+        };
+        let order = div()
+            .flex()
+            .flex_wrap()
+            .gap_0p5()
+            .child(line("align-left", Icon::AlignLeft, "Align left", Edge::Left))
+            .child(line("align-centre", Icon::AlignCentre, "Align centres", Edge::Centre))
+            .child(line("align-right", Icon::AlignRight, "Align right", Edge::Right))
+            .child(line("align-top", Icon::AlignTop, "Align tops", Edge::Top))
+            .child(line("align-middle", Icon::AlignMiddle, "Align middles", Edge::Middle))
+            .child(line("align-bottom", Icon::AlignBottom, "Align bottoms", Edge::Bottom))
+            .child(space("space-across", Icon::DistributeHorizontal, "Space evenly across", Way::Across))
+            .child(space("space-down", Icon::DistributeVertical, "Space evenly down", Way::Down));
         section()
-            .child(title(plural(self.picked.len(), "thing"), "Chosen together", cx))
+            .child(title(format!("{} chosen", plural(self.picked.len(), "thing")), kinds.join(", "), cx))
+            .child(order)
             .child(
                 div()
                     .flex()
