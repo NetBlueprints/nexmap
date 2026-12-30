@@ -1384,7 +1384,8 @@ impl RackDesigner {
                     format!("{strip} {}", plug.outlet)
                 }
                 None if report.power.strips.is_empty() => "No strip in this rack".into(),
-                None => "No free outlet".into(),
+                None if report.power.has_strip(cord.feed) => "No free outlet".into(),
+                None => format!("No strip on feed {}", cord.feed),
             };
             out = out.child(fact(format!("Cord on {}", report.power.feed_label(cord)), plug, cx));
         }

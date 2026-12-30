@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
 };
 
-use nexmap_engine::fit::{Connector, Flow, connector};
+use nexmap_engine::fit::{Connector, Flow, connector, fits, fits_directly};
 use nexmap_model::{Device, DeviceType, Document, Id, Interface, PortRef, PowerFeed, Rack};
 
 use crate::{
@@ -114,6 +114,20 @@ struct Outlets<'a> {
 
 const SAME: f64 = 1e-9;
 
+/// Whether the cord that comes with the gear goes in. A large outlet feeds a small inlet too, with
+/// another cord, and is better left to what needs it.
+fn is_alike(outlet: Connector, inlet: Connector) -> bool {
+    let other_size = match (outlet, inlet) {
+        (Connector::Power(a), Connector::Power(b)) => a.size.zip(b.size).is_some_and(|(a, b)| a != b),
+        _ => false,
+    };
+    !other_size && fits_directly(outlet, inlet)
+}
+
+fn goes_in(outlet: &Outlet, takes: Connector, fits: fn(Connector, Connector) -> bool) -> bool {
+    fits(connector(outlet.strip, &outlet.strip.interfaces[outlet.port]), takes)
+}
+
 fn follow(links: &mut [usize], from: usize) -> usize {
     let mut end = from;
     while links[end] != end {
@@ -150,7 +164,40 @@ impl<'a> Outlets<'a> {
         Self { all, up: links.clone(), down: links }
     }
 
-    fn take_nearest(&mut self, height: f64) -> Option<Plug> {
+    /// The free outlet nearest to a height. One for the cord of the gear comes before one that takes
+    /// another cord, and that before one it does not go in at all.
+    fn take_nearest(&mut self, height: f64, takes: Connector) -> Option<Plug> {
+        let nearest = self.nearest(height)?;
+        let at = if goes_in(&self.all[nearest], takes, is_alike) {
+            nearest
+        } else {
+            self.nearest_fit(height, takes, |_| true)?
+        };
+        self.take_at(at)
+    }
+
+    /// The free outlet of one source nearest to a height.
+    fn take_on(&mut self, source: &Id, height: f64, takes: Connector) -> Option<Plug> {
+        self.take_at(self.nearest_fit(height, takes, |o| o.strip.id == *source)?)
+    }
+
+    fn nearest_fit(&self, height: f64, takes: Connector, is_one: impl Fn(&Outlet) -> bool) -> Option<usize> {
+        let that = |fit| self.nearest_that(height, |o| is_one(o) && goes_in(o, takes, fit));
+        that(is_alike)
+            .or_else(|| that(fits_directly))
+            .or_else(|| that(fits))
+            .or_else(|| self.nearest_that(height, &is_one))
+    }
+
+    /// The same as [`Self::nearest`] among some of them, by looking at each.
+    fn nearest_that(&self, height: f64, is_one: impl Fn(&Outlet) -> bool) -> Option<usize> {
+        let gap = |i: usize| ((self.all[i].height - height).abs() * 1e6).round();
+        (0..self.all.len())
+            .filter(|i| self.up[*i] == *i && is_one(&self.all[*i]))
+            .min_by(|a, b| gap(*a).total_cmp(&gap(*b)).then(self.all[*a].rank.cmp(&self.all[*b].rank)))
+    }
+
+    fn nearest(&mut self, height: f64) -> Option<usize> {
         let count = self.all.len();
         let above = self.all.partition_point(|o| o.height < height - SAME);
         let above = Some(follow(&mut self.up, above)).filter(|i| *i < count);
@@ -176,9 +223,13 @@ impl<'a> Outlets<'a> {
                 }
                 (a, b) => a.or(b)?,
             };
-        self.up[best] = best + 1;
-        self.down[best + 1] = best;
-        self.plug(best)
+        Some(best)
+    }
+
+    fn take_at(&mut self, at: usize) -> Option<Plug> {
+        self.up[at] = at + 1;
+        self.down[at + 1] = at;
+        self.plug(at)
     }
 
     fn plug(&self, at: usize) -> Option<Plug> {
@@ -607,12 +658,16 @@ impl<'a> Sources<'a> {
     }
 }
 
+/// An input of a transfer switch that nobody has cabled: the switch, the feed and the outlet.
+type Input = (Id, Feed, Plug);
+
 /// Plugs every cord into the free outlet nearest its own height, from the top of
 /// the rack down, so cords run short and level. Never doubles up an outlet. A cord that is
 /// recorded goes where it is recorded.
 ///
 /// A transfer switch is there for gear that hangs on one feed, so that takes its outlets first.
-fn plan_cords(gear: &[&Device], leads: &Leads, sources: &Sources) -> Vec<PowerCord> {
+/// The inputs of the switches themselves come after the gear, each with its feed.
+fn plan_cords(gear: &[&Device], leads: &Leads, sources: &Sources) -> (Vec<PowerCord>, Vec<Input>) {
     let Sources { strips, batteries, kept, dead, .. } = sources;
     let switches: Vec<&Device> = sources.switches.iter().copied().filter(|d| kept.contains(&d.id)).collect();
     let centre = |d: &Device| f64::from(d.ru.unwrap_or(1)) + f64::from(span_of(d) - 1) / 2.;
@@ -648,6 +703,13 @@ fn plan_cords(gear: &[&Device], leads: &Leads, sources: &Sources) -> Vec<PowerCo
         let mut parts = unit.parts.iter().filter(|p| Some(&p.id) == part.as_ref());
         parts.any(|p| p.feed.is_some())
     };
+    // What the cord of a supply, or of the input of a switch on a feed, has to go in.
+    let takes = |unit: &Device, inlet: Option<&Interface>| {
+        inlet.map_or(Connector::Unknown, |port| connector(unit, port))
+    };
+    let into = |unit: &Device, part: &Option<Id>| {
+        takes(unit, part.as_ref().and_then(|part| unit.ports_of(part).next()))
+    };
     let mut switched = Outlets::new(switches.iter());
     for plug in wanted.iter().filter_map(|(.., plug)| plug.as_ref()) {
         switched.take(&plug.strip, &plug.port);
@@ -662,17 +724,18 @@ fn plan_cords(gear: &[&Device], leads: &Leads, sources: &Sources) -> Vec<PowerCo
             let there = |plug: &Option<Plug>| plug.as_ref().is_some_and(|p| kept.contains(&p.strip));
             let has = own.iter().filter(|(.., plug)| there(plug)).count();
             let needs = supplies_needed(unit).clamp(1, own.len()).saturating_sub(has);
-            for (.., plug) in own
+            for (_, part, _, plug) in own
                 .iter_mut()
                 .filter(|(_, part, _, plug)| plug.is_none() && !is_named(unit, part))
                 .take(needs)
             {
-                *plug = switched.take_nearest(centre(unit));
+                *plug = switched.take_nearest(centre(unit), into(unit, part));
             }
         }
     }
     let waiting = sources.waiting(leads);
     let mut cords = Vec::new();
+    let mut inputs = Vec::new();
     for feed in Feed::BOTH {
         let mut outlets = Outlets::new(strips.iter().filter(|s| s.1 == feed).map(|s| &s.0));
         for plug in wanted.iter().filter_map(|(.., plug)| plug.as_ref()) {
@@ -685,23 +748,43 @@ fn plan_cords(gear: &[&Device], leads: &Leads, sources: &Sources) -> Vec<PowerCo
             spare.take(&plug.strip, &plug.port);
         }
         chained.iter().for_each(|(source, port)| spare.take(source, port));
-        for (taker, _) in waiting.iter().filter(|(_, from)| feed_of_source(from) == feed) {
-            spare.take_nearest(centre(taker));
+        for (taker, from) in waiting.iter().filter(|(_, from)| feed_of_source(from) == feed) {
+            let input = if is_transfer_switch(taker) { input_of(taker, feed) } else { None };
+            let takes = takes(taker, input);
+            let plug = spare
+                .take_on(&from.id, centre(taker), takes)
+                .or_else(|| spare.take_nearest(centre(taker), takes));
+            if is_transfer_switch(taker) {
+                inputs.extend(plug.map(|plug| (taker.id.clone(), feed, plug)));
+            }
         }
         for (unit, supply, _, plug) in wanted.iter().filter(|(_, _, on, _)| *on == feed) {
             let mut plug = plug
                 .clone()
-                .or_else(|| outlets.take_nearest(centre(unit)))
-                .or_else(|| spare.take_nearest(centre(unit)));
+                .or_else(|| outlets.take_nearest(centre(unit), into(unit, supply)))
+                .or_else(|| spare.take_nearest(centre(unit), into(unit, supply)));
             if !(strips.is_empty() && batteries.is_empty()) && !is_named(unit, supply) {
                 // Where its own feed has no outlet left, one of the switch is better than none.
-                plug = plug.or_else(|| switched.take_nearest(centre(unit)));
+                plug = plug.or_else(|| switched.take_nearest(centre(unit), into(unit, supply)));
             }
             let drawn = supply.as_ref().is_some_and(|part| leads.in_supply(unit, part).is_some());
             cords.push(PowerCord { device: unit.id.clone(), supply: supply.clone(), feed, plug, drawn });
         }
+        for switch in gear.iter().filter(|d| is_transfer_switch(d) && leads.inputs_of(&d.id).is_empty()) {
+            let source = sources.nearest(feed, switch).filter(|s| !is_battery(s));
+            let takes = takes(switch, input_of(switch, feed));
+            let plug = source.and_then(|s| outlets.take_on(&s.id, centre(switch), takes));
+            inputs.extend(plug.map(|plug| (switch.id.clone(), feed, plug)));
+        }
     }
-    cords
+    (cords, inputs)
+}
+
+/// The inlet of a transfer switch for a feed: the first is for A. With only one, that is both.
+fn input_of(switch: &Device, feed: Feed) -> Option<&Interface> {
+    let supplies = supplies_of(switch);
+    let supply = supplies.get(feed as usize).or(supplies.first())?;
+    switch.ports_of(&supply.part.id).next()
 }
 
 /// What is on a source.
@@ -910,7 +993,7 @@ impl RackPower {
     /// The same, with the cords that are recorded: see [`leads`].
     pub fn with_leads(rack: &Rack, gear: &[&Device], leads: &Leads) -> Self {
         let sources = Sources::new(gear, leads);
-        let cords = plan_cords(gear, leads, &sources);
+        let (cords, planned) = plan_cords(gear, leads, &sources);
         let mut by_device: HashMap<Id, Vec<usize>> = HashMap::new();
         for (i, cord) in cords.iter().enumerate() {
             by_device.entry(cord.device.clone()).or_default().push(i);
@@ -1055,8 +1138,13 @@ impl RackPower {
                     None if cabled => (Feed::BOTH[i % 2], None),
                     None => match open.next() {
                         Some(feed) => {
-                            let strip = nearest(feed).unwrap_or_else(|| switch.id.clone());
-                            (feed, Some(Plug { strip, port: switch.id.clone(), outlet: String::new() }))
+                            let own = planned.iter().find(|(id, on, _)| *id == switch.id && *on == feed);
+                            // One that is full, or none that anybody has drawn, is still where it is.
+                            let bare = || {
+                                let strip = nearest(feed).unwrap_or_else(|| switch.id.clone());
+                                Plug { strip, port: switch.id.clone(), outlet: String::new() }
+                            };
+                            (feed, Some(own.map_or_else(bare, |(.., plug)| plug.clone())))
                         }
                         None => (Feed::BOTH[i % 2], None),
                     },
@@ -1104,6 +1192,14 @@ impl RackPower {
     pub fn cord_in(&self, device: &Id, supply: &Id) -> Option<&PowerCord> {
         let inputs = self.input_cords.iter().filter(|c| c.device == *device);
         self.cords_of(device).chain(inputs).find(|c| c.supply.as_ref() == Some(supply))
+    }
+
+    /// Where the plan has a cord between a unit and a source that nobody has drawn: the supply
+    /// and the outlet.
+    pub fn planned_between(&self, unit: &Id, source: &Id) -> impl Iterator<Item = (&Id, &Plug)> {
+        let inputs = self.input_cords.iter().filter(|c| c.device == *unit);
+        let waiting = self.cords_of(unit).chain(inputs).filter(|c| !c.drawn);
+        waiting.filter_map(|c| c.supply.as_ref().zip(c.plug.as_ref())).filter(|(_, p)| p.strip == *source)
     }
 
     /// What the input of a transfer switch on a feed is in.
@@ -2063,7 +2159,7 @@ mod tests {
                     }
                 }
                 let expected = best.map(|i| free.remove(i));
-                let got = quick.take_nearest(aim);
+                let got = quick.take_nearest(aim, Connector::Unknown);
                 assert_eq!(got.is_some(), expected.is_some());
                 if let (Some(plug), Some((_, rank))) = (got, expected) {
                     let outlet = quick.all.iter().find(|o| o.rank == rank).unwrap();

@@ -36,7 +36,7 @@ A device can have [power supplies as parts](rack-ports.md#power-supplies), each 
 - Each supply has a cord and an outlet of its own. **Power cords** lists them one by one.
 - The device's draw is shared by the supplies that have power.
 - If a feed fails, the device stays up as long as enough supplies are left: one less with **N+1**, half with **N+N**. If the ones that are left cannot carry its draw, it goes dark, and NexMap says so.
-- A cable you draw from an outlet to an inlet decides which strip and feed that supply is on. The others follow the plan: on a device set to **A and B**, a supply without a cord counts on the feed that the drawn cords do not use yet, unless you chose a **Feed** for that supply. Each supply says whether its cord is drawn. If not, it says in which outlet it counts as plugged in, or that no outlet is left for it.
+- A cable you draw from an outlet to an inlet decides which strip and feed that supply is on. The others follow the plan: on a device set to **A and B**, a supply without a cord counts on the feed that the drawn cords do not use yet, unless you chose a **Feed** for that supply. Each supply says whether its cord is drawn. If not, it says in which outlet it counts as plugged in, that no outlet is left for it, or that the feed has no strip. The details, the lists, the export and the cable tool all name the same outlet.
 - After the first cord, NexMap offers the next supply an outlet on the other feed. If the rack has none there, it offers nothing, as two cords on one strip go dark together.
 
 ## Power strips

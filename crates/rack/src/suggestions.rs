@@ -819,12 +819,16 @@ fn feeds(list: &mut List, fleet: &Fleet, reports: &[RackReport]) {
             (s.count, s.rack, s.objects) = (without.len(), Some(report.rack.clone()), without);
         }
     }
-    let of = |n: usize, racks: usize| match racks {
-        0 | 1 => plural(n, "device"),
-        racks => format!("{} in {racks} racks", plural(n, "device")),
+    let several = reports.len() > 1;
+    let of = |n: usize, racks: &BTreeSet<usize>| match (racks.len(), racks.first()) {
+        (1, Some(one)) if several => {
+            format!("{} in {}", plural(n, "device"), rack_name(fleet, &reports[*one].rack))
+        }
+        (0 | 1, _) => plural(n, "device"),
+        (racks, _) => format!("{} in {racks} racks", plural(n, "device")),
     };
     if !single.is_empty() {
-        let title = format!("{} on one power feed", of(single.len(), single_in.len()));
+        let title = format!("{} on one power feed", of(single.len(), &single_in));
         let to_do = format!("Give {} a second power feed", called(fleet, &single, "devices"));
         let detail = match single.len() {
             1 => "It goes dark if its feed fails.",
@@ -835,7 +839,7 @@ fn feeds(list: &mut List, fleet: &Fleet, reports: &[RackReport]) {
     }
     if !few.is_empty() {
         let need = if few.len() == 1 { "needs" } else { "need" };
-        let title = format!("{} {need} more than one feed gives", of(few.len(), few_in.len()));
+        let title = format!("{} {need} more than one feed gives", of(few.len(), &few_in));
         let to_do = format!("Give {} enough supplies for one feed to fail", called(fleet, &few, "devices"));
         let detail = "Too few of its supplies are left if a feed fails.".into();
         let s = list.add(Severity::Warn, Topic::Power, "few-supplies".into(), title, detail, to_do);
@@ -1374,6 +1378,10 @@ mod tests {
         ];
         let d = document([rack("r1", 24), rack("r2", 24)], gear, []);
         assert_eq!(find(&d, "single-corded").unwrap().title, "3 devices in 2 racks on one power feed");
+        // Of several racks it names the one it is about.
+        let mut d = d;
+        d.devices.remove("u");
+        assert_eq!(find(&d, "single-corded").unwrap().title, "2 devices in r1 on one power feed");
     }
 
     #[test]

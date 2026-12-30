@@ -104,6 +104,19 @@ impl RackDesigner {
         let found = self.start_found.as_ref().filter(|found| found.device_id == from.device_id);
         let from = found.unwrap_or(from);
         let to = self.port_meant(hit, Some(from));
+        // Gear that is pressed, and not a port of it, leaves it to the plan of the power. The port
+        // it began at may be of another kind, so that nothing there fits it.
+        let gear = match hit {
+            Hit::Device(id) if self.cable_tool && *id != from.device_id => {
+                Some(PortRef { device_id: id.clone(), iface_id: Id::from("") })
+            }
+            _ => None,
+        };
+        let open = [found.is_some(), gear.is_some()];
+        if let Some(planned) = gear.as_ref().or(to.as_ref()).and_then(|to| self.as_planned([from, to], open))
+        {
+            return Some(planned);
+        }
         let fits = |a: &PortRef, b: &PortRef| self.may_connect(a, b).is_ok();
         if found.is_some()
             && !to.as_ref().is_some_and(|to| fits(from, to))
@@ -123,6 +136,26 @@ impl RackDesigner {
             }
         }
         to.map(|to| (from.clone(), to))
+    }
+
+    /// The ends of a power cord where the details and the lists count it, as far as an end is open.
+    fn as_planned(&self, ends: [&PortRef; 2], open: [bool; 2]) -> Option<(PortRef, PortRef)> {
+        let work = self.work.as_ref()?;
+        let planned = |unit: usize| {
+            let source = 1 - unit;
+            let device = self.floor.device(&ends[unit].device_id)?;
+            let power = &work.analysis.rack(device.rack_id.as_ref()?.as_str())?.power;
+            power.planned_between(&device.id, &ends[source].device_id).find_map(|(supply, plug)| {
+                let inlet = device.ports_of(supply).next()?;
+                let mut pair = ends.map(Clone::clone);
+                pair[unit].iface_id = inlet.id.clone();
+                pair[source].iface_id = plug.port.clone();
+                let stays = |i: usize| open[i] || pair[i] == *ends[i];
+                let [a, b] = pair.clone();
+                (stays(0) && stays(1) && self.may_connect(&a, &b).is_ok()).then_some((a, b))
+            })
+        };
+        planned(0).or_else(|| planned(1))
     }
 
     /// What a port takes, while it is there.

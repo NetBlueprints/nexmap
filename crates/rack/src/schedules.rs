@@ -255,7 +255,7 @@ pub struct PowerCordRow {
     pub device: String,
     pub units: String,
     pub feed: String,
-    /// The strip, or "no free outlet".
+    /// The strip, or "no free outlet", or "no strip on feed B" where there is none to have one.
     pub strip: String,
     pub outlet: String,
     /// "drawn", or "planned" where nobody has drawn it and the outlet is the one it counts as in.
@@ -300,7 +300,8 @@ pub fn power_cord_rows(document: &Document, scope: Scope) -> Vec<PowerCordRow> {
                 Some(plug) => (fleet.name(&plug.strip).to_owned(), plug.outlet.clone()),
                 // Nothing says where it goes, with only a transfer switch drawn.
                 None if power.strips.is_empty() => continue,
-                None => ("no free outlet".to_owned(), String::new()),
+                None if power.has_strip(cord.feed) => ("no free outlet".to_owned(), String::new()),
+                None => (format!("no strip on feed {}", cord.feed), String::new()),
             };
             rows.push(PowerCordRow {
                 rack: rack.name.clone(),
@@ -631,6 +632,12 @@ mod tests {
         assert_eq!(of(&server), [(name(&switch), "drawn"), ("pb".to_owned(), "planned")]);
         assert_eq!(of(&ups), [(name(&switch), "drawn")]);
         assert_eq!(of(&switch), [("pa".to_owned(), "planned"), ("pb".to_owned(), "planned")]);
+        // Each in an outlet that it can have, and that is what the cable tool takes.
+        let mut taken: Vec<(&str, &str)> = rows.iter().map(|r| (&*r.strip, &*r.outlet)).collect();
+        assert!(taken.iter().all(|(_, outlet)| !outlet.is_empty()), "{taken:?}");
+        taken.sort_unstable();
+        taken.dedup();
+        assert_eq!(taken.len(), rows.len(), "no outlet twice");
         let list = bill_of_materials(&doc, Scope::All);
         let mut kinds: Vec<(&str, usize)> = list.rows.iter().map(|r| (r.kind.as_str(), r.quantity)).collect();
         kinds.sort_unstable();

@@ -22,7 +22,7 @@ use crate::{
     layout::{CHANNEL_MM, Row, UNIT_MM},
     parts::supplies_of,
     placement::{Fixing, Slot},
-    power::{is_battery, is_outlet, keep_feeds, leads, planned_feeds, share_feeds},
+    power::{RackPower, is_battery, is_outlet, keep_feeds, leads, planned_feeds, share_feeds},
     solid::Seat,
     trace::Wiring,
 };
@@ -516,6 +516,10 @@ fn next_cords(document: &Document, supply: &PortRef, outlet: &PortRef) -> Option
     if here == [true; 2] && sources.iter().all(Vec::is_empty) {
         return None;
     }
+    // Where the plan has them comes first, so that the details and the lists name the same outlet.
+    let fleet = Fleet::new(with);
+    let rack = unit.rack_id.as_ref().and_then(|id| document.racks.get(id.as_str()));
+    let plan = rack.map(|rack| RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads));
     let mut used = used_ports(document);
     used.insert(outlet.clone());
     let mut out = Vec::new();
@@ -527,9 +531,16 @@ fn next_cords(document: &Document, supply: &PortRef, outlet: &PortRef) -> Option
             continue;
         }
         let takes = Some(connector(unit, inlet));
-        let Some(to) = sources[feeds[i] as usize].iter().find_map(|s| first_free(s, &used, takes)) else {
-            break;
-        };
+        let sources = &sources[feeds[i] as usize];
+        let planned = plan.as_ref().and_then(|plan| {
+            let plug = plan.cord_in(&unit.id, &supplies[i].part.id)?.plug.as_ref()?;
+            let source = sources.iter().find(|s| s.id == plug.strip)?;
+            let port = connector(source, source.interface(plug.port.as_str())?);
+            let at = PortRef { device_id: plug.strip.clone(), iface_id: plug.port.clone() };
+            (!used.contains(&at) && takes.is_some_and(|takes| fits(port, takes))).then_some(at)
+        });
+        let free = || sources.iter().find_map(|s| first_free(s, &used, takes));
+        let Some(to) = planned.or_else(free) else { break };
         used.insert(to.clone());
         out.push((from, to));
     }

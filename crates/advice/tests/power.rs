@@ -301,6 +301,9 @@ fn agree(document: &Document, what: &str) {
                 let offered = leads(document).feeds_on(&to.device_id);
                 let is_same = offered == [true; 2] || offered == Feed::BOTH.map(|f| f == cord.feed);
                 assert!(is_same, "{what}: {} is planned on {} and offered {to:?}", unit.name, cord.feed);
+                let planned = cord.plug.as_ref().map(|p| (&p.strip, &p.port));
+                let offered = (&to.device_id, &to.iface_id);
+                assert_eq!(planned, Some(offered), "{what}: {}, the same outlet", unit.name);
             }
         }
     }
@@ -485,6 +488,14 @@ fn told(document: &Document, server: &Id) -> (String, [String; 2]) {
     (feeds, [0, 1].map(|f| power.fate(server, &all.failures[f]).unwrap().text))
 }
 
+/// Where the lists have the cords of a unit, feed A last as it is the one that fails here.
+fn listed(document: &Document, name: &str) -> Vec<String> {
+    let rows = nexmap_rack::schedules::power_cord_rows(document, nexmap_rack::schedules::Scope::All);
+    let mut out: Vec<_> = rows.into_iter().filter(|r| r.device == name).map(|r| (r.feed, r.strip)).collect();
+    out.sort_by(|a, b| b.0.cmp(&a.0));
+    out.into_iter().map(|(_, strip)| strip).collect()
+}
+
 /// With PSU 1 drawn to feed B, PSU 2 counted there as well: "all its cords are on feed B", while
 /// the cable tool offered it feed A.
 #[test]
@@ -537,6 +548,7 @@ fn where_the_other_feed_has_no_outlet_a_cord_that_is_not_drawn_has_no_power() {
     agree(&document, "no strip on A");
     let (said, fates) = told(&document, &server);
     assert_eq!((said.as_str(), fates[1].as_str()), ("B A-", "loses power: no PDU on feed A"));
+    assert_eq!(listed(&document, "Server"), ["pdu-1u B", "no strip on feed A"]);
     assert_eq!(following(&document, &a, &b), []);
     // A strip that is full.
     let (mut document, server) = half_cabled(&[("pdu-1u", Feed::A), ("pdu-1u", Feed::B)], 2);
@@ -558,6 +570,7 @@ fn where_the_other_feed_has_no_outlet_a_cord_that_is_not_drawn_has_no_power() {
     agree(&document, "a full strip on A");
     let (said, fates) = told(&document, &server);
     assert_eq!((said.as_str(), fates[1].as_str()), ("B A-", "loses power: no free outlet on feed A"));
+    assert_eq!(listed(&document, "Server"), ["pdu-1u B", "no free outlet"]);
     assert_eq!(following(&document, &a, &b), []);
 }
 

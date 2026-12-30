@@ -618,9 +618,9 @@ fn the_cable_tool_takes_the_power_port_that_fits_the_other_end(cx: &mut TestAppC
     };
     let (switch, strip, server) = (grip(8), grip(2), grip(5));
     for (from, to, ends) in [
-        (switch, strip, ["ats PSU 1", "pdu C13-1"]),
+        (switch, strip, ["ats PSU 1", "pdu C13-2"]),
         (switch, server, ["ats C13-1", "srv PSU 1"]),
-        (server, strip, ["srv PSU 2", "pdu C13-2"]),
+        (server, strip, ["srv PSU 2", "pdu C13-1"]),
     ] {
         drag(cx, from, to);
         drop_at(cx, to);
@@ -1143,6 +1143,60 @@ fn a_cable_to_gear_without_ports_gives_it_the_usual_ones_in_one_step(cx: &mut Te
         assert_eq!(session.read_with(cx, |s, _| s.document().rack_cables.len()), 0);
         assert_eq!((ports("web", cx), ports("fw", cx)), (0, 0), "one step takes all of it back");
     }
+}
+
+/// The details said that a supply counts in one outlet, and the cable tool took another.
+#[gpui_kit::test]
+fn the_cable_tool_takes_the_outlet_that_the_details_name(cx: &mut TestAppContext) {
+    use nexmap_model::PowerFeed;
+    use nexmap_rack::{
+        cabling::connect_all,
+        power::{RackPower, leads},
+    };
+    let mut document = design();
+    for (id, ru, feed) in [("pa", 11, PowerFeed::A), ("pb", 1, PowerFeed::B)] {
+        device(&mut document, id, "pdu-1u", "r1", ru);
+        document.devices.update(id, |d| d.power_feed = Some(feed));
+    }
+    document.devices.update("srv", |d| d.power_feed = Some(PowerFeed::Both));
+    let planned = |document: &Document| -> Vec<(PortRef, PortRef)> {
+        let fleet = nexmap_rack::Fleet::new(document);
+        let rack = document.racks.get("r1").unwrap();
+        let power = RackPower::with_leads(rack, fleet.gear_in("r1"), &leads(document));
+        let server = document.devices.get("srv").unwrap();
+        let pair = |c: &nexmap_rack::power::PowerCord| {
+            let (inlet, plug) = (server.ports_of(c.supply.as_ref()?).next()?, c.plug.as_ref()?);
+            let end = |device: &Id, port: &Id| PortRef { device_id: device.clone(), iface_id: port.clone() };
+            Some((end(&server.id, &inlet.id), end(&plug.strip, &plug.port)))
+        };
+        power.cords_of(&server.id).map(|c| pair(c).unwrap()).collect()
+    };
+    let plan = planned(&document);
+    assert_eq!(plan.len(), 2);
+    // From the server or from the strip, and to either strip.
+    for (from, to, first) in [("srv", "pa", 0), ("srv", "pb", 1), ("pa", "srv", 0), ("pb", "srv", 1)] {
+        let (session, view, _, cx) = open(document.clone(), cx);
+        view.update(cx, |v, cx| v.use_cable_tool(true, cx));
+        let [a, b] = [from, to].map(|id| {
+            let ru = slot(&session, id, cx).1;
+            // Beside the ports, as a press on one asks for that one.
+            let at = view.read_with(cx, |v, _| v.unit_point("r1", ru)).unwrap();
+            on_floor(&view, Point { x: at.x - 225., ..at }, cx)
+        });
+        drag(cx, a, b);
+        drop_at(cx, b);
+        view.update(cx, |v, cx| v.continue_run(usize::MAX, cx));
+        settle(cx);
+        let drawn: HashSet<PortRef> = session.read_with(cx, |s, _| {
+            s.document().rack_cables.iter().flat_map(|c| [c.a_end.clone(), c.b_end.clone()]).collect()
+        });
+        let wanted = plan.iter().flat_map(|(a, b)| [a.clone(), b.clone()]).collect();
+        assert_eq!(drawn, wanted, "{from} to {to}, supply {first} first");
+    }
+    // Drawn as planned, nothing moves.
+    let mut all = document.clone();
+    connect_all(&mut all, &plan, "#2563eb", Default::default()).unwrap();
+    assert_eq!(planned(&all), plan);
 }
 
 #[gpui_kit::test]

@@ -2120,9 +2120,14 @@ pub(super) fn supply_facts(
             plug.map(|p| p.outlet.clone()).filter(|name| !name.is_empty())
         };
         let load = power.and_then(|p| p.supply_load(device, &supply.part.id));
+        let is_switch = nexmap_rack::gear::is_transfer_switch(device);
         // Nothing gives it power there, so it is on no feed.
         let lost = cord.filter(|c| !c.drawn && c.plug.is_none() && power.is_some_and(|p| !p.is_live(c)));
-        let mut value = vec![if lost.is_some() { "no outlet".into() } else { format!("feed {feed}") }];
+        let mut value = vec![if lost.is_some() {
+            if is_switch { "no cord" } else { "no outlet" }.into()
+        } else {
+            format!("feed {feed}")
+        }];
         value.extend(outlet(true));
         value.extend(load.map(|(now, _)| match supply.part.watts {
             Some(most) if most > 0. => format!("{} of {} W", now.round(), most),
@@ -2130,6 +2135,9 @@ pub(super) fn supply_facts(
         }));
         let stays = power.is_none_or(|p| p.survives_without(&device.id, &supply.part.id));
         let plugged = match cord {
+            Some(_) if lost.is_some() && is_switch => {
+                Some("No cord is drawn, so nothing comes in here.".into())
+            }
             Some(cord) if lost.is_some() => Some(match power.is_some_and(|p| p.has_strip(cord.feed)) {
                 true => format!("No cord is drawn, and no outlet on feed {feed} is left for it."),
                 false => format!("No cord is drawn, and this rack has no power strip on feed {feed}."),
@@ -2143,7 +2151,10 @@ pub(super) fn supply_facts(
         let open = power.is_some_and(|p| p.is_open());
         let words = if open {
             "What happens if it fails is not known until a power strip is in the rack."
-        } else if stays && nexmap_rack::gear::is_transfer_switch(device) {
+        } else if lost.is_some() {
+            // Nothing can fail that gives nothing.
+            "It gives no power until it is plugged in."
+        } else if stays && is_switch {
             match supplies.len() {
                 1 => "It stands for both inputs, one on each feed.",
                 _ => "If it fails, the other input carries on.",
