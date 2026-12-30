@@ -1,0 +1,397 @@
+//! What is said of the plan in the documentation and in the spreadsheet, line by line, against the
+//! fields of the design and against the calculation of the file above.
+
+use std::collections::BTreeMap;
+
+use nexmap_export::{Stamp, document::outline, services};
+
+use super::*;
+
+type Rows = Vec<Vec<String>>;
+
+/// Every table of the part about what runs, by its title.
+fn tables(doc: &Document) -> BTreeMap<String, Rows> {
+    let all = outline(doc, Stamp::from("2026-01-02"));
+    let mut out = BTreeMap::new();
+    let Some(section) = all.sections.into_iter().find(|s| s.title == "What runs here") else { return out };
+    out.insert(section.title, section.table.map(|t| t.rows).unwrap_or_default());
+    for own in section.sections {
+        out.insert(own.title, own.table.map(|t| t.rows).unwrap_or_default());
+    }
+    out
+}
+
+/// A name for each thing, as people know them.
+struct Say<'a>(&'a Document);
+
+impl Say<'_> {
+    fn name(&self, t: &Target) -> String {
+        if t.kind == TargetKind::Internet {
+            return "The internet".into();
+        }
+        if let Some(s) = t.service_id().and_then(|s| self.0.services.get(s.as_str())) {
+            return self.service(s);
+        }
+        let device = t.device_id().and_then(|d| self.0.devices.get(d.as_str()));
+        device.map(|d| d.name.clone()).unwrap_or_default()
+    }
+
+    fn service(&self, s: &Service) -> String {
+        let alike = self.0.services.iter().filter(|o| o.name == s.name).count() > 1;
+        match s.runs_on.first() {
+            Some(on) if alike => format!("{} on {}", s.name, self.bare(on)),
+            _ => s.name.clone(),
+        }
+    }
+
+    fn bare(&self, t: &Target) -> String {
+        match t.service_id().and_then(|s| self.0.services.get(s.as_str())) {
+            Some(s) => s.name.clone(),
+            None => self.name(t),
+        }
+    }
+
+    fn all(&self, all: &[Target]) -> String {
+        all.iter().map(|t| self.name(t)).collect::<Vec<_>>().join(", ")
+    }
+
+    fn place(&self, s: &Service) -> String {
+        let mut out: Vec<String> = Vec::new();
+        let mut at = s.runs_on.first();
+        while let Some(on) = at.filter(|_| out.len() < 40) {
+            out.insert(0, self.bare(on));
+            at =
+                on.service_id().and_then(|s| self.0.services.get(s.as_str())).and_then(|s| s.runs_on.first());
+        }
+        out.join(" › ")
+    }
+}
+
+/// Something of everything that can be written down.
+fn dress(doc: &mut Document, dice: &mut Dice) {
+    let people: Vec<Id> = doc.people.iter().map(|p| p.id.clone()).collect();
+    let services: Vec<Id> = doc.services.iter().map(|p| p.id.clone()).collect();
+    let mut machines: Vec<Target> = doc.devices.iter().map(|d| Target::device(d.id.clone())).collect();
+    for id in &services {
+        doc.services.update(id.as_str(), |s| {
+            let mut some = |words: &str| dice.one_in(3).then(|| format!("{words} of {}", s.id.as_str()));
+            (s.data, s.backup, s.start) = (some("data"), some("backup"), some("start"));
+            (s.notes, s.network) = (some("a | bar, a \"quote\"\nand a line"), some("network"));
+            (s.address, s.public_name) = (some("address"), some("public"));
+            if dice.one_in(4) {
+                s.name = "Twin".into();
+                // Two of them on one machine cannot be told apart by anybody.
+                s.runs_on = machines.pop().into_iter().collect();
+            }
+            if dice.one_in(3) {
+                s.ports = vec![
+                    ServicePort::new(80, Protocol::Tcp),
+                    ServicePort { to: Some(5010), ..ServicePort::new(5000, Protocol::Udp) },
+                ];
+            }
+            if !people.is_empty() && dice.one_in(3) {
+                s.keepers = vec![dice.pick(&people)];
+            }
+            if dice.one_in(3) {
+                s.backup_to = s.data_on.clone();
+            }
+        });
+    }
+}
+
+#[derive(Default)]
+struct Found(BTreeMap<String, (usize, String)>);
+
+impl Found {
+    fn say(&mut self, what: impl Into<String>, shown: impl FnOnce() -> String) {
+        let own = self.0.entry(what.into()).or_insert_with(|| (0, shown()));
+        own.0 += 1;
+    }
+}
+
+/// The fields of the design, each where the paper has it.
+fn fields(doc: &Document, found: &mut Found) -> usize {
+    if doc.services.is_empty() {
+        return 0;
+    }
+    let (say, all) = (Say(doc), tables(doc));
+    let empty = Vec::new();
+    let of = |title: &str| all.get(title).unwrap_or(&empty);
+    let own = |t: &Option<String>| t.clone().unwrap_or_default();
+    let mut lines = 0;
+    let rows = of("What runs here");
+    assert_eq!(rows.len(), doc.services.len());
+    for (s, row) in doc.services.iter().zip(rows) {
+        lines += 1;
+        let need = |n: &Need| match (n.any_of.len(), n.at_least.unwrap_or(1)) {
+            (0, _) => "(missing)".to_owned(),
+            (_, least) if least > 1 => format!("{least} of {}", say.all(&n.any_of)),
+            _ => n.any_of.iter().map(|t| say.name(t)).collect::<Vec<_>>().join(" or "),
+        };
+        for (n, want) in s.needs.iter().filter(|n| !n.is_optional()).zip(row[5].split(", ")) {
+            let right = need(n);
+            if right == "(missing)" && want.ends_with(&right) || want == right {
+                continue;
+            }
+            if n.at_least.unwrap_or(1) > 1 {
+                found.say("a need for several is told as a need for one", || format!("{want} | {right}"));
+            } else {
+                found.say("need", || format!("{want} | {right}"));
+            }
+        }
+        for n in s.needs.iter().filter(|n| n.is_optional()) {
+            found.say("an optional need is not on paper", || format!("{} : {}", s.name, need(n)));
+        }
+        if row[0] != s.name || row[2] != say.place(s) {
+            found.say("name or place", || format!("{row:?} | {}", say.place(s)));
+        }
+        if s.runs_on.len() > 1 {
+            found.say("where it moves to is not on paper", || format!("{row:?} | {}", say.all(&s.runs_on)));
+        }
+        let ports = if s.ports.is_empty() { "" } else { "80, 5000-5010/udp" };
+        if row[4] != ports {
+            found.say("ports", || row[4].clone());
+        }
+        let keepers: Vec<String> =
+            s.keepers.iter().filter_map(|k| doc.people.get(k.as_str())).map(|p| p.name.clone()).collect();
+        if row[6] != keepers.join(", ") {
+            found.say("keepers", || row[6].clone());
+        }
+        if s.address.is_some() && row[3] != own(&s.address) {
+            found.say("address", || row[3].clone());
+        }
+        let care = of("Looking after it").iter().find(|r| r[0] == say.service(s));
+        let text = care.map(|r| r.join("\n")).unwrap_or_default();
+        for word in [&s.data, &s.backup, &s.start, &s.notes].into_iter().flatten() {
+            if !text.contains(word.as_str()) {
+                found.say("care", || format!("{word} | {care:?}"));
+            }
+        }
+        for t in s.data_on.iter().chain(&s.backup_to) {
+            if !text.contains(&say.name(t)) {
+                found.say("data on, backup to", || format!("{} | {care:?}", say.name(t)));
+            }
+        }
+        if s.reach.is_some() || s.public_name.is_some() {
+            let through = s.through_id.as_ref().and_then(|t| doc.services.get(t.as_str()));
+            let through = through.map(|t| say.service(t)).unwrap_or_default();
+            let from = if s.reach == Some(Reach::Open) { "The internet" } else { "Not written down" };
+            let want = vec![say.service(s), own(&s.public_name), from.to_owned(), through];
+            if !of("What can be reached").contains(&want) {
+                found.say("reached", || format!("{want:?}"));
+            }
+        }
+    }
+    for p in doc.people.iter() {
+        lines += 1;
+        let row = of("Who uses it").iter().find(|r| r[0] == p.name);
+        let gaps = p.needs.iter().filter(|n| n.any_of.is_empty()).count();
+        if gaps > 0 {
+            found.say("what a person lacks is not on paper", || format!("{row:?}"));
+        }
+        for t in p.needs.iter().flat_map(|n| &n.any_of) {
+            if !row.is_some_and(|r| r[2].split(", ").any(|n| n == say.name(t))) {
+                found.say("uses", || format!("{} | {row:?}", say.name(t)));
+            }
+        }
+    }
+    // The spreadsheet has the same.
+    let sheet = String::from_utf8(services::table(doc).bytes).unwrap();
+    for s in doc.services.iter() {
+        for word in [&s.data, &s.backup, &s.start, &s.network, &s.address].into_iter().flatten() {
+            if !sheet.contains(word.as_str()) {
+                found.say("not in the spreadsheet", || word.clone());
+            }
+        }
+        if s.public_name.as_ref().is_some_and(|n| !sheet.contains(n.as_str())) {
+            found.say("the name for people is not in the spreadsheet", || own(&s.public_name));
+        }
+    }
+    lines
+}
+
+/// What stops in a power cut, all of it, and nothing before what it needs.
+fn power(p: &Plan, doc: &Document, found: &mut Found) -> usize {
+    let truth = truth(p, &Broken { mains: true, ..Broken::default() });
+    let all = tables(doc);
+    let Some(rows) = all.get("After a power cut") else {
+        let stops = |e: &&End| matches!(e, End::Stops(_) | End::Later);
+        let count = truth.svc.iter().filter(stops).count();
+        if count > 1 {
+            found.say("no order at all, though things stop", || format!("{count}\n{}", tell(p)));
+        }
+        return 0;
+    };
+    let at = |name: &str| rows.iter().position(|r| r[1] == name);
+    let line = |kind: &str, i: usize| at(&format!("{kind}{i}"));
+    for (kind, ends) in [("d", &truth.dev), ("s", &truth.svc)] {
+        for (i, end) in ends.iter().enumerate() {
+            let power = kind == "d" && matches!(p.devs[i].kind, DeviceType::Ups | DeviceType::Isp);
+            let person = kind == "d" && matches!(p.devs[i].kind, DeviceType::EndUser);
+            let there = line(kind, i).is_some();
+            let should = matches!(end, End::Stops(_) | End::Later);
+            if there != should && !power && !person && *end != End::NotKnown {
+                let which = if there { "too much" } else { "missing" };
+                found.say(format!("after a power cut: {which} ({kind})"), || {
+                    format!("{kind}{i} {end:?} {rows:?}\n{}", tell(p))
+                });
+            }
+        }
+    }
+    // Only what has one answer: a need of one thing, and the first host if it is the only one.
+    for (i, s) in p.svcs.iter().enumerate() {
+        let Some(own) = line("s", i) else { continue };
+        let one: Vec<To> = s
+            .needs
+            .iter()
+            .filter(|w| !w.optional && w.any.len() == 1)
+            .flat_map(|w| w.any.clone())
+            .chain(s.hosts.iter().copied().filter(|_| s.hosts.len() == 1))
+            .chain(s.data.iter().copied())
+            .collect();
+        for to in one {
+            let first = match to {
+                To::Dev(d) => line("d", d),
+                To::Svc(s) => line("s", s),
+                To::Net => None,
+            };
+            if first.is_some_and(|f| f > own) {
+                let back = matches!(to, To::Svc(t) if reaches(p, t, i));
+                let what = if back { "a circle" } else { "before what it needs" };
+                found.say(format!("after a power cut: {what}"), || {
+                    format!("s{i} before {to:?}: {rows:?}\n{}", tell(p))
+                });
+            }
+        }
+    }
+    rows.len()
+}
+
+/// Whether one service hangs on another in any way.
+fn reaches(p: &Plan, from: usize, to: usize) -> bool {
+    let (mut todo, mut seen) = (vec![from], vec![false; p.svcs.len()]);
+    while let Some(i) = todo.pop() {
+        if i == to {
+            return true;
+        }
+        if std::mem::replace(&mut seen[i], true) {
+            continue;
+        }
+        let s = &p.svcs[i];
+        let all = s.needs.iter().flat_map(|w| &w.any).chain(&s.hosts).chain(&s.data);
+        todo.extend(all.filter_map(|t| if let To::Svc(t) = t { Some(*t) } else { None }));
+    }
+    false
+}
+
+/// What stops the most, with its numbers.
+fn heaviest(p: &Plan, doc: &Document, found: &mut Found) -> usize {
+    let mut right: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let one = |b: Broken, own: Option<usize>| {
+        let t = truth(p, &b);
+        let stops = |e: &End| matches!(e, End::Stops(_) | End::Later);
+        // What only carries others, such as Docker, is not counted: they are.
+        let carries = |i: usize| p.svcs.iter().any(|s| s.hosts.first() == Some(&To::Svc(i)));
+        let services =
+            t.svc.iter().enumerate().filter(|(i, e)| Some(*i) != own && !carries(*i) && stops(e)).count();
+        (services, t.who.iter().filter(|e| stops(e)).count())
+    };
+    for (i, _) in p.devs.iter().enumerate() {
+        right.insert(format!("d{i}"), one(Broken { dev: vec![i], ..Broken::default() }, None));
+    }
+    for (i, _) in p.svcs.iter().enumerate() {
+        right.insert(format!("s{i}"), one(Broken { svc: vec![i], ..Broken::default() }, Some(i)));
+    }
+    let all = tables(doc);
+    let empty = Vec::new();
+    let rows = all.get("What stops the most").unwrap_or(&empty);
+    let mut least = usize::MAX;
+    for r in rows {
+        let Some(want) = right.get(&r[0]) else { continue };
+        let has: (usize, usize) = (r[1].parse().unwrap(), r[2].parse().unwrap());
+        least = least.min(has.0);
+        if has != *want {
+            let what = if has.0 != want.0 { "services" } else { "people" };
+            found.say(format!("what stops the most: {what}"), || {
+                format!("{r:?}, right is {want:?}\n{}", tell(p))
+            });
+        }
+    }
+    for (name, (services, _)) in &right {
+        let listed = rows.iter().any(|r| r[0] == *name);
+        if !listed && *services > 1 && (rows.len() < 10 || *services > least) {
+            found.say("what stops the most: missing", || {
+                format!("{name} takes {services}: {rows:?}\n{}", tell(p))
+            });
+        }
+    }
+    rows.len()
+}
+
+#[test]
+#[ignore = "prints what is not on paper, and fails while M10 and at_least are not told"]
+fn the_paper_says_what_the_plan_says() {
+    let mut dice = Dice(0x51ed_270b_1f2e_3d4c);
+    let mut found = Found::default();
+    let (mut lines, mut back, mut heavy) = (0, 0, 0);
+    let full = Has { through: true, data: true, gaps: true, ..PLAIN };
+    for _ in 0..rounds(300) {
+        let p = random(&mut dice, full);
+        let mut doc = document(&p);
+        dress(&mut doc, &mut dice);
+        lines += fields(&doc, &mut found);
+        let p = random(&mut dice, PLAIN);
+        let doc = document(&p);
+        back += power(&p, &doc, &mut found);
+        heavy += heaviest(&p, &doc, &mut found);
+    }
+    println!(
+        "{lines} services and people, {back} lines after a power cut, {heavy} lines of what stops the most"
+    );
+    for (what, (n, shown)) in &found.0 {
+        println!("== {n} x {what}\n{shown}");
+    }
+    assert!(found.0.is_empty());
+}
+
+/// A need for two of three, and one that is optional, in every text that tells of needs.
+#[test]
+#[ignore = "every text says that any one of them is enough, and the typed list makes it so"]
+fn a_need_for_two_is_told_as_one_for_two() {
+    let host = |n: usize| Dev {
+        strip: false,
+        transfer: false,
+        wh: None,
+        watts: Some(10.),
+        rated: None,
+        status: Status::Used,
+        kind: if n == 0 { DeviceType::Switch } else { DeviceType::Server },
+    };
+    let mut p = Plan { devs: (0..5).map(host).collect(), ..Plan::default() };
+    p.links = (1..5).map(|n| (0, n, false, How::Link)).collect();
+    p.svcs = (1..5).map(|n| Svc { hosts: vec![To::Dev(n)], ..Svc::default() }).collect();
+    p.svcs[0].needs = vec![
+        Want { any: vec![To::Svc(1), To::Svc(2), To::Svc(3)], least: 2, optional: false },
+        Want { any: vec![To::Dev(4)], least: 1, optional: true },
+    ];
+    let doc = document(&p);
+    let both = Broken { svc: vec![1, 2], ..Broken::default() };
+    assert_eq!(truth(&p, &both).svc[0], End::Stops(0.));
+    let paper = tables(&doc)["What runs here"][0][5].clone();
+    let text = |e: nexmap_export::Export| String::from_utf8(e.bytes).unwrap();
+    let sheet = text(services::table(&doc));
+    let list = nexmap_running::typed::write(&doc);
+    println!("documentation: {paper}\nspreadsheet: {}\ntyped list:\n{list}", sheet.lines().nth(1).unwrap());
+    let need = |doc: &Document| {
+        let s = doc.services.iter().find(|s| s.name == "s0").unwrap();
+        s.needs.iter().map(|n| (n.any_of.len(), n.at_least, n.optional)).collect::<Vec<_>>()
+    };
+    let mut same = doc.clone();
+    nexmap_running::typed::enter(&mut same, &list);
+    let mut new = Document::new("New");
+    nexmap_running::typed::enter(&mut new, &list);
+    println!("was {:?}\nin the same design {:?}\nin a new one {:?}", need(&doc), need(&same), need(&new));
+    assert_eq!(need(&doc), need(&same));
+    assert_eq!(need(&doc), need(&new));
+    assert!(!paper.contains("s1 or s2 or s3"));
+}
