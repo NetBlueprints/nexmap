@@ -143,14 +143,26 @@ const MOST_OF_ONE: usize = 100;
 const ITEMS: [&str; 7] = ["item", "items", "item_name", "product", "article", "description", "details"];
 
 /// The headings each field goes by. A heading is used once, by the first field
-/// that wants it, so the order matters.
+/// that wants it, so the order matters. They are the words people use, and those of the lists
+/// that NetBox, Snipe-IT, GLPI, Lansweeper and PRTG export.
 const DEVICES: Headings = &[
     (
         Field::Name,
-        &["name", "device", "hostname", "host", "device_name", "asset_name", "host_name", "computer_name"],
+        &[
+            "name",
+            "device",
+            "hostname",
+            "host",
+            "device_name",
+            "asset_name",
+            "assetname",
+            "host_name",
+            "computer_name",
+            "computername",
+        ],
     ),
     (Field::Quantity, &["qty", "quantity", "count", "amount", "pcs", "pieces"]),
-    (Field::Type, &["type", "device_type", "device_role", "role", "kind"]),
+    (Field::Type, &["type", "device_type", "device_role", "role", "kind", "asset_type", "assettype"]),
     (Field::Vendor, &["vendor", "manufacturer", "make", "brand"]),
     (
         Field::Model,
@@ -158,6 +170,8 @@ const DEVICES: Headings = &[
             "model",
             "model_number",
             "model_no",
+            "model_name",
+            "asset_model",
             "device_type",
             "make_model",
             "make_and_model",
@@ -170,14 +184,41 @@ const DEVICES: Headings = &[
     (Field::Location, &["location", "site", "building", "floor", "room", "rack"]),
     (
         Field::ManagementIp,
-        &["management_ip", "mgmt_ip", "ip", "ip_address", "address", "primary_ip", "primary_ip4"],
+        &[
+            "management_ip",
+            "mgmt_ip",
+            "management_address",
+            "mgmt_address",
+            "management_ip_address",
+            "mgmt_ip_address",
+            "ip",
+            "ip_address",
+            "ipaddress",
+            "primary_ip",
+            "primary_ip4",
+            "ipv4",
+            "ipv4_address",
+            "ip_adresse",
+            "adresse_ip",
+            "ip_adres",
+            "dirección_ip",
+            "indirizzo_ip",
+            "address",
+            "host",
+        ],
     ),
     (Field::Notes, &["notes", "note", "description", "comment", "comments", "remark", "remarks"]),
     (Field::Look, &["look", "form", "form_factor", "variant"]),
     (Field::Status, &["status", "state", "lifecycle"]),
-    (Field::Serial, &["serial", "serial_number", "serial_no", "serial_nr"]),
-    (Field::AssetTag, &["asset_tag", "asset", "asset_number", "asset_no", "inventory_number"]),
-    (Field::Owner, &["owner", "owned_by", "used_by", "user", "assigned_to", "person"]),
+    (
+        Field::Serial,
+        &["serial", "serial_number", "serialnumber", "serial_no", "serial_nr", "s_n", "service_tag"],
+    ),
+    (
+        Field::AssetTag,
+        &["asset_tag", "asset", "asset_number", "asset_no", "inventory_number", "inventory_no"],
+    ),
+    (Field::Owner, &["owner", "owned_by", "used_by", "user", "assigned_to", "checked_out_to", "person"]),
     (Field::Warranty, &["warranty_expiry", "warranty_ends", "warranty"]),
 ];
 const LINKS: Headings = &[
@@ -372,10 +413,14 @@ impl TableKind {
         } else if links.contains_key(&Field::Source) && links.contains_key(&Field::Target) {
             Self::Links
         } else if has(&["device", "device_name", "host", "hostname", "switch"])
-            && has(&["port", "interface", "port_name", "interface_name", "name"])
+            && (has(&["port", "interface", "port_name", "interface_name"])
+                // What has a maker, a model or a number of its own is no port.
+                || has(&["name"]) && !has(&["manufacturer", "vendor", "model", "serial", "serial_number"]))
         {
             Self::Ports
-        } else if has(&["vlan_id", "vlan"]) && !has(&["management_ip", "ip"]) {
+        } else if has(&["vlan_id", "vlan"])
+            && !has(&["management_ip", "ip", "mgmt_ip", "management_address", "mgmt_address"])
+        {
             Self::Vlans
         } else {
             Self::Devices
@@ -389,6 +434,11 @@ const PLACES: [&str; 5] = ["site", "building", "floor", "room", "rack"];
 const MAKE_AND_MODEL: [&str; 5] =
     ["make_model", "make_and_model", "vendor_model", "manufacturer_model", "brand_model"];
 
+/// Headings beside which a user is somebody who signs in, apart from those of a password.
+const SIGN_IN: [&str; 6] = ["pass", "pin", "login", "key", "community", "snmp"];
+/// Names that sign in to devices, and are nobody's.
+const ACCOUNTS: [&str; 7] = ["admin", "administrator", "root", "user", "ubnt", "cisco", "pi"];
+
 /// `Mgmt. IP ` and `mgmt_ip` are the same heading.
 fn heading_key(heading: &str) -> String {
     let words = heading.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
@@ -396,18 +446,37 @@ fn heading_key(heading: &str) -> String {
 }
 
 fn guess_columns(kind: TableKind, headings: &[String]) -> HashMap<Field, usize> {
-    let keys: Vec<String> = headings.iter().map(|h| heading_key(h)).collect();
+    let mut keys: Vec<String> = headings.iter().map(|h| heading_key(h)).collect();
+    if kind == TableKind::Devices {
+        let has = |name: &str| keys.iter().any(|k| k == name);
+        // Beside a password, a user is a name to sign in with.
+        let signs_in = headings.iter().any(|h| is_secret_name(h)) || SIGN_IN.iter().any(|name| has(name));
+        // NetBox has the kind of a device under its role, and the model under its type.
+        let netbox = has("role") && has("manufacturer") && !has("model");
+        let model = ["device_type", "type"].into_iter().find(|name| has(name));
+        let model = model.filter(|name| netbox && (*name == "device_type" || has("tenant")));
+        for key in &mut keys {
+            if signs_in && key == "user" {
+                key.clear();
+            } else if model == Some(key.as_str()) {
+                *key = "model".to_owned();
+            }
+        }
+    }
     let mut columns: HashMap<Field, usize> = HashMap::new();
     for (field, names) in kind.headings() {
-        let free = |i: usize| !columns.values().any(|&used| used == i);
-        let found = keys.iter().enumerate().find(|(i, key)| names.contains(&key.as_str()) && free(*i));
+        let fits = |(i, key): &(usize, &String)| {
+            names.contains(&key.as_str()) && !columns.values().any(|used| used == i)
+        };
+        let mut found = keys.iter().enumerate().filter(fits);
+        let found = match field {
+            // Lists have several addresses, and that of a street or of a sensor is the last to take.
+            Field::ManagementIp => found.min_by_key(|(_, key)| names.iter().position(|name| name == key)),
+            _ => found.next(),
+        };
         if let Some((column, _)) = found {
             columns.insert(*field, column);
         }
-    }
-    // Beside a password, a user is a name to sign in with.
-    if headings.iter().any(|h| is_secret_name(h)) {
-        columns.retain(|field, column| *field != Field::Owner || keys[*column] != "user");
     }
     if kind == TableKind::Devices && !columns.contains_key(&Field::Name) {
         let known = if columns.contains_key(&Field::Quantity) { &ITEMS[..] } else { &ITEMS[..5] };
@@ -499,6 +568,42 @@ impl Table {
         self.kind = TableKind::detect(&self.headings);
         self.columns = guess_columns(self.kind, &self.headings);
         self.pass_by_numbers();
+        self.look_at_cells();
+    }
+
+    /// Two headings say too little, and the cells below them tell: a user may be the name to
+    /// sign in with, and an address that of a street, or a host the machine that others run on.
+    fn look_at_cells(&mut self) {
+        let is = |field: Field, heads: &[&str]| {
+            let column = self.column(field).filter(|_| self.kind == TableKind::Devices)?;
+            heads.contains(&heading_key(&self.headings[column]).as_str()).then_some(column)
+        };
+        let cells = |column: usize| {
+            let cells = self.rows.iter().filter_map(move |row| row.get(column)).map(|c| c.trim());
+            cells.filter(|c| !c.is_empty())
+        };
+        let signs_in = |cell: &str| {
+            let first = cell.split(|c: char| !c.is_alphanumeric()).next().unwrap_or_default();
+            ACCOUNTS.iter().any(|name| name.eq_ignore_ascii_case(first))
+        };
+        // The password may stand under a heading that says nothing.
+        let beside = || {
+            let unused = |i: &usize| !self.columns.values().any(|used| used == i);
+            let odd = |c: &str| is_like_password(c) && c.contains(ODD);
+            self.rows.iter().any(|row| row.iter().enumerate().any(|(i, c)| unused(&i) && odd(c.trim())))
+        };
+        let user = is(Field::Owner, &["user"]).filter(|c| cells(*c).any(signs_in) || beside());
+        let is_ip = |cell: &str| {
+            let address = cell.split_once('/').map_or(cell, |(address, _)| address);
+            address.trim().parse::<std::net::IpAddr>().is_ok()
+        };
+        let street = is(Field::ManagementIp, &["address", "host"])
+            .filter(|c| cells(*c).next().is_some() && !cells(*c).any(is_ip));
+        for (field, _) in
+            [(Field::Owner, user), (Field::ManagementIp, street)].iter().filter(|(_, c)| c.is_some())
+        {
+            self.columns.remove(field);
+        }
     }
 
     /// Below "Item" may stand only the number of the line. The gear is in another column then.
@@ -577,6 +682,7 @@ impl Table {
     pub fn set_kind(&mut self, kind: TableKind) {
         self.kind = kind;
         self.columns = guess_columns(kind, &self.headings);
+        self.look_at_cells();
         // A list of devices with a column "Connected to": each row is a link from its device.
         if kind == TableKind::Links
             && self.column(Field::Source).is_none()
@@ -703,6 +809,19 @@ impl Table {
         self.cell(row, field).and_then(short)
     }
 
+    /// Who has the device, unless a password stands behind the name, as in "admin / Winter2026".
+    fn owner(&self, row: &[String], n: usize, plan: &mut Plan) -> Option<String> {
+        let owner = self.short(row, Field::Owner)?;
+        let mut words = owner.split(|c: char| c.is_whitespace() || matches!(c, '/' | ':' | '|' | ';' | ','));
+        words.next();
+        if self.keep_secrets || !words.any(is_like_password) {
+            return Some(owner);
+        }
+        plan.notes
+            .add(format!("Row {n}: the owner is left out, as a password seems to stand beside the name."));
+        None
+    }
+
     pub(crate) fn plan(&self, document: &Document) -> Plan {
         let mut plan = Plan::default();
         if let Some(note) = &self.note {
@@ -795,11 +914,12 @@ impl Table {
                 status.filter(|s| **s != Lifecycle::Active).cloned()
             });
             let (vendor, model) = self.make_and_model(row);
+            let owner = self.owner(row, n, plan);
             let mut device = Device {
                 status,
                 serial: self.short(row, Field::Serial),
                 asset_tag: self.short(row, Field::AssetTag),
-                owner: self.short(row, Field::Owner),
+                owner,
                 warranty_expiry: self.short(row, Field::Warranty),
                 vendor,
                 model,
@@ -1313,6 +1433,19 @@ impl Table {
     }
 }
 
+/// Signs that names seldom have, and passwords often.
+const ODD: [char; 10] = ['!', '$', '%', '&', '*', '?', '#', '=', '^', '~'];
+
+/// Whether a word is mixed as passwords are, such as "Winter2026" and "blue-7788!".
+fn is_like_password(word: &str) -> bool {
+    let has = |is: fn(char) -> bool| word.chars().any(is);
+    word.chars().count() >= 8
+        && !has(char::is_whitespace)
+        && has(char::is_alphabetic)
+        && has(|c| c.is_ascii_digit())
+        && (has(char::is_uppercase) && has(char::is_lowercase) || word.contains(ODD))
+}
+
 /// The number in "3", "3 pcs", "1,000" or "2.0". None in "1.5", "-3" or "two", and it is not
 /// guessed at.
 fn whole_number(text: &str) -> Option<usize> {
@@ -1754,6 +1887,116 @@ mod tests {
             assert_eq!(owner(head).as_deref(), head.split(',').next(), "{head}");
         }
         assert_eq!(owner("User,Password"), None, "a name to sign in with");
+        for head in ["User,Pass", "User,PIN", "User,Passwort", "User,Login"] {
+            assert_eq!(owner(head), None, "{head}");
+        }
+        // The next best is taken instead.
+        assert_eq!(owner("User,Password,Assigned to").as_deref(), Some("Assigned to"));
+    }
+
+    /// The headings of the lists that other programs export, by their public documentation.
+    #[test]
+    fn the_lists_of_other_programs_are_known() {
+        let read = |text: &str| {
+            let table = Table::read(text).unwrap();
+            assert_eq!(table.kind(), TableKind::Devices, "{text}");
+            let plan = table.plan(&Document::new("Test"));
+            let device = plan.changes.iter().flat_map(|c| &c.edits).find_map(|e| match e {
+                Edit::AddDevice(d) => Some((**d).clone()),
+                _ => None,
+            });
+            device.unwrap()
+        };
+        let some = |text: &str| Some(text.to_owned());
+        let d = read(
+            "Name,Status,Tenant,Site,Location,Rack,Role,Manufacturer,Type,IP Address\n\
+             sw-1,Active,,HQ,,R1,Switch,Northwind,N2400,10.20.0.2/24\n",
+        );
+        assert_eq!(
+            (d.device_type, d.model, d.management_ip),
+            (DeviceType::Switch, some("N2400"), some("10.20.0.2/24"))
+        );
+        let d = read("name,role,manufacturer,device_type,serial,site\nsw-1,Switch,Northwind,N2400,X1,HQ\n");
+        assert_eq!((d.device_type, d.model, d.serial), (DeviceType::Switch, some("N2400"), some("X1")));
+        // Snipe-IT has the address of the building too.
+        let d = read(
+            "Asset Name,Asset Tag,Model,Model No.,Serial,Address,Checked Out To,IP Address\n\
+             pc-1,A-1,T1,T-1,X1,12 High Street,Kim,10.20.0.9\n",
+        );
+        assert_eq!((d.name.as_str(), d.owner, d.management_ip), ("pc-1", some("Kim"), some("10.20.0.9")));
+        let d = read("Asset Name,Address\npc-1,12 High Street\n");
+        assert_eq!(d.management_ip, None);
+        let d = read(
+            "Name,Status,Manufacturer,Serial number,Type,Model,Inventory number\npc-1,,Contoso,X1,Laptop,T1,I-1\n",
+        );
+        assert_eq!((d.device_type, d.serial, d.asset_tag), (DeviceType::Laptop, some("X1"), some("I-1")));
+        let d = read(
+            "AssetName,AssetType,IPAddress,Manufacturer,Model,Serialnumber\nsw-1,Switch,10.20.0.2,Northwind,N2400,X1\n",
+        );
+        assert_eq!((d.name.as_str(), d.management_ip, d.serial), ("sw-1", some("10.20.0.2"), some("X1")));
+        let d = read("ID,Device,Host,Group,Probe\n2001,sw-1,10.20.0.2,Core,Local probe\n");
+        assert_eq!((d.name.as_str(), d.management_ip), ("sw-1", some("10.20.0.2")));
+        // The host of a virtual machine is no address.
+        assert_eq!(read("Name,Host,Model\nvm-1,big-box,none\n").management_ip, None);
+        assert_eq!(read("Name,Hostname,Model\nsw-1,sw-1.example,N2400\n").name, "sw-1");
+    }
+
+    #[test]
+    fn an_address_goes_by_many_names() {
+        for head in [
+            "Mgmt address",
+            "Mgmt IP",
+            "Mgmt. IP",
+            "Management address",
+            "Management IP address",
+            "IP-Adresse",
+            "IP address",
+            "IPv4",
+            "IP",
+            "Address",
+            "Adresse IP",
+        ] {
+            let table = Table::read(&format!("Name,VLAN,{head}\nsw-1,10,10.20.0.2\n")).unwrap();
+            let column =
+                guess_columns(TableKind::Devices, table.headings()).get(&Field::ManagementIp).copied();
+            assert_eq!(column, Some(2), "{head}");
+        }
+        // The one for management comes first, wherever it stands.
+        let table = Table::read("Name,IP address,Mgmt address\nsw-1,10.1.0.2,10.20.0.2\n").unwrap();
+        assert_eq!(table.column(Field::ManagementIp), Some(2));
+    }
+
+    /// No password and no name to sign in with comes in as somebody's name or as a note.
+    #[test]
+    fn a_password_and_who_signs_in_stay_out() {
+        for text in [
+            "Name,User,Password,Notes\nnas-1,backupsvc,Hunter-7788!,by the door\n",
+            "Name;User;Pass;Notes\nnas-1;backupsvc;Hunter-7788!;by the door\n",
+            "Name,User,Kennwort,Bemerkung\nnas-1,backupsvc,Hunter-7788!,x\n",
+            "Access list,,,\nName,Person,User,PW\nnas-1,Kim,backupsvc,Hunter-7788!\n",
+            "Name,User,Remarks\nnas-1,admin / Hunter-7788!,by the door\n",
+            "Name,User,Remarks\nnas-1,root,password: Hunter-7788!\n",
+            "Name,Used by,Notes\nnas-1,Kim,login backupsvc password Hunter-7788!\n",
+            "Name,Used by\nnas-1,backupsvc / Hunter-7788!\n",
+            "Name,Assigned to\nnas-1,backupsvc:Hunter-7788!\n",
+            "Name,User,Code\nnas-1,backupsvc,Hunter-7788!\n",
+            "Name,User,\nnas-1,backupsvc,Hunter-7788!\n",
+        ] {
+            let table = Table::read(text).unwrap();
+            let document = Document::new("Test");
+            let preview = Preview::new(crate::Format::Table, Source::Table(table), &document);
+            let mut after = document.clone();
+            preview.apply(&mut after);
+            let d = after.devices.iter().next().unwrap();
+            assert!(!format!("{d:?}").contains("7788"), "{text}");
+            assert!(!d.owner.as_deref().unwrap_or_default().contains("svc"), "{text}");
+            assert!(d.owner.as_deref().is_none_or(|owner| owner == "Kim"), "{text}");
+        }
+        for owner in ["Kim", "IT / Helpdesk", "Kim Berg, room 12", "NORTH/kim.berg01", "Team 2026"] {
+            let table = Table::read(&format!("Name;User;OS\npc-1;{owner};Windows11Pro\n")).unwrap();
+            let mut plan = Plan::default();
+            assert_eq!(table.owner(&table.rows()[0], 2, &mut plan).as_deref(), Some(owner));
+        }
     }
 
     #[test]

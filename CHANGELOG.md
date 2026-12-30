@@ -81,6 +81,12 @@ Where everything stands: your floor plans, with your devices and racks on them.
   the one that the plan and the lists name. The list of power cords names it as well, as "not plugged in".
 - **Import a spreadsheet** takes a column such as "Used by", "User", "Assigned to" or "Person" for the owner. It says at
   the top and at the bottom which columns are not used, and before the import how many zones it will draw round sites.
+- **Import a spreadsheet** finds more columns by itself: "Mgmt address", "Management address", "IP-Adresse", "Service tag",
+  "Checked out to" and those in the device lists of NetBox, Snipe-IT, GLPI, Lansweeper and PRTG. The address for
+  management comes before any other, and a street is no longer taken for one.
+- Names to sign in with stay out of the owner: a user beside "Password", "Pass" or "Login", and "admin / …" with a
+  password behind it.
+- A list with "Name", "Hostname" and "Model" is read as devices, and no longer as ports.
 - **Import a spreadsheet** knows the words that **Paste a parts list** knows, such as "Core switch".
 - A "Tablet" in an import, in NexText or in the list of Lifelines is a tablet, so "every tablet" finds it, and
   "every smartphone" does not.
