@@ -51,6 +51,10 @@ pub enum FloorsEvent {
     Export,
     /// Show a device where it is drawn, or a rack in the rack designer.
     Show(Id),
+    /// Show what runs on a device.
+    ShowRunning(Id),
+    /// Show a room on another side.
+    ShowRoom(Id, crate::shell::Side),
     /// Files were dropped on something that lies over the drawing.
     Dropped(ExternalPaths),
     /// What the details of a device ask for.
@@ -218,6 +222,7 @@ impl Floors {
             SliderState::new().min(5.).max(100.).step(5.).default_value((plans::STRENGTH * 100.) as f32)
         });
         let inspector = cx.new(|cx| Inspector::new(session.clone(), analysis, cx));
+        inspector.update(cx, |inspector, _| inspector.on_floors = true);
         let mut events = vec![
             cx.subscribe_in(&find, window, |this, _, event, window, cx| match event {
                 InputEvent::Change => {
@@ -1139,6 +1144,22 @@ impl Floors {
             let id = spot.what.id.clone();
             cx.emit(FloorsEvent::Show(id));
         }
+    }
+
+    pub(super) fn show_running(&mut self, cx: &mut Context<Self>) {
+        if let Some(spot) = self.picked.last().and_then(|id| self.spot(id)) {
+            let id = spot.what.id.clone();
+            cx.emit(FloorsEvent::ShowRunning(id));
+        }
+    }
+
+    /// What is chosen here.
+    pub fn chosen_target(&self) -> Option<nexmap_ground::find::Target> {
+        if let Some(room) = self.room.as_ref().and_then(|id| self.outline(id)?.location_id.clone()) {
+            return Some(nexmap_ground::find::Target::Room(room));
+        }
+        let [one] = self.picked.as_slice() else { return None };
+        Some(nexmap_ground::find::Target::Thing(self.spot(one)?.what.clone()))
     }
 
     // ---- for tests ------------------------------------------------------------------

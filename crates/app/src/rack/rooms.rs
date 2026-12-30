@@ -14,6 +14,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
+use nexmap_ground::find::Target as Standing;
 use nexmap_model::{Document, Id, Location, LocationKind, Point};
 use nexmap_plan::places;
 use nexmap_rack::{
@@ -1117,7 +1118,7 @@ impl RackDesigner {
             Tool::More => {
                 let at = self.tool_point(area, Tool::More).unwrap_or(self.pointer);
                 self.choose_area(place.clone(), cx);
-                self.show_menu(at, self.room_entries(&place), window, cx);
+                self.show_menu(at, self.room_entries(&place, cx), window, cx);
             }
         }
     }
@@ -1146,13 +1147,13 @@ impl RackDesigner {
         };
         if let Some(place) = self.area.clone() {
             let at = self.floor.area_with(place.as_ref()).and_then(|i| self.tool_point(i, Tool::More));
-            return self.show_menu(on_stage(at), self.room_entries(&place), window, cx);
+            return self.show_menu(on_stage(at), self.room_entries(&place, cx), window, cx);
         }
         let rack = self.active().and_then(|i| self.floor.cabinet(i)).filter(|_| !self.space.on);
         let at = rack.map(|c| self.window_point(Point { x: c.center().x, y: c.y + c.height * 0.4 }));
         let entries = match (self.chosen(cx).is_empty(), self.rack.is_some()) {
             (false, _) => self.gear_entries(cx),
-            (_, true) => self.rack_entries(),
+            (_, true) => self.rack_entries(cx),
             _ => self.ground_entries(),
         };
         self.show_menu(on_stage(at), entries, window, cx);
@@ -1166,7 +1167,7 @@ impl RackDesigner {
                 if !self.is_picked(index) {
                     self.pick_rack(index, false, false, cx);
                 }
-                self.rack_entries()
+                self.rack_entries(cx)
             }
             Some(Hit::Device(id)) => self.choose_for_menu(id, cx),
             Some(Hit::Port(port)) => self.choose_for_menu(port.device_id, cx),
@@ -1181,7 +1182,7 @@ impl RackDesigner {
             _ => match self.room_under(at) {
                 Some(place) => {
                     self.choose_area(place.clone(), cx);
-                    self.room_entries(&place)
+                    self.room_entries(&place, cx)
                 }
                 None => self.ground_entries(),
             },
@@ -1254,8 +1255,17 @@ impl RackDesigner {
         ]
     }
 
+    /// The way to where something stands, for whoever has floors.
+    fn floor_entry(&self, target: Standing, cx: &App) -> Option<Entry> {
+        crate::between::has_floors(self.document(), cx).then(|| {
+            Entry::new(crate::between::show_words(), Icon::Location, move |_, _, cx| {
+                cx.emit(RackEvent::ShowOnFloor(target.clone()));
+            })
+        })
+    }
+
     /// Everything a room can do.
-    pub(super) fn room_entries(&self, place: &Option<Id>) -> Vec<Entry> {
+    pub(super) fn room_entries(&self, place: &Option<Id>, cx: &App) -> Vec<Entry> {
         let (add, alone, fold, export) = (place.clone(), place.clone(), place.clone(), place.clone());
         let area = self.floor.area_with(place.as_ref()).and_then(|i| self.floor.area(i));
         let some = area.is_some_and(|a| !a.racks.is_empty());
@@ -1286,6 +1296,9 @@ impl RackDesigner {
                 })
                 .keyed(act::Rename),
             );
+        }
+        if let Some(room) = place {
+            out.extend(self.floor_entry(Standing::Room(room.clone()), cx));
         }
         if area.is_some() {
             let label = if looking { "Show all rooms" } else { "Look at it alone" };
@@ -1442,7 +1455,7 @@ impl RackDesigner {
     }
 
     /// Everything the chosen racks can do.
-    fn rack_entries(&self) -> Vec<Entry> {
+    fn rack_entries(&self, cx: &App) -> Vec<Entry> {
         let racks = self.racks_meant();
         let many = racks.len() > 1;
         let mut out = Vec::new();
@@ -1478,6 +1491,11 @@ impl RackDesigner {
                 Entry::new(label, Icon::Focus, move |this, _, cx| this.show_single(single, cx))
                     .keyed(act::ToggleRow),
             );
+            if let Some(rack) = racks.first() {
+                out.extend(
+                    self.floor_entry(Standing::Thing(nexmap_model::SpotThing::rack(rack.clone())), cx),
+                );
+            }
             out.push(Entry::new("Export rack", Icon::Export, |this, _, cx| {
                 cx.emit(RackEvent::Export { rack: this.rack.clone(), list: None });
             }));
@@ -1506,11 +1524,18 @@ impl RackDesigner {
                 .keyed(act::EditPorts),
             );
         }
+        let stands = one.clone();
         if let Some(id) = one.filter(|_| drawn) {
             out.push(Entry::new("Show on diagram", Icon::Topology, move |_, _, cx| {
                 cx.emit(RackEvent::ShowOnDiagram(id.clone()));
             }));
         }
+        out.extend(
+            stands
+                .map(|id| self.floor_entry(Standing::Thing(nexmap_model::SpotThing::device(id)), cx))
+                .into_iter()
+                .flatten(),
+        );
         out.push(
             Entry::new("Take out of the rack", Icon::Export, |this, _, cx| this.unmount_selection(cx))
                 .keyed(act::Unmount),

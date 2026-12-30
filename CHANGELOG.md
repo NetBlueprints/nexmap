@@ -13,6 +13,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   the plan is drawn anew, replace it, and everything on it stays where it is.
 - **Search all floors at once** for a device, a rack, a room or somebody, by name, address or serial number. Enter goes
   there. What is not placed yet is found too, and a chosen device says what it is joined to, such as "Switch 1 port 7".
+- **Show in Whereabouts** leads from a device, a rack, a room or Lifelines to where it stands, and **Back to** returns
+  to where you were, after every link from one side to another.
 - **A safe copy leaves floor plans out** unless you want them in it, and their pictures unless you want those too. Then
   only the part that a floor shows goes along, cut out and not just hidden. **Throw the rest away** does the same in
   your own project.

@@ -719,8 +719,8 @@ fn rooms_are_merged_copied_and_put_in_order(cx: &mut TestAppContext) {
     let before = document(&session, cx);
     let name = head(&view, Some("server"), cx);
     click(cx, name, 1);
-    // Add, choose, rename, alone, close, duplicate, then merge into.
-    keys(cx, "shift-f10 down down down down down down down right enter");
+    // Add, choose, rename, alone, close, show on its floor, duplicate, then merge into.
+    keys(cx, "shift-f10 down down down down down down down down right enter");
     is_row(&session, &[("Reception", "w a b"), ("No room yet", "x")], cx);
     is_one_step(&session, &before, cx);
     keys(cx, "secondary-z");

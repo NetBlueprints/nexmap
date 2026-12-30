@@ -149,6 +149,8 @@ commands! {
         "Go to the diagram" Topology Project "network designer switch" => k::OpenDiagram;
         "Go to what runs here" Isometric Project "lifelines services plan docker virtual machines what stops if dependencies switch" => k::OpenServices;
         "Go to the floors" Location Project "whereabouts floor plan plans rooms building where things stand switch" => k::OpenFloors;
+        "Show where it stands" Location Project "whereabouts floor plan room place find locate" => k::ShowOnFloor;
+        "Go back to where you came from" ArrowLeft Project "previous side return link" => k::GoBack;
         "Go to the racks" Rack Project "rack designer cabinet switch" => k::OpenRacks;
         "Present" Fullscreen Project "presentation full screen slideshow show read-only" => k::Present;
         "Topology outline" Docs Project "text list screen reader accessibility read summary" => k::ShowOutline;

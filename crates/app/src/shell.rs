@@ -103,6 +103,8 @@ pub(crate) struct Design {
     /// The person asked for that side.
     pub with_floors: bool,
     pub showing: Side,
+    /// The sides that links led away from, the last one last.
+    pub(crate) came: Vec<crate::between::Left>,
     filing: Filing,
     /// The design as it was when the person chose to leave without keeping it. Anything
     /// drawn after that is asked about again.
@@ -1368,22 +1370,22 @@ impl Shell {
                 WorkbenchEvent::Save => this.save(&Save, window, cx),
                 WorkbenchEvent::ChooseVersion => this.show_history(window, cx),
                 WorkbenchEvent::Export => this.export(window, cx),
-                WorkbenchEvent::OpenRack(rack) => {
+                WorkbenchEvent::OpenRack(rack) => this.led(window, cx, |this, window, cx| {
                     this.turn_to(Side::Racks, window, cx);
                     if let Stage::Design(design) = &this.stage
                         && let Some(racks) = &design.racks
                     {
                         racks.update(cx, |racks, cx| racks.show_rack(rack.clone(), cx));
                     }
-                }
-                WorkbenchEvent::WithoutPower(gear) => {
+                }),
+                WorkbenchEvent::WithoutPower(gear) => this.led(window, cx, |this, window, cx| {
                     this.turn_to(Side::Racks, window, cx);
                     if let Stage::Design(design) = &this.stage
                         && let Some(racks) = &design.racks
                     {
                         racks.update(cx, |racks, cx| racks.show_suggested(gear, cx));
                     }
-                }
+                }),
                 WorkbenchEvent::Configs => this.export_as(transfer::Kind::Configs, window, cx),
                 WorkbenchEvent::EditPorts(device) => this.edit_ports(device.clone(), window, cx),
                 WorkbenchEvent::Labels => this.export_as(transfer::Kind::Labels, window, cx),
@@ -1412,6 +1414,7 @@ impl Shell {
             floors: None,
             with_floors: false,
             showing: Side::Diagram,
+            came: Vec::new(),
             filing: Filing::default(),
             given_up: None,
             logo: Box::default(),
@@ -1439,6 +1442,10 @@ impl Shell {
     /// Shows the diagram or the racks of the open project.
     pub fn turn_to(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
         let Stage::Design(design) = &mut self.stage else { return };
+        // Whoever goes to a side by themselves was not led there.
+        if side != design.showing {
+            design.came.clear();
+        }
         design.showing = side;
         match side {
             Side::Diagram => {
@@ -1478,11 +1485,14 @@ impl Shell {
                             |this, _, event: &RackEvent, window, cx| match event {
                                 RackEvent::GoHome => this.go_home(window, cx),
                                 RackEvent::Save => this.save(&Save, window, cx),
-                                RackEvent::ShowOnDiagram(id) => {
+                                RackEvent::ShowOnDiagram(id) => this.led(window, cx, |this, window, cx| {
                                     this.turn_to(Side::Diagram, window, cx);
                                     if let Stage::Design(design) = &this.stage {
                                         design.session.update(cx, |s, cx| s.reveal(vec![id.clone()], cx));
                                     }
+                                }),
+                                RackEvent::ShowOnFloor(target) => {
+                                    this.show_on_floor(Some(target.clone()), window, cx);
                                 }
                                 RackEvent::EditPorts(device) => {
                                     this.edit_ports(device.clone(), window, cx);
@@ -1530,8 +1540,10 @@ impl Shell {
                 let document = design.session.read(cx).document();
                 let device = document.devices.get(id.as_str());
                 let racked = device.is_some_and(nexmap_engine::topology::is_parked);
-                self.turn_to(if racked { Side::Racks } else { Side::Diagram }, window, cx);
-                self.show_object(id.clone(), window, cx);
+                self.led(window, cx, |this, window, cx| {
+                    this.turn_to(if racked { Side::Racks } else { Side::Diagram }, window, cx);
+                    this.show_object(id.clone(), window, cx);
+                });
             }
         }
     }
@@ -1548,7 +1560,11 @@ impl Shell {
             FloorsEvent::Save => self.save(&Save, window, cx),
             FloorsEvent::Export => self.export(window, cx),
             FloorsEvent::Dropped(paths) => self.dropped(paths.paths(), window, cx),
-            FloorsEvent::Show(id) => self.show_object(id.clone(), window, cx),
+            FloorsEvent::Show(id) => {
+                self.led(window, cx, |this, window, cx| this.show_object(id.clone(), window, cx));
+            }
+            FloorsEvent::ShowRunning(id) => self.show_running(id.clone(), window, cx),
+            FloorsEvent::ShowRoom(room, side) => self.show_room(room.clone(), *side, window, cx),
             FloorsEvent::Details(event) => {
                 let Stage::Design(design) = &self.stage else { return };
                 let (diagram, session) = (design.diagram.clone(), design.session.read(cx));
@@ -1560,7 +1576,7 @@ impl Shell {
                 }
                 // The others open something that stands beside the diagram.
                 if !matches!(event, InspectorEvent::Labels) {
-                    self.turn_to(Side::Diagram, window, cx);
+                    self.led(window, cx, |this, window, cx| this.turn_to(Side::Diagram, window, cx));
                 }
                 diagram.update(cx, |diagram, cx| diagram.heard_details(event, cx));
             }
@@ -1619,7 +1635,7 @@ impl Shell {
         if self.is_busy(window, cx) || self.presentation().is_some() {
             return;
         }
-        self.turn_to(Side::Diagram, window, cx);
+        self.led(window, cx, |this, window, cx| this.turn_to(Side::Diagram, window, cx));
         if let Some(diagram) = self.diagram() {
             diagram.update(cx, |diagram, cx| diagram.ask_what_helps(window, cx));
         }
@@ -2712,6 +2728,7 @@ impl Shell {
         let name = document.project.name.clone();
         let logo = design.logo.badge("title-logo", &document, cx.theme().title_bar, (84., 20.), window, cx);
         let design_showing = design.showing;
+        let from = design.came.last().map(|left| left.side);
         let bar = bar.children(logo).child(div().min_w_0().max_w(px(260.)).truncate().child(name));
         // The title bar would take a press for the start of a drag.
         let hold = |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
@@ -2753,6 +2770,39 @@ impl Shell {
                     .on_mouse_down(MouseButton::Left, hold)
                     .on_click(cx.listener(move |this, _, window, cx| this.add_side(other, window, cx)))
             };
+        // Where a link was followed, one may go back to where that was.
+        let bar = bar.children(from.map(|side| {
+            let wide = f32::from(window.viewport_size().width) >= 1080.;
+            let words = format!("Back to {}", crate::between::called(side));
+            let says = format!(
+                "{words} ({})",
+                if cfg!(target_os = "macos") { "Cmd Shift B" } else { "Ctrl Shift B" }
+            );
+            div()
+                .id("go-back")
+                .debug_selector(|| "go-back".into())
+                .role(Role::Button)
+                .aria_label(words.clone())
+                .tab_index(0)
+                .occlude()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1()
+                .h(px(22.))
+                .px_2()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(cx.theme().title_bar_border)
+                .cursor_pointer()
+                .hover(|el| el.bg(cx.theme().muted).text_color(cx.theme().foreground))
+                .focus_visible(|el| el.border_color(cx.theme().ring))
+                .child(icon(Icon::ArrowLeft).size(px(12.)))
+                .when(wide, |el| el.child(words))
+                .tooltip(crate::home::pieces::tip(says))
+                .on_mouse_down(MouseButton::Left, hold)
+                .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx)))
+        }));
         const STANDS: &str = "Draw the floors, and see where everything stands";
         const RUNS: &str = "Say what runs on these machines, and see what stops when one fails";
         // What the design has one of, and what it could have besides.
@@ -2901,6 +2951,14 @@ impl Render for Shell {
                 if !this.is_behind(window, cx) {
                     this.go_home(window, cx);
                 }
+            }))
+            .on_action(cx.listener(|this, _: &crate::keys::GoBack, window, cx| this.go_back(window, cx)))
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, window, cx| this.go_back(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &crate::keys::ShowOnFloor, window, cx| {
+                this.show_on_floor(None, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowHistory, window, cx| this.show_history(window, cx)))
             .on_action(cx.listener(|this, _: &CompareFile, window, cx| {

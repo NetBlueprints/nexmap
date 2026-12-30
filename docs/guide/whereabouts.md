@@ -96,6 +96,14 @@ What stands on a floor comes first, each with its floor and room. What is not pl
 - A device in a rack is where its rack is, and NexMap says at which unit.
 - Somebody is found at the devices they use, or in their room.
 
+### From the other sides, and back
+
+**Show in Whereabouts** leads from the other sides to where a thing stands: in the menu of a right click and in the details of a device, a rack or a room, and in Lifelines also of a service or of people. In the rooms of Lifelines it is a button at the top. The command **Show where it stands** does it for what is chosen.
+
+From here, **On the diagram** and **Open in Racks** go the other way, and **In Lifelines** shows what runs on a machine or what a room looks like there.
+
+After following such a link, **Back to** beside the name of the project returns you to where you were. The command is **Go back to where you came from** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>), and the back button of a mouse does it too.
+
 ### What it is joined to
 
 Choose a device, and **Joined to** at the right says where its cables go, such as `Switch 1 port 7`. Cables are followed through patch panels. Click one to go to the device at the other end.

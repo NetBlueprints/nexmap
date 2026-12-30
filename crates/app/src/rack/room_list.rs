@@ -574,7 +574,7 @@ impl RackDesigner {
                         tool(key("room-more", &id), Icon::More, format!("More for {name}"), false)
                             .debug_selector(|| format!("room-more-{name}"))
                             .dropdown_menu(move |menu, window, cx| {
-                                let entries = this.upgrade().map(|t| t.read(cx).room_entries(&more));
+                                let entries = this.upgrade().map(|t| t.read(cx).room_entries(&more, cx));
                                 fill(menu.min_w(px(210.)), entries.unwrap_or_default(), &this, window, cx)
                             }),
                     ),

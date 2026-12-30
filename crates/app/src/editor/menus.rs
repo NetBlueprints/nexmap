@@ -83,6 +83,7 @@ impl Canvas {
         let layers: Vec<(Id, String)> =
             session.document().layers.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
         let between = session.links_between_selected();
+        let stands = crate::between::has_floors(session.document(), cx);
         let any_links = !session.document().links.is_empty();
         let (focus, this) = (self.focus.clone(), cx.entity());
         let entity = self.session.clone();
@@ -129,8 +130,16 @@ impl Canvas {
                         menu = menu
                             .menu_with_icon("Rename", icon(Icon::Edit), Box::new(Rename))
                             .menu_with_icon("Add a backup beside it", icon(Icon::Copy), Box::new(AddTwin))
-                            .menu_with_icon("Add a task", icon(Icon::Tasks), Box::new(AddTask))
-                            .separator();
+                            .menu_with_icon("Add a task", icon(Icon::Tasks), Box::new(AddTask));
+                        if stands {
+                            let words = crate::between::show_words();
+                            menu = menu.menu_with_icon(
+                                words,
+                                icon(Icon::Location),
+                                Box::new(crate::keys::ShowOnFloor),
+                            );
+                        }
+                        menu = menu.separator();
                     }
                     if count > 1 {
                         menu = menu.submenu_with_icon(

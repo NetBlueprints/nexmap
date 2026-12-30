@@ -23,7 +23,9 @@ use nexmap_art::{
     Pt,
     solid::{project, round_rect},
 };
-use nexmap_model::Document;
+use nexmap_ground::find::Target as Standing;
+use nexmap_model::{Document, Id};
+
 use nexmap_rack::solid::Room;
 use nexmap_running::{
     cut::Ways,
@@ -264,6 +266,28 @@ impl Rooms {
         if let Some(at) = at {
             self.go(at, cx);
         }
+    }
+
+    /// The machine that is pointed at, or else the room, as something that stands on a floor.
+    pub fn stands(&self) -> Option<Standing> {
+        if let Some(Aim::Node(node)) = self.hover
+            && let Some(device) = self.net.nodes.get(node).and_then(|n| n.device.clone())
+        {
+            return Some(Standing::Thing(nexmap_model::SpotThing::device(device)));
+        }
+        let (block, document) = (self.blocks.get(self.at)?, self.design.document.as_ref()?);
+        let all = (0..self.design.things.len()).filter(|i| block.holds(&self.design, *i));
+        let own = all.filter_map(|i| document.devices.get(self.design.things[i].key.device()?.as_str()));
+        let rooms: Vec<Id> = own
+            .filter_map(|d| {
+                let rack = || document.rack_of(d)?.location_id.clone();
+                d.location_id.clone().or_else(rack)
+            })
+            .collect();
+        // One that is drawn, if any is.
+        let drawn = |id: &&Id| document.room_outlines.iter().any(|o| o.location_id.as_ref() == Some(id));
+        let room = rooms.iter().find(drawn).or_else(|| rooms.first())?;
+        Some(Standing::Room(room.clone()))
     }
 
     pub fn set_save_note(&mut self, note: Option<(Tone, SharedString)>, cx: &mut Context<Self>) {
@@ -886,6 +910,7 @@ impl Rooms {
         let tight = f32::from(window.viewport_size().width) < 900.;
         let line = || div().w(px(1.)).h(px(20.)).mx_1().flex_none().bg(border);
         let session = self.session.read(cx);
+        let stands = crate::between::has_floors(session.document(), cx) && self.stands().is_some();
         let letters = session.document().project.name.chars().count() as f32;
         let unsaved = session.has_unsaved_changes();
         let (undo, redo) = (session.editor().undo_label().is_some(), session.editor().redo_label().is_some());
@@ -973,6 +998,15 @@ impl Rooms {
                 )
             })
             .child(div().flex_1())
+            .when(stands, |el| {
+                el.child(
+                    icon_button("rooms-floor", Icon::Location, crate::between::show_words())
+                        .debug_selector(|| "rooms-floor".into())
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(crate::keys::ShowOnFloor), cx);
+                        }),
+                )
+            })
             .when(!tight, |el| {
                 el.child(icon_button("rooms-undo", Icon::Undo, "Undo").disabled(!undo).on_click(cx.listener(
                     |this, _, _, cx| {

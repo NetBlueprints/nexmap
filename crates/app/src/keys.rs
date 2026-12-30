@@ -20,6 +20,8 @@ actions!(
         OpenRacks,
         OpenServices,
         OpenFloors,
+        ShowOnFloor,
+        GoBack,
         AddRackGear,
         OpenPalette,
         OpenSettings,

@@ -13,14 +13,16 @@ use gpui_kit::{
 use nexmap_art::Icon;
 use nexmap_engine::LengthUnit;
 use nexmap_ground::{lay, placing, plans, units};
-use nexmap_model::{Id, Rack, RoomOutline, Spot, SpotKind};
+use nexmap_model::{Id, Rack, RoomOutline, Spot, SpotKind, SpotThing};
 use nexmap_plan::text::plural;
 
-use super::view::{Floors, offer_of};
+use super::view::{Floors, FloorsEvent, offer_of};
 use crate::{
     assets::icon,
     editor::fields::{self, Field, Pick, choice},
     home::pieces::{icon_button, quiet},
+    settings,
+    shell::Side,
     ui::{eyebrow, figures},
 };
 
@@ -122,6 +124,12 @@ impl Floors {
         let offer = offer_of(&self.doc, &spot.what).is_some() && self.offers.is_empty();
         let (what, rack) = (spot.what.clone(), spot.what.kind == SpotKind::Rack);
         let device = self.doc.devices.get(what.id.as_str()).filter(|_| !rack).cloned();
+        // Something runs on it, or somebody works at it.
+        let runs = device.as_ref().is_some_and(|device| {
+            let on = |target: &nexmap_model::Target| target.id.as_ref() == Some(&device.id);
+            self.doc.services.iter().any(|s| s.runs_on.iter().any(on))
+                || self.doc.people.iter().any(|p| p.devices.contains(&device.id))
+        });
         let joined = device.map(|device| self.joined_to(&device, cx));
         section()
             .gap_2()
@@ -143,6 +151,7 @@ impl Floors {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_1p5()
                     .child(
                         if rack {
@@ -154,6 +163,16 @@ impl Floors {
                         .flex_1()
                         .on_click(cx.listener(|this, _, _, cx| this.show_drawn(cx))),
                     )
+                    .when(runs, |el| {
+                        let words = format!("In {}", crate::running::name());
+                        el.child(
+                            button("spot-runs", Icon::Isometric, words)
+                                .tooltip("Show what runs on it, and who works at it")
+                                .flex_1()
+                                .min_w(px(110.))
+                                .on_click(cx.listener(|this, _, _, cx| this.show_running(cx))),
+                        )
+                    })
                     .child(
                         button("spot-off", Icon::Unpin, "Take off")
                             .tooltip("Take it off the plan. It stays in the project.")
@@ -244,6 +263,12 @@ impl Floors {
             let all = placing::not_placed(&self.doc, self.plan.as_ref(), Some(id));
             all.iter().filter(|w| !w.nowhere && placing::belongs(&self.doc, &w.what, id)).count()
         });
+        let racks = place.as_ref().is_some_and(|id| {
+            self.doc.racks.iter().any(|r| placing::belongs(&self.doc, &SpotThing::rack(r.id.clone()), id))
+        });
+        let lifelines = settings::with(cx, |s| s.services) || !self.doc.services.is_empty();
+        let devices =
+            lifelines && place.as_ref().is_some_and(|id| !placing::devices_in(&self.doc, id).is_empty());
         let twice = self
             .doc
             .room_outlines
@@ -267,6 +292,28 @@ impl Floors {
                     plain("room-put-all", Icon::Location, words)
                         .primary()
                         .on_click(cx.listener(|this, _, _, cx| this.put_all(cx))),
+                )
+            })
+            .when(racks || devices, |el| {
+                let to = |id: &'static str, glyph: Icon, words: String, side: Side| {
+                    let room = place.clone();
+                    button(id, glyph, words).flex_1().on_click(cx.listener(move |_, _, _, cx| {
+                        if let Some(room) = room.clone() {
+                            cx.emit(FloorsEvent::ShowRoom(room, side));
+                        }
+                    }))
+                };
+                let lifelines = format!("In {}", crate::running::name());
+                el.child(
+                    div()
+                        .flex()
+                        .gap_1p5()
+                        .when(racks, |el| {
+                            el.child(to("room-racks", Icon::Rack, "Open in Racks".into(), Side::Racks))
+                        })
+                        .when(devices, |el| {
+                            el.child(to("room-lifelines", Icon::Isometric, lifelines, Side::Services))
+                        }),
                 )
             })
             .child(

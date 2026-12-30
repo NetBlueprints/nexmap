@@ -4,6 +4,7 @@ pub mod app;
 pub mod assets;
 pub mod audio;
 pub mod beneath;
+mod between;
 pub mod clipboard;
 pub mod editor;
 #[cfg(feature = "frames")]

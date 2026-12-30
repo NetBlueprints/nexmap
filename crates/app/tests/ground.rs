@@ -20,6 +20,7 @@ use nexmap_ground::{plans, samples};
 use nexmap_images::worker;
 use nexmap_library::{Library, NewProject, Places};
 use nexmap_model::{Document, Id, SpotThing};
+use nexmap_running::plan::Key;
 use serde_json::json;
 
 struct Bench {
@@ -829,4 +830,100 @@ fn a_device_says_what_it_is_joined_to(cx: &mut TestAppContext) {
     assert!(joined(cx).is_empty() && bounds(cx, "no-cable").is_some());
     choose(cx, "spot-camera");
     assert!(bounds(cx, "no-cable").is_some() && bounds(cx, "joined-0").is_some(), "a line is no cable");
+}
+
+/// The office with a service on a device, and somebody in the kitchen.
+fn linked() -> Document {
+    use nexmap_model::{Person, PersonKind, Service, Target};
+    let mut doc = peopled();
+    let service = Service::new("Door log");
+    doc.services.insert(Service {
+        id: "log".into(),
+        runs_on: vec![Target::device("desk-1".into())],
+        ..service
+    });
+    let kim = Person::new("Kim", PersonKind::Person);
+    doc.people.insert(Person { id: "kim".into(), location_id: Some("kitchen".into()), ..kim });
+    doc
+}
+
+#[gpui_kit::test]
+fn a_link_leads_to_the_floor_from_every_side_and_back_again(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, linked());
+    let floors = bench.floors(cx);
+    let shell = bench.shell.clone();
+    let showing = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.showing().unwrap());
+    let from = |cx: &mut VisualTestContext| shell.read_with(cx, |s, _| s.came_from());
+    let picked = |cx: &mut VisualTestContext| floors.read_with(cx, |f, _| f.picked().to_vec());
+    let session = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).session.clone())
+    };
+    let where_it_stands = |cx: &mut VisualTestContext| {
+        cx.dispatch_action(nexmap_app::keys::ShowOnFloor);
+        settle(cx);
+    };
+    let session = session(cx);
+
+    // From a device on the diagram, and back with the key. It is still chosen there.
+    press(cx, "secondary-shift-d");
+    session.update(cx, |s, cx| s.reveal(vec!["camera-2".into()], cx));
+    settle(cx);
+    assert!(from(cx).is_none(), "a side that one goes to by oneself leads nowhere back");
+    click(cx, "show-on-floor");
+    assert_eq!((showing(cx), picked(cx)), (Side::Floors, vec!["spot-camera-2".into()]));
+    assert_eq!(from(cx), Some(Side::Diagram));
+    press(cx, "secondary-shift-b");
+    assert_eq!((showing(cx), from(cx)), (Side::Diagram, None));
+    assert_eq!(session.read_with(cx, |s, _| s.selection().clone()), [Id::from("camera-2")].into());
+
+    // From a rack and a room in the racks, and back with the button.
+    press(cx, "secondary-shift-r");
+    let racks = shell.read_with(cx, |s, _| s.racks()).unwrap();
+    racks.update(cx, |r, cx| r.show_rack("rack-2".into(), cx));
+    settle(cx);
+    where_it_stands(cx);
+    assert_eq!(picked(cx), ["spot-rack-2".into()]);
+    click(cx, "go-back");
+    assert_eq!(showing(cx), Side::Racks);
+    racks.update(cx, |r, cx| r.go_to_room(Some("server".into()), cx));
+    settle(cx);
+    click(cx, "area-show-floor");
+    assert_eq!(floors.read_with(cx, |f, _| f.chosen_room().cloned()), Some("outline-server".into()));
+    // On from there to another side, and both steps back.
+    click(cx, "room-lifelines");
+    assert_eq!((showing(cx), from(cx)), (Side::Services, Some(Side::Floors)));
+    let running = shell.read_with(cx, |s, _| s.running()).unwrap();
+    assert!(running.read_with(cx, |r, _| r.rooms().is_some()));
+    press(cx, "secondary-shift-b");
+    press(cx, "secondary-shift-b");
+    assert_eq!((showing(cx), from(cx)), (Side::Racks, None));
+
+    // A service stands where its machine does, and somebody in their room.
+    let of = |cx: &mut VisualTestContext, key: Key| {
+        press(cx, "secondary-shift-m");
+        running.update(cx, |r, cx| r.reveal(&key, cx));
+        settle(cx);
+        where_it_stands(cx);
+    };
+    of(cx, Key::Service("log".into()));
+    assert_eq!(picked(cx), ["spot-desk-1".into()]);
+    click(cx, "spot-runs");
+    assert_eq!(showing(cx), Side::Services);
+    of(cx, Key::Person("kim".into()));
+    assert_eq!(floors.read_with(cx, |f, _| f.chosen_room().cloned()), Some("outline-kitchen".into()));
+    // From the rooms of Lifelines.
+    press(cx, "secondary-shift-m");
+    cx.update(|window, cx| running.update(cx, |r, cx| r.go_to_rooms(window, cx)));
+    settle(cx);
+    click(cx, "rooms-floor");
+    assert_eq!(showing(cx), Side::Floors);
+    assert!(floors.read_with(cx, |f, _| f.chosen_room().is_some()));
+
+    // What is on no floor is taken up, and nothing has changed on the way.
+    press(cx, "secondary-shift-d");
+    session.update(cx, |s, cx| s.reveal(vec!["screen".into()], cx));
+    settle(cx);
+    where_it_stands(cx);
+    assert_eq!(floors.read_with(cx, |f, _| f.holding().cloned()), Some(device("screen")));
+    assert!(!session.read_with(cx, |s, _| s.has_unsaved_changes()));
 }

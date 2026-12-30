@@ -226,6 +226,10 @@ pub fn menus(scope: Scope, alone: bool, offered: Offered) -> Vec<Menu> {
     }
     if (diagram || racks || plan) && offered.floors {
         view.push(item(crate::ground::name(), Box::new(k::OpenFloors)));
+        view.push(item("Show Where It Stands", Box::new(k::ShowOnFloor)));
+    }
+    if design {
+        view.push(item("Back to Where You Came From", Box::new(k::GoBack)));
     }
     if design {
         view.extend([

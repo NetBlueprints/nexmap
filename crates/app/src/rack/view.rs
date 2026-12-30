@@ -16,6 +16,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_engine::LengthUnit;
+use nexmap_ground::find::Target as Standing;
 use nexmap_model::{Device, Document, Id, Point, PortRef, RackCable, Rect};
 use nexmap_rack::{
     Feed, Side, Width,
@@ -58,6 +59,8 @@ pub enum RackEvent {
     Save,
     /// Show one device in the network diagram.
     ShowOnDiagram(Id),
+    /// Show where a device, a rack or a room stands.
+    ShowOnFloor(Standing),
     /// Open the ports and parts of one device.
     EditPorts(Id),
     /// Hand off one rack, or all of them: the drawing, or the list that is open.
@@ -541,6 +544,15 @@ impl RackDesigner {
             self.session.read(cx).selection().iter().filter_map(|id| self.floor.device(id)).collect();
         chosen.sort_by(|a, b| a.rack_id.cmp(&b.rack_id).then(b.ru.cmp(&a.ru)).then(a.id.cmp(&b.id)));
         chosen
+    }
+
+    /// The rack or the room that is chosen, as something that stands on a floor.
+    pub fn stands(&self) -> Option<Standing> {
+        if let Some(room) = &self.area {
+            return Some(Standing::Room(room.clone()?));
+        }
+        let rack = if self.picked.len() == 1 { self.picked.first() } else { self.rack.as_ref() };
+        rack.map(|id| Standing::Thing(nexmap_model::SpotThing::rack(id.clone())))
     }
 
     pub(super) fn active(&self) -> Option<usize> {

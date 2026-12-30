@@ -14,6 +14,7 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 use nexmap_engine::{LengthUnit, fit::check_ports, topology::Belongs};
+use nexmap_ground::find::Target as Standing;
 use nexmap_model::{
     Airflow, Device, DeviceType, Id, Interface, Lifecycle, Mount, PortRef, PowerFeed, Rack, RackAccessory,
 };
@@ -1002,6 +1003,19 @@ impl RackDesigner {
                                 cx.emit(RackEvent::ShowOnDiagram(target.clone()));
                             }),
                         ),
+                    )
+                })
+                .when(crate::between::has_floors(self.document(), cx), |el| {
+                    let what = Standing::Thing(nexmap_model::SpotThing::device(id.clone()));
+                    el.child(
+                        Button::new("rack-show-floor")
+                            .debug_selector(|| "rack-show-floor".into())
+                            .outline()
+                            .small()
+                            .label(crate::between::show_words())
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(RackEvent::ShowOnFloor(what.clone()));
+                            })),
                     )
                 })
                 .when(!on_diagram && !self.alone, |el| {

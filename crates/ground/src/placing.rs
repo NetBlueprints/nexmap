@@ -59,6 +59,15 @@ pub fn belongs(doc: &Document, what: &SpotThing, room: &Id) -> bool {
     place(doc, what).is_some_and(|at| location_chain(doc, at).iter().any(|l| l.id == *room))
 }
 
+/// The devices of a room, with those in its racks.
+pub fn devices_in(doc: &Document, room: &Id) -> Vec<Id> {
+    let here = |d: &&Device| {
+        belongs(doc, &SpotThing::device(d.id.clone()), room)
+            || doc.rack_of(d).is_some_and(|rack| belongs(doc, &SpotThing::rack(rack.id.clone()), room))
+    };
+    doc.devices.iter().filter(here).map(|d| d.id.clone()).collect()
+}
+
 /// What to ask about a thing that stands at a point of a plan.
 pub fn offer(doc: &Document, what: &SpotThing, plan: &Id, at: Point) -> Offer {
     let room = doc.outline_at(plan, at).and_then(|o| o.location_id.as_ref());

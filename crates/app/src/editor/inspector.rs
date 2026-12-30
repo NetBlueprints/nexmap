@@ -73,6 +73,8 @@ pub struct Inspector {
     /// The tasks that go with the design, once it is in a project.
     tasks: Option<Entity<Watcher>>,
     sprites: Rc<RefCell<Sprites>>,
+    /// It is beside the floors, which show where a thing stands themselves.
+    pub on_floors: bool,
     rules: Entity<RuleNotes>,
     folded: Vec<&'static str>,
     pub(super) all_ports: bool,
@@ -146,6 +148,7 @@ impl Inspector {
             tasks: None,
             rules,
             sprites: Rc::default(),
+            on_floors: false,
             // Closed at first, because most devices leave them empty.
             folded: vec!["Rack", "Asset"],
             all_ports: false,
@@ -394,7 +397,7 @@ impl Inspector {
             line.into(),
             cx,
         )];
-        out.push(self.papers(&display_name(device).to_owned().into(), cx));
+        out.push(self.papers(&display_name(device).to_owned().into(), !self.on_floors, cx));
         out.extend(self.findings(&device.id, cx));
         let tasks = watch::list(self.tasks.as_ref(), Some(&device.id), cx);
         if !tasks.is_empty() {
@@ -524,7 +527,7 @@ impl Inspector {
     }
 
     /// What can be made for a device: its configuration and its labels.
-    fn papers(&self, name: &SharedString, cx: &mut Context<Self>) -> AnyElement {
+    fn papers(&self, name: &SharedString, stands: bool, cx: &mut Context<Self>) -> AnyElement {
         let button = |id: &'static str, glyph: Icon, label: &'static str, event: InspectorEvent| {
             Button::new(id)
                 .outline()
@@ -534,8 +537,10 @@ impl Inspector {
                 .accessibility_label(format!("{label} for {name}"))
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
         };
+        let stands = stands && crate::between::has_floors(self.session.read(cx).document(), cx);
         div()
             .flex()
+            .flex_wrap()
             .gap_1p5()
             .px_3()
             .py_2()
@@ -543,6 +548,20 @@ impl Inspector {
             .border_color(cx.theme().border)
             .child(button("config", Icon::Terminal, "Starter config", InspectorEvent::Config))
             .child(button("labels", Icon::QrLabel, "Labels", InspectorEvent::Labels))
+            .when(stands, |el| {
+                el.child(
+                    Button::new("show-on-floor")
+                        .debug_selector(|| "show-on-floor".into())
+                        .outline()
+                        .xsmall()
+                        .icon(icon(Icon::Location))
+                        .label(crate::ground::name())
+                        .tooltip("Show where it stands")
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(crate::keys::ShowOnFloor), cx);
+                        }),
+                )
+            })
             .into_any_element()
     }
 
@@ -1762,7 +1781,7 @@ impl Inspector {
                 ])
                 .collect();
             let title = SharedString::from(format!("{} devices", devices.len()));
-            out.push(self.papers(&title, cx));
+            out.push(self.papers(&title, false, cx));
             out.push(self.section("Devices", None, |_| shared, cx));
         }
         let (name, wires) = if links.is_empty() { ("Links between them", between) } else { ("Links", links) };

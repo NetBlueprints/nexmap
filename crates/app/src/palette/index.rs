@@ -9,6 +9,7 @@ use nexmap_engine::{
     rules::{find_restated, parse_rule, rule_label},
     topology::display_name,
 };
+use nexmap_ground::{find::Target, plans};
 use nexmap_library::{SearchHit, Side, Status};
 use nexmap_model::{CustomRule, Document, Id};
 use nexmap_plan::templates::{self, TEMPLATES};
@@ -32,6 +33,8 @@ pub enum Choice {
     /// Show a service, or somebody who uses one.
     Thing(Id),
     View(Id),
+    /// A floor or a room, where it is drawn.
+    Stands(Target),
     Rack(Id),
     /// Keep a rule, read from what was typed.
     Rule(Box<CustomRule>),
@@ -232,7 +235,7 @@ impl Around {
         if !self.lifelines && (command.begins_lifelines() || to_lifelines) {
             return false;
         }
-        let to_floors = command.name() == "app::OpenFloors" && !self.has_floors;
+        let to_floors = ["app::OpenFloors", "app::ShowOnFloor"].contains(&command.name()) && !self.has_floors;
         if !self.floors && (command.begins_floors() || to_floors) {
             return false;
         }
@@ -320,6 +323,28 @@ impl Index {
                     "Rack",
                     &place,
                 )
+            }));
+            entries.extend(document.floor_plans.iter().map(|plan| {
+                let (name, target) = (plans::told_apart(document, plan), Target::Floor(plan.id.clone()));
+                Entry::new(Choice::Stands(target), Group::Places, Icon::Layers, name, "Floor", "plan storey")
+            }));
+            let mut drawn = HashSet::new();
+            entries.extend(document.room_outlines.iter().filter_map(|outline| {
+                let room = document.locations.get(outline.location_id.as_ref()?.as_str())?;
+                let plan = document.floor_plans.get(outline.floor_plan_id.as_str())?;
+                let target = Target::Room(room.id.clone());
+                let detail = format!("Room, {}", plans::told_apart(document, plan));
+                drawn.insert(room.id.clone()).then(|| {
+                    let code = room.code.as_deref().unwrap_or_default();
+                    Entry::new(
+                        Choice::Stands(target),
+                        Group::Places,
+                        Icon::Shape,
+                        room.name.clone(),
+                        detail,
+                        code,
+                    )
+                })
             }));
             entries.extend(document.devices.iter().map(device));
             let known = |s: &nexmap_model::Service| {

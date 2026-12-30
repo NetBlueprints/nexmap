@@ -396,6 +396,15 @@ impl Plan {
                 )
             })
             .child(div().flex_1())
+            .when(machine && crate::between::has_floors(self.session.read(cx).document(), cx), |el| {
+                el.child(
+                    icon_button("plan-one-floor", Icon::Location, crate::between::show_words()).on_click(
+                        |_, window, cx| {
+                            window.dispatch_action(Box::new(crate::keys::ShowOnFloor), cx);
+                        },
+                    ),
+                )
+            })
             .when(machine, |el| {
                 el.child(
                     icon_button("plan-one-drawn", Icon::Topology, "Show where it is drawn")

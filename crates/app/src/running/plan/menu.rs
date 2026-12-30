@@ -86,6 +86,9 @@ impl Plan {
         let holds = own.is_none_or(|t| matches!(t.is, Is::Host | Is::Machine(_)));
         let some = own.is_some();
         let kept = own.is_some_and(|t| !matches!(t.key, Key::Mains | Key::Internet | Key::Nowhere));
+        let person = own.is_some_and(|t| matches!(t.key, Key::Person(_)));
+        let floors = crate::between::has_floors(self.session.read(cx).document(), cx);
+        let stands = floors && (machine || service || person);
         let menu = PopupMenu::build(window, cx, move |menu, _, _| {
             let mut menu = menu.action_context(focus).min_w(px(230.));
             let add = if some && holds { "Add a service on it\u{2026}" } else { "Add a service\u{2026}" };
@@ -125,6 +128,10 @@ impl Plan {
                     icon(Icon::Topology),
                     Box::new(act::ShowDrawn),
                 );
+            }
+            if stands {
+                let words = crate::between::show_words();
+                menu = menu.menu_with_icon(words, icon(Icon::Location), Box::new(crate::keys::ShowOnFloor));
             }
             if kept {
                 menu = menu.separator().menu_with_icon("Delete", icon(Icon::Trash), Box::new(act::Delete));

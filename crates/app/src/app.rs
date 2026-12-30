@@ -5,6 +5,7 @@ use gpui_kit::{
     component::{ActiveTheme as _, WindowExt as _, notification::Notification},
     *,
 };
+use nexmap_ground::find::Target as Standing;
 use nexmap_library::MatchKind;
 use nexmap_model::Id;
 use nexmap_running::plan::Key;
@@ -50,6 +51,7 @@ pub fn init(cx: &mut App) {
             ("secondary-shift-d", Box::new(OpenDiagram)),
             ("secondary-shift-m", Box::new(OpenServices)),
             ("secondary-shift-w", Box::new(OpenFloors)),
+            ("secondary-shift-b", Box::new(keys::GoBack)),
             ("secondary-shift-o", Box::new(ShowOutline)),
             ("secondary-e", Box::new(editor::Export)),
             ("secondary-i", Box::new(editor::Import)),
@@ -143,8 +145,15 @@ impl Shell {
         self.front.showing.as_ref().map(|s| s.view.clone())
     }
 
-    fn design(&self) -> Option<&Design> {
+    pub(crate) fn design(&self) -> Option<&Design> {
         match &self.stage {
+            Stage::Design(design) => Some(design),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn design_mut(&mut self) -> Option<&mut Design> {
+        match &mut self.stage {
             Stage::Design(design) => Some(design),
             _ => None,
         }
@@ -296,13 +305,14 @@ impl Shell {
                 diagram
                     .update(cx, |diagram, cx| diagram.insert_template(key, palette::template_name(key), cx));
             }
-            Choice::Device(id) => self.show_device(id, window, cx),
-            Choice::Thing(id) => self.show_object(id, window, cx),
+            Choice::Device(id) => self.led(window, cx, |this, window, cx| this.show_device(id, window, cx)),
+            Choice::Thing(id) => self.led(window, cx, |this, window, cx| this.show_object(id, window, cx)),
+            Choice::Stands(target) => self.show_on_floor(Some(target), window, cx),
             Choice::View(id) => {
                 self.turn_to(Side::Diagram, window, cx);
                 diagram.update(cx, |diagram, cx| diagram.show_view(&id, cx));
             }
-            Choice::Rack(id) => self.show_the_rack(id, window, cx),
+            Choice::Rack(id) => self.led(window, cx, |this, window, cx| this.show_the_rack(id, window, cx)),
             Choice::Rule(rule) => {
                 self.turn_to(Side::Diagram, window, cx);
                 diagram.update(cx, |diagram, cx| diagram.add_rule(*rule, cx));
@@ -369,6 +379,12 @@ impl Shell {
         let session = design.session.clone();
         let device = session.read(cx).document().devices.get(id.as_str());
         let racked = device.is_some_and(|d| d.rack_id.is_some());
+        // On the floors it is shown where it stands, if it does.
+        let what = nexmap_model::SpotThing::device(id.clone());
+        let stands = nexmap_ground::placing::whereabouts(session.read(cx).document(), &what).is_some();
+        if design.showing == Side::Floors && stands {
+            return self.show_on_floor(Some(Standing::Thing(what)), window, cx);
+        }
         let parked = device.is_some_and(nexmap_engine::topology::is_parked);
         if racked && (design.showing == Side::Racks || parked) {
             self.turn_to(Side::Racks, window, cx);

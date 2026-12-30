@@ -155,6 +155,27 @@ fn search(floors: &mut Floors, typed: &str, window: &mut Window, cx: &mut Contex
     floors.sift(cx);
 }
 
+/// Led here from the room in the racks, or about to be from a device on the diagram.
+fn led(side: Side) -> impl Fn(&mut Window, &mut App) -> AnyView + Clone {
+    move |window, cx| {
+        let shell = cx.new(|cx| Shell::over(samples::cabled(), window, cx));
+        shell.update(cx, |shell, cx| {
+            shell.turn_to(side, window, cx);
+            if side == Side::Racks {
+                let room = nexmap_ground::find::Target::Room("server".into());
+                // The window's root is there from the next turn on.
+                let later = cx.entity();
+                window.defer(cx, move |window, cx| {
+                    later.update(cx, |shell, cx| shell.show_on_floor(Some(room), window, cx));
+                });
+            } else if let Some(design) = shell.design() {
+                design.session.clone().update(cx, |s, cx| s.reveal(vec!["camera".into()], cx));
+            }
+        });
+        shell.into()
+    }
+}
+
 type Pictured = (&'static str, fn() -> Document, (f32, f32), Then);
 
 pub fn shots() -> Vec<Shot> {
@@ -265,7 +286,16 @@ pub fn shots() -> Vec<Shot> {
             f.measured = vec![Place { x: 640., y: 1000. }, Place { x: 1420., y: 1000. }];
         }),
     ];
-    all.into_iter()
+    let mut all: Vec<Shot> = all
+        .into_iter()
         .flat_map(|(name, make, (w, h), then)| Shot::both(&format!("floors-{name}"), w, h, shown(make, then)))
-        .collect()
+        .collect();
+    for (name, (w, h), side) in [
+        ("45-back", WIDE, Side::Racks),
+        ("45-back-small", SMALL, Side::Racks),
+        ("46-link", WIDE, Side::Diagram),
+    ] {
+        all.extend(Shot::both(&format!("floors-{name}"), w, h, led(side)));
+    }
+    all
 }

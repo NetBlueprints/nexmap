@@ -14,6 +14,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
+use nexmap_ground::find::Target as Standing;
 use nexmap_model::{Document, Id, LocationKind, Point, PostType, Rect};
 use nexmap_plan::places;
 use nexmap_rack::{
@@ -631,7 +632,7 @@ impl RackDesigner {
                             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                                 cx.stop_propagation();
                                 this.area = Some(menu.clone());
-                                let entries = this.room_entries(&menu);
+                                let entries = this.room_entries(&menu, cx);
                                 this.show_menu(event.position, entries, window, cx);
                             }),
                         )
@@ -1101,7 +1102,7 @@ impl RackDesigner {
         let menu = tool("area-more", Icon::More, "More for this room", false)
             .debug_selector(|| "area-more".into())
             .dropdown_menu(move |menu, window, cx| {
-                let entries = this.upgrade().map(|t| t.read(cx).room_entries(&more));
+                let entries = this.upgrade().map(|t| t.read(cx).room_entries(&more, cx));
                 fill(menu.min_w(px(210.)), entries.unwrap_or_default(), &this, window, cx)
             });
         if let (Some(at), Some(step)) = (at, step) {
@@ -1290,6 +1291,7 @@ impl RackDesigner {
                     )),
             );
         }
+        let on_floor = place.clone().filter(|_| crate::between::has_floors(self.document(), cx));
         let (export, twin, gone) = (place.clone(), place.clone(), place);
         page.child(
             div()
@@ -1306,6 +1308,19 @@ impl RackDesigner {
                             .icon(icon(Icon::Duplicate))
                             .label("Duplicate room")
                             .on_click(cx.listener(move |this, _, _, cx| this.duplicate_room(&id, cx))),
+                    )
+                })
+                .when_some(on_floor, |el, room| {
+                    el.child(
+                        Button::new("area-show-floor")
+                            .debug_selector(|| "area-show-floor".into())
+                            .outline()
+                            .small()
+                            .icon(icon(Icon::Location))
+                            .label(crate::between::show_words())
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(super::view::RackEvent::ShowOnFloor(Standing::Room(room.clone())));
+                            })),
                     )
                 })
                 .when(!area.racks.is_empty(), |el| {
