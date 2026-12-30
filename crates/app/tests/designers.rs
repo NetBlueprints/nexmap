@@ -243,6 +243,30 @@ fn whoever_has_lifelines_off_is_not_offered_it_for_something_new(cx: &mut TestAp
     assert!(shown(cx, "make-services"));
 }
 
+/// The same switch for the floors. It hides that side and touches nothing.
+#[gpui_kit::test]
+fn whoever_has_the_floors_off_sees_them_only_where_there_are_some(cx: &mut TestAppContext) {
+    let mut kept = None;
+    let (bench, cx) = open(cx, |l| {
+        l.set_setting("settings", &json!({ "floors": false })).unwrap();
+        kept = Some(add(l, office()));
+    });
+    bench.go(&kept.unwrap(), Then::Show, cx);
+    assert!(!shown(cx, "side-floors") && !shown(cx, "add-floors"));
+    press(cx, "secondary-shift-w");
+    assert_eq!(bench.showing(cx), Some(Side::Diagram));
+    assert!(!listed_for("go to the floors", cx));
+    bench.session(cx).update(cx, |s, cx| {
+        s.edit("Add", cx, |d| drop(d.floor_plans.insert(nexmap_model::FloorPlan::new(None, 100., 100.))));
+    });
+    settle(cx);
+    assert!(listed_for("go to the floors", cx));
+    press(cx, "secondary-shift-w");
+    assert_eq!(bench.showing(cx), Some(Side::Floors));
+    let floors = bench.session(cx).read_with(cx, |s, _| s.document().floor_plans.len());
+    assert_eq!(floors, 1);
+}
+
 /// What stands in the list for these words.
 fn listed_for(words: &str, cx: &mut VisualTestContext) -> bool {
     press(cx, "secondary-k");
@@ -400,7 +424,7 @@ fn the_palette_and_the_menu_have_a_command_for_each(cx: &mut TestAppContext) {
         let command = Command::named(name).unwrap();
         for scope in [nexmap_app::palette::commands::Scope::Home, nexmap_app::palette::commands::Scope::Racks]
         {
-            let menus = nexmap_app::menus::menus(scope, true, true);
+            let menus = nexmap_app::menus::menus(scope, true, nexmap_app::menus::Offered::ALL);
             let file = menus.iter().find(|m| m.name == "File").unwrap();
             let action = (command.action)();
             let listed = file.items.iter().any(|item| {

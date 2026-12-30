@@ -315,6 +315,7 @@ fn sample_settings() -> Settings {
     use nexmap_app::{intro::Look, settings::*};
     Settings {
         services: true,
+        floors: true,
         room_sounds: true,
         look: Look::Light,
         spark: Spark::Teal,

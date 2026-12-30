@@ -662,7 +662,7 @@ fn every_menu_item_is_an_action_the_app_knows(_: &mut TestAppContext) {
     let known =
         ["app::HideApp", "app::HideOthers", "app::ShowAll", "app::Minimise", "app::Zoom", "app::CloseWindow"];
     for scope in Scope::ALL {
-        for menu in nexmap_app::menus::menus(scope, false, true) {
+        for menu in nexmap_app::menus::menus(scope, false, nexmap_app::menus::Offered::ALL) {
             for item in menu.items {
                 let MenuItem::Action { action, name, .. } = item else { continue };
                 let action = action.name();
@@ -778,7 +778,7 @@ fn rack_gear_is_offered_on_both_sides_and_added_in_one_step(cx: &mut TestAppCont
 fn both_designers_have_the_same_ways_in_and_out() {
     use gpui_kit::MenuItem;
     for scope in [Scope::Diagram, Scope::Racks] {
-        let menus = nexmap_app::menus::menus(scope, false, true);
+        let menus = nexmap_app::menus::menus(scope, false, nexmap_app::menus::Offered::ALL);
         let names: Vec<String> = menus
             .iter()
             .flat_map(|m| &m.items)

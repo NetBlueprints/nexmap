@@ -2,7 +2,7 @@
 
 use gpui_kit::{AnyView, App, AppContext as _, Context, Window};
 use nexmap_ground::samples;
-use nexmap_model::{Document, Id, Point as Place, SpotThing};
+use nexmap_model::{Device, DeviceType, Document, Id, Point as Place, SpotThing};
 
 use super::view::{Floors, Tool};
 use crate::{
@@ -43,6 +43,29 @@ fn crowded() -> Document {
             s.x += (i / 400) as f64 * 24.;
             s.y += (i / 400) as f64 * 24.;
         });
+    }
+    doc
+}
+
+/// A camera and a screen for each of the eight ways that a front can look.
+fn all_ways() -> Document {
+    let mut doc = Document::new("Ways");
+    doc.floor_plans.insert(nexmap_model::FloorPlan {
+        id: "plan".into(),
+        metres_per_unit: Some(0.01),
+        ..nexmap_model::FloorPlan::new(None, 1700., 900.)
+    });
+    let rows = [(DeviceType::Camera, None), (DeviceType::Camera, Some("turret")), (DeviceType::Tv, None)];
+    for (row, (kind, look)) in rows.into_iter().enumerate() {
+        for way in 0..8 {
+            let device = Device::new(kind.clone(), 0., 0., "l".into());
+            let id: Id = format!("{row}-{way}").into();
+            let (name, look) = (format!("{} degrees", way * 45), look.map(str::to_owned));
+            doc.devices.insert(Device { id: id.clone(), name, look, ..device });
+            let at = Place { x: 150. + 200. * way as f64, y: 160. + 280. * row as f64 };
+            let spot = nexmap_model::Spot::new("plan".into(), SpotThing::device(id), at);
+            doc.spots.insert(nexmap_model::Spot { turn: Some(45. * way as f64), ..spot });
+        }
     }
     doc
 }
@@ -134,6 +157,7 @@ pub fn shots() -> Vec<Shot> {
             f.panel_open = Some(true);
         }),
         ("20-small-full", large, SMALL, |_, _, _| {}),
+        ("23-ways", all_ways, WIDE, |_, _, _| {}),
         ("22-crowded", crowded, WIDE, |_, _, _| {}),
         ("21-measured", office, WIDE, |f, _, cx| {
             f.use_tool(Tool::Measure, cx);

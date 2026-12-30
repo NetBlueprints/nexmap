@@ -46,6 +46,30 @@ pub fn title(doc: &Document, plan: &FloorPlan) -> String {
     }
 }
 
+/// Its floor alone, such as "Floor 1".
+pub fn name(doc: &Document, plan: &FloorPlan) -> String {
+    let name = floor(doc, plan).map(|l| l.name.trim()).filter(|n| !n.is_empty());
+    name.unwrap_or("Floor without a name").to_owned()
+}
+
+/// The places round a floor from the outermost, such as "Harbour, North wing". Nothing when
+/// there are none.
+pub fn round(doc: &Document, floor: &Id) -> String {
+    let chain = location_chain(doc, floor);
+    let names: Vec<&str> = chain[..chain.len().saturating_sub(1)].iter().map(|l| l.name.trim()).collect();
+    names.join(", ")
+}
+
+/// Its floor first, as that is what tells it apart, with the places round it after that:
+/// "Floor 1 (Harbour)".
+pub fn label(doc: &Document, floor: &Id) -> String {
+    let name = doc.locations.get(floor.as_str()).map(|l| l.name.trim()).unwrap_or_default();
+    match round(doc, floor) {
+        around if around.is_empty() => name.to_owned(),
+        around => format!("{name} ({around})"),
+    }
+}
+
 /// What a plan stands under where several buildings are listed: the building its floor is
 /// in, or whatever that is in.
 pub fn building<'a>(doc: &'a Document, plan: &FloorPlan) -> Option<&'a Location> {
@@ -183,7 +207,7 @@ pub fn move_before(doc: &mut Document, id: &Id, before: Option<&Id>) -> Result<(
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
     pub id: Id,
-    /// In full, with the places round it.
+    /// With the places round it after its own name.
     pub name: String,
     pub reason: String,
 }
@@ -191,13 +215,13 @@ pub struct Choice {
 /// Every floor a new plan may be of. Those without a plan come first.
 pub fn floors_to_choose(doc: &Document) -> Vec<Choice> {
     let mut all: Vec<(u8, Choice)> = Vec::new();
-    for (id, name) in places::paths(doc) {
+    for (id, _) in places::paths(doc) {
         let Some(place) = doc.locations.get(id.as_str()).filter(|l| l.kind == LocationKind::Floor) else {
             continue;
         };
         let has = doc.floor_plans.iter().any(|p| p.location_id.as_ref() == Some(&place.id));
         let (rank, reason) = if has { (1, "Has a plan already") } else { (0, "Has no plan yet") };
-        all.push((rank, Choice { id, name, reason: reason.into() }));
+        all.push((rank, Choice { name: label(doc, &id), id, reason: reason.into() }));
     }
     all.sort_by_key(|(rank, _)| *rank);
     all.into_iter().map(|(_, choice)| choice).collect()

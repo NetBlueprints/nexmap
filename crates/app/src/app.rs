@@ -16,7 +16,8 @@ use crate::{
     intro::{Finished, Intro, Look},
     keys::{self, *},
     logo::{self, How, LogoChanged, LogoView, Whose},
-    menus, notes,
+    menus::{self, Offered},
+    notes,
     overlay::{self, Dismissed},
     palette::{self, Around, Choice, Palette, PaletteEvent, commands::Scope},
     present::{self, Begin, Left, Presentation},
@@ -124,8 +125,8 @@ impl Shell {
 
     pub(crate) fn show_menus(&self, cx: &mut Context<Self>) {
         let (scope, alone) = (self.scope(), self.alone(cx).is_some());
-        let services = self.has_services(cx).1;
-        cx.defer(move |cx| menus::show(scope, alone, services, cx));
+        let offered = Offered { services: self.has_services(cx).1, floors: self.has_floors(cx).1 };
+        cx.defer(move |cx| menus::show(scope, alone, offered, cx));
     }
 
     /// Forgets what was in front, because what was behind it has gone.
@@ -247,6 +248,7 @@ impl Shell {
             selection: session.selection().clone(),
             alone: self.alone(cx),
             has_lifelines: self.has_services(cx).0,
+            has_floors: self.has_floors(cx).0,
             current: design.project.as_ref().map(|p| p.read(cx).id().clone()),
             ..Around::new(self.scope())
         };
@@ -762,9 +764,17 @@ impl Shell {
                 this.turn_to(Side::Services, window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenFloors, window, cx| {
-                if !this.is_behind(window, cx) {
-                    this.turn_to(Side::Floors, window, cx);
+                if this.is_behind(window, cx) {
+                    return;
                 }
+                if this.design().is_some() && !this.has_floors(cx).1 {
+                    let words = format!(
+                        "{} is off in the settings. Turn it on there to say where everything stands.",
+                        crate::ground::name()
+                    );
+                    return notes::tell(Notification::info(words), window, cx);
+                }
+                this.turn_to(Side::Floors, window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenRacks, window, cx| {
                 if !this.is_behind(window, cx) {

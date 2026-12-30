@@ -193,6 +193,9 @@ pub struct Around {
     pub lifelines: bool,
     /// This design has something there, which can be gone to also while it is off.
     pub has_lifelines: bool,
+    /// The same for the floors.
+    pub floors: bool,
+    pub has_floors: bool,
     pub current: Option<Id>,
 }
 
@@ -207,6 +210,8 @@ impl Around {
             alone: None,
             lifelines: true,
             has_lifelines: false,
+            floors: true,
+            has_floors: false,
             current: None,
         }
     }
@@ -225,6 +230,10 @@ impl Around {
         }
         let to_lifelines = command.name() == "app::OpenServices" && !self.has_lifelines;
         if !self.lifelines && (command.begins_lifelines() || to_lifelines) {
+            return false;
+        }
+        let to_floors = command.name() == "app::OpenFloors" && !self.has_floors;
+        if !self.floors && (command.begins_floors() || to_floors) {
             return false;
         }
         let here = command.scope == Scope::Everywhere || command.scope == self.scope;
@@ -348,12 +357,19 @@ impl Index {
         &self.around
     }
 
-    /// Somebody looks for Lifelines by its name, and it is off: where it is turned on.
-    pub fn where_lifelines_is(&self, text: &str) -> Option<&'static str> {
+    /// Somebody looks for Lifelines or the floors by name, and that is off: where it is
+    /// turned on.
+    pub fn where_it_is(&self, text: &str) -> Option<String> {
         let text = text.trim().to_lowercase();
-        let named = text.len() > 3 && "lifelines".starts_with(&text);
-        (named && !self.around.lifelines && !self.around.has_lifelines)
-            .then_some("Lifelines is off. Turn it on in the settings, under Canvas.")
+        let around = &self.around;
+        let off = [
+            (crate::running::name(), !around.lifelines && !around.has_lifelines),
+            (crate::ground::name(), !around.floors && !around.has_floors),
+        ];
+        let (name, _) = off
+            .into_iter()
+            .find(|(name, off)| *off && text.len() > 3 && name.to_lowercase().starts_with(&text))?;
+        Some(format!("{name} is off. Turn it on in the settings, under Canvas."))
     }
 
     /// What to offer before anything is typed.
@@ -617,10 +633,24 @@ mod tests {
     }
 
     #[test]
+    fn with_the_floors_off_only_a_design_that_has_some_leads_there() {
+        for (floors, has_floors) in [(false, false), (false, true), (true, false)] {
+            let around = Around { floors, has_floors, ..office() };
+            let index = Index::new(around);
+            let goes = |e: &Entry| matches!(e.choice, Choice::Command(c) if c.name() == "app::OpenFloors");
+            assert_eq!(index.entries.iter().any(goes), floors || has_floors);
+            let words = index.where_it_is("wherea");
+            assert_eq!(words.is_some(), !floors && !has_floors, "{words:?}");
+            let begins = |e: &Entry| matches!(e.choice, Choice::Command(c) if c.begins_floors());
+            assert!(floors || !index.entries.iter().any(begins));
+        }
+    }
+
+    #[test]
     fn with_lifelines_off_its_name_says_where_to_turn_it_on() {
         let said = |lifelines, has_lifelines, text| {
             let around = Around { lifelines, has_lifelines, ..Around::new(Scope::Home) };
-            Index::new(around).where_lifelines_is(text).is_some()
+            Index::new(around).where_it_is(text).is_some()
         };
         assert!(said(false, false, "lifelines") && said(false, false, " Life"));
         assert!(!said(true, false, "lifelines") && !said(false, true, "lifelines"));

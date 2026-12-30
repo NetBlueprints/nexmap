@@ -8,13 +8,13 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_ground::plans;
+use nexmap_ground::{placing, plans};
 use nexmap_model::{Id, SpotKind};
 use nexmap_plan::text::plural;
 
 use super::{
     stage::{Carried, CarriedFloor, Ghost},
-    view::Floors,
+    view::{Floors, Line},
 };
 use crate::{
     assets::icon,
@@ -30,18 +30,19 @@ const ROW: f32 = 42.;
 impl Floors {
     pub(super) fn shelf(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let (border, muted) = (cx.theme().border, cx.theme().muted_foreground);
-        let count = self.waiting.len();
+        let count = self.to_place();
         let floors = self.floor_rows(window, cx);
-        let shown = self.shown.len();
+        let lines = self.lines.len();
+        let shown = self.shown.iter().filter(|i| self.waiting.get(**i).is_some_and(|w| !w.nowhere)).count();
         let list = uniform_list(
             "waiting",
-            shown,
+            lines,
             cx.processor(|this, range: Range<usize>, window, cx| {
-                range.filter_map(|i| this.waiting_row(i, window, cx)).collect::<Vec<_>>()
+                range.filter_map(|i| this.waiting_line(i, window, cx)).collect::<Vec<_>>()
             }),
         );
         let has_floor = self.open_plan().is_some();
-        let words = match (count, shown) {
+        let words = match (self.waiting.len(), lines) {
             (0, _) if self.doc.spots.is_empty() => Some("There are no devices or racks in this project yet."),
             (0, _) => Some("Everything is placed."),
             (_, 0) => Some("Nothing here is called that."),
@@ -116,7 +117,7 @@ impl Floors {
                                     }),
                             ),
                     )
-                    .when(count > 0, |el| {
+                    .when(!self.waiting.is_empty(), |el| {
                         el.child(
                             Input::new(&self.find)
                                 .small()
@@ -131,10 +132,10 @@ impl Floors {
                     .flex_1()
                     .min_h_0()
                     .pl_1p5()
-                    .when(shown > 0, |el| el.child(scrolls(list, &self.list_scroll)))
+                    .when(lines > 0, |el| el.child(scrolls(list, &self.list_scroll)))
                     .children(words.map(|words| quiet(words, cx).px_2())),
             )
-            .when(shown > 0 && has_floor, |el| {
+            .when(lines > 0 && has_floor, |el| {
                 el.child(
                     quiet("Drag one onto the plan, or choose it and click there.", cx)
                         .flex_none()
@@ -167,9 +168,7 @@ impl Floors {
                 under = Some(own);
             }
             let (id, open) = (plan.id.clone(), self.plan.as_ref() == Some(&plan.id));
-            let name: SharedString = plans::floor(&self.doc, plan)
-                .map_or_else(|| "Floor without a name".into(), |l| l.name.clone())
-                .into();
+            let name: SharedString = plans::name(&self.doc, plan).into();
             let things =
                 self.doc.spots.iter().filter(|s| s.floor_plan_id == id && self.doc.is_standing(s)).count();
             let (to, dropped, selector) = (id.clone(), id.clone(), id.to_string());
@@ -224,8 +223,26 @@ impl Floors {
         }
     }
 
-    fn waiting_row(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let waiting = self.waiting.get(*self.shown.get(i)?)?.clone();
+    fn waiting_line(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        match *self.lines.get(i)? {
+            Line::Thing(at) => self.waiting_row(at, window, cx),
+            Line::Nowhere => Some(
+                div()
+                    .debug_selector(|| "waiting-nowhere".into())
+                    .h(px(ROW))
+                    .flex()
+                    .flex_col()
+                    .justify_end()
+                    .px_1p5()
+                    .pb_1p5()
+                    .child(eyebrow(placing::NOWHERE, cx))
+                    .into_any_element(),
+            ),
+        }
+    }
+
+    fn waiting_row(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let waiting = self.waiting.get(at)?.clone();
         let held = self.hand.as_ref().is_some_and(|h| h.what.is(&waiting.what));
         let picture = match waiting.what.kind {
             SpotKind::Device => {
@@ -244,7 +261,11 @@ impl Floors {
         let theme = cx.theme();
         let (hover, ring, muted, spark) =
             (theme.accent, theme.ring, theme.muted_foreground, Signal::of(cx).spark);
-        let about = format!("{} · {}", waiting.kind, waiting.reason);
+        let about = if waiting.nowhere && waiting.path.is_empty() {
+            waiting.kind.clone()
+        } else {
+            format!("{} · {}", waiting.kind, waiting.reason)
+        };
         let (what, name) = (waiting.what.clone(), SharedString::from(waiting.name.clone()));
         let selector = waiting.what.id.to_string();
         Some(

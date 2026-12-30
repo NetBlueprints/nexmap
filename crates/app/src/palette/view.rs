@@ -84,8 +84,8 @@ impl Palette {
         });
         input.update(cx, |input, cx| input.focus(window, cx));
         // Asked here, so that no screen that opens it can forget to.
-        let lifelines = settings::with(cx, |s| s.services);
-        let index = Index::new(Around { lifelines, ..around });
+        let (lifelines, floors) = settings::with(cx, |s| (s.services, s.floors));
+        let index = Index::new(Around { lifelines, floors, ..around });
         let mut this = Self {
             input,
             entries: index.start(),
@@ -513,7 +513,7 @@ impl Render for Palette {
                     }),
             )
             .child(body)
-            .children(self.index.where_lifelines_is(&self.typed(cx)).map(|words| {
+            .children(self.index.where_it_is(&self.typed(cx)).map(|words| {
                 div().debug_selector(|| "lifelines-off".into()).px_4().pb_3().child(quiet(words, cx))
             }))
             .child(

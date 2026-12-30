@@ -57,6 +57,15 @@ pub enum Tool {
     Measure,
 }
 
+/// A line of the list of what is not placed yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Line {
+    /// By its place in that list.
+    Thing(usize),
+    /// Over those that usually stand nowhere.
+    Nowhere,
+}
+
 /// Something said at the foot of the drawing.
 pub(super) struct Said {
     pub text: SharedString,
@@ -84,6 +93,8 @@ pub struct Floors {
     pub(super) waiting: Rc<Vec<Waiting>>,
     /// Those of them that fit what is typed.
     pub(super) shown: Rc<Vec<usize>>,
+    /// The same with the headings between them.
+    pub(super) lines: Rc<Vec<Line>>,
     pub(super) eye: Eye,
     /// All of the floor is shown, also when the window changes.
     pub(super) fits: bool,
@@ -190,6 +201,7 @@ impl Floors {
             crowd: Rc::default(),
             waiting: Rc::default(),
             shown: Rc::default(),
+            lines: Rc::default(),
             eye: Eye::default(),
             fits: true,
             size: (0., 0.),
@@ -270,7 +282,13 @@ impl Floors {
             let all = format!("{} {} {} {}", w.name, w.kind, w.reason, w.path).to_lowercase();
             words.iter().all(|word| all.contains(word))
         };
-        let shown = self.waiting.iter().enumerate().filter(|(_, w)| fits(w)).map(|(i, _)| i).collect();
+        let shown: Vec<usize> =
+            self.waiting.iter().enumerate().filter(|(_, w)| fits(w)).map(|(i, _)| i).collect();
+        let mut lines: Vec<Line> = shown.iter().map(|i| Line::Thing(*i)).collect();
+        if let Some(at) = shown.iter().position(|i| self.waiting[*i].nowhere) {
+            lines.insert(at, Line::Nowhere);
+        }
+        self.lines = Rc::new(lines);
         self.shown = Rc::new(shown);
     }
 
@@ -382,7 +400,7 @@ impl Floors {
 
     pub(super) fn remove_floor(&mut self, cx: &mut Context<Self>) {
         let Some(plan) = self.open_plan() else { return };
-        let (id, name) = (plan.id.clone(), plans::title(&self.doc, plan));
+        let (id, name) = (plan.id.clone(), plans::name(&self.doc, plan));
         let gone = self.change("Delete floor plan", cx, |doc| {
             if doc.remove_floor_plan(&id) { Ok(()) } else { Err(Refusal::NoPlan) }
         });

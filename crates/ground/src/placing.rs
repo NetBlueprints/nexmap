@@ -161,7 +161,7 @@ pub fn take_away(doc: &mut Document, spots: &HashSet<Id>) {
     doc.spots.retain(|s| !spots.contains(&s.id));
 }
 
-/// Why something is at the end of the list: it is nothing one can walk up to.
+/// What stands over those at the end of the list: they are nothing one can walk up to.
 pub const NOWHERE: &str = "Usually stands nowhere";
 
 /// Something that is on no plan yet.
@@ -175,6 +175,9 @@ pub struct Waiting {
     pub reason: String,
     /// Where it is said to be, in full, or nothing.
     pub path: String,
+    /// It usually stands nowhere, so it is not counted as missing. It can be placed all the
+    /// same.
+    pub nowhere: bool,
 }
 
 /// Things that stand nowhere, as they are bought by the month or run on something else. They
@@ -247,17 +250,19 @@ pub fn not_placed(doc: &Document, plan: Option<&Id>, room: Option<&Id>) -> Vec<W
     for rack in doc.racks.iter().filter(|r| !placed.contains(&(&SpotKind::Rack, &r.id))) {
         let (rank, reason, path) = nearness(rack.location_id.as_ref());
         let what = SpotThing::rack(rack.id.clone());
-        all.push((rank, Waiting { name: name(doc, &what), what, kind: "Rack".into(), reason, path }));
+        all.push((
+            rank,
+            Waiting { name: name(doc, &what), what, kind: "Rack".into(), reason, path, nowhere: false },
+        ));
     }
     let free = |d: &&Device| !placed.contains(&(&SpotKind::Device, &d.id)) && doc.rack_of(d).is_none();
     for device in doc.devices.iter().filter(free) {
-        let (mut rank, mut reason, path) = nearness(device.location_id.as_ref());
-        if has_no_body(&device.device_type) && rank > 0 {
-            (rank, reason) = (5, NOWHERE.into());
-        }
+        let (rank, reason, path) = nearness(device.location_id.as_ref());
+        let nowhere = has_no_body(&device.device_type);
+        let rank = if nowhere { 5 } else { rank };
         let what = SpotThing::device(device.id.clone());
         let kind = type_label(&device.device_type).to_owned();
-        all.push((rank, Waiting { name: name(doc, &what), what, kind, reason, path }));
+        all.push((rank, Waiting { name: name(doc, &what), what, kind, reason, path, nowhere }));
     }
     let is_device = |w: &Waiting| w.what.kind == SpotKind::Device;
     all.sort_by(|(a, x), (b, y)| {
@@ -297,7 +302,7 @@ pub fn put_all(
         return Err(Refusal::NoOutline);
     }
     outlines.sort_by(|a, b| b.area().total_cmp(&a.area()));
-    let belongs = |w: &Waiting| belongs(doc, &w.what, room);
+    let belongs = |w: &Waiting| !w.nowhere && belongs(doc, &w.what, room);
     let mut waiting: Vec<Waiting> =
         not_placed(doc, Some(plan), Some(room)).into_iter().filter(belongs).collect();
     // Racks first, then all of one kind beside each other.

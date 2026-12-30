@@ -23,7 +23,7 @@ mod theme;
 
 pub use device::Device;
 pub use icon::{Dot, Glyph, ICON_SIZE, ICON_STROKE, ICON_TINT, Icon, svg, svg_parts};
-pub use looks::Look;
+pub use looks::{Look, Seen, seen};
 pub use mark::{MARK_RADIUS, MARK_SIZE, Mark, MarkNode, app_icon_svg, mark, mark_svg, mark_trace};
 pub use model::{Detail, Led, LedKind, Line, Material, Model, Poly, VIEW, model, solid_model};
 pub use path::{Cmd, Path, Pt};

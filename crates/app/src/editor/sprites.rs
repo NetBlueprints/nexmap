@@ -4,7 +4,7 @@ use std::{
 };
 
 use gpui_kit::{App, DevicePixels, RenderImage, SvgRenderer, SvgSize, Window, size};
-use nexmap_art::{Detail, Line, Look, Material, Theme, VIEW, model, model_svg};
+use nexmap_art::{Detail, Line, Look, Material, Seen, Theme, VIEW, model_svg};
 
 use crate::motion;
 
@@ -22,7 +22,7 @@ pub enum Finish {
     Blueprint,
 }
 
-type Key = (Look, u32);
+type Key = (Look, Seen, u32);
 /// Finished drawings, on their way back from other threads.
 type Inbox = Arc<Mutex<Vec<(Finish, Key, Option<Arc<RenderImage>>)>>>;
 
@@ -65,11 +65,22 @@ impl Sprites {
         window: &Window,
         cx: &App,
     ) -> Option<Arc<RenderImage>> {
-        let look = look.into();
+        self.seen(look.into(), Seen::default(), width, window, cx)
+    }
+
+    /// The same for a device that looks another way than it is drawn.
+    pub fn seen(
+        &mut self,
+        look: Look,
+        from: Seen,
+        width: f32,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Arc<RenderImage>> {
         let scale = window.scale_factor();
         let needed = (width * scale).ceil() as u32;
         let side = SIZES.into_iter().find(|side| *side >= needed).unwrap_or(SIZES[SIZES.len() - 1]);
-        let key = (look, side);
+        let key = (look, from, side);
         if let Some(image) = self.images.get(&key) {
             return Some(image.clone());
         }
@@ -79,14 +90,14 @@ impl Sprites {
             let (inbox, finish, renderer) = (self.inbox.clone(), self.finish, cx.svg_renderer());
             cx.background_executor()
                 .spawn(async move {
-                    let image = draw(&renderer, look, side, scale, finish);
+                    let image = draw(&renderer, (look, from), side, scale, finish);
                     inbox.lock().unwrap_or_else(PoisonError::into_inner).push((finish, key, image));
                 })
                 .detach();
         }
         SIZES
             .into_iter()
-            .filter_map(|other| Some((other.abs_diff(side), self.images.get(&(look, other))?)))
+            .filter_map(|other| Some((other.abs_diff(side), self.images.get(&(look, from, other))?)))
             .min_by_key(|(distance, _)| *distance)
             .map(|(_, image)| image.clone())
     }
@@ -94,13 +105,13 @@ impl Sprites {
 
 fn draw(
     renderer: &SvgRenderer,
-    look: Look,
+    (look, from): (Look, Seen),
     side: u32,
     scale: f32,
     finish: Finish,
 ) -> Option<Arc<RenderImage>> {
     let wide = side as f32 / scale;
-    let model = model(look, Detail::for_size(wide));
+    let model = &nexmap_art::seen(look, from, Detail::for_size(wide));
     // Hairlines are one logical pixel, so they match the rest of the interface.
     let svg = match finish {
         Finish::Light => model_svg(model, Theme::Light, wide),

@@ -344,9 +344,12 @@ fn what_is_not_placed_begins_with_what_belongs_here() {
             ("Room tablet", here),
             ("Wall screen", here),
             ("Camera 3", "No place yet"),
-            ("Internet", "Usually stands nowhere"),
+            ("Internet", "No place yet"),
         ]
     );
+    // What nobody would look for on a plan is told apart, and is always at the end.
+    let nowhere: Vec<bool> = list.iter().map(|w| w.nowhere).collect();
+    assert_eq!(nowhere, [false, false, false, false, false, true]);
     // Without a plan everything is there too, and so it is in a design without plans.
     assert_eq!(placing::not_placed(&doc, None, None).len(), 6);
     let mut bare = doc.clone();

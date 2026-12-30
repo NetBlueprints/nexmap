@@ -1,9 +1,9 @@
 {
-  "nexmapSettings": 5,
+  "nexmapSettings": 6,
   "minReader": 2,
   "look": "light",
   "settings": {
-    "form": 5,
+    "form": 6,
     "minReader": 2,
     "spark": "teal",
     "density": "compact",
@@ -22,6 +22,7 @@
     "cablesByKind": false,
     "cableKinds": {},
     "services": true,
+    "floors": true,
     "wheel": "zoom",
     "zoomSpeed": 2.0,
     "zoomReversed": true,

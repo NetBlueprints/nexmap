@@ -4,14 +4,14 @@
 use std::collections::HashMap;
 
 use gpui_kit::{component::ActiveTheme as _, *};
-use nexmap_art::Look;
+use nexmap_art::{Look, Seen};
 use nexmap_ground::{
-    lay::{self, Drawn, Laid, Words},
+    lay::{self, Drawn, Front, Laid, Words},
     placing, plans,
     sheet::{Sheet, To},
     units,
 };
-use nexmap_model::{DeviceType, Id, Point as Place, RoomOutline, SpotKind, SpotThing};
+use nexmap_model::{Id, Point as Place, RoomOutline, SpotKind, SpotThing};
 
 use super::{
     stage::{Drag, On, around},
@@ -69,22 +69,6 @@ fn shape(text: &str, words: Words, colour: Hsla, window: &Window) -> ShapedLine 
         strikethrough: None,
     };
     window.text_system().shape_line(text.to_owned().into(), px(size), &[run], None)
-}
-
-/// Whose direction says something by itself: what looks somewhere.
-fn looks(kind: &DeviceType) -> bool {
-    matches!(kind, DeviceType::Camera)
-}
-
-/// What is looked at, so its front matters.
-fn is_screen(kind: &DeviceType) -> bool {
-    matches!(kind, DeviceType::Tv | DeviceType::DigitalSign | DeviceType::Projector)
-}
-
-/// The way a front looks, of length one.
-fn way(turn: f64) -> (f64, f64) {
-    let (sin, cos) = turn.to_radians().sin_cos();
-    (-sin, cos)
 }
 
 struct Pen<'w> {
@@ -410,7 +394,7 @@ impl Floors {
             }
             Drawn::Rack(wide, deep) => {
                 let front = turn.unwrap_or(0.);
-                let (fx, fy) = way(front);
+                let (fx, fy) = lay::way(front);
                 // To the side of the front, and the front itself.
                 let corner = |a: f64, b: f64| {
                     let (a, b) = (a * wide / 2., b * deep / 2.);
@@ -431,10 +415,14 @@ impl Floors {
                 pen.line(&[corner(-0.94, 0.96), corner(0.94, 0.96)], false, thick, front);
             }
             Drawn::Picture(side) => {
-                let kind = self.doc.devices.get(what.id.as_str()).map(|d| &d.device_type);
+                let device = self.doc.devices.get(what.id.as_str());
+                let front = device.zip(turn).and_then(|(d, turn)| lay::front(d, turn, side));
                 if let Some(turn) = turn {
-                    self.front(kind, turn, side, at, chosen, pen);
+                    Self::front(front, turn, side, at, chosen, pen);
                 }
+                // What looks somewhere is seen from there, so that its picture says the same.
+                let from =
+                    front.and(turn).map(lay::way).map_or_else(Seen::default, |(x, y)| Seen::looking(x, y));
                 let side = px(side as f32);
                 let area = Bounds::centered_at(at, size(side, side));
                 if let Some(colour) = mark {
@@ -449,7 +437,7 @@ impl Floors {
                     ));
                 }
                 let look = self.look(what);
-                match look.and_then(|look| sprites.get(look, side.into(), pen.window, pen.cx)) {
+                match look.and_then(|look| sprites.seen(look, from, side.into(), pen.window, pen.cx)) {
                     Some(image) => {
                         let _ = pen.window.paint_image(area, area, Corners::default(), image, 0, false);
                     }
@@ -459,37 +447,34 @@ impl Floors {
         }
     }
 
-    /// Where a front looks: the view of a camera, the face of a screen, and of anything else
-    /// only while it is chosen.
-    fn front(
-        &self,
-        kind: Option<&DeviceType>,
-        turn: f64,
-        side: f64,
-        at: Point<Pixels>,
-        chosen: bool,
-        pen: &mut Pen,
-    ) {
-        let (x, y) = way(turn);
+    /// Which way a front looks: before a camera, along the face of a screen, and of anything
+    /// else only while it is chosen.
+    fn front(front: Option<Front>, turn: f64, side: f64, at: Point<Pixels>, chosen: bool, pen: &mut Pen) {
+        let (x, y) = lay::way(turn);
         let to = |ahead: f64, aside: f64| {
             at + point(px((x * ahead + y * aside) as f32), px((y * ahead - x * aside) as f32))
         };
         let spark = pen.signal.spark;
-        if kind.is_some_and(looks) {
-            let far = side * 1.55;
-            let cone: Vec<_> = std::iter::once(at)
-                .chain((-4..=4).map(|i| {
-                    let (aside, ahead) = (f64::from(i) * 8f64.to_radians()).sin_cos();
-                    to(ahead * far, aside * far)
-                }))
-                .collect();
-            pen.polygon(&cone, spark.opacity(if chosen { 0.3 } else { 0.18 }));
-        } else if kind.is_some_and(is_screen) {
-            let colour = if chosen { spark } else { pen.wall };
-            pen.line(&[to(side * 0.6, -side * 0.42), to(side * 0.6, side * 0.42)], false, 3., colour);
-        } else if chosen {
-            let near = side * 0.5 + 6.;
-            pen.polygon(&[to(near + 7., 0.), to(near, -5.), to(near, 5.)], spark);
+        match front {
+            Some(Front::Cone { eye, far }) => {
+                let eye = point(px(eye.0 as f32), px(eye.1 as f32));
+                let cone: Vec<_> = std::iter::once(at + eye)
+                    .chain((-4..=4).map(|i| {
+                        let (aside, ahead) = (f64::from(i) * (lay::OPENS / 4.).to_radians()).sin_cos();
+                        to(ahead * far, aside * far) + eye
+                    }))
+                    .collect();
+                pen.polygon(&cone, spark.opacity(if chosen { 0.3 } else { 0.18 }));
+            }
+            Some(Front::Face { ahead, aside }) => {
+                let colour = if chosen { spark } else { pen.wall };
+                pen.line(&[to(ahead, -aside), to(ahead, aside)], false, 3., colour);
+            }
+            None if chosen => {
+                let near = side * 0.5 + 6.;
+                pen.polygon(&[to(near + 7., 0.), to(near, -5.), to(near, 5.)], spark);
+            }
+            None => {}
         }
     }
 

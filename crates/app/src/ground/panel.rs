@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 use nexmap_engine::LengthUnit;
-use nexmap_ground::{placing, plans, units};
+use nexmap_ground::{lay, placing, plans, units};
 use nexmap_model::{Id, Rack, RoomOutline, Spot, SpotKind};
 use nexmap_plan::text::plural;
 
@@ -51,7 +51,7 @@ fn plain(id: &'static str, glyph: Icon, words: impl Into<SharedString>) -> Butto
 }
 
 fn title(text: impl Into<SharedString>, about: impl Into<SharedString>, cx: &App) -> Div {
-    let text = text.into();
+    let (text, about) = (text.into(), about.into());
     div()
         .child(
             div()
@@ -63,7 +63,7 @@ fn title(text: impl Into<SharedString>, about: impl Into<SharedString>, cx: &App
                 .truncate()
                 .child(text),
         )
-        .child(quiet(about, cx))
+        .when(!about.is_empty(), |el| el.child(quiet(about, cx)))
 }
 
 /// Which way a front looks, in words. North of the sheet is up.
@@ -119,29 +119,15 @@ impl Floors {
     fn standing(&self, spot: &Spot, cx: &mut Context<Self>) -> Div {
         let room = self.doc.outline_at(&spot.floor_plan_id, spot.at()).map(|o| self.room_name(o));
         let offer = offer_of(&self.doc, &spot.what).is_some() && self.offers.is_empty();
-        let what = spot.what.clone();
+        let (what, rack) = (spot.what.clone(), spot.what.kind == SpotKind::Rack);
         section()
             .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(eyebrow("On the plan", cx))
-                    .child(div().flex_1())
-                    .child(
-                        icon_button("spot-show", Icon::Topology, "Show where it is drawn")
-                            .debug_selector(|| "spot-show".into())
-                            .on_click(cx.listener(|this, _, _, cx| this.show_drawn(cx))),
-                    )
-                    .child(
-                        icon_button("spot-off", Icon::Unpin, "Take it off the plan")
-                            .debug_selector(|| "spot-off".into())
-                            .on_click(cx.listener(|this, _, _, cx| this.delete(cx))),
-                    ),
-            )
+            .child(div().flex().items_center().gap_1().child(eyebrow("On the plan", cx)))
             .child(fact("Stands in", room.unwrap_or_else(|| "No drawn room".into()), cx))
-            .child(self.turning(spot.turn.or((spot.what.kind == SpotKind::Rack).then_some(0.)), cx))
+            .child(self.turning(spot.turn.or(rack.then_some(0.)), cx))
+            .when(self.points(spot), |el| {
+                el.child(quiet("The blue shape shows which way it looks, not what it sees.", cx))
+            })
             .when(offer, |el| {
                 el.child(button("spot-offer", Icon::Location, "Set its room to where it stands").on_click(
                     cx.listener(move |this, _, _, cx| {
@@ -150,6 +136,35 @@ impl Floors {
                     }),
                 ))
             })
+            .child(
+                div()
+                    .flex()
+                    .gap_1p5()
+                    .child(
+                        if rack {
+                            button("spot-show", Icon::Rack, "Open in Racks")
+                        } else {
+                            button("spot-show", Icon::Topology, "On the diagram")
+                                .tooltip("Show it where it is drawn")
+                        }
+                        .flex_1()
+                        .on_click(cx.listener(|this, _, _, cx| this.show_drawn(cx))),
+                    )
+                    .child(
+                        button("spot-off", Icon::Unpin, "Take off")
+                            .tooltip("Take it off the plan. It stays in the project.")
+                            .flex_1()
+                            .on_click(cx.listener(|this, _, _, cx| this.delete(cx))),
+                    ),
+            )
+    }
+
+    /// Whether a cone is drawn before it.
+    pub(super) fn points(&self, spot: &Spot) -> bool {
+        let device =
+            self.doc.devices.get(spot.what.id.as_str()).filter(|_| spot.what.kind == SpotKind::Device);
+        let front = device.zip(spot.turn).and_then(|(d, turn)| lay::front(d, turn, 1.));
+        matches!(front, Some(lay::Front::Cone { .. }))
     }
 
     fn turning(&self, turn: Option<f64>, cx: &mut Context<Self>) -> Div {
@@ -179,10 +194,6 @@ impl Floors {
             .child(title(placing::name(&self.doc, &spot.what), "Rack", cx))
             .child(fact("Height", format!("{} U", rack.ru_height), cx))
             .child(fact("Holds", plural(gear, "device"), cx))
-            .child(
-                button("rack-open", Icon::Rack, "Open in Racks")
-                    .on_click(cx.listener(|this, _, _, cx| this.show_drawn(cx))),
-            )
             .child(div().h(px(1.)).bg(cx.theme().border))
             .child(self.standing(spot, cx).p_0())
     }
@@ -222,14 +233,12 @@ impl Floors {
 
     fn about_room(&mut self, room: &RoomOutline, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let sheet = self.sheet();
-        let here = sheet.as_ref().map_or(0, |s| {
-            let own = s.rooms.iter().position(|r| r.outline.id == room.id);
-            self.crowd.inside.iter().filter(|i| own.is_some() && **i == own).count()
-        });
+        let own = sheet.as_ref().and_then(|s| s.rooms.iter().position(|r| r.outline.id == room.id));
+        let here = own.map_or_else(String::new, |own| self.held(Some(own)));
         let place = room.location_id.clone().filter(|id| self.doc.locations.contains(id.as_str()));
         let waits = place.as_ref().map_or(0, |id| {
             let all = placing::not_placed(&self.doc, self.plan.as_ref(), Some(id));
-            all.iter().filter(|w| placing::belongs(&self.doc, &w.what, id)).count()
+            all.iter().filter(|w| !w.nowhere && placing::belongs(&self.doc, &w.what, id)).count()
         });
         let twice = self
             .doc
@@ -244,7 +253,7 @@ impl Floors {
             .child(title(self.room_name(room), "Room", cx))
             .children(name)
             .when_some(self.extent(room, cx), |el, area| el.child(fact("Floor space", area, cx)))
-            .child(fact("Stands in it", plural(here, "thing"), cx))
+            .child(fact("In this room", here, cx))
             .when(twice > 1, |el| {
                 el.child(quiet(format!("This room is drawn in {twice} parts. They belong together."), cx))
             })
@@ -272,7 +281,8 @@ impl Floors {
 
     fn about_floor(&mut self, cx: &mut Context<Self>) -> Div {
         let Some(plan) = self.open_plan().cloned() else { return div() };
-        let name = plans::title(&self.doc, &plan);
+        let name = plans::name(&self.doc, &plan);
+        let round = plan.location_id.as_ref().map(|id| plans::round(&self.doc, id)).unwrap_or_default();
         let mut picks: Vec<Pick> = plans::floors_to_choose(&self.doc)
             .into_iter()
             .map(|c| Pick::new(c.id.to_string(), c.name))
@@ -287,7 +297,6 @@ impl Floors {
             let _ = this.update(cx, |this, cx| this.take_floor(&key, cx));
         });
         let rooms = self.doc.room_outlines.iter().filter(|o| o.floor_plan_id == plan.id).count();
-        let things = self.crowd.inside.len();
         let size = plans::size_of(&plan);
         let side = |label: &'static str, input: &Entity<InputState>, cx: &App| {
             div()
@@ -300,7 +309,7 @@ impl Floors {
                 .child(Input::new(input).small().aria_label(label))
         };
         section()
-            .child(title(name, "The floor that is open", cx))
+            .child(title(name, round, cx))
             .child(floor)
             .when(size.is_some(), |el| {
                 el.child(
@@ -313,13 +322,13 @@ impl Floors {
                 )
             })
             .when_some(size, |el, (wide, deep)| {
-                el.child(fact("All of it", units::show_area(wide * deep, Self::unit(cx)), cx))
+                el.child(fact("Area", units::show_area(wide * deep, Self::unit(cx)), cx))
             })
             .when(size.is_none(), |el| {
                 el.child(quiet("This floor has no scale, so nothing on it has a length.", cx))
             })
             .child(fact("Drawn rooms", rooms.to_string(), cx))
-            .child(fact("Stands here", plural(things, "thing"), cx))
+            .child(fact("On this floor", self.held(None), cx))
             .child(
                 button("floor-remove", Icon::Trash, "Delete this plan")
                     .tooltip("Its rooms, devices and racks stay in the project")

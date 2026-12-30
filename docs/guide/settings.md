@@ -32,6 +32,7 @@ Open them with <kbd>Ctrl</kbd>+<kbd>,</kbd> (<kbd>Cmd</kbd>+<kbd>,</kbd> on a Ma
 | **Colour new cables by kind** | On, off, and a colour for each kind | A new cable gets the colour of its [kind](rack-cabling.md#kinds-of-cable). Press a kind to choose its colour. Cables you have keep theirs. |
 | **Show cables by kind** | On, off | Draws every cable in the racks in the colour of its kind, on the screen and in exports. The design does not change. |
 | **Lifelines: what runs on the machines** | On, off | Offers [that side](services.md) in every project, for a new one, in the search, and in the tour of what's new. A project that has services always shows it. |
+| **Whereabouts: where everything stands** | On, off | Offers [the floors](whereabouts.md) in every project and in the search. Turning it off deletes nothing: a project that has a floor plan always shows it. |
 
 Resetting this section also forgets which [looks](devices.md#choose-a-look) you chose last.
 

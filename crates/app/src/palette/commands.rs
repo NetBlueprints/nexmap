@@ -95,10 +95,15 @@ impl Command {
         self.name() == "app::NewServices"
     }
 
+    /// The same for the floors.
+    pub fn begins_floors(&self) -> bool {
+        self.name() == "app::NewFloors"
+    }
+
     /// The commands there are for somebody with these settings.
     pub fn offered(cx: &App) -> impl Iterator<Item = &'static Self> {
-        let lifelines = settings::with(cx, |s| s.services);
-        Self::all().filter(move |c| lifelines || !c.begins_lifelines())
+        let (lifelines, floors) = settings::with(cx, |s| (s.services, s.floors));
+        Self::all().filter(move |c| (lifelines || !c.begins_lifelines()) && (floors || !c.begins_floors()))
     }
 
     /// The other words it is found by, without those for what is off.

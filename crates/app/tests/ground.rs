@@ -375,7 +375,7 @@ fn everything_is_there_in_a_small_window(cx: &mut TestAppContext) {
 fn what_is_chosen_is_shown_where_it_is_drawn(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, samples::office());
     bench.click_at(cx, 1540., 260.);
-    click(cx, "rack-open");
+    click(cx, "spot-show");
     assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Racks));
     press(cx, "secondary-shift-w");
     bench.click_at(cx, 360., 1040.);

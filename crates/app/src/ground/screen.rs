@@ -10,7 +10,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_ground::{placing::NOWHERE, plans, units};
+use nexmap_ground::{plans, units};
 use nexmap_model::{LocationKind, SpotKind};
 use nexmap_plan::text::plural;
 
@@ -56,7 +56,11 @@ impl Floors {
         let (tone, saved) = self.save_state(cx);
         let floors: Vec<Pick> = plans::in_order(&self.doc)
             .into_iter()
-            .map(|p| Pick::new(p.id.to_string(), plans::title(&self.doc, p)))
+            .map(|p| {
+                let name = p.location_id.as_ref().map(|id| plans::label(&self.doc, id));
+                let name = name.filter(|n| !n.is_empty()).unwrap_or_else(|| plans::name(&self.doc, p));
+                Pick::new(p.id.to_string(), name)
+            })
             .collect();
         let this = cx.entity().downgrade();
         let open = self.plan.as_ref().map(|id| SharedString::from(id.to_string()));
@@ -338,13 +342,7 @@ impl Floors {
             (0, _) => (Tone::Good, "Everything is placed".into()),
             (n, _) => (Tone::Neutral, format!("{n} not placed yet")),
         };
-        let floors = self.doc.floor_plans.len();
-        let counted = format!(
-            "{} · {} · {}",
-            plural(floors, "floor"),
-            plural(self.doc.room_outlines.len(), "drawn room"),
-            plural(self.doc.spots.iter().filter(|s| self.doc.is_standing(s)).count(), "thing")
-        );
+        let counted = self.open_plan().map(|_| format!("On this floor: {}", self.held(None)));
         let size = self.open_plan().and_then(plans::size_of).map(|(wide, deep)| {
             let unit = Self::unit(cx);
             format!("{} \u{d7} {}", units::show(wide, unit), units::show(deep, unit))
@@ -364,12 +362,22 @@ impl Floors {
             .child(mark(tone, placed.into()))
             .child(div().flex_1())
             .children(size.map(|size| div().font_family(crate::theme::MONO).child(size)))
-            .child(div().font_family(crate::theme::MONO).child(counted))
+            .children(counted.map(|counted| div().child(counted)))
+    }
+
+    /// What stands on the open floor, or in one room of it: "9 devices, 2 racks".
+    pub(super) fn held(&self, room: Option<usize>) -> String {
+        let Some(sheet) = self.sheet() else { return String::new() };
+        let here = sheet.spots.iter().zip(&self.crowd.inside).filter(|(_, r)| room.is_none() || **r == room);
+        let (racks, devices): (Vec<_>, Vec<_>) = here.partition(|(s, _)| s.what.kind == SpotKind::Rack);
+        let all = [(devices.len(), "device"), (racks.len(), "rack")];
+        let words: Vec<String> = all.into_iter().filter(|(n, _)| *n > 0).map(|(n, w)| plural(n, w)).collect();
+        if words.is_empty() { "nothing yet".into() } else { words.join(", ") }
     }
 
     /// How many there are that somebody would look for on a plan.
-    fn to_place(&self) -> usize {
-        self.waiting.iter().filter(|w| w.reason != NOWHERE).count()
+    pub(super) fn to_place(&self) -> usize {
+        self.waiting.iter().filter(|w| !w.nowhere).count()
     }
 
     /// How to begin, while there is no floor.

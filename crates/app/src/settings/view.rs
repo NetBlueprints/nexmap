@@ -84,6 +84,7 @@ enum What {
     KindColours,
     CablesByKind,
     Services,
+    Floors,
     Wheel,
     ZoomSpeed,
     ZoomWay,
@@ -120,7 +121,7 @@ const fn line(
 }
 
 #[rustfmt::skip]
-static LINES: [Line; 31] = {
+static LINES: [Line; 32] = {
     use Section::*;
     [
         line(Appearance, What::Theme, "Theme", "System follows your computer.", "light dark mode look colour"),
@@ -140,6 +141,7 @@ static LINES: [Line; 31] = {
         line(Canvas, What::KindColours, "Colour new cables by kind", "Press a colour to change it. Cables you already have keep theirs.", "cable colour color fibre copper power dac stacking default rack"),
         line(Canvas, What::CablesByKind, "Show cables by kind", "Draws every cable in the colour of its kind. The design does not change.", "cable colour color rack fibre copper"),
         line(Canvas, What::Services, "Lifelines: what runs on the machines", "A side of every project for its services, and what stops without them. A project that has some always shows it.", "services docker virtual machines plan rooms tab hide"),
+        line(Canvas, What::Floors, "Whereabouts: where everything stands", "A side of every project for its floors, and where devices and racks are on them. A project that has a floor plan always shows it.", "floors floor plan building rooms map tab hide"),
         line(Pointer, What::Wheel, "Scrolling", "Hold Ctrl, or Command on a Mac, for the other one.", "wheel pan zoom mouse touchpad"),
         line(Pointer, What::ZoomSpeed, "Zoom speed", "How far one turn of the wheel goes.", "faster slower wheel"),
         line(Pointer, What::ZoomWay, "Reverse zoom", "Scrolling up zooms out.", "direction invert natural"),
@@ -795,6 +797,7 @@ impl SettingsView {
                 self.toggle("room-sounds", label, now.room_sounds, |s, on| s.room_sounds = on, cx)
             }
             What::Services => self.toggle("services", label, now.services, |s, on| s.services = on, cx),
+            What::Floors => self.toggle("floors", label, now.floors, |s, on| s.floors = on, cx),
             What::CableLengths => {
                 let all = CableLengths::ALL.iter().map(|u| (*u, u.word(), u.label()));
                 self.choices("cable-lengths", label, all, now.cable_lengths, |s, v| s.cable_lengths = v, cx)

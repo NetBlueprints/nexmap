@@ -615,7 +615,7 @@ impl Floors {
             let size = self.extent(room, cx).map(|a| format!(", {a}")).unwrap_or_default();
             return format!("{}{size}", self.room_name(room)).into();
         }
-        let name = plans::title(&self.doc, plan);
+        let name = plans::name(&self.doc, plan);
         format!("The plan of {name}. Tab goes from room to room and to what stands there.").into()
     }
 
@@ -791,6 +791,17 @@ impl Floors {
                 let i = sheet.spots.iter().position(|s| s.id == *id)?;
                 let name = placing::name(&self.doc, &sheet.spots[i].what);
                 let shown = laid.names.iter().find(|n| n.of == i).is_some_and(|n| n.text == name);
+                if !shown {
+                    return Some((at, name));
+                }
+                self.points(sheet.spots[i])
+                    .then(|| (at, "The blue shape shows which way it looks, not what it sees".into()))
+            }
+            On::Room(id) => {
+                let sheet = self.sheet()?;
+                let i = sheet.rooms.iter().position(|r| r.outline.id == *id)?;
+                let name = self.room_name(sheet.rooms[i].outline);
+                let shown = laid.rooms.iter().any(|n| n.of == i && n.text == name);
                 (!shown).then_some((at, name))
             }
             _ => None,

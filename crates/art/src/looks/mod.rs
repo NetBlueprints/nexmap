@@ -4,6 +4,7 @@
 //! ceiling and one on a pole are both cameras. The first look listed for a type
 //! is its usual one.
 
+mod behind;
 mod compute;
 mod endpoints;
 mod network;
@@ -23,6 +24,8 @@ use crate::path::Pt;
 use crate::solid::{Axis, Block, Builder, Face, Skin, V3, arc, curve, ring, round_rect};
 use Material::{Accent, Body, BodySide, BodyTop, Glass, Metal, Port, Print};
 use parts::*;
+
+pub use behind::{Seen, seen};
 
 const BODY: Skin = Skin::Body;
 

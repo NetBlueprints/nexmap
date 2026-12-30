@@ -7,7 +7,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use nexmap_model::{Document, FloorPlan, Id, Point, Rack, Rect, RoomOutline, SpotKind, SpotThing};
+use nexmap_model::{
+    Device, DeviceType, Document, FloorPlan, Id, Point, Rack, Rect, RoomOutline, SpotKind, SpotThing,
+};
 use nexmap_plan::text::type_label;
 
 use crate::{placing, shape, sheet::Sheet};
@@ -157,6 +159,9 @@ impl Words {
 pub struct Name {
     /// The place of the thing or the room among those of the sheet.
     pub of: usize,
+    /// Others that it names too, as racks in a row have one name together where there is no
+    /// room for more.
+    pub with: Vec<usize>,
     pub text: String,
     /// What stands after it, more quietly.
     pub after: String,
@@ -324,26 +329,112 @@ pub fn lay(doc: &Document, sheet: &Sheet, crowd: &Crowd, view: &View) -> Laid {
             apart.take([x, y + h, w, Words::Thing.height() + 2.]);
         }
     }
-    let mut out = Laid { things, ..Laid::default() };
-    // From the smallest, which have the least room to go elsewhere.
-    for (i, room) in sheet.rooms.iter().enumerate().rev() {
-        let name = called(doc, sheet, i);
-        let name = if name.is_empty() { "Room without a name" } else { name };
-        let extent = (view.extent)(room.outline);
-        let made = room_name(doc, i, name, &extent, sheet, view, &apart).filter(|n| n.text == name);
-        if let Some(name) = made.or_else(|| room_name(doc, i, name, &extent, sheet, view, &taken)) {
-            taken.take(name.area);
-            apart.take(name.area);
-            out.rooms.push(name);
+    let fronts: Vec<Vec<Area>> =
+        (0..things.len()).map(|i| front_areas(doc, sheet, i, things[i], scale)).collect();
+    fronts.iter().flatten().for_each(|a| apart.take(*a));
+    // What looks somewhere has fewer places for its name, so those of rooms leave it one.
+    for i in (0..things.len()).filter(|i| !fronts[*i].is_empty()) {
+        let name = placing::name(doc, &sheet.spots[i].what);
+        let Some(text) = cut(&name, WIDEST, Words::Thing, view.measure) else { continue };
+        let wide = (view.measure)(&text, Words::Thing);
+        let good = |a: &Area| {
+            taken.is_free(*a) && taken.is_clear_of_walls(*a) && fronts[i].iter().all(|f| !meet(*f, *a))
+        };
+        if let Some(area) = ways(sheet, crowd, i, things[i], wide, scale).into_iter().find(good) {
+            apart.take([area[0] - 10., area[1], area[2] + 20., area[3]]);
         }
     }
+    let mut out = Laid { things, ..Laid::default() };
+    let called: Vec<&str> = (0..sheet.rooms.len()).map(|i| called(doc, sheet, i)).collect();
+    let (mut own_apart, mut own_taken) = (apart.clone(), taken.clone());
+    let mut rooms = room_names(&called, sheet, view, &mut own_apart, &mut own_taken);
+    // One that has to go without the beginning that others share takes it from all of them.
+    let starts = beginnings(&called);
+    let whole: HashSet<usize> = rooms.iter().filter(|n| n.text == called[n.of]).map(|n| n.of).collect();
+    if (0..called.len()).any(|i| starts[i] > 0 && !whole.contains(&i)) {
+        let short: Vec<&str> = called.iter().zip(&starts).map(|(name, at)| name[*at..].trim()).collect();
+        (own_apart, own_taken) = (apart, taken);
+        rooms = room_names(&short, sheet, view, &mut own_apart, &mut own_taken);
+    }
+    taken = own_taken;
+    out.rooms = rooms;
     for (room, spots) in crowded {
         let group = count(doc, sheet, room, spots, view, &taken);
         taken.take(group.area);
         out.groups.push(group);
     }
-    out.names = names(doc, sheet, crowd, view, &out.things, &mut taken);
+    out.names = names(doc, sheet, crowd, view, &out.things, &fronts, &mut taken);
     out
+}
+
+/// Which way a front looks, of length one: a turn of nothing is down the sheet, and it goes
+/// round clockwise.
+pub fn way(turn: f64) -> (f64, f64) {
+    let (sin, cos) = turn.to_radians().sin_cos();
+    (-sin, cos)
+}
+
+/// What is drawn before a thing to say which way it looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Front {
+    /// From where its eye is, seen from its middle, and as far as it goes. It says only which
+    /// way, and nothing of how much is seen.
+    Cone { eye: (f64, f64), far: f64 },
+    /// A line along its face, so far from its middle, and half as long as this.
+    Face { ahead: f64, aside: f64 },
+}
+
+/// Half of how wide a cone opens, in degrees.
+pub const OPENS: f64 = 32.;
+
+/// What says which way a device looks that is drawn so large, when its front matters.
+pub fn front(device: &Device, turn: f64, side: f64) -> Option<Front> {
+    use DeviceType::*;
+    let (x, y) = way(turn);
+    match device.device_type {
+        Camera => {
+            // As its picture is turned: the eye of a long one is at its end.
+            let round = matches!(device.look.as_deref(), Some("dome" | "ptz" | "fisheye"));
+            let aside = if x > 1e-6 { 1. } else { -1. };
+            let eye = match (round, y < -1e-6) {
+                (true, _) => (0., 0.),
+                (false, false) => (aside * 0.3, 0.06),
+                (false, true) => (aside * 0.3, -0.24),
+            };
+            Some(Front::Cone { eye: (eye.0 * side, eye.1 * side), far: side * 1.3 })
+        }
+        Tv | DigitalSign | Projector => Some(Front::Face { ahead: side * 0.62, aside: side * 0.42 }),
+        _ => None,
+    }
+}
+
+/// The ground that is taken by what says where a thing looks.
+fn front_areas(doc: &Document, sheet: &Sheet, i: usize, drawn: Drawn, scale: f64) -> Vec<Area> {
+    let spot = sheet.spots[i];
+    let (Drawn::Picture(side), Some(turn), SpotKind::Device) = (drawn, spot.turn, &spot.what.kind) else {
+        return Vec::new();
+    };
+    let Some(front) = doc.devices.get(spot.what.id.as_str()).and_then(|d| front(d, turn, side)) else {
+        return Vec::new();
+    };
+    let ((dx, dy), x, y) = (way(turn), spot.x * scale, spot.y * scale);
+    let round = |ahead: f64, aside: f64, half: f64| {
+        let (x, y) = (x + dx * ahead + dy * aside, y + dy * ahead - dx * aside);
+        [x - half, y - half, half * 2., half * 2.]
+    };
+    match front {
+        Front::Face { ahead, aside } => {
+            [-1., -0.5, 0., 0.5, 1.].map(|n| round(ahead, aside * n, 2.5)).to_vec()
+        }
+        Front::Cone { eye, far } => (1..=6)
+            .map(|n| {
+                let ahead = far * f64::from(n) / 6.5;
+                let half = ahead * OPENS.to_radians().sin() * 0.9;
+                let area = round(ahead, 0., half);
+                [area[0] + eye.0, area[1] + eye.1, area[2], area[3]]
+            })
+            .collect(),
+    }
 }
 
 /// What a thing covers, turned as it is.
@@ -416,36 +507,56 @@ fn free(sheet: &Sheet, room: usize, wide: f64, high: f64, scale: f64, taken: &Ta
         .find(|area| fits(sheet, room, *area, scale, taken))
 }
 
-/// Where the name of a room goes: at its top left as a rule, elsewhere in it when something
-/// stands there, and shorter only when it fits nowhere as it is.
 /// What the place is called that an outline is of.
 fn called<'a>(doc: &'a Document, sheet: &Sheet, i: usize) -> &'a str {
     let place = sheet.rooms[i].outline.location_id.as_ref();
     place.and_then(|id| doc.locations.get(id.as_str())).map_or("", |l| l.name.trim())
 }
 
-/// The end of a text that is too long, from the beginning of a word.
-fn cut_front(text: &str, room: f64, words: Words, measure: &dyn Fn(&str, Words) -> f64) -> Option<String> {
-    let starts = text.char_indices().zip(text.chars().skip(1)).filter(|((_, c), _)| c.is_whitespace());
-    starts
-        .map(|((at, c), _)| format!("\u{2026}{}", text[at + c.len_utf8()..].trim_start()))
-        .find(|end| measure(end, words) <= room)
+/// Where the names of a floor all begin alike, how much of each that is: "Room " for a floor
+/// with "Room 1.01" and "Room 1.02". Only where what is left says which one it is.
+fn beginnings(names: &[&str]) -> Vec<usize> {
+    let mut alike: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, name) in names.iter().enumerate() {
+        if let Some((first, _)) = name.split_once(char::is_whitespace) {
+            alike.entry(first).or_default().push(i);
+        }
+    }
+    let mut out = vec![0; names.len()];
+    for all in alike.values().filter(|all| all.len() > 1) {
+        // Word by word, as long as it is the same in all, and never the last word of one.
+        let first = names[all[0]];
+        let ends = first.char_indices().filter(|(_, c)| c.is_whitespace()).map(|(at, c)| at + c.len_utf8());
+        let same = |end: &usize| {
+            all.iter().all(|i| names[*i].starts_with(&first[..*end]) && !names[*i][*end..].trim().is_empty())
+        };
+        let Some(end) = ends.take_while(same).last() else { continue };
+        let rest: HashSet<&str> = all.iter().map(|i| names[*i][end..].trim()).collect();
+        let numbered = rest.iter().all(|r| r.contains(|c: char| c.is_ascii_digit()));
+        // "Meeting room" and "Meeting point" have only a word in common.
+        if rest.len() == all.len() && (numbered || all.len() > 2) {
+            all.iter().for_each(|i| out[*i] = end);
+        }
+    }
+    out
 }
 
+/// Where the name of a room goes: at its top left as a rule, elsewhere in it when something
+/// stands there, and shorter only when it fits nowhere as it is.
 fn room_name(
-    doc: &Document,
     i: usize,
-    name: &str,
+    names: &[&str],
     extent: &str,
     sheet: &Sheet,
     view: &View,
     taken: &Taken,
 ) -> Option<Name> {
+    let name = if names[i].is_empty() { "Room without a name" } else { names[i] };
     let high = Words::Room.height();
     let own = (view.measure)(name, Words::Room);
     let with = if extent.is_empty() { own } else { own + 7. + (view.measure)(extent, Words::Extent) };
     let made = |text: String, after: &str, area| {
-        Some(Name { of: i, text, after: after.to_owned(), area, over: false })
+        Some(Name { of: i, with: Vec::new(), text, after: after.to_owned(), area, over: false })
     };
     let b = sheet.rooms[i].bounds;
     let corner = |wide: f64| {
@@ -460,22 +571,35 @@ fn room_name(
     }
     for share in [0.8, 0.6, 0.45, 0.3] {
         let room = (own * share).max(26.);
-        let Some(head) = cut(name, room, Words::Room, view.measure) else { continue };
-        // The end of it where the beginning is that of other rooms too, as in "Room 1.01".
-        let start = head.trim_end_matches('\u{2026}');
-        let alike = (0..sheet.rooms.len()).filter(|j| *j != i && called(doc, sheet, *j).starts_with(start));
-        let text = if alike.count() > 0 {
-            let Some(end) = cut_front(name, room, Words::Room, view.measure) else { continue };
-            end
-        } else {
-            head
-        };
+        let Some(text) = cut(name, room, Words::Room, view.measure) else { continue };
+        // Better none than one that could be another room. Its name is said beside the pointer.
+        let start = text.trim_end_matches('\u{2026}');
+        if names.iter().enumerate().any(|(j, other)| j != i && other.starts_with(start)) {
+            return None;
+        }
         let wide = (view.measure)(&text, Words::Room);
         if let Some(area) = free(sheet, i, wide, high, view.scale, taken) {
             return made(text, "", area);
         }
     }
     None
+}
+
+/// The names of all rooms, each clear of what `taken` holds, and if it can be of `apart` too.
+fn room_names(names: &[&str], sheet: &Sheet, view: &View, apart: &mut Taken, taken: &mut Taken) -> Vec<Name> {
+    let mut out = Vec::new();
+    // From the smallest, which have the least room to go elsewhere.
+    for (i, room) in sheet.rooms.iter().enumerate().rev() {
+        let extent = (view.extent)(room.outline);
+        let whole = |n: &Name| !n.text.ends_with('\u{2026}');
+        let made = room_name(i, names, &extent, sheet, view, apart).filter(whole);
+        if let Some(name) = made.or_else(|| room_name(i, names, &extent, sheet, view, taken)) {
+            taken.take(name.area);
+            apart.take(name.area);
+            out.push(name);
+        }
+    }
+    out
 }
 
 /// "12 desks", or as much of that as there is room for.
@@ -551,6 +675,126 @@ fn several(name: &str) -> String {
 /// How wide the name of a thing may be.
 const WIDEST: f64 = 132.;
 
+/// Where the name of a thing may go, the best first: under it, over it, beside it. In a room it
+/// does not leave that.
+fn ways(sheet: &Sheet, crowd: &Crowd, i: usize, drawn: Drawn, wide: f64, scale: f64) -> Vec<Area> {
+    let high = Words::Thing.height();
+    let [x, y, w, h] = around(sheet, i, drawn, scale);
+    let (mid, middle) = (x + w / 2. - wide / 2., y + h / 2. - high / 2.);
+    let (under, over, right, left) = (y + h + 2., y - high - 2., x + w + 4., x - wide - 4.);
+    let room = crowd.inside.get(i).copied().flatten().map(|r| sheet.rooms[r].bounds);
+    let room = room.map(|b| (b.x * scale + 7., (b.x + b.width) * scale - 7. - wide, b));
+    // Moved along so that it stays in the room.
+    let along = room.map_or(mid, |(from, to, _)| mid.min(to).max(from));
+    let mut all = vec![[mid, under, wide, high], [mid, over, wide, high]];
+    all.extend([[along, under, wide, high], [along, over, wide, high]]);
+    for y in [middle, y, y + h - high] {
+        all.extend([[right, y, wide, high], [left, y, wide, high]]);
+    }
+    let first = all[0];
+    all.retain(|a| {
+        room.is_none_or(|(from, to, b)| {
+            (from - 3.0..=to + 3.).contains(&a[0])
+                && a[1] >= b.y * scale
+                && a[1] + high <= (b.y + b.height) * scale
+        })
+    });
+    // One that is chosen has its name in any case.
+    if all.is_empty() { vec![first] } else { all }
+}
+
+/// Racks that stand side by side, none of them chosen.
+fn rows(sheet: &Sheet, crowd: &Crowd, view: &View, things: &[Drawn]) -> Vec<Vec<usize>> {
+    let area = |i: usize| around(sheet, i, things[i], view.scale);
+    let room = |i: usize| crowd.inside.get(i).copied().flatten();
+    let mut racks: Vec<usize> = (0..things.len())
+        .filter(|i| matches!(things[*i], Drawn::Rack(..)) && !view.chosen.contains(&sheet.spots[*i].id))
+        .collect();
+    racks.sort_by(|a, b| sheet.spots[*a].x.total_cmp(&sheet.spots[*b].x));
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    for i in racks {
+        let own = area(i);
+        let beside = rows.iter_mut().find(|row| {
+            let last = row.last().map_or([f64::MAX; 4], |j| area(*j));
+            let gap = own[0] - last[0] - last[2];
+            let level = (own[1] + own[3] / 2. - last[1] - last[3] / 2.).abs();
+            row.last().is_some_and(|j| room(*j) == room(i)) && level < own[3] * 0.4 && gap < own[2] * 2.
+        });
+        match beside {
+            Some(row) => row.push(i),
+            None => rows.push(vec![i]),
+        }
+    }
+    rows.retain(|row| row.len() > 1);
+    rows
+}
+
+/// What racks in a row are called together, from the most to the least that it says.
+fn together(names: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    if names.len() <= 3 {
+        out.push(names.join(", "));
+    }
+    let split = |name: &str| {
+        let at = name.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+        Some((name[..at].to_owned(), name[at..].parse::<u32>().ok()?))
+    };
+    let numbers: Option<Vec<(String, u32)>> = names.iter().map(|n| split(n)).collect();
+    if let Some(all) = numbers
+        && all.windows(2).all(|w| w[0].0 == w[1].0 && w[1].1 == w[0].1 + 1)
+        && let (Some(first), Some(last)) = (names.first(), all.last())
+    {
+        out.push(format!("{first} to {}", last.1));
+    }
+    out.push(format!("{} racks", names.len()));
+    out
+}
+
+/// The names of racks in a row: each under its own or each over it, and one for all of them
+/// where there is no room for that.
+fn row_names(
+    doc: &Document,
+    sheet: &Sheet,
+    view: &View,
+    things: &[Drawn],
+    row: &[usize],
+    taken: &Taken,
+) -> Vec<Name> {
+    let high = Words::Thing.height();
+    let areas: Vec<Area> = row.iter().map(|i| around(sheet, *i, things[*i], view.scale)).collect();
+    let top = areas.iter().map(|a| a[1]).fold(f64::MAX, f64::min);
+    let foot = areas.iter().map(|a| a[1] + a[3]).fold(f64::MIN, f64::max);
+    let good = |a: &Area| taken.is_free(*a) && taken.is_clear_of_walls(*a);
+    let names: Vec<String> = row.iter().map(|i| placing::name(doc, &sheet.spots[*i].what)).collect();
+    for y in [foot + 2., top - high - 2.] {
+        let own: Vec<Name> = (row.iter().zip(&areas).zip(&names))
+            .filter_map(|((i, a), name)| {
+                let text = cut(name, WIDEST, Words::Thing, view.measure).filter(|t| t == name)?;
+                let wide = (view.measure)(&text, Words::Thing);
+                let area = [a[0] + (a[2] - wide) / 2., y, wide, high];
+                Some(Name { of: *i, with: Vec::new(), text, after: String::new(), area, over: false })
+            })
+            .collect();
+        let clear = own.windows(2).all(|w| w[0].area[0] + w[0].area[2] + 5. <= w[1].area[0]);
+        if own.len() == row.len() && clear && own.iter().all(|n| good(&n.area)) {
+            return own;
+        }
+    }
+    let (left, right) = (areas[0][0], areas[areas.len() - 1][0] + areas[areas.len() - 1][2]);
+    for text in together(&names) {
+        let wide = (view.measure)(&text, Words::Thing);
+        let (mid, middle) = (f64::midpoint(left, right) - wide / 2., f64::midpoint(top, foot) - high / 2.);
+        let places =
+            [(mid, foot + 2.), (mid, top - high - 2.), (right + 5., middle), (left - wide - 5., middle)];
+        let place = places.map(|(x, y)| [x, y, wide, high]).into_iter().find(good);
+        if let Some(area) = place {
+            let with = row[1..].to_vec();
+            return vec![Name { of: row[0], with, text, after: String::new(), area, over: false }];
+        }
+    }
+    Vec::new()
+}
+
 /// The names of things, each beside its own and on nothing else. One without a place is left
 /// out until one comes closer.
 fn names(
@@ -559,6 +803,7 @@ fn names(
     crowd: &Crowd,
     view: &View,
     things: &[Drawn],
+    fronts: &[Vec<Area>],
     taken: &mut Taken,
 ) -> Vec<Name> {
     let mut order: Vec<usize> = (0..things.len()).collect();
@@ -571,50 +816,44 @@ fn names(
             .cmp(&(!is_chosen(*b), !is_rack(*b)))
             .then(near(*b).total_cmp(&near(*a)))
     });
-    let high = Words::Thing.height();
-    let mut out = Vec::new();
+    // Better off everything that looks somewhere, and never on what its own thing looks at.
+    let mut looked = Taken::default();
+    fronts.iter().flatten().for_each(|a| looked.take(*a));
+    let mut out: Vec<Name> = Vec::new();
+    let mut done: HashSet<usize> = HashSet::new();
+    let mut rows = Some(rows(sheet, crowd, view, things));
     for i in order {
+        if !is_chosen(i) {
+            // After what is chosen, and before anything else.
+            for row in rows.take().into_iter().flatten() {
+                let own = row_names(doc, sheet, view, things, &row, taken);
+                if !own.is_empty() {
+                    done.extend(row);
+                    own.iter().for_each(|n| taken.take(n.area));
+                    out.extend(own);
+                }
+            }
+        }
         let drawn = things[i];
-        let named = match drawn {
-            Drawn::Picture(_) => true,
-            Drawn::Rack(wide, deep) => wide.min(deep) >= 16.,
-            Drawn::Dot | Drawn::Counted => false,
-        };
-        if !named && !is_chosen(i) {
+        if done.contains(&i) || (matches!(drawn, Drawn::Dot | Drawn::Counted) && !is_chosen(i)) {
             continue;
         }
         let name = placing::name(doc, &sheet.spots[i].what);
         let Some(text) = cut(&name, WIDEST, Words::Thing, view.measure) else { continue };
         let wide = (view.measure)(&text, Words::Thing);
-        let [x, y, w, h] = around(sheet, i, drawn, view.scale);
-        let (mid, middle) = (x + w / 2., y + h / 2.);
-        let places = [
-            [mid - wide / 2., y + h + 2., wide, high],
-            [mid - wide / 2., y - high - 2., wide, high],
-            [x + w + 4., middle - high / 2., wide, high],
-            [x - wide - 4., middle - high / 2., wide, high],
-        ];
-        // Below or above, moved along so that it stays in the room.
-        let own = crowd.inside.get(i).copied().flatten().map(|r| sheet.rooms[r].bounds);
-        let along = own.into_iter().flat_map(|b| {
-            let (left, right) = (b.x * view.scale + 7., (b.x + b.width) * view.scale - 7. - wide);
-            let x = |x: f64| x.min(right).max(left);
-            places[..2].iter().map(move |p| [x(p[0]), p[1], wide, high]).collect::<Vec<_>>()
-        });
-        let good = places[..2]
-            .iter()
-            .copied()
-            .chain(along)
-            .chain(places[2..].iter().copied())
-            .find(|a| taken.is_free(*a) && taken.is_clear_of_walls(*a));
-        let (area, over) = match good {
-            Some(area) => (area, false),
+        let ways = ways(sheet, crowd, i, drawn, wide, view.scale);
+        let good = |a: &&Area| {
+            taken.is_free(**a) && taken.is_clear_of_walls(**a) && fronts[i].iter().all(|f| !meet(*f, **a))
+        };
+        let found = ways.iter().filter(good).find(|a| looked.is_free(**a));
+        let (area, over) = match found.or_else(|| ways.iter().find(good)) {
+            Some(area) => (*area, false),
             // Of several that lie close, a name over another says nothing.
-            None if is_chosen(i) && view.chosen.len() == 1 => (places[0], true),
+            None if is_chosen(i) && view.chosen.len() == 1 => (ways[0], true),
             None => continue,
         };
         taken.take(area);
-        out.push(Name { of: i, text, after: String::new(), area, over });
+        out.push(Name { of: i, with: Vec::new(), text, after: String::new(), area, over });
     }
     // Where most of a room cannot say their names, a few that do are only confusing.
     let mut count: HashMap<Option<usize>, (usize, usize)> = HashMap::new();
@@ -734,16 +973,64 @@ mod tests {
     }
 
     #[test]
-    fn a_name_cut_short_still_tells_rooms_apart() {
-        let measure = |text: &str, _: Words| text.chars().count() as f64 * 7.;
-        assert_eq!(cut_front("Room 1.01", 45., Words::Room, &measure).as_deref(), Some("\u{2026}1.01"));
-        assert_eq!(cut_front("Reception", 45., Words::Room, &measure), None);
-        // On the full floor the rooms with the least room left.
-        for scale in [0.1, 0.13, 0.15, 0.2, 0.3] {
-            let (laid, _) = laid(&large(), "plan-1", scale, &[]);
-            let shown: std::collections::HashSet<&str> = laid.rooms.iter().map(|n| n.text.as_str()).collect();
-            assert_eq!(shown.len(), laid.rooms.len(), "{scale}: two rooms are called the same");
+    fn what_is_alike_in_the_names_of_rooms_goes_from_all_of_them_or_from_none() {
+        assert_eq!(beginnings(&["Room 1.01", "Room 1.02", "Kitchen"]), [5, 5, 0]);
+        assert_eq!(beginnings(&["Office north 1", "Office north 2"]), [13, 13]);
+        assert_eq!(beginnings(&["Room Bergen", "Room Oslo", "Room Riga"]), [5, 5, 5]);
+        for apart in [["Meeting room", "Meeting point"], ["Room 1", "Room 1"], ["Room", "Room 2"], ["", "A"]]
+        {
+            assert_eq!(beginnings(&apart), [0, 0], "{apart:?}");
         }
+        let mut seen = HashSet::new();
+        for step in 0..40 {
+            let scale = 0.05 * 1.08f64.powi(step);
+            let (laid, _) = laid(&large(), "plan-1", scale, &[]);
+            let shown: HashSet<&str> = laid.rooms.iter().map(|n| n.text.as_str()).collect();
+            assert_eq!(shown.len(), laid.rooms.len(), "{scale}: two rooms are called the same");
+            assert!(shown.iter().all(|n| !n.contains('\u{2026}')), "{scale}: {shown:?}");
+            let long = shown.iter().filter(|n| n.starts_with("Room ")).count();
+            assert!(long == 0 || long == shown.len(), "{scale}: {shown:?}");
+            seen.insert((long > 0, !shown.is_empty()));
+        }
+        assert!(seen.contains(&(false, true)) && seen.contains(&(true, true)), "both are seen: {seen:?}");
+    }
+
+    #[test]
+    fn racks_in_a_row_are_named_alike_or_together() {
+        assert_eq!(together(&["Rack 1".into(), "Rack 2".into()])[0], "Rack 1, Rack 2");
+        let many: Vec<String> = (3..11).map(|n| format!("Rack {n}")).collect();
+        assert_eq!(together(&many), ["Rack 3 to 10", "8 racks"]);
+        assert_eq!(together(&["A".into(), "B2".into(), "C".into(), "D".into()]), ["4 racks"]);
+        for scale in [0.16, 0.2, 0.3, 0.4, 0.6, 1.] {
+            let doc = office();
+            let (laid, _) = laid(&doc, "plan", scale, &[]);
+            let sheet = Sheet::new(&doc, &"plan".into()).unwrap();
+            let rack = |i: usize| sheet.spots[i].what.kind == SpotKind::Rack;
+            let own: Vec<&Name> = laid.names.iter().filter(|n| rack(n.of)).collect();
+            let named: usize = own.iter().map(|n| 1 + n.with.len()).sum();
+            assert_eq!(named, 2, "{scale}: {own:?}");
+            assert!(own.iter().all(|n| n.area[1] == own[0].area[1]), "{scale}: {own:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_never_on_what_its_own_thing_looks_at() {
+        let mut doc = office();
+        let id = doc.spots.iter().find(|s| s.what.id.as_str() == "camera").unwrap().id.clone();
+        let mut named = 0;
+        for turn in (0..360).step_by(15) {
+            doc.spots.update(id.as_str(), |s| (s.x, s.y, s.turn) = (400., 1000., Some(f64::from(turn))));
+            for scale in [0.6, 0.9, 1.2] {
+                let sheet = Sheet::new(&doc, &"plan".into()).unwrap();
+                let at = sheet.spots.iter().position(|s| s.id == id).unwrap();
+                let (laid, _) = laid(&doc, "plan", scale, &[]);
+                let Some(name) = laid.names.iter().find(|n| n.of == at) else { continue };
+                named += 1;
+                let front = front_areas(&doc, &sheet, at, laid.things[at], scale);
+                assert!(!front.is_empty() && front.iter().all(|f| !meet(*f, name.area)), "{turn} {scale}");
+            }
+        }
+        assert!(named > 60, "{named} of 72");
     }
 
     #[test]

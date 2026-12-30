@@ -8,29 +8,41 @@ use crate::{
 };
 
 /// What is on screen, which decides what Undo in the menu undoes.
-struct Shown(Scope, bool, bool);
+struct Shown(Scope, bool, Offered);
+
+/// Which of the sides that can be turned off in the settings there are here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offered {
+    /// What runs on the machines.
+    pub services: bool,
+    /// Where things stand on the floors.
+    pub floors: bool,
+}
+
+impl Offered {
+    pub const ALL: Self = Self { services: true, floors: true };
+}
 
 impl Global for Shown {}
 
 /// Shows the menus that suit what is on screen.
-pub fn show(scope: Scope, alone: bool, services: bool, cx: &mut App) {
-    if cx.try_global::<Shown>().is_none_or(|shown| (shown.0, shown.1, shown.2) != (scope, alone, services)) {
-        cx.set_global(Shown(scope, alone, services));
+pub fn show(scope: Scope, alone: bool, offered: Offered, cx: &mut App) {
+    if cx.try_global::<Shown>().is_none_or(|shown| (shown.0, shown.1, shown.2) != (scope, alone, offered)) {
+        cx.set_global(Shown(scope, alone, offered));
         refresh(cx);
     }
 }
 
 /// Makes the menus again, for when shortcuts have changed.
 pub fn refresh(cx: &mut App) {
-    let Some(Shown(scope, alone, services)) = cx.try_global::<Shown>() else { return };
-    let menus = menus(*scope, *alone, *services);
+    let Some(Shown(scope, alone, offered)) = cx.try_global::<Shown>() else { return };
+    let menus = menus(*scope, *alone, *offered);
     cx.set_menus(menus);
 }
 
 /// The menus for one part of the app. What does not work there is left out, and so is what
-/// joins the two sides while a design has only one: `alone`. `services` is whether what runs is
-/// offered at all.
-pub fn menus(scope: Scope, alone: bool, services: bool) -> Vec<Menu> {
+/// joins the two sides while a design has only one: `alone`.
+pub fn menus(scope: Scope, alone: bool, offered: Offered) -> Vec<Menu> {
     let item = |name: &'static str, action: Box<dyn Action>| MenuItem::Action {
         name: name.into(),
         action,
@@ -205,10 +217,10 @@ pub fn menus(scope: Scope, alone: bool, services: bool) -> Vec<Menu> {
             item("Trash", Box::new(h::ShowTrash)),
         ],
     };
-    if (diagram || racks || floors) && services {
+    if (diagram || racks || floors) && offered.services {
         view.push(item(crate::running::name(), Box::new(k::OpenServices)));
     }
-    if diagram || racks || plan {
+    if (diagram || racks || plan) && offered.floors {
         view.push(item(crate::ground::name(), Box::new(k::OpenFloors)));
     }
     if design {

@@ -10,6 +10,8 @@ Choose **Start with an empty floor**. It gets a size to begin with, which you ch
 
 If your project has [places](places.md), the first floor without a plan is taken. At the right, under **Floor**, you can say that it is another one.
 
+> If you never want to see this side, switch off **Whereabouts: where everything stands** in the [settings](settings.md#canvas). Nothing you have made is lost: a project that has a floor plan keeps it, and shows it.
+
 ## Draw the rooms
 
 1. Choose **Room** at the top, or run **Draw a room** (<kbd>R</kbd>).
@@ -32,6 +34,8 @@ At the left, under **Not placed yet**, is everything that is on no floor. What b
 
 If you put something in a room that is not written down as its room, NexMap offers to set that. It never does so by itself.
 
+The Internet line, cloud services and virtual machines are at the end of the list, under **Usually stands nowhere**. They are not counted as missing, and can be placed all the same.
+
 What is mounted in a rack is not in the list, as it stands where its rack does.
 
 ## Move, turn and take away
@@ -40,9 +44,11 @@ What is mounted in a rack is not in the list, as it stands where its rack does.
 
 **Turn to the right** (<kbd>T</kbd>) and **Turn to the left** (<kbd>Shift</kbd>+<kbd>T</kbd>) say which way the front looks. It is shown for what has a direction, such as a camera, a screen or a rack.
 
+The blue shape in front of a camera is only its direction. It does not show how far or how wide the camera sees.
+
 **Take off the plan** (<kbd>Delete</kbd>) puts a thing back under **Not placed yet**. It stays in your project.
 
-The details at the right are the same as beside the diagram, with where it stands above them. **Show where it is drawn** goes to it on the diagram, or in **Racks**.
+The details at the right are the same as beside the diagram, with where it stands above them. **On the diagram** or **Open in Racks** goes to where it is drawn, as **Show where it is drawn** does in the menu of a right click,, and **Take off** takes it off the plan.
 
 ## Look around
 

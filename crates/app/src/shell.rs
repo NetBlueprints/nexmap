@@ -1694,10 +1694,13 @@ impl Shell {
         (shown, shown || settings::with(cx, |s| s.services))
     }
 
-    /// Whether this design has a floor, or the person asked for that side.
-    pub(crate) fn has_floors(&self, cx: &App) -> bool {
-        let Stage::Design(design) = &self.stage else { return false };
-        design.with_floors || !design.session.read(cx).document().floor_plans.is_empty()
+    /// Whether the floors are shown or offered for this design, in the same way.
+    pub(crate) fn has_floors(&self, cx: &App) -> (bool, bool) {
+        let Stage::Design(design) = &self.stage else { return (false, false) };
+        let shown = design.showing == Side::Floors
+            || design.with_floors
+            || !design.session.read(cx).document().floor_plans.is_empty();
+        (shown, shown || settings::with(cx, |s| s.floors))
     }
 
     /// Lets the rack designer know whether there is a diagram, so that it does not talk of
@@ -2622,7 +2625,7 @@ impl Shell {
             .text_color(muted);
         let alone = self.alone(cx);
         let (services, offered) = self.has_services(cx);
-        let floors = self.has_floors(cx);
+        let (floors, stands) = self.has_floors(cx);
         let design = match &mut self.stage {
             Stage::Design(design) => design,
             Stage::Home { .. } => return bar.child("NexMap"),
@@ -2707,13 +2710,9 @@ impl Shell {
             };
             let runs = offered
                 .then(|| quiet("add-services", crate::running::name().into(), RUNS, Side::Services, cx));
-            return bar.children(runs).child(quiet(
-                "add-floors",
-                crate::ground::name().into(),
-                STANDS,
-                Side::Floors,
-                cx,
-            ));
+            let stands =
+                stands.then(|| quiet("add-floors", crate::ground::name().into(), STANDS, Side::Floors, cx));
+            return bar.children(runs).children(stands);
         }
         let mut sides: Vec<(Side, &'static str, &'static str)> = match alone {
             Some(Side::Racks) => vec![(Side::Racks, "Racks", "side-racks")],
@@ -2723,7 +2722,9 @@ impl Shell {
         if offered {
             sides.push((Side::Services, crate::running::name(), "side-services"));
         }
-        sides.push((Side::Floors, crate::ground::name(), "side-floors"));
+        if stands {
+            sides.push((Side::Floors, crate::ground::name(), "side-floors"));
+        }
         let showing = design_showing;
         // In a small window only the one that is showing has its name beside its sign.
         let tight = sides.len() > 3 && f32::from(window.viewport_size().width) < 1080.;
