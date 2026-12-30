@@ -65,8 +65,9 @@ impl Belongs {
             let ports = device.interfaces.iter().filter_map(|p| p.ip.as_deref());
             device.management_ip.as_deref().into_iter().chain(ports).any(|ip| !ip.trim().is_empty())
         };
-        let passive = match device.device_type {
+        let passive = match &device.device_type {
             DeviceType::PatchPanel | DeviceType::Rack => true,
+            kind if kind.is_wall_outlet() => true,
             DeviceType::Ups => !addressed(),
             DeviceType::Generic => {
                 // Fans and shelves with a power supply are no more of the network than those

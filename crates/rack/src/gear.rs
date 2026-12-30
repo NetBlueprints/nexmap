@@ -295,9 +295,10 @@ pub fn is_power_port(device: &Device, port: &Interface) -> bool {
     connector(device, port).is_power()
 }
 
-/// Whether a cable run carries on through the device. Only patch panels do that.
+/// Whether a cable run carries on through the device. Only patch panels do that, and the wall
+/// outlets of a later version.
 pub fn passes_through(device_type: &DeviceType) -> bool {
-    *device_type == DeviceType::PatchPanel
+    *device_type == DeviceType::PatchPanel || device_type.is_wall_outlet()
 }
 
 /// Whether the device belongs in the network diagram, not only in a rack.

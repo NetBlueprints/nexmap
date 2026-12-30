@@ -588,7 +588,7 @@ pub fn belongs_in_a_rack(device: &Device) -> bool {
             || d.device_type == nexmap_model::DeviceType::PatchPanel;
         for_a_rack && usually
     };
-    rack_gear(device) || was_racked(device)
+    !device.device_type.is_wall_outlet() && (rack_gear(device) || was_racked(device))
 }
 
 #[cfg(test)]

@@ -32,6 +32,12 @@ pub fn now() -> String {
 }
 
 impl DeviceType {
+    /// A wall outlet of a later version. This one cannot make any, but it follows a cable
+    /// through them, and keeps them off the diagram and out of the lists of rack gear.
+    pub fn is_wall_outlet(&self) -> bool {
+        self.as_str() == "wall-outlet"
+    }
+
     /// The short name a new device of this type gets.
     pub fn label(&self) -> &str {
         match self {

@@ -1,0 +1,680 @@
+{
+ "schemaVersion": 15,
+ "minReader": 8,
+ "madeWith": "nexmap-desktop",
+ "appVersion": "0.9.0",
+ "project": {
+  "id": "p",
+  "name": "Harbour office",
+  "createdAt": "2026-12-30T00:00:00.000Z",
+  "updatedAt": "2026-12-30T00:00:00.000Z",
+  "description": "",
+  "units": "px"
+ },
+ "layers": [
+  {
+   "id": "l",
+   "name": "Default",
+   "visible": true,
+   "locked": false,
+   "order": 0
+  }
+ ],
+ "devices": [
+  {
+   "id": "isp",
+   "kind": "device",
+   "type": "isp",
+   "name": "Provider",
+   "x": 300,
+   "y": 0,
+   "width": 56,
+   "height": 40,
+   "layerId": "l",
+   "interfaces": []
+  },
+  {
+   "id": "fw",
+   "kind": "device",
+   "type": "firewall",
+   "name": "FW-1",
+   "x": 300,
+   "y": 120,
+   "width": 56,
+   "height": 40,
+   "layerId": "l",
+   "interfaces": [
+    {
+     "id": "f1",
+     "name": "lan",
+     "kind": "RJ45"
+    },
+    {
+     "id": "f2",
+     "name": "wan",
+     "kind": "RJ45"
+    }
+   ],
+   "managementIp": "10.0.1.1"
+  },
+  {
+   "id": "sw",
+   "kind": "device",
+   "type": "switch",
+   "name": "SW-1",
+   "x": 300,
+   "y": 240,
+   "width": 56,
+   "height": 40,
+   "layerId": "l",
+   "interfaces": [
+    {
+     "id": "s1",
+     "name": "Gi1/0/1",
+     "kind": "RJ45"
+    },
+    {
+     "id": "s2",
+     "name": "Gi1/0/2",
+     "kind": "RJ45"
+    },
+    {
+     "id": "s3",
+     "name": "Gi1/0/3",
+     "kind": "RJ45"
+    },
+    {
+     "id": "s4",
+     "name": "Gi1/0/4",
+     "kind": "RJ45"
+    },
+    {
+     "id": "s5",
+     "name": "Gi1/0/5",
+     "kind": "RJ45"
+    },
+    {
+     "id": "s6",
+     "name": "Gi1/0/6",
+     "kind": "RJ45"
+    },
+    {
+     "id": "s7",
+     "name": "Gi1/0/7",
+     "kind": "RJ45"
+    },
+    {
+     "id": "s8",
+     "name": "Gi1/0/8",
+     "kind": "RJ45"
+    }
+   ],
+   "rackId": "r",
+   "ru": 10,
+   "ruSpan": 1,
+   "managementIp": "10.0.1.2"
+  },
+  {
+   "id": "pp",
+   "kind": "device",
+   "type": "patch-panel",
+   "name": "PP-1",
+   "x": -9999,
+   "y": -9999,
+   "width": 56,
+   "height": 40,
+   "layerId": "l",
+   "interfaces": [
+    {
+     "id": "pf1",
+     "name": "1",
+     "kind": "RJ45",
+     "side": "front",
+     "throughTo": "pr1"
+    },
+    {
+     "id": "pr1",
+     "name": "1 rear",
+     "kind": "RJ45",
+     "side": "rear",
+     "throughTo": "pf1"
+    },
+    {
+     "id": "pf2",
+     "name": "2",
+     "kind": "RJ45",
+     "side": "front",
+     "throughTo": "pr2"
+    },
+    {
+     "id": "pr2",
+     "name": "2 rear",
+     "kind": "RJ45",
+     "side": "rear",
+     "throughTo": "pf2"
+    },
+    {
+     "id": "pf3",
+     "name": "3",
+     "kind": "RJ45",
+     "side": "front",
+     "throughTo": "pr3"
+    },
+    {
+     "id": "pr3",
+     "name": "3 rear",
+     "kind": "RJ45",
+     "side": "rear",
+     "throughTo": "pf3"
+    },
+    {
+     "id": "pf4",
+     "name": "4",
+     "kind": "RJ45",
+     "side": "front",
+     "throughTo": "pr4"
+    },
+    {
+     "id": "pr4",
+     "name": "4 rear",
+     "kind": "RJ45",
+     "side": "rear",
+     "throughTo": "pf4"
+    },
+    {
+     "id": "pf5",
+     "name": "5",
+     "kind": "RJ45",
+     "side": "front",
+     "throughTo": "pr5"
+    },
+    {
+     "id": "pr5",
+     "name": "5 rear",
+     "kind": "RJ45",
+     "side": "rear",
+     "throughTo": "pf5"
+    },
+    {
+     "id": "pf6",
+     "name": "6",
+     "kind": "RJ45",
+     "side": "front",
+     "throughTo": "pr6"
+    },
+    {
+     "id": "pr6",
+     "name": "6 rear",
+     "kind": "RJ45",
+     "side": "rear",
+     "throughTo": "pf6"
+    },
+    {
+     "id": "pf7",
+     "name": "7",
+     "kind": "RJ45",
+     "side": "front",
+     "throughTo": "pr7"
+    },
+    {
+     "id": "pr7",
+     "name": "7 rear",
+     "kind": "RJ45",
+     "side": "rear",
+     "throughTo": "pf7"
+    },
+    {
+     "id": "pf8",
+     "name": "8",
+     "kind": "RJ45",
+     "side": "front",
+     "throughTo": "pr8"
+    },
+    {
+     "id": "pr8",
+     "name": "8 rear",
+     "kind": "RJ45",
+     "side": "rear",
+     "throughTo": "pf8"
+    }
+   ],
+   "rackId": "r",
+   "ru": 12,
+   "ruSpan": 1
+  },
+  {
+   "id": "cam",
+   "kind": "device",
+   "type": "camera",
+   "name": "CAM-1",
+   "x": 100,
+   "y": 400,
+   "width": 56,
+   "height": 40,
+   "layerId": "l",
+   "interfaces": [
+    {
+     "id": "c0",
+     "name": "eth0",
+     "kind": "RJ45"
+    }
+   ],
+   "locationId": "m",
+   "managementIp": "10.0.1.10"
+  },
+  {
+   "id": "pc",
+   "kind": "device",
+   "type": "end-user",
+   "name": "PC-1",
+   "x": 300,
+   "y": 400,
+   "width": 56,
+   "height": 40,
+   "layerId": "l",
+   "interfaces": [
+    {
+     "id": "p0",
+     "name": "eth0",
+     "kind": "RJ45"
+    }
+   ],
+   "locationId": "m",
+   "managementIp": "10.0.1.11"
+  },
+  {
+   "id": "o1",
+   "kind": "device",
+   "type": "wall-outlet",
+   "name": "W-101",
+   "x": -9999,
+   "y": -9999,
+   "width": 56,
+   "height": 40,
+   "layerId": "l",
+   "interfaces": [
+    {
+     "id": "of1",
+     "name": "1",
+     "kind": "RJ45",
+     "side": "front",
+     "throughTo": "or1",
+     "jack": {
+      "shape": "keystone"
+     }
+    },
+    {
+     "id": "or1",
+     "name": "1 rear",
+     "kind": "RJ45",
+     "side": "rear",
+     "throughTo": "of1"
+    }
+   ],
+   "locationId": "m",
+   "topologyRole": "building",
+   "belongs": "building",
+   "outletNumber": "101.1"
+  },
+  {
+   "id": "o2",
+   "kind": "device",
+   "type": "wall-outlet",
+   "name": "W-102",
+   "x": -9999,
+   "y": -9999,
+   "width": 56,
+   "height": 40,
+   "layerId": "l",
+   "interfaces": [
+    {
+     "id": "of2",
+     "name": "1",
+     "kind": "RJ45",
+     "side": "front",
+     "throughTo": "or2",
+     "jack": {
+      "shape": "keystone"
+     }
+    },
+    {
+     "id": "or2",
+     "name": "1 rear",
+     "kind": "RJ45",
+     "side": "rear",
+     "throughTo": "of2"
+    }
+   ],
+   "locationId": "m",
+   "topologyRole": "building",
+   "belongs": "building",
+   "outletNumber": "101.2"
+  },
+  {
+   "id": "o3",
+   "kind": "device",
+   "type": "wall-outlet",
+   "name": "W-103",
+   "x": -9999,
+   "y": -9999,
+   "width": 56,
+   "height": 40,
+   "layerId": "l",
+   "interfaces": [
+    {
+     "id": "of3",
+     "name": "1",
+     "kind": "RJ45",
+     "side": "front",
+     "throughTo": "or3",
+     "jack": {
+      "shape": "keystone"
+     }
+    },
+    {
+     "id": "or3",
+     "name": "1 rear",
+     "kind": "RJ45",
+     "side": "rear",
+     "throughTo": "of3"
+    }
+   ],
+   "locationId": "m",
+   "topologyRole": "building",
+   "belongs": "building",
+   "outletNumber": "101.3"
+  }
+ ],
+ "links": [
+  {
+   "id": "k1",
+   "kind": "link",
+   "sourceId": "isp",
+   "targetId": "fw",
+   "layerId": "l",
+   "linkType": "ethernet",
+   "targetIfaceId": "f2"
+  },
+  {
+   "id": "k2",
+   "kind": "link",
+   "sourceId": "fw",
+   "targetId": "sw",
+   "layerId": "l",
+   "linkType": "ethernet",
+   "sourceIfaceId": "f1",
+   "targetIfaceId": "s8"
+  },
+  {
+   "id": "k3",
+   "kind": "link",
+   "sourceId": "sw",
+   "targetId": "cam",
+   "layerId": "l",
+   "linkType": "ethernet",
+   "sourceIfaceId": "s1",
+   "targetIfaceId": "c0"
+  },
+  {
+   "id": "k4",
+   "kind": "link",
+   "sourceId": "sw",
+   "targetId": "pc",
+   "layerId": "l",
+   "linkType": "ethernet",
+   "sourceIfaceId": "s2",
+   "targetIfaceId": "p0"
+  }
+ ],
+ "objects": [],
+ "vlans": [
+  {
+   "id": "v",
+   "vlanId": 10,
+   "name": "Office"
+  }
+ ],
+ "subnets": [
+  {
+   "id": "s",
+   "cidr": "10.0.1.0/24",
+   "vlanId": 10
+  }
+ ],
+ "racks": [
+  {
+   "id": "r",
+   "name": "Rack 1",
+   "ruHeight": 24
+  }
+ ],
+ "rackCables": [
+  {
+   "id": "c1",
+   "aEnd": {
+    "deviceId": "sw",
+    "ifaceId": "s1"
+   },
+   "bEnd": {
+    "deviceId": "pp",
+    "ifaceId": "pf1"
+   },
+   "color": "#22d3ee"
+  },
+  {
+   "id": "c2",
+   "aEnd": {
+    "deviceId": "sw",
+    "ifaceId": "s2"
+   },
+   "bEnd": {
+    "deviceId": "pp",
+    "ifaceId": "pf2"
+   },
+   "color": "#22d3ee"
+  },
+  {
+   "id": "c3",
+   "aEnd": {
+    "deviceId": "sw",
+    "ifaceId": "s3"
+   },
+   "bEnd": {
+    "deviceId": "pp",
+    "ifaceId": "pf3"
+   },
+   "color": "#22d3ee"
+  },
+  {
+   "id": "w1",
+   "aEnd": {
+    "deviceId": "pp",
+    "ifaceId": "pr1"
+   },
+   "bEnd": {
+    "deviceId": "o1",
+    "ifaceId": "or1"
+   },
+   "color": "#22d3ee"
+  },
+  {
+   "id": "w2",
+   "aEnd": {
+    "deviceId": "pp",
+    "ifaceId": "pr2"
+   },
+   "bEnd": {
+    "deviceId": "o2",
+    "ifaceId": "or2"
+   },
+   "color": "#22d3ee"
+  },
+  {
+   "id": "w3",
+   "aEnd": {
+    "deviceId": "pp",
+    "ifaceId": "pr3"
+   },
+   "bEnd": {
+    "deviceId": "o3",
+    "ifaceId": "or3"
+   },
+   "color": "#22d3ee"
+  },
+  {
+   "id": "x1",
+   "aEnd": {
+    "deviceId": "o1",
+    "ifaceId": "of1"
+   },
+   "bEnd": {
+    "deviceId": "cam",
+    "ifaceId": "c0"
+   },
+   "color": "#22d3ee"
+  },
+  {
+   "id": "x2",
+   "aEnd": {
+    "deviceId": "o2",
+    "ifaceId": "of2"
+   },
+   "bEnd": {
+    "deviceId": "pc",
+    "ifaceId": "p0"
+   },
+   "color": "#22d3ee",
+   "run": {
+    "checked": "2026-12-30"
+   }
+  }
+ ],
+ "locations": [
+  {
+   "id": "b",
+   "name": "Harbour",
+   "kind": "building"
+  },
+  {
+   "id": "f",
+   "name": "Ground floor",
+   "kind": "floor",
+   "parentId": "b"
+  },
+  {
+   "id": "m",
+   "name": "Meeting",
+   "kind": "room",
+   "parentId": "f"
+  }
+ ],
+ "views": [],
+ "invariants": [],
+ "customRules": [],
+ "interfaces": [],
+ "assets": [],
+ "customFields": [],
+ "floorPlans": [
+  {
+   "id": "fp",
+   "locationId": "f",
+   "width": 1000,
+   "height": 700,
+   "metresPerUnit": 0.02,
+   "order": 0
+  }
+ ],
+ "roomOutlines": [
+  {
+   "id": "o",
+   "floorPlanId": "fp",
+   "locationId": "m",
+   "corners": [
+    {
+     "x": 100,
+     "y": 100
+    },
+    {
+     "x": 600,
+     "y": 100
+    },
+    {
+     "x": 600,
+     "y": 500
+    },
+    {
+     "x": 100,
+     "y": 500
+    }
+   ]
+  }
+ ],
+ "spots": [
+  {
+   "id": "sp1",
+   "floorPlanId": "fp",
+   "what": {
+    "kind": "device",
+    "id": "cam"
+   },
+   "x": 200,
+   "y": 200
+  },
+  {
+   "id": "sp2",
+   "floorPlanId": "fp",
+   "what": {
+    "kind": "device",
+    "id": "pc"
+   },
+   "x": 400,
+   "y": 300
+  },
+  {
+   "id": "so1",
+   "floorPlanId": "fp",
+   "what": {
+    "kind": "device",
+    "id": "o1"
+   },
+   "x": 170,
+   "y": 105,
+   "turn": 0,
+   "plate": "double"
+  },
+  {
+   "id": "so2",
+   "floorPlanId": "fp",
+   "what": {
+    "kind": "device",
+    "id": "o2"
+   },
+   "x": 230,
+   "y": 105,
+   "turn": 0,
+   "plate": "double"
+  },
+  {
+   "id": "so3",
+   "floorPlanId": "fp",
+   "what": {
+    "kind": "device",
+    "id": "o3"
+   },
+   "x": 290,
+   "y": 105,
+   "turn": 0,
+   "plate": "double"
+  }
+ ],
+ "connectRuns": [
+  {
+   "id": "run1",
+   "of": "cam",
+   "over": [
+    "o1",
+    "pp"
+   ]
+  }
+ ]
+}

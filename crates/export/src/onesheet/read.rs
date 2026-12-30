@@ -534,7 +534,7 @@ impl Facts {
         let mut name_at: HashMap<(usize, String), usize> = HashMap::new();
         for device in document.devices.iter() {
             let thing = design.at(&Key::Device(device.id.clone()));
-            if thing.is_none() || device.device_type == DeviceType::PatchPanel {
+            if thing.is_none() || nexmap_rack::gear::passes_through(&device.device_type) {
                 continue;
             }
             let at = gear.len();
