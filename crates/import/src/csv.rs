@@ -427,6 +427,9 @@ pub struct Table {
     headings: Vec<String>,
     rows: Vec<Vec<String>>,
     columns: HashMap<Field, usize>,
+    /// Which row of the sheet each row is, from the first above the headings on. Blank ones
+    /// are not read, and count.
+    numbers: Vec<usize>,
     cut: bool,
     /// Ports that a list of cables names and the design does not have are made.
     pub make_ports: bool,
@@ -441,7 +444,7 @@ impl Table {
         let first = detect_delimiter(text);
         // A title has none of the signs that part the cells below it, or others.
         let has_headings = |d: &char| {
-            let head = split_cells(text, *d, HEAD);
+            let (_, head) = split_cells(text, *d, HEAD);
             head.get(heading_row(&head)).is_some_and(|row| names_enough(row))
         };
         let delimiter = [first, ',', ';', '\t'].into_iter().find(has_headings);
@@ -452,8 +455,9 @@ impl Table {
         Self::from_cells(split_cells(text, delimiter, MOST_READ), delimiter)
     }
 
-    /// A table from its rows, with its headings somewhere among the first of them.
-    pub(crate) fn from_cells(mut cells: Vec<Vec<String>>, delimiter: char) -> Result<Self, ImportError> {
+    /// A table from its rows and their numbers in the sheet, with its headings somewhere among
+    /// the first of them.
+    pub(crate) fn from_cells((numbers, mut cells): Cells, delimiter: char) -> Result<Self, ImportError> {
         if cells.is_empty() {
             return Err(ImportError::NoHeadings);
         }
@@ -469,6 +473,7 @@ impl Table {
             headings: Vec::new(),
             rows: Vec::new(),
             columns: HashMap::new(),
+            numbers,
             cut,
             make_ports: false,
             keep_secrets: false,
@@ -523,6 +528,12 @@ impl Table {
         self.begin_at(cells, row);
     }
 
+    /// The row of the sheet that one of the rows is, as the sheet counts them.
+    fn number(&self, row: usize) -> usize {
+        let at = self.heading_row() + 1 + row;
+        self.numbers.get(at).copied().unwrap_or(at + 1)
+    }
+
     /// The first rows as they are in the file, among which are the headings.
     pub fn first_rows(&self) -> Vec<&[String]> {
         let above = self.above.iter().chain([&self.headings]).chain(&self.rows);
@@ -535,6 +546,8 @@ impl Table {
         let columns = guess_columns(TableKind::Ports, &headings);
         let headings = headings.into();
         let kind = TableKind::Ports;
+        // The file has no headings, so its first row is the first.
+        let numbers = (0..=rows.len()).collect();
         Self {
             kind,
             delimiter: ',',
@@ -542,6 +555,7 @@ impl Table {
             headings,
             rows,
             columns,
+            numbers,
             cut,
             make_ports: false,
             keep_secrets: false,
@@ -721,7 +735,7 @@ impl Table {
 
     fn plan_devices(&self, document: &Document, plan: &mut Plan) {
         for (i, row) in self.rows.iter().enumerate() {
-            let n = i + 1;
+            let n = self.number(i);
             let Some(name) = self.short(row, Field::Name) else {
                 plan.skip(format!("Row {n} has no name, so it was skipped."));
                 continue;
@@ -828,7 +842,7 @@ impl Table {
     fn plan_links(&self, document: &Document, plan: &mut Plan) {
         let names = NameIndex::new(document.devices.iter());
         for (i, row) in self.rows.iter().enumerate() {
-            let n = i + 1;
+            let n = self.number(i);
             let ends = [(Field::Source, "source"), (Field::Target, "target")]
                 .map(|(field, word)| (self.cell(row, field), word))
                 .map(|(name, word)| match name {
@@ -882,7 +896,7 @@ impl Table {
         let mut seen: HashSet<(Id, String)> = HashSet::new();
         let mut added: HashMap<Id, usize> = HashMap::new();
         for (i, row) in self.rows.iter().enumerate() {
-            let n = i + 1;
+            let n = self.number(i);
             let (device, name) = (self.cell(row, Field::Device), self.short(row, Field::Port));
             let (Some(device), Some(name)) = (device, name) else {
                 plan.skip(format!("Row {n} needs a device and a port, so it was skipped."));
@@ -1013,7 +1027,7 @@ impl Table {
         let heading = self.column(Field::Length).and_then(|i| self.headings.get(i)).map(|h| heading_key(h));
         let unit = heading.as_deref().and_then(|h| unit_of(h.rsplit('_').next().unwrap_or(h)));
         for (i, row) in self.rows.iter().enumerate() {
-            let n = i + 1;
+            let n = self.number(i);
             let found = [(Field::Source, Field::SourcePort), (Field::Target, Field::TargetPort)]
                 .map(|(device, port)| self.cable_end(&names, row, device, port));
             let (a, b) = match found {
@@ -1192,7 +1206,7 @@ impl Table {
             |cidr: &str| Cidr::parse(cidr).map_or_else(|| cidr.trim().to_lowercase(), |c| c.to_string());
         let have: HashMap<String, &Subnet> = document.subnets.iter().map(|s| (key(&s.cidr), s)).collect();
         for (i, row) in self.rows.iter().enumerate() {
-            let n = i + 1;
+            let n = self.number(i);
             let Some(cidr) = self.short(row, Field::Cidr) else {
                 plan.skip(format!("Row {n} has no range, so it was skipped."));
                 continue;
@@ -1228,7 +1242,7 @@ impl Table {
     fn plan_vlans(&self, document: &Document, plan: &mut Plan) {
         let have: HashMap<i64, &Vlan> = document.vlans.iter().map(|v| (v.vlan_id, v)).collect();
         for (i, row) in self.rows.iter().enumerate() {
-            let n = i + 1;
+            let n = self.number(i);
             if self.cell(row, Field::Vlan).is_none() {
                 plan.skip(format!("Row {n} has no VLAN number, so it was skipped."));
                 continue;
@@ -1561,10 +1575,14 @@ fn detect_delimiter(text: &str) -> char {
     counts.into_iter().rev().max_by_key(|(_, n)| *n).map_or(',', |(d, _)| d)
 }
 
+/// Rows of cells, after the number that each has in its sheet.
+pub(crate) type Cells = (Vec<usize>, Vec<Vec<String>>);
+
 /// Splits text into rows of cells, leaving out blank rows. Follows RFC 4180, and
 /// is forgiving about quotes in odd places.
-fn split_cells(text: &str, delimiter: char, max_rows: usize) -> Vec<Vec<String>> {
+fn split_cells(text: &str, delimiter: char, max_rows: usize) -> Cells {
     let mut rows = Vec::new();
+    let (mut numbers, mut number) = (Vec::new(), 0);
     let mut row: Vec<String> = Vec::new();
     let mut cell = String::new();
     let mut quoted = false;
@@ -1579,10 +1597,12 @@ fn split_cells(text: &str, delimiter: char, max_rows: usize) -> Vec<Vec<String>>
             cell.clear();
         }
     };
-    let end_row = |rows: &mut Vec<Vec<String>>, row: &mut Vec<String>| {
+    let mut end_row = |rows: &mut Vec<Vec<String>>, row: &mut Vec<String>| {
         let row = std::mem::take(row);
+        number += 1;
         if !is_blank(&row) {
             rows.push(row);
+            numbers.push(number);
         }
     };
     while let Some(c) = chars.next() {
@@ -1596,7 +1616,7 @@ fn split_cells(text: &str, delimiter: char, max_rows: usize) -> Vec<Vec<String>>
                 end_cell(&mut row, &mut cell);
                 end_row(&mut rows, &mut row);
                 if rows.len() >= max_rows {
-                    return rows;
+                    return (numbers, rows);
                 }
             }
             '\r' if !quoted => {}
@@ -1607,7 +1627,7 @@ fn split_cells(text: &str, delimiter: char, max_rows: usize) -> Vec<Vec<String>>
     }
     end_cell(&mut row, &mut cell);
     end_row(&mut rows, &mut row);
-    rows
+    (numbers, rows)
 }
 
 #[cfg(test)]
@@ -1616,7 +1636,7 @@ mod tests {
     use crate::preview::{Preview, Source};
 
     fn cells(text: &str) -> Vec<Vec<String>> {
-        split_cells(text, detect_delimiter(text), 100)
+        split_cells(text, detect_delimiter(text), 100).1
     }
 
     #[test]
@@ -1728,11 +1748,11 @@ mod tests {
         assert_eq!(
             preview.notes[..preview.amounts],
             [
-                "Row 1: \"1.5\" is not a whole number, so one Server is added.",
-                "Row 2: \"-3\" is not a whole number, so one Switch is added.",
-                "Row 3: \"two\" is not a whole number, so one Router is added.",
-                "Row 4 asks for 0 of Camera, so it was skipped.",
-                "Row 5 asks for 250 of Laptop, and 100 are added.",
+                "Row 2: \"1.5\" is not a whole number, so one Server is added.",
+                "Row 3: \"-3\" is not a whole number, so one Switch is added.",
+                "Row 4: \"two\" is not a whole number, so one Router is added.",
+                "Row 5 asks for 0 of Camera, so it was skipped.",
+                "Row 6 asks for 250 of Laptop, and 100 are added.",
             ]
         );
         // As many in the design as the preview says, each with an id and a place of its own.

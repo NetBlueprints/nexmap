@@ -143,11 +143,12 @@ fn work_out(
         Ask::Load(name, file) => {
             let mut after = document.clone();
             let merged = rules_file::merge(&mut after, file);
-            let left = match merged.same {
+            let mut left = match merged.same {
                 0 => Vec::new(),
                 1 => vec!["One rule is here already.".to_owned()],
                 n => vec![format!("{n} rules are here already.")],
             };
+            left.extend(merged.other_words);
             let changes = merged.changes.into_iter().map(|text| Change { objects: Vec::new(), text });
             Answer::Offer(vec![Repair {
                 title: format!("Rules from {name}"),

@@ -580,6 +580,66 @@ fn a_drawn_device_is_not_deleted_from_the_racks_without_a_word(cx: &mut TestAppC
     assert_eq!(now(&bench, cx).links, before.links);
 }
 
+#[gpui_kit::test]
+fn gear_from_the_racks_is_in_sight_on_a_diagram_that_was_never_shown(cx: &mut TestAppContext) {
+    let mut design = server_room();
+    let layer = design.layers.at(0).unwrap().id.clone();
+    design.devices.insert(Device::new(DeviceType::Isp, 0., 0., layer));
+    let rack = design.racks.at(0).unwrap().id.clone();
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, design));
+    bench.go(&id, Then::Select(rack), cx);
+    assert_eq!(bench.showing(cx), Some(Side::Racks));
+    let parked = |d: &Document| -> Vec<Id> {
+        let devices = d.devices.iter().filter(|d| nexmap_engine::topology::is_parked(d));
+        devices.map(|d| d.id.clone()).collect()
+    };
+    let before = parked(&bench.document(cx));
+    bench.shell.update_in(cx, |shell, window, cx| shell.add_rack_gear(window, cx));
+    settle(cx);
+    button(cx, "onto-add");
+    settle(cx);
+    assert_eq!(bench.showing(cx), Some(Side::Diagram));
+    let after = parked(&bench.document(cx));
+    let came: Vec<Id> = before.into_iter().filter(|id| !after.contains(id)).collect();
+    assert!(came.len() > 2);
+    let diagram = bench.shell.read_with(cx, |shell, _| shell.diagram()).unwrap();
+    let document = bench.document(cx);
+    diagram.read_with(cx, |diagram, cx| {
+        let canvas = diagram.canvas().read(cx);
+        let (width, height) = canvas.window_size();
+        let shown = canvas.viewport().visible(width, height);
+        assert!(canvas.scale() > 0.2, "{}", canvas.scale());
+        for device in came.iter().filter_map(|id| document.devices.get(id.as_str())) {
+            let at = nexmap_model::Point { x: device.x, y: device.y };
+            assert!(shown.contains(at), "{} at {at:?} is not in {shown:?}", device.name);
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn undoing_gear_put_on_the_diagram_takes_its_note_along(cx: &mut TestAppContext) {
+    let mut design = server_room();
+    let layer = design.layers.at(0).unwrap().id.clone();
+    design.devices.insert(Device::new(DeviceType::Isp, 0., 0., layer));
+    let gear = nexmap_rack::onto_diagram::plan(&design).places[0].0.clone();
+    let rack = design.racks.at(0).unwrap().id.clone();
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, design));
+    bench.go(&id, Then::Select(rack), cx);
+    bench.session(cx).update(cx, |session, cx| session.select([gear].into(), false, cx));
+    settle(cx);
+    // Tall enough to show all of the details, down to the button.
+    cx.simulate_resize(size(px(1440.), px(3000.)));
+    settle(cx);
+    let said = |cx: &mut VisualTestContext| bench.racks(cx).read_with(cx, |r, _| r.notice_words());
+    button(cx, "rack-put-diagram");
+    assert!(said(cx).is_some());
+    bench.session(cx).update(cx, |session, cx| session.undo(cx));
+    settle(cx);
+    assert_eq!(said(cx), None);
+}
+
 // ---------- standing alone ----------
 
 #[gpui_kit::test]

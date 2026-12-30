@@ -49,7 +49,7 @@ yard-1,camera,Example,V2,cctv,Yard,10.20.30.11,Faces the gate,dome
 
 A list of parts with **Item** and **Qty** works as well. A row that asks for three adds three devices, "Server 1" to "Server 3", and up to 100 for one row. Without a column for the type, NexMap takes it from the name of the item where it knows it. A quantity that is not a whole number, such as `1.5`, `-3` or `two`, adds one device, and NexMap says so at the row and above the list of columns. After the import, the note counts what your design has gained. To put such a list in a rack, use [Paste a parts list](rack-designer.md).
 
-Rows without a name are skipped. NexMap says at each row what to look at before you import:
+Rows without a name are skipped. Notes count the rows as your sheet does, with the headings. NexMap says at each row what to look at before you import:
 
 - **A name that is in your design already** counts as a conflict and is not ticked. Tick it to add it as a second device of that name.
 - **An address that is in your design already**, or **a name or an address that stands twice in the table**, is said in amber beside the row. The row stays ticked, as many sites use the same addresses. Untick what you don't want twice.

@@ -518,6 +518,46 @@ fn a_rule_typed_in_plain_words_is_kept_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_rule_that_is_there_under_another_name_is_told_by_that_name(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    let session = bench.draw(office(), cx);
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let said = heard.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&session, move |_, event, _| {
+            if let editor::Event::Notice(notice) = event {
+                said.borrow_mut().push(notice.text.to_string());
+            }
+        })
+        .detach();
+    });
+    let workbench = bench.shell.read_with(cx, |s, _| s.diagram()).unwrap();
+    let words = |cx: &mut VisualTestContext| {
+        workbench.read_with(cx, |w, _| w.notice_words()).unwrap_or_default().to_string()
+    };
+    for (typed, told) in [
+        ("at least 2 desktops", "Added: At least 2 “desktop”"),
+        ("at least 2 PCs", "That rule is already here as: At least 2 “desktop”"),
+        ("at least 2 desktops", "That rule is already here."),
+        ("at least 3 computers", "Changed to: At least 3 “desktop”"),
+    ] {
+        press(cx, "secondary-k");
+        type_in(cx, typed);
+        press(cx, "enter");
+        assert_eq!(words(cx), told);
+    }
+    // The same in the field of the panel, where a new one is seen in the list.
+    let field = bounds(cx, "rule-typed").unwrap().center();
+    cx.simulate_click(field, Modifiers::default());
+    for typed in ["at least 1 firewall", "at least 3 PCs"] {
+        type_in(cx, typed);
+        press(cx, "enter");
+    }
+    assert_eq!(*heard.borrow(), ["That rule is already here as: At least 3 “desktop”"]);
+    assert_eq!(session.read_with(cx, |s, _| s.document().custom_rules.len()), 2);
+}
+
+#[gpui_kit::test]
 fn the_palette_goes_to_devices_and_to_other_projects(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, |library| {
         library.create_project(Document::new("Mill Lane"), &Default::default()).unwrap();

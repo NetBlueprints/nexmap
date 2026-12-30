@@ -174,6 +174,8 @@ pub struct Merged {
     pub changes: Vec<String>,
     /// Rules that were declared already, just as the file has them.
     pub same: usize,
+    /// The rules that stand here under other words, in a sentence each.
+    pub other_words: Vec<String>,
 }
 
 /// Adds a file's rules to a design's. The file is a standard to adopt: the same rule
@@ -201,18 +203,25 @@ pub fn merge(doc: &mut Document, file: &RulesFile) -> Merged {
     }
     for (rule, on) in &file.custom {
         let label = rule_label(rule);
-        let same = find_restated(doc, rule).map(|r| (r.id.clone(), minimum(r)));
+        let same = find_restated(doc, rule).cloned();
+        // The rule here keeps its words, and is told by them.
+        let own = same.as_ref().map(|s| rule_label(&CustomRule { min: rule.min, ..s.clone() }));
+        let label = own.filter(|own| *own != label).map_or(label.clone(), |own| {
+            merged.other_words.push(format!("{label} is here already as: {own}"));
+            own
+        });
         let (id, change) = match same {
             None => {
                 let id = Id::new();
                 doc.custom_rules.insert(CustomRule { id: id.clone(), ..rule.clone() });
                 (id, Some(format!("Add: {label}")))
             }
-            Some((id, was)) if has_minimum(&rule.kind) && was != minimum(rule) => {
-                doc.custom_rules.update(id.as_str(), |r| r.min = rule.min);
-                (id, Some(format!("Change to: {label} (it was {})", was.unwrap_or(0))))
+            Some(same) if has_minimum(&rule.kind) && minimum(&same) != minimum(rule) => {
+                doc.custom_rules.update(same.id.as_str(), |r| r.min = rule.min);
+                let was = minimum(&same).unwrap_or(0);
+                (same.id, Some(format!("Change to: {label} (it was {was})")))
             }
-            Some((id, _)) => (id, None),
+            Some(same) => (same.id, None),
         };
         let held = hold(id.as_str(), *on);
         merged.note(change, held, &label);
@@ -266,8 +275,28 @@ mod tests {
         assert_eq!(write(&other).replace("Other", "Boston / site"), write(&doc));
         // A second time there is nothing left to do.
         let before = other.clone();
-        assert_eq!(merge(&mut other, &file), Merged { changes: vec![], same: 5 });
+        assert_eq!(merge(&mut other, &file), Merged { same: 5, ..Merged::default() });
         assert_eq!(other, before);
+    }
+
+    #[test]
+    fn a_rule_that_is_here_under_other_words_is_told_by_them() {
+        let mut doc = Document::new("Site");
+        doc.custom_rules.insert(make_rule(RuleKind::Placement, "desktop", "Staff", 0));
+        doc.custom_rules.insert(make_rule(RuleKind::Count, "access point", "", 2));
+        let mut other = Document::new("Other");
+        other.custom_rules.insert(make_rule(RuleKind::Placement, "PC", "Staff", 0));
+        other.custom_rules.insert(make_rule(RuleKind::Count, "AP", "", 3));
+        let merged = merge(&mut doc, &read(&write(&other)).unwrap());
+        assert_eq!(merged.changes, ["Change to: At least 3 “access point” (it was 2)"]);
+        assert_eq!((merged.same, doc.custom_rules.len()), (1, 2));
+        assert_eq!(
+            merged.other_words,
+            [
+                "Every “PC” lives in “Staff” is here already as: Every “desktop” lives in “Staff”",
+                "At least 3 “AP” is here already as: At least 3 “access point”",
+            ]
+        );
     }
 
     #[test]

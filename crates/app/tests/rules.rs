@@ -473,18 +473,19 @@ fn every_name_the_app_has_for_a_type_finds_its_devices_in_a_rule(_: &mut TestApp
     for (kind, words) in [
         (DeviceType::EndUser, "pc,PCs,computer,computers,workstations,device,devices"),
         (DeviceType::IpPhone, "phone,phones,telephone"),
-        (DeviceType::Mobile, "phone,smartphone,smartphones,mobile phones"),
+        (DeviceType::Mobile, "mobile,smartphone,smartphones,mobile phones"),
         (DeviceType::AccessPoint, "ap,APs,access points"),
         (DeviceType::Switch, "switches"),
         (DeviceType::Proxy, "proxies"),
     ] {
         words.split(',').for_each(|word| finds(&one(&kind), word));
     }
-    // A tablet is no phone.
+    // Neither is a phone: "every phone lives in Voice" would move the smartphone of a guest.
     let mut tablet = one(&DeviceType::Mobile);
+    let rule = make_rule(RuleKind::Naming, "phone", "X-#", 0);
+    assert_eq!(evaluate_rule(&tablet, &rule), None);
     let id = tablet.devices.at(0).unwrap().id.clone();
     tablet.devices.update(id.as_str(), |d| d.set_look("tablet"));
     finds(&tablet, "tablets");
-    let rule = make_rule(RuleKind::Naming, "phone", "X-#", 0);
     assert_eq!(evaluate_rule(&tablet, &rule), None);
 }

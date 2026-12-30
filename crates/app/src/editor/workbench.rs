@@ -13,11 +13,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_engine::{
-    Severity,
-    rules::{find_restated, rule_label},
-    topology::display_name,
-};
+use nexmap_engine::{Severity, topology::display_name};
 use nexmap_export::config::is_configurable;
 use nexmap_library::{Task as ToDo, VersionReason};
 use nexmap_model::{Camera, CustomRule, DeviceType, Document, Id, Point, View};
@@ -36,7 +32,7 @@ use super::{
     inspector::{Inspector, InspectorEvent},
     lesson::Lesson,
     library::{Carried, Kind, Library, LibraryEvent, art, described},
-    panels::{Panel, PanelEvent, Tab},
+    panels::{Panel, PanelEvent, Tab, declare_rule},
     picker::{Choice, Picker, PickerEvent},
     review::{Ask, Review},
     session::{Event, Notice, Session},
@@ -750,20 +746,11 @@ impl Workbench {
 
     /// Keeps a rule. One that says the same as another takes its place.
     pub fn add_rule(&mut self, rule: CustomRule, cx: &mut Context<Self>) {
-        let words = rule_label(&rule);
-        let changed = self.session.update(cx, |session, cx| {
-            let same = find_restated(session.document(), &rule).map(|r| r.id.clone());
-            session.edit("Add rule", cx, |document| match same {
-                Some(id) => drop(document.custom_rules.update(id.as_str(), |r| r.min = rule.min)),
-                None => drop(document.custom_rules.insert(rule)),
-            })
-        });
+        let said = self.session.update(cx, |session, cx| declare_rule(session, rule, cx));
         self.open_tab(Tab::Rules, cx);
-        let notice = match changed {
-            true => Notice::done(format!("Added: {words}")),
-            false => Notice::remark("That rule is already here."),
-        };
-        self.say(notice, cx);
+        if let Some(notice) = said {
+            self.say(notice, cx);
+        }
     }
 
     fn save_state(&self, cx: &App) -> (Tone, SharedString) {

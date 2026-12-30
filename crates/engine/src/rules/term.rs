@@ -22,7 +22,12 @@ impl Term {
 
     /// Whether a normalised role says the same as the word.
     pub fn is_role(&self, role: &str) -> bool {
-        self.word == role || (!self.kinds.is_empty() && !role.is_empty() && kinds(role) == self.kinds)
+        self.word == role || (!role.is_empty() && self.is_synonym(role, &kinds(role)))
+    }
+
+    fn is_synonym(&self, word: &str, kinds: &[(DeviceType, Option<&'static str>)]) -> bool {
+        let told_apart = is_told_apart(&self.word) || is_told_apart(word);
+        !self.kinds.is_empty() && self.kinds == kinds && (!told_apart || plain(&self.word) == plain(word))
     }
 
     /// Whether the word names what the device is.
@@ -47,20 +52,36 @@ impl Term {
 
     /// Whether both words are about the same devices.
     pub fn same(&self, other: &Self) -> bool {
-        self.word == other.word || (!self.kinds.is_empty() && self.kinds == other.kinds)
+        self.word == other.word || self.is_synonym(&other.word, &other.kinds)
     }
 }
 
+/// The word in the singular, without spaces and signs.
+fn plain(word: &str) -> String {
+    let one = singular(word);
+    one.as_deref().unwrap_or(word).chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// Words for one sort of a type. Who has NVRs and DVRs, or workstations beside the PCs,
+/// means only the one of them.
+fn is_told_apart(word: &str) -> bool {
+    matches!(plain(word).as_str(), "workstation" | "nvr" | "dvr" | "ids" | "ips" | "website" | "webapp")
+}
+
+/// What a word names in a rule. An import guesses, and shows what it made of a word. A rule
+/// can move devices with one press, so here a word names only what it surely means.
 fn kinds(word: &str) -> Vec<(DeviceType, Option<&'static str>)> {
     let Some(word) = singular(word) else { return Vec::new() };
-    let plain: String = word.chars().filter(|c| c.is_alphanumeric()).collect();
-    match plain.as_str() {
-        // A person who says phone may mean either.
-        "phone" | "telephone" => vec![(DeviceType::IpPhone, None), (DeviceType::Mobile, Some("phone"))],
+    match plain(&word).as_str() {
         "smartphone" | "mobilephone" | "cellphone" => vec![(DeviceType::Mobile, Some("phone"))],
         "tablet" => vec![(DeviceType::Mobile, Some("tablet"))],
-        // "Device" is a type of its own to an import. In a rule it is any device.
-        "device" => Vec::new(),
+        "robot" => vec![(DeviceType::Machine, Some("robot"))],
+        "till" => vec![(DeviceType::PointOfSale, Some("till"))],
+        // Drawn as a provider or as a cloud, and both are what guests may reach.
+        "internet" => vec![(DeviceType::Isp, None), (DeviceType::Cloud, Some("internet"))],
+        // The app cannot tell which of the switches are of layer 3, and a SAN is as often the
+        // network. "Device" is a type of its own to an import, and any device in a rule.
+        "l2switch" | "l3switch" | "dwdm" | "cwdm" | "san" | "device" => Vec::new(),
         _ => named_look(&word).map(|(kind, look)| (kind, look.map(|look| look.key))).into_iter().collect(),
     }
 }

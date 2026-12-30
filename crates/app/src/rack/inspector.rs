@@ -1486,7 +1486,7 @@ impl RackDesigner {
         let plan = nexmap_rack::onto_diagram::plan_these(self.document(), &chosen);
         let mut came = (0, 0);
         if self.edit("Put on the diagram", cx, |d| came = plan.apply(d)) {
-            self.say(nexmap_rack::onto_diagram::DiagramPlan::summary(came), Tone::Info, cx);
+            self.say_done(nexmap_rack::onto_diagram::DiagramPlan::summary(came), cx);
         }
     }
 

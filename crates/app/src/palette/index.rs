@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use gpui_kit::SharedString;
 use nexmap_art::Icon;
 use nexmap_engine::{
-    rules::{find_restated, parse_rule, rule_label},
+    rules::{parse_rule, rule_label},
     topology::display_name,
 };
 use nexmap_library::{SearchHit, Side, Status};
@@ -459,11 +459,7 @@ impl Index {
     fn rule(&self, text: &str) -> Option<Entry> {
         let document = self.around.document.as_ref().filter(|_| self.around.alone != Some(Side::Racks))?;
         let rule = parse_rule(document, text)?;
-        let detail = match find_restated(document, &rule) {
-            Some(same) if same.min == rule.min => "Already a rule here",
-            Some(_) => "Changes the rule you have",
-            None => "Add this rule",
-        };
+        let detail = editor::already_here(document, &rule).unwrap_or_else(|| "Add this rule".into());
         let title = rule_label(&rule);
         Some(Entry::new(Choice::Rule(Box::new(rule)), Group::Rule, Icon::Rule, title, detail, ""))
     }

@@ -24,7 +24,7 @@ You can also type a rule in **Search and commands**.
 
 NexMap knows devices by their **Role**. A device without a role goes by its type, so `every switch` works before you have filled in any role. Plurals and capitals do not matter.
 
-A type goes by every name that NexMap shows for it, and by the usual other ones: a **Desktop** is also a `pc`, a `computer` or a `workstation`, and an **Access point** an `ap`. `phone` means IP phones and smartphones, and `device` every device, whatever its role. The names of types need no quotes, even in several words, as in `every access point`. Put quotes round any other name of several words.
+A type goes by every name that NexMap shows for it, and by the usual other ones: a **Desktop** is also a `pc`, a `computer` or a `workstation`, and an **Access point** an `ap`. `phone` is a phone on a desk, and a `smartphone` or a `tablet` has its own word. `device` is every device, whatever its role. The names of types need no quotes, even in several words, as in `every access point`. Put quotes round any other name of several words. If you have the rule already under another name, such as `desktop` for `pc`, NexMap says so and as which, and doesn't add it twice.
 
 NexMap reads a sentence exactly, or not at all. It does not guess. These are the five kinds.
 
