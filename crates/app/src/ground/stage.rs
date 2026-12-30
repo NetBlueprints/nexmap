@@ -200,7 +200,8 @@ impl Floors {
 
     /// Slides just so far that what is chosen is in sight.
     fn bring_into_sight(&mut self) {
-        let area = match (self.picked.last(), &self.room) {
+        let on = self.walk.as_ref().and_then(|walk| walk.on.as_ref());
+        let area = match (on.or(self.picked.last()), &self.room) {
             (Some(id), _) => self.spot(id).map(|s| Rect { x: s.x, y: s.y, width: 0., height: 0. }),
             (_, Some(id)) => self.outline(id).and_then(|o| o.bounds()),
             _ => None,
@@ -700,6 +701,14 @@ impl Floors {
             let at = at.unwrap_or_else(|| "The arrow keys move a cross".into());
             return format!("{at}. {what}").into();
         }
+        if let Some(spot) = self.walk.as_ref().and_then(|w| self.spot(w.on.as_ref()?)) {
+            let room = self.doc.outline_at(&plan.id, spot.at()).map(|o| self.room_name(o));
+            let room = room.map_or_else(|| "in no room".into(), |r| format!("in {r}"));
+            let is = if self.picked.contains(&spot.id) { "chosen" } else { "not chosen" };
+            let name = placing::name(&self.doc, &spot.what);
+            return format!("{name}, {room}, {is}. {} chosen in all. Enter changes it.", self.picked.len())
+                .into();
+        }
         if let Some(id) = self.picked.last().filter(|_| self.picked.len() == 1)
             && let Some(spot) = self.spot(id)
         {
@@ -996,6 +1005,6 @@ impl crate::beneath::Beneath for Floors {
     }
 
     fn stands(&self, _: &App) -> String {
-        format!("{:?} {:?} {:?} {}", self.eye, self.picked, self.room, self.popup.is_some())
+        format!("{:?} {:?} {:?} {:?} {}", self.eye, self.picked, self.walk, self.room, self.popup.is_some())
     }
 }

@@ -319,6 +319,7 @@ These work on the floors, where you say where everything stands.
 | Say which room it is | <kbd>F2</kbd> | <kbd>F2</kbd> |
 | Turn to the right | <kbd>T</kbd> | <kbd>T</kbd> |
 | Turn to the left | <kbd>Shift</kbd>+<kbd>T</kbd> | <kbd>Shift</kbd>+<kbd>T</kbd> |
+| Choose everything in the room or on the floor | <kbd>Ctrl</kbd>+<kbd>A</kbd> | <kbd>Cmd</kbd>+<kbd>A</kbd> |
 | Align left | - | - |
 | Align centre | - | - |
 | Align right | - | - |
@@ -343,7 +344,7 @@ These work on the floors, where you say where everything stands.
 | Show or hide the details | - | - |
 | Take the last corner back | <kbd>Backspace</kbd> | <kbd>Delete</kbd> |
 | Step back or clear the selection | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
-| Put down, or close the room | <kbd>Enter</kbd> | <kbd>Return</kbd> |
+| Put down, close the room, or keep it chosen | <kbd>Enter</kbd> | <kbd>Return</kbd> |
 | The next thing on the floor | <kbd>Tab</kbd> | <kbd>Tab</kbd> |
 | The thing before, on the floor | <kbd>Shift</kbd>+<kbd>Tab</kbd> | <kbd>Shift</kbd>+<kbd>Tab</kbd> |
 | Move it up | <kbd>Up</kbd> | <kbd>Up</kbd> |

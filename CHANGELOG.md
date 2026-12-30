@@ -27,7 +27,8 @@ Where everything stands: your floor plans, with your devices and racks on them.
   also over a patch panel, and a switch names what is at the other end. A click goes there, and **Back to** returns.
 - **Show in Whereabouts** leads from a device, a rack, a room or Lifelines to where it stands, and **Back to** returns
   to where you were, after every link from one side to another.
-- **Work on many things at once**: drag a frame round them with Shift held, then line them up, space them
+- **Work on many things at once**: drag a frame round them with Shift held, go from one to the next with Tab and keep
+  them with Enter, or take all of a floor or a room with Ctrl+A. Then line them up, space them
   evenly, turn them, take them off the plan, or change their status, room or owner together.
 - **Take a floor with you as a PDF, PNG or SVG**, with a scale bar, the day and a legend that counts what is there. A PDF
   has a page for each floor, and so has the handoff package. **Present** shows the floors too.

@@ -100,7 +100,7 @@ Choose a device, and **Joined to** at the right says where its cables go, such a
 
 ## Move, turn and take away
 
-**Choose and move things** (<kbd>V</kbd>) is the tool for all of this. Drag what you want to move, or use the arrow keys: a short step each, and a longer one with <kbd>Shift</kbd>. Hold <kbd>Shift</kbd> and click to choose several, or hold it and drag a frame round them.
+**Choose and move things** (<kbd>V</kbd>) is the tool for all of this. Drag what you want to move, or use the arrow keys: a short step each, and a longer one with <kbd>Shift</kbd>. Hold <kbd>Shift</kbd> and click to choose several, or hold it and drag a frame round them. **Choose everything in the room or on the floor** (<kbd>Ctrl</kbd>+<kbd>A</kbd>) takes all in the chosen room, or without one all on the floor.
 
 **Turn to the right** (<kbd>T</kbd>) and **Turn to the left** (<kbd>Shift</kbd>+<kbd>T</kbd>) say which way the front looks. It is shown for what has a direction, such as a camera, a screen or a rack. What hangs on a ceiling, such as an access point, has **No direction** until you turn it.
 
@@ -144,3 +144,5 @@ Racks are as large as they really are. Devices keep a size you can read, become 
 ### With the keyboard
 
 Wherever you click points, for a scale, a room, a crop or a distance, the arrow keys move a cross instead, and with <kbd>Shift</kbd> further. <kbd>Enter</kbd> sets a point there. For a room, <kbd>Enter</kbd> once more on the last corner ends it. <kbd>+</kbd> comes closer for a more exact one.
+
+To choose several, go to the first with <kbd>Tab</kbd> and press <kbd>Enter</kbd> to keep it. <kbd>Tab</kbd> then goes on with a ring, and <kbd>Enter</kbd> adds what is in it, or lets go of it.

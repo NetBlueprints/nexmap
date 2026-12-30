@@ -31,7 +31,7 @@ To join devices without a mouse, select them, open the menu and choose **Join in
 
 ### Work on a floor
 
-In [Whereabouts](whereabouts.md), <kbd>Ctrl</kbd>+<kbd>F</kbd> goes to what is not placed yet. <kbd>Enter</kbd> takes a thing up, the arrow keys move it, and <kbd>Enter</kbd> puts it down. To draw a room (<kbd>R</kbd>), to set the scale or to measure (<kbd>M</kbd>), the arrow keys move a cross and <kbd>Enter</kbd> sets a point. A screen reader hears how far it is from the edges, and in which room.
+In [Whereabouts](whereabouts.md), <kbd>Ctrl</kbd>+<kbd>F</kbd> goes to what is not placed yet. <kbd>Enter</kbd> takes a thing up, the arrow keys move it, and <kbd>Enter</kbd> puts it down. To draw a room (<kbd>R</kbd>), to set the scale or to measure (<kbd>M</kbd>), the arrow keys move a cross and <kbd>Enter</kbd> sets a point. A screen reader hears how far it is from the edges, and in which room. <kbd>Tab</kbd> and <kbd>Enter</kbd> choose several, as on the drawing, and <kbd>Ctrl</kbd>+<kbd>A</kbd> all on the floor or in the chosen room.
 
 ### Work in the library
 

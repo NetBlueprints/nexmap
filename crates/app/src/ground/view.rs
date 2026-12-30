@@ -132,6 +132,13 @@ pub(super) struct Hand {
     pub new: Option<New>,
 }
 
+/// Going from thing to thing without letting go of what is chosen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Walk {
+    /// The thing one is on. `None` past the last one.
+    pub(super) on: Option<Id>,
+}
+
 /// Where somebody was on the floors before a link led them away.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Stand {
@@ -183,6 +190,8 @@ pub struct Floors {
     pub(super) tool: Tool,
     /// Spots that are chosen, the one looked at last.
     pub(super) picked: Vec<Id>,
+    /// Where the keyboard is while several are chosen with it, as the ring on the diagram is.
+    pub(super) walk: Option<Walk>,
     /// The outline that is chosen. Never together with spots.
     pub(super) room: Option<Id>,
     pub(super) hover: Option<On>,
@@ -359,6 +368,7 @@ impl Floors {
             origin: Point::default(),
             tool: Tool::default(),
             picked: Vec::new(),
+            walk: None,
             room: None,
             hover: None,
             pointer: None,
@@ -501,6 +511,7 @@ impl Floors {
         (self.draft, self.snapped, self.naming, self.cross) = (Draft::default(), None, None, None);
         self.measured.clear();
         self.picked.clear();
+        self.walk = None;
         (self.strong, self.picking) = (None, None);
         if self.tool.is_task() {
             self.tool = Tool::Select;
@@ -673,6 +684,9 @@ impl Floors {
     }
 
     pub fn choose(&mut self, spots: Vec<Id>, cx: &mut Context<Self>) {
+        if self.walk.take().is_some() {
+            cx.notify();
+        }
         if self.picked != spots || self.room.is_some() {
             (self.picked, self.room) = (spots, None);
             self.chosen_anew(cx);
@@ -680,6 +694,7 @@ impl Floors {
     }
 
     pub fn choose_room(&mut self, outline: Option<Id>, cx: &mut Context<Self>) {
+        self.walk = None;
         if self.room != outline || !self.picked.is_empty() {
             self.picked.clear();
             self.room = outline;
@@ -688,12 +703,46 @@ impl Floors {
     }
 
     pub(super) fn toggle(&mut self, spot: &Id, cx: &mut Context<Self>) {
-        self.room = None;
+        (self.room, self.walk) = (None, None);
         match self.picked.iter().position(|id| id == spot) {
             Some(at) => drop(self.picked.remove(at)),
             None => self.picked.push(spot.clone()),
         }
         self.chosen_anew(cx);
+    }
+
+    /// Chooses all that stands in the chosen room, or else on the whole floor.
+    pub(super) fn choose_all(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = self.sheet() else { return };
+        let room = self.room.as_ref().and_then(|id| sheet.rooms.iter().position(|r| r.outline.id == *id));
+        let inside = |i: usize| room.is_none() || self.crowd.inside.get(i).copied().flatten() == room;
+        let all: Vec<Id> =
+            sheet.spots.iter().enumerate().filter(|(i, _)| inside(*i)).map(|(_, s)| s.id.clone()).collect();
+        if all.is_empty() {
+            let where_ = if room.is_some() { "in this room" } else { "on this floor" };
+            return self.say(format!("Nothing stands {where_} yet."), Tone::Neutral, cx);
+        }
+        if self.tool != Tool::Select {
+            self.use_tool(Tool::Select, cx);
+        }
+        self.choose(all, cx);
+    }
+
+    /// Takes the thing the keyboard is on into the choice, or out of it. What Tab chose by
+    /// itself is held by this, so that the next Tab does not let go of it.
+    fn hold(&mut self, cx: &mut Context<Self>) {
+        let on = match &self.walk {
+            Some(walk) => walk.on.clone(),
+            None if self.picked.len() == 1 => {
+                self.walk = Some(Walk { on: self.picked.last().cloned() });
+                return cx.notify();
+            }
+            None => self.picked.last().cloned(),
+        };
+        if let Some(id) = on.filter(|id| self.spot(id).is_some()) {
+            self.toggle(&id, cx);
+            self.walk = Some(Walk { on: Some(id) });
+        }
     }
 
     // ---- saying -------------------------------------------------------------------
@@ -1186,20 +1235,29 @@ impl Floors {
 
     /// Chooses what is next. At the end the keyboard goes on to whatever is beside the drawing.
     pub(super) fn step(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let all = self.in_order();
+        let mut all = self.in_order();
+        if self.walk.is_some() || self.picked.len() > 1 {
+            all.retain(|on| matches!(on, On::Spot(_)));
+            let on = self.walk.as_ref().and_then(|walk| walk.on.clone());
+            let at = on.and_then(|id| all.iter().position(|on| *on == On::Spot(id.clone())));
+            let on = match next_of(at, back, all.len()).map(|i| all.swap_remove(i)) {
+                Some(On::Spot(id)) => Some(id),
+                _ => None,
+            };
+            self.follow = on.is_some();
+            if on.is_none() {
+                if back { window.focus_prev(cx) } else { window.focus_next(cx) }
+            }
+            self.walk = Some(Walk { on });
+            return cx.notify();
+        }
         let now = match (self.picked.last(), &self.room) {
             (Some(id), _) => Some(On::Spot(id.clone())),
             (_, Some(id)) => Some(On::Room(id.clone())),
             _ => None,
         };
         let at = now.and_then(|now| all.iter().position(|on| *on == now));
-        let next = match (at, back) {
-            (None, false) => Some(0),
-            (None, true) => all.len().checked_sub(1),
-            (Some(i), false) => Some(i + 1),
-            (Some(i), true) => i.checked_sub(1),
-        };
-        match next.and_then(|i| all.get(i)).cloned() {
+        match next_of(at, back, all.len()).and_then(|i| all.get(i)).cloned() {
             Some(On::Spot(id)) => self.choose(vec![id], cx),
             Some(On::Room(id)) => self.choose_room(Some(id), cx),
             _ => {
@@ -1304,8 +1362,9 @@ impl Floors {
             return self.click_with_keys(window, cx);
         }
         if self.room.is_some() {
-            self.rename_room(window, cx);
+            return self.rename_room(window, cx);
         }
+        self.hold(cx);
     }
 
     // ---- for the window round it ----------------------------------------------------
@@ -1462,4 +1521,15 @@ impl Floors {
 pub(super) fn offer_of(doc: &Document, what: &SpotThing) -> Option<Offer> {
     let spot = doc.spot_of(what)?;
     Some(placing::offer(doc, what, &spot.floor_plan_id, spot.at())).filter(|o| *o != Offer::Nothing)
+}
+
+/// The place after or before `at` among `many`, and from outside the first or the last.
+fn next_of(at: Option<usize>, back: bool, many: usize) -> Option<usize> {
+    let next = match (at, back) {
+        (None, false) => 0,
+        (None, true) => many.checked_sub(1)?,
+        (Some(i), false) => i + 1,
+        (Some(i), true) => i.checked_sub(1)?,
+    };
+    (next < many).then_some(next)
 }

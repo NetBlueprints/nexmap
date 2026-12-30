@@ -1266,6 +1266,68 @@ fn a_floor_is_exported_and_presented(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn several_things_are_chosen_with_the_keys_alone(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, samples::office());
+    let floors = bench.floors(cx);
+    let picked = |cx: &mut VisualTestContext| floors.read_with(cx, |f, _| f.picked().to_vec());
+    let all = bench.document(cx).spots.len();
+    press(cx, "secondary-a");
+    assert_eq!(picked(cx).len(), all);
+    // Tab goes from one to the next and keeps them, and Enter lets go of one.
+    press(cx, "tab enter");
+    assert_eq!(picked(cx).len(), all - 1);
+    press(cx, "enter");
+    assert_eq!(picked(cx).len(), all);
+    press(cx, "escape");
+    assert!(picked(cx).is_empty());
+
+    // Without Enter, Tab chooses the next instead of the last, as before.
+    press(cx, "tab tab");
+    let first = picked(cx);
+    assert_eq!(first.len(), 1, "a room, and what stands first in it");
+    press(cx, "tab");
+    let second = picked(cx);
+    assert!(second.len() == 1 && second != first);
+    // With Enter it stays, and the next one is only added by another Enter.
+    press(cx, "enter tab");
+    assert_eq!(picked(cx), second);
+    press(cx, "enter");
+    let both = picked(cx);
+    assert!(both.len() == 2 && both.starts_with(&second), "{both:?}");
+    let before = bench.document(cx);
+    press(cx, "right");
+    let after = bench.document(cx);
+    let moved: Vec<_> = after
+        .spots
+        .iter()
+        .filter(|s| before.spots.get(s.id.as_str()) != Some(*s))
+        .map(|s| s.id.clone())
+        .collect();
+    assert!(moved.len() == 2 && moved.iter().all(|id| both.contains(id)));
+    bench.undo(cx);
+    assert_eq!(bench.document(cx).spots, before.spots);
+    // Past the last thing the keyboard goes on, and the choice stays.
+    press(cx, &vec!["tab"; all + 1].join(" "));
+    assert_eq!(picked(cx), both);
+
+    // In a chosen room, all is what stands in it, and once more is the whole floor.
+    let room = before.room_outlines.iter().next().unwrap().id.clone();
+    press(cx, "escape");
+    floors.update(cx, |f, cx| f.choose_room(Some(room.clone()), cx));
+    settle(cx);
+    press(cx, "secondary-a");
+    let inside = picked(cx);
+    assert!(!inside.is_empty() && inside.len() < all);
+    let plan = before.room_outlines.iter().next().unwrap().floor_plan_id.clone();
+    for id in &inside {
+        let spot = before.spots.iter().find(|s| s.id == *id).unwrap();
+        assert_eq!(before.outline_at(&plan, spot.at()).unwrap().id, room);
+    }
+    press(cx, "secondary-a");
+    assert_eq!(picked(cx).len(), all);
+}
+
+#[gpui_kit::test]
 fn several_things_are_lined_up_and_changed_together(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, samples::office());
     let floors = bench.floors(cx);

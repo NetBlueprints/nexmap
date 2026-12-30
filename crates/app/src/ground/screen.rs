@@ -529,6 +529,7 @@ impl Floors {
                     )
                     .menu_with_icon("Add a device here", icon(Icon::Plus), Box::new(act::AddDeviceHere))
                     .menu_with_icon("Say which room it is", icon(Icon::Edit), Box::new(act::SayRoom))
+                    .menu_with_icon("Choose all in it", icon(Icon::Select), Box::new(act::ChooseAll))
                     .separator()
                     .menu_with_icon("Delete the drawn walls", icon(Icon::Trash), Box::new(act::Delete));
             }
@@ -554,6 +555,7 @@ impl Floors {
                 .menu_with_icon("Draw a room", icon(Icon::Shape), Box::new(act::RoomTool))
                 .menu_with_icon("Measure", icon(Icon::Measure), Box::new(act::MeasureTool))
                 .separator()
+                .menu_with_icon("Choose everything", icon(Icon::Select), Box::new(act::ChooseAll))
                 .menu_with_icon("Show all of it", icon(Icon::Fit), Box::new(act::Fit))
         });
         self.show_menu(at, menu, window, cx);
@@ -754,6 +756,7 @@ impl Floors {
             };
             TurnRight => |this, window, cx| this.turn_picked(45., cx);
             TurnLeft => |this, window, cx| this.turn_picked(-45., cx);
+            ChooseAll => |this, window, cx| this.choose_all(cx);
             AlignLeft => |this, window, cx| this.align_picked(Edge::Left, cx);
             AlignCentre => |this, window, cx| this.align_picked(Edge::Centre, cx);
             AlignRight => |this, window, cx| this.align_picked(Edge::Right, cx);

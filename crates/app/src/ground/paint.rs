@@ -384,6 +384,18 @@ impl Floors {
             let spot = sheet.spots[i];
             self.thing(&spot.what, spot.turn, laid.things[i], at, (true, false), sprites, pen);
         }
+        let on = self.walk.as_ref().and_then(|walk| walk.on.as_ref());
+        if let Some(i) = on.and_then(|id| sheet.spots.iter().position(|s| s.id == *id)) {
+            let half = match laid.things[i] {
+                Drawn::Counted | Drawn::Dot => 10.,
+                Drawn::Rack(wide, deep) => wide.hypot(deep) / 2. + 4.,
+                Drawn::Picture(side) => side / 2. + 5.,
+            };
+            let side = px(2. * half as f32);
+            let ring = Bounds::centered_at(pen.at(sheet.spots[i].at()), size(side, side));
+            let clear = Hsla::transparent_black();
+            pen.window.paint_quad(quad(ring, px(8.), clear, px(1.5), pen.ink, BorderStyle::Dashed));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

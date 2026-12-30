@@ -145,7 +145,7 @@ impl Floors {
         let far = one.far.clone();
         let under = match one.how {
             How::Line if one.from_panel => {
-                Some(format!("Over {}, no cable from there yet", one.over.join(" and ")))
+                Some(format!("Over {}, no cable from it yet", one.over.join(" and ")))
             }
             How::Line if !one.over.is_empty() => {
                 Some(format!("Over {}, no cable to it yet", one.over.join(" and ")))

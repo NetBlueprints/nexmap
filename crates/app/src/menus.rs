@@ -152,6 +152,7 @@ pub fn menus(scope: Scope, alone: bool, offered: Offered) -> Vec<Menu> {
             item("Set the Scale", Box::new(g::SetScale)),
             rule(),
             item("Delete", Box::new(g::Delete)),
+            known("Select All", Box::new(g::ChooseAll), OsAction::SelectAll),
             item("Find\u{2026}", Box::new(g::Find)),
         ],
         _ => vec![

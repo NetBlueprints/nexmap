@@ -430,6 +430,7 @@ commands! {
         "Say which room it is" Edit Nothing "name rename room" => g::SayRoom;
         "Turn to the right" Rotate Nothing "rotate clockwise front direction" => g::TurnRight;
         "Turn to the left" RotateLeft Nothing "rotate front direction" => g::TurnLeft;
+        "Choose everything in the room or on the floor" Select Nothing "select all several" => g::ChooseAll;
         "Align left" AlignLeft Several "line up" => g::AlignLeft;
         "Align centre" AlignCentre Several "center line up" => g::AlignCentre;
         "Align right" AlignRight Several "line up" => g::AlignRight;
@@ -456,7 +457,7 @@ commands! {
         "Step back or clear the selection" Close Keyboard "escape cancel put back" => g::PutBack;
     }
     Floors "Ground" {
-        "Put down, or close the room" Check Keyboard "enter place finish" => g::Enter;
+        "Put down, close the room, or keep it chosen" Check Keyboard "enter place finish select several add" => g::Enter;
         "The next thing on the floor" ArrowRight Keyboard "" => g::NextThing;
         "The thing before, on the floor" ArrowLeft Keyboard "" => g::PreviousThing;
         "Move it up" ChevronUp Keyboard "" => g::Up;
