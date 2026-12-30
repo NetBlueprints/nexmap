@@ -1726,11 +1726,23 @@ impl Plan {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        self.few((name, title), words, (all, 8), window, cx)
+    }
+
+    /// The same with only so many of them, until somebody opens it.
+    fn few(
+        &mut self,
+        (name, title): (&'static str, &str),
+        words: &'static str,
+        (all, few): (&[usize], usize),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         if all.is_empty() {
             return None;
         }
         let design = self.design.clone();
-        let shown = self.first_of(name, all.len(), 8);
+        let shown = self.first_of(name, all.len(), few);
         let rows: Vec<Div> = all[..shown]
             .iter()
             .map(|i| div().flex().child(self.link(*i, design.things[*i].address.to_string(), window, cx)))
@@ -1740,6 +1752,32 @@ impl Plan {
         Some(self.section(name, format!("{title}, {}", all.len()), cx).gap_0p5().when(open, |el| {
             el.child(div().pb_1().child(Self::quiet(words, cx))).children(rows).children(more)
         }))
+    }
+
+    /// Every part that the network falls into, each to open and with the names of its devices.
+    fn parts(&mut self, ask: &Ask, window: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
+        const NAMES: [&str; 6] = ["part-1", "part-2", "part-3", "part-4", "part-5", "part-6"];
+        let several = ask.falls.first.len() > 1;
+        let all: Vec<(usize, usize, &[usize])> = ask.falls.parts().collect();
+        let more = all.len().saturating_sub(NAMES.len());
+        let mut out: Vec<Div> = Vec::new();
+        for (name, (net, part, own)) in NAMES.into_iter().zip(all) {
+            let title = match several {
+                true => format!("Network {}, part {part}", net + 1),
+                false => format!("Part {part}"),
+            };
+            let words = "They reach each other, and none of the other parts.";
+            out.extend(self.few((name, &title), words, (own, 3), window, cx));
+        }
+        if let Some(last) = out.pop() {
+            let words = match more {
+                0 => None,
+                1 => Some("There is one more part.".to_owned()),
+                n => Some(format!("There are {n} more parts.")),
+            };
+            out.push(last.children(words.map(|w| div().child(Self::quiet(w, cx)))));
+        }
+        out
     }
 
     /// Several at once: what they are, and what can be done with all of them.
@@ -2200,6 +2238,9 @@ impl Plan {
                     (0, 0) if time <= 0. && !ask.offline.is_empty() => {
                         format!("{} without internet", ask.offline.len())
                     }
+                    (0, 0) if time <= 0. && ask.falls.at_once().next().is_some() => {
+                        ask.falls.short().unwrap_or_default()
+                    }
                     (0, 0) => "nothing else".to_owned(),
                     (0, machines) => count(machines, "machine", "machines"),
                     (services, _) => count(services, "service", "services"),
@@ -2354,7 +2395,7 @@ impl Plan {
             .collect();
         let cut = self.lost(
             ("cut", "Cut off"),
-            "They run, and have no way to the rest any more.",
+            "They run, and are cut off from most of the others.",
             &ask.cut,
             window,
             cx,
@@ -2366,6 +2407,16 @@ impl Plan {
             window,
             cx,
         );
+        let (title, words) = if ask.is_way_out {
+            (
+                "Lose the way out",
+                "They run and still reach each other. The way out of the network is gone for them.",
+            )
+        } else {
+            ("Lose the rest of the network", "They run, and most of the others are out of reach for them.")
+        };
+        let strays = self.lost(("strays", title), words, ask.told_strays(), window, cx);
+        let parts = self.parts(ask, window, cx);
         let unsaid = self.unsaid(ask, window, cx);
         let notes = ask.notes(&design);
         let said = ask.sentence(&design);
@@ -2459,6 +2510,8 @@ impl Plan {
             .children(unsaid)
             .children(cut)
             .children(offline)
+            .children(strays)
+            .children(parts)
             .when(!rows.is_empty(), |el| {
                 let open = self.is_open("notices");
                 el.child(self.section("notices", "Who notices", cx).when(open, |el| el.children(rows)))

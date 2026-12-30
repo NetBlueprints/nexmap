@@ -3,6 +3,7 @@
 use nexmap_model::DeviceType;
 
 use crate::{
+    falls::{Course, Falls},
     lasts::Lasts,
     net::{Kind, Net, Node, State, Upset, World, card_terminal},
 };
@@ -64,6 +65,8 @@ pub struct Tale {
     pub offline: Vec<usize>,
     /// People who notice only by what is cut off.
     pub cut_people: Vec<usize>,
+    /// Into which parts the network has fallen.
+    pub falls: Falls,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -102,6 +105,7 @@ impl Tale {
             cut: Vec::new(),
             offline: Vec::new(),
             cut_people: Vec::new(),
+            falls: Falls::default(),
         }
     }
 
@@ -196,14 +200,20 @@ impl Tale {
         }
         // What is not written down is taken for the worst, and what stops only then may stop.
         let mut open = Vec::new();
-        let mut lost = net.cut_off(&state, &upset);
+        let reach = net.reach(&state, &upset);
+        let mut lost = reach.cut_off();
+        let mut courses = vec![Course { moments: vec![(0, 0., reach.fallen())], ..Course::default() }];
         let mut perhaps = Vec::new();
         if net.is_open {
             let world = World { worst: true, ..upset.world };
             let mut other = Upset { world, ..upset.clone() };
             let (worst, _) = net.course(&mut other);
+            let there = net.reach(&worst, &other);
             open.extend((0..net.nodes.len()).filter(|i| state.up[*i] && !worst.up[*i]));
-            let also = net.cut_off(&worst, &other);
+            let also = there.cut_off();
+            // More gives out there than here only by a load that nobody has written down.
+            let gave = other.tripped.len() > upset.tripped.len();
+            courses.push(Course { moments: vec![(0, 0., there.fallen())], worst: true, gave });
             perhaps.extend(lost.symmetric_difference(&also).copied().filter(|i| !open.contains(i)));
             perhaps.sort_unstable();
             lost.retain(|i| also.contains(i));
@@ -212,9 +222,11 @@ impl Tale {
         lost.sort_unstable();
         let (cut_people, lost): (Vec<usize>, Vec<usize>) =
             lost.into_iter().partition(|i| matches!(net.nodes[*i].kind, Kind::Person(_)));
-        let rest = net.main_part(&state, &upset);
+        let rest = reach.main_part();
         let (offline, cut) = lost.into_iter().partition(|i| rest.contains(i));
+        drop(reach);
         Self {
+            falls: Falls::new(&courses),
             mishap,
             upset,
             state,
@@ -421,6 +433,7 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
     let with = |n: usize| format!("{} {}", count(n), if n == 1 { "service" } else { "services" });
     // Where nobody is written down, the things say who would notice.
     let offline = cut_words(net, tale).filter(|_| clock >= ARRIVES);
+    let falls = tale.falls.words().filter(|_| clock >= ARRIVES);
     let hosts: Vec<String> = stopped
         .iter()
         .filter(|(i, n)| matches!(n.kind, Kind::Service(_)) && !net.counts_as_service(*i))
@@ -436,7 +449,7 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
             if hosts.len() == 1 { "stops" } else { "stop" }
         )),
         // The worst that is true is said, and somebody who is cut off has lost something.
-        (0, 0) if offline.is_some() => {}
+        (0, 0) if offline.is_some() || falls.is_some() => {}
         (0, 0) if other_supplies(net, tale) > 0 && is_strip(net, tale) => {
             then.push("It goes on from its other input.".into())
         }
@@ -465,6 +478,7 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
         (n, s) => then.push(format!("{} devices go dark, and {} with them.", capital(&count(n)), with(s))),
     }
     then.extend(offline);
+    then.extend(falls);
     if clock >= ARRIVES {
         then.extend(open_words(net, tale));
     }

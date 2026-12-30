@@ -21,6 +21,7 @@ mod reach;
 mod read;
 mod solve;
 
+pub(crate) use reach::Fallen;
 use solve::Calm;
 pub use solve::{Doubt, Load, Root, State, World};
 
@@ -178,6 +179,8 @@ pub struct Net {
     /// The service that a device of the diagram is.
     twin: HashMap<usize, usize>,
     lines: Vec<usize>,
+    /// The ways out of the network, as Health has them.
+    exits: Vec<usize>,
     /// Services and people, each after what it runs on.
     order: Vec<usize>,
     /// Power leads by the node they feed.
@@ -354,6 +357,7 @@ impl Net {
         net.leads.retain(|lead| seen.insert(lead.clone()));
         net.without_circles();
         net.find_doubtful();
+        net.find_exits(document);
         net.running(document);
         net.lean();
         net.settle();
@@ -561,13 +565,18 @@ impl Net {
 
     /// Services that need each other, all round, so that none of them can be the first.
     pub fn circles(&self) -> Vec<Vec<usize>> {
+        self.circles_among(|_| true)
+    }
+
+    /// The same among some of them only, such as those that have stopped: what goes on is there
+    /// already, and nobody waits for it.
+    pub fn circles_among(&self, is_one: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
         let n = self.nodes.len();
-        let before: Vec<Vec<usize>> =
-            (0..n).map(|i| if self.is_service(i) { self.before(i) } else { Vec::new() }).collect();
-        let before: Vec<Vec<usize>> = before
-            .into_iter()
-            .map(|all| all.into_iter().filter(|to| self.is_service(*to)).collect())
-            .collect();
+        let is_one = |i: usize| self.is_service(i) && is_one(i);
+        let before = |i: usize| -> Vec<usize> {
+            if is_one(i) { self.before(i).into_iter().filter(|to| is_one(*to)).collect() } else { Vec::new() }
+        };
+        let before: Vec<Vec<usize>> = (0..n).map(before).collect();
         let mut needed_by = vec![Vec::new(); n];
         for (i, all) in before.iter().enumerate() {
             all.iter().for_each(|to| needed_by[*to].push(i));

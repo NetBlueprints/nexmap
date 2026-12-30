@@ -3,6 +3,7 @@
 
 pub mod batch;
 pub mod examples;
+pub mod falls;
 pub mod guests;
 pub mod lasts;
 pub mod layout;

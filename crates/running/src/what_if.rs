@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use crate::{
+    falls::{Course, Falls},
     lasts::SOMETIME,
     net::{Doubt, Kind, Net, Root, State, Status, Upset, World},
 };
@@ -49,6 +50,12 @@ pub struct Outcome {
     pub rest: HashSet<usize>,
     /// At first nothing here has a way to the internet any more.
     pub is_shut: bool,
+    /// Into which parts the network falls that cannot reach each other, by node.
+    pub falls: Falls,
+    /// Devices that Health counts as lost at once and for certain where no line is in reach.
+    pub strays: Vec<usize>,
+    /// They have lost the way out, and not the greater part of the network.
+    pub is_way_out: bool,
     /// What was asked about.
     pub asked: HashSet<usize>,
 }
@@ -70,6 +77,8 @@ struct Run {
     cut: Vec<f32>,
     rest: HashSet<usize>,
     is_shut: bool,
+    course: Course,
+    strays: (HashSet<usize>, bool),
 }
 
 fn run(net: &Net, upset: &Upset) -> Run {
@@ -89,6 +98,8 @@ fn run(net: &Net, upset: &Upset) -> Run {
         cut: vec![f32::INFINITY; count],
         rest: HashSet::new(),
         is_shut: false,
+        course: Course { worst: upset.world.worst, ..Course::default() },
+        strays: (HashSet::new(), false),
     };
     let held = |n: usize| if let Kind::Ups { watt_hours } = net.nodes[n].kind { watt_hours } else { None };
     let mut left: Vec<f32> = (0..count).map(|n| held(n).unwrap_or(0.)).collect();
@@ -108,11 +119,16 @@ fn run(net: &Net, upset: &Upset) -> Run {
             out.tripped.extend(more);
         };
         out.note(net, &state, now);
-        for node in net.cut_off(&state, &upset) {
+        let reach = net.reach(&state, &upset);
+        for node in reach.cut_off() {
             out.cut[node] = out.cut[node].min(now);
         }
         if round == 0 {
-            (out.rest, out.is_shut) = (net.main_part(&state, &upset), net.is_shut(&state, &upset));
+            (out.rest, out.is_shut, out.strays) = (reach.main_part(), reach.is_shut(), reach.strays());
+        }
+        let fallen = reach.fallen();
+        if !fallen.is_empty() {
+            out.course.moments.push((round, now, fallen));
         }
         let used: Vec<usize> =
             net.on_battery(&upset, &state).into_iter().filter(|ups| !loads[*ups].is_none()).collect();
@@ -130,6 +146,7 @@ fn run(net: &Net, upset: &Upset) -> Run {
         let times: Vec<f32> = used.iter().map(|ups| lasts(*ups)).collect();
         let Some(next) = times.iter().copied().reduce(f32::min) else {
             out.less = net.reduced(&upset, &state);
+            out.course.gave = out.tripped.iter().any(|t| t.1);
             break;
         };
         now += next;
@@ -248,6 +265,10 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
     };
     let cut = (0..net.nodes.len()).map(cut).collect();
     let rest = in_use.iter().flat_map(|run| run.rest.iter().copied()).collect();
+    let courses: Vec<Course> = in_use.iter_mut().map(|run| std::mem::take(&mut run.course)).collect();
+    let is_stray = |n: &usize| in_use.iter().all(|run| run.strays.0.contains(n));
+    let mut strays: Vec<usize> = in_use[0].strays.0.iter().copied().filter(is_stray).collect();
+    strays.sort_unstable();
     let usual = in_use.swap_remove(0);
     let bounds: Option<Vec<f32>> = usual.bounds.iter().copied().collect();
     Outcome {
@@ -259,6 +280,9 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
         cut,
         rest,
         is_shut: usual.is_shut,
+        falls: Falls::new(&courses),
+        strays,
+        is_way_out: usual.strays.1,
         asked: upset.broken.clone(),
     }
 }

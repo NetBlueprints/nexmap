@@ -69,7 +69,7 @@ pub(super) struct Groups {
     /// The groups with a line to the outside.
     outside: HashSet<u32>,
     /// How many devices are in each, by its first.
-    size: Vec<u32>,
+    pub(super) size: Vec<u32>,
     /// The internet itself is there, whatever becomes of the lines to it.
     has_internet: bool,
 }

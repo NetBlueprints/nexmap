@@ -969,8 +969,36 @@ fn keys(b: &Broken) -> Vec<Key> {
 }
 
 /// The parts as the app gives them. The one place to change when it does.
-fn said_parts(_ask: &Ask, _design: &Design) -> Parts {
-    Parts { more: Some(false), ..Parts::default() }
+fn said_parts(ask: &Ask, design: &Design) -> Parts {
+    use nexmap_running::falls::When;
+    let place = |thing: &usize| {
+        let id = design.things[*thing].key.device().expect("a device");
+        id.as_str()[1..].parse::<usize>().expect("a number")
+    };
+    let part = |part: &Vec<usize>| {
+        let mut own: Vec<usize> = part.iter().map(place).collect();
+        own.sort_unstable();
+        own
+    };
+    let split = |s: &nexmap_running::falls::Split| Split {
+        when: match s.when {
+            When::AtOnce => Moment::AtOnce,
+            When::Later(t) => Moment::Later(t.map(f64::from)),
+            When::NotKnown => Moment::NotKnown,
+        },
+        parts: s.parts.as_ref().map(|all| {
+            let mut all: Vec<Vec<usize>> = all.iter().map(part).collect();
+            all.sort();
+            all
+        }),
+        online: s.online,
+    };
+    let falls = &ask.falls;
+    Parts {
+        first: falls.first.iter().map(split).collect(),
+        more: if falls.is_none() { Some(false) } else { falls.more },
+        is_open: falls.is_open,
+    }
 }
 
 /// What the app says. This is the one place to change when it has a third answer.
@@ -1720,7 +1748,6 @@ fn three_answers() {
 
 /// The same, and the parts a network falls into.
 #[test]
-#[ignore = "until the parts are told"]
 fn and_the_parts() {
     in_every_group(true);
 }

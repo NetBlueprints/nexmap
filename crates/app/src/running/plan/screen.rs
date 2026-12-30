@@ -337,6 +337,9 @@ impl Plan {
         }
         parts.extend(some(ask.cut.len(), "cut off", "cut off"));
         parts.extend(some(ask.offline.len(), "without internet", "without internet"));
+        let from = if ask.is_way_out { "lose the way out" } else { "lose the network" };
+        parts.extend(some(ask.told_strays().len(), from, from));
+        parts.extend(ask.falls.short());
         parts.extend(some(ask.unknown.len() + ask.perhaps.len(), "not known", "not known"));
         if parts.is_empty() {
             let people = ask.noticing(&self.design) as usize;

@@ -534,7 +534,7 @@ fn one_number_for_one_device() {
             let (now, later, _) = asked.ask.count(&made.facts.design);
             assert_eq!(
                 (toll.how.services, toll.how.lost),
-                (now + later, asked.ask.cut.len() + asked.ask.offline.len()),
+                (now + later, asked.ask.carries(&made.facts.design).lost),
                 "{name}: the foot"
             );
             let dark = asked.ask.dark(&made.facts.design);
@@ -542,18 +542,14 @@ fn one_number_for_one_device() {
             let said = toll.count_words();
             assert_eq!(said.contains("stop"), now + later + dark > 0 || toll.how.lost == 0, "{name}: {said}");
             assert_eq!(
-                said.contains("cut off") || said.contains("internet"),
+                ["cut off", "internet", "lose"].iter().any(|w| said.contains(w)),
                 toll.how.lost > 0,
                 "{name}: {said}"
             );
             // What takes no other gear with it is a question of the cables alone.
             let dark = |g: &read::Gear| g.id != *id && g.thing.is_some_and(|t| asked.ask.end(t) <= 0.);
-            let has_line = document.devices.iter().any(|d| d.device_type == nexmap_model::DeviceType::Isp);
-            if !made.facts.gear.iter().any(dark) && has_line {
+            if !made.facts.gear.iter().any(dark) {
                 assert_eq!(toll.how.lost, lost, "{name}: the sheet and the stress test");
-            } else if !has_line {
-                // With no line drawn, parts that still hold together are not told as cut off.
-                assert!(toll.how.lost <= lost, "{name}: the sheet and the stress test");
             }
             assert_eq!(points.get(id).copied().unwrap_or(0), lost, "{name}: Health and the stress test");
             // And the card that is called by it.
@@ -572,7 +568,7 @@ fn one_number_for_one_device() {
     let made = laid(&shop, Paper::A4);
     // The phone and its access point still have each other.
     let most = &made.tolls.all[0];
-    assert_eq!((most.how.lost, most.words.as_str()), (5, "2 computers, 1 camera, 1 till, 1 printer"));
+    assert_eq!((most.how.lost, most.words.as_str()), (7, "Everything else here."));
 }
 
 #[test]

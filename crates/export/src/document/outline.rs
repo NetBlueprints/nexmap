@@ -480,7 +480,7 @@ fn running(document: &Document) -> Option<Section> {
             ..Section::new("After a power cut")
         });
     }
-    let (heavy, more) = services::heaviest(document, 10);
+    let (mut heavy, more) = services::heaviest(document, 10);
     if !heavy.is_empty() {
         let intro =
             "What takes the most others with it when it stops, by services, then devices, then people.";
@@ -489,13 +489,19 @@ fn running(document: &Document) -> Option<Section> {
             1 => format!("{intro} One more takes others with it."),
             n => format!("{intro} {n} more take others with them."),
         };
-        let titles = [
+        let mut titles = vec![
             "If this stops",
             "Services that stop too",
             "People who notice",
             "Devices that stop",
-            "Cut off or without internet",
+            "Lose the network or the internet",
         ];
+        // A column for the parts only where something falls into some.
+        if heavy.iter().any(|row| !row[5].is_empty()) {
+            titles.push("Parts that cannot reach each other");
+        } else {
+            heavy.iter_mut().for_each(|row| row.truncate(5));
+        }
         section.sections.push(Section {
             intro,
             table: Table::new(&titles, heavy),

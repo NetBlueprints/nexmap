@@ -668,3 +668,90 @@ fn the_line_is_not_counted_among_what_is_left() {
     assert_eq!(ask.cut, Vec::<usize>::new());
     assert_eq!(ask.offline, [at(&design, "one"), at(&design, "two")]);
 }
+
+fn link(document: &mut Document, pairs: &[(&str, &str)]) {
+    document.links.retain(|_| false);
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for (a, b) in pairs {
+        let (a, b) = (device(document, a), device(document, b));
+        document.links.insert(Link::new(a, b, layer.clone()));
+    }
+}
+
+/// Two switches with their computers, and a middle one between them.
+fn two_floors() -> Document {
+    let mut document = typed(
+        "middle: switch\nup: switch\ndown: switch\nu1: server\nu2: server\nu3: server\nd1: server\nd2: server",
+    );
+    let ways = [("up", "u1"), ("up", "u2"), ("up", "u3"), ("down", "d1"), ("down", "d2")];
+    link(&mut document, &[&[("middle", "up"), ("middle", "down")][..], &ways].concat());
+    document
+}
+
+/// A network that falls apart is told as that. Nobody in either part is cut off.
+#[test]
+fn a_network_that_falls_apart_is_told_in_parts() {
+    let document = two_floors();
+    let design = Design::new(&document);
+    let ask = Ask::new(&design, &[key(&design, "middle")]).unwrap();
+    assert_eq!(
+        ask.sentence(&design),
+        "Nothing else stops, but the network falls into 2 parts that cannot reach each other: 4 and 3 devices."
+    );
+    assert!(ask.cut.is_empty() && ask.offline.is_empty() && !ask.is_nothing(&design));
+    let parts: Vec<Vec<&str>> =
+        ask.falls.parts().map(|p| p.2.iter().map(|i| &*design.things[*i].name).collect()).collect();
+    assert_eq!(parts, [vec!["up", "u1", "u2", "u3"], vec!["down", "d1", "d2"]]);
+    let name = |i: usize| design.things[i].name.to_string();
+    assert_eq!(ask.falls.detail(name).as_deref(), Some("up, u1 and 2 more; down, d1 and d2"));
+    // Health counts the smaller part, and so does all that lists what carries the most.
+    assert_eq!(ask.carries(&design).lost, 3);
+    assert_eq!(ask.carries(&design).words(), "3 lose the network");
+    // One that is alone is no part.
+    let one = Ask::new(&design, &[key(&design, "down")]).unwrap();
+    assert!(one.falls.is_none() && one.cut.len() == 2);
+}
+
+/// A second line, one in each part, may still join them.
+#[test]
+fn parts_with_a_line_each_may_reach_each_other_over_the_internet() {
+    let mut document =
+        typed("a: router\nb: router\nmiddle: switch\na1: server\nb1: server\nInternet\nOther: internet");
+    let ways =
+        [("Internet", "a"), ("Other", "b"), ("a", "a1"), ("b", "b1"), ("a", "middle"), ("middle", "b")];
+    link(&mut document, &ways);
+    let design = Design::new(&document);
+    let ask = Ask::new(&design, &[key(&design, "middle")]).unwrap();
+    assert_eq!(
+        ask.sentence(&design),
+        "Nothing else stops, but the network falls into 2 parts that cannot reach each other, unless over the internet: 2 and 2 devices."
+    );
+}
+
+#[test]
+fn a_router_without_a_line_says_that_the_internet_is_not_drawn() {
+    let mut document = typed("r: router\ns: switch\na: server\nb: server");
+    link(&mut document, &[("r", "s"), ("s", "a"), ("s", "b")]);
+    let design = Design::new(&document);
+    let said = |name: &str| Ask::new(&design, &[key(&design, name)]).unwrap().sentence(&design);
+    assert_eq!(
+        said("r"),
+        "Nothing stops, but 3 devices lose the way out of the network. No internet line is drawn, so it cannot be said who loses the internet."
+    );
+    assert!(!said("a").contains("internet"), "{}", said("a"));
+}
+
+#[test]
+fn a_service_without_a_place_is_no_reason_to_doubt_everything() {
+    let mut document = typed("s: switch\na: server\nb: server\n  Wiki");
+    link(&mut document, &[("s", "a"), ("s", "b")]);
+    document.services.insert(Service::new("Lost"));
+    let said = |document: &Document| {
+        let design = Design::new(document);
+        Ask::new(&design, &[key(&design, "a")]).unwrap().sentence(&design)
+    };
+    assert_eq!(
+        said(&document),
+        "Nothing else stops, as far as is written down. One service has no place, so nothing can be said about it."
+    );
+}

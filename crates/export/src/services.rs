@@ -998,7 +998,7 @@ pub(crate) fn after_a_power_cut(document: &Document) -> (Vec<Vec<String>>, Optio
     (ask.back(&design).into_iter().enumerate().map(row).collect(), ask.circle_words(&design))
 }
 
-/// What takes the most with it, the worst first, and how many more take something with them.
+/// What takes the most with it, the worst first, with the parts that the network falls into, and how many more take something with them.
 pub(crate) fn heaviest(document: &Document, most: usize) -> (Vec<Vec<String>>, usize) {
     let design = Design::new(document);
     let Some(weights) = Weights::new(&design, &Arc::default()) else { return Default::default() };
@@ -1008,6 +1008,10 @@ pub(crate) fn heaviest(document: &Document, most: usize) -> (Vec<Vec<String>>, u
         None => design.things[thing].name.to_string(),
     };
     let rows = weights.all.iter().filter(|own| own.services + own.dark + own.lost > 1);
+    let parts = |own: &Carries| {
+        let ask = Ask::new(&design, &[design.things[own.thing].key.clone()]);
+        ask.and_then(|ask| ask.falls.detail(named)).unwrap_or_default()
+    };
     let row = |own: &Carries| {
         vec![
             named(own.thing),
@@ -1015,12 +1019,11 @@ pub(crate) fn heaviest(document: &Document, most: usize) -> (Vec<Vec<String>>, u
             own.people.to_string(),
             own.dark.to_string(),
             own.lost.to_string(),
+            parts(own),
         ]
     };
-    let mut out: Vec<Vec<String>> = rows.map(row).collect();
-    let more = out.len().saturating_sub(most);
-    out.truncate(most);
-    (out, more)
+    let more = rows.clone().count().saturating_sub(most);
+    (rows.take(most).map(row).collect(), more)
 }
 
 /// Every service with everything that is written down about it, for a spreadsheet.

@@ -86,7 +86,7 @@ impl Tolls {
             let things = gear.filter_map(|g| g.thing).filter(|t| !design.is_off(*t));
             let count = |thing: usize| {
                 let ask = Ask::new(design, &[design.things[thing].key.clone()])?;
-                let gone = ask.cut.iter().chain(&ask.offline);
+                let gone = ask.cut.iter().chain(&ask.offline).chain(&ask.strays);
                 let gone = gone.filter_map(|t| f.at(design.things[*t].key.device()?));
                 Some((thing, (Carries { thing, ..ask.carries(design) }, gone.collect())))
             };
@@ -99,7 +99,7 @@ impl Tolls {
             off: design.without_power(),
             most: (
                 known.values().map(|w| w.0.services).max().unwrap_or(0),
-                known.values().map(|w| w.0.dark.max(w.0.lost)).max().unwrap_or(0),
+                known.values().map(|w| w.0.dark.max(w.0.lost).max(w.1.len())).max().unwrap_or(0),
             ),
             ..Self::default()
         };
@@ -109,7 +109,7 @@ impl Tolls {
             let (how, mut gone) = known.get(&thing).cloned().unwrap_or_default();
             gone.sort_unstable();
             // What takes one thing with it says little. One of three is much, though.
-            let many = how.services > 1 || how.lost > 1 || how.dark > 1;
+            let many = how.services > 1 || how.lost.max(gone.len()) > 1 || how.dark > 1;
             // Whatever a strip takes goes with the UPS that it is plugged into.
             let same = |up: &usize| {
                 known.get(up).is_some_and(|w| w.0.services >= how.services && w.0.dark >= how.dark)
@@ -239,7 +239,15 @@ fn words_of(f: &Facts, toll: &Toll) -> String {
         0 => String::new(),
         n => plural_as(n, "device stops with it", "devices stop with it"),
     };
+    let ask = Ask::new(design, &[design.things[toll.thing].key.clone()]);
     if toll.how.services == 0 {
+        // Which devices are in which part says more than what they are.
+        let parts = ask.as_ref().filter(|a| a.falls.at_once().next().is_some());
+        let parts = parts.and_then(|a| a.falls.detail(|i| design.things[i].name.to_string()));
+        if let Some(parts) = parts {
+            let dark = if dark.is_empty() { dark } else { format!("{dark}. ") };
+            return format!("{dark}In parts: {parts}.");
+        }
         // All that there is needs no list.
         let lines: HashSet<usize> = f.ways.iter().flat_map(|w| w.chain.iter().copied()).collect();
         if toll.gone.len() > 4 && toll.gone.len() + 1 + lines.len() >= f.gear.len() {
@@ -253,7 +261,7 @@ fn words_of(f: &Facts, toll: &Toll) -> String {
             _ => format!("{dark}. Cut off: {gone}"),
         };
     }
-    let Some(ask) = Ask::new(design, &[design.things[toll.thing].key.clone()]) else { return dark };
+    let Some(ask) = ask else { return dark };
     // Those that most others need are named first.
     let mut lost: Vec<usize> = (0..design.things.len())
         .filter(|i| design.things[*i].is == Is::Service && !ask.is_broken(*i) && ask.end(*i).is_finite())
@@ -409,6 +417,8 @@ impl Stops {
         if now + later > 0 && on > 0 {
             parts.push(format!("{} on.", plural_as(on, "service goes", "services go")));
         }
+        let of_parts = self.ask.falls.detail(name);
+        parts.extend(of_parts.map(|all| format!("The parts: {all}.")));
         parts.extend(self.ask.notes(design));
         let mut order: Vec<String> = if self.ask.at.iter().any(|i| design.things[*i].key == Key::Internet) {
             Vec::new()
