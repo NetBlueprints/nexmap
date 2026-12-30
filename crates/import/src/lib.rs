@@ -30,7 +30,7 @@ use nexmap_model::Document;
 
 pub use cli::{Command, NAMELESS};
 pub use compose::{
-    Compose, ComposeNeed, ComposePort, ComposeService, Mounted, looks_like_compose, read_compose,
+    Compose, ComposeNeed, ComposePort, ComposeService, Mounted, There, looks_like_compose, read_compose,
 };
 pub use csv::{Field, Table, TableKind};
 pub use error::ImportError;

@@ -7,7 +7,11 @@ use std::collections::{HashMap, HashSet};
 use nexmap_model::*;
 use nexmap_services as known;
 
-use super::{Said, device_word, host_like, is_platform, plain::loosen, read, service_word, understand};
+use super::{
+    Said, device_word, host_like, is_host, is_internet, is_platform, is_program, key, nth_words,
+    plain::{kind_in, loosen},
+    read, service_word, understand,
+};
 
 struct Book<'a> {
     d: &'a Document,
@@ -61,6 +65,7 @@ fn name(text: &str) -> String {
         || [" and ", " or ", " - ", " – ", " — ", "->", "**"].iter().any(|w| text.contains(w))
         || text.to_lowercase().split(' ').any(|w| w == "vlan")
         || read::has_a_meaning(&text)
+        || read::count_of(&text).is_some()
         || is_loose(&text)
         || host_like(last)
         || super::address(last).is_some();
@@ -239,6 +244,10 @@ impl<'a> Book<'a> {
             roots.push(root);
             let mut next = std::collections::VecDeque::from([root]);
             while let Some(at) = next.pop_front() {
+                // What stands under a UPS is plugged into it, and not joined to it.
+                if at.device_type == DeviceType::Ups {
+                    continue;
+                }
                 for (far, link) in links.get(&at.id).into_iter().flatten() {
                     if let Some(far) = d.devices.get(far.as_str()).filter(|f| !seen.contains(&f.id)) {
                         seen.insert(&far.id);
@@ -256,6 +265,7 @@ impl<'a> Book<'a> {
         self.done.insert(&own.id);
         let mut said = Vec::new();
         let mut head = name(&own.name);
+        self.left += usize::from(own.name.contains('"'));
         if let Some(address) = clean(own.management_ip.as_ref()) {
             if super::address(address).is_some() {
                 head += &format!(" {address}");
@@ -279,10 +289,22 @@ impl<'a> Book<'a> {
         let is_tablet = kind == DeviceType::Mobile && own.look.as_deref() == Some("tablet");
         let words = if is_tablet { ["tablet".to_owned(), words[1].clone(), words[2].clone()] } else { words };
         let word = words.iter().find(|w| device_word(w).as_ref() == Some(&kind));
+        // What runs on a machine is a service, and what is called "UPS" is one, unless this is said.
+        let on_host = up.is_some_and(|(parent, _)| is_host(&parent.device_type));
+        let doubt = on_host && is_program(&kind)
+            || kind != DeviceType::Ups && kind_in(&own.name) == Some(DeviceType::Ups);
+        if doubt && kind != DeviceType::Generic {
+            said.push("device".into());
+        }
         match (kind == DeviceType::Generic, word) {
             (true, _) => said.push("device".into()),
             (_, Some(word)) => said.push(word.clone()),
             _ => self.left += 1,
+        }
+        let before = self.d.devices.iter().take_while(|d| d.id != own.id);
+        let before = before.filter(|d| key(&d.name) == key(&own.name)).count();
+        if before > 0 {
+            said.push(nth_words(before + 1));
         }
         if let Some((parent, link)) = up {
             self.wire(&mut said, own, parent, link);
@@ -341,6 +363,7 @@ impl<'a> Book<'a> {
                 self.d.devices.get(far.as_str()).filter(|f| self.done.contains(&f.id) && f.id != own.id)
             {
                 let word = format!("also on {}", name(&far.name));
+                self.left += usize::from(link.source_iface_id.is_some() || link.target_iface_id.is_some());
                 if !said.contains(&word) && !up.is_some_and(|(u, _)| u.id == far.id) && self.is_first(far) {
                     said.push(word);
                 } else {
@@ -370,7 +393,7 @@ impl<'a> Book<'a> {
 
     /// Whether it is the one that is found by its name.
     fn is_first(&self, own: &Device) -> bool {
-        let same = |d: &&Device| d.name.trim().to_lowercase() == own.name.trim().to_lowercase();
+        let same = |d: &&Device| key(&d.name) == key(&own.name);
         self.d.devices.iter().find(same).is_some_and(|d| d.id == own.id)
     }
 
@@ -538,16 +561,39 @@ impl<'a> Book<'a> {
         if target.kind == TargetKind::Internet {
             return Some("internet".into());
         }
-        let service = |text: &str| {
-            let own = super::plain(text);
-            self.d.services.iter().find(|s| super::plain(&s.name) == own && s.id != of.id)
+        // A service comes before a device of that name, and none finds itself.
+        let same = |text: &str| -> Vec<&Service> {
+            self.d.services.iter().filter(|s| key(&s.name) == key(text) && s.id != of.id).collect()
         };
+        // Without the marks it is the line to the outside.
+        let named = |text: &str| if is_internet(text.trim()) { quoted(text.trim()) } else { name(text) };
         if let Some(id) = target.service_id() {
             let own = self.d.services.get(id.as_str())?;
-            return service(&own.name).filter(|s| s.id == own.id).map(|s| name(&s.name));
+            let all = same(&own.name);
+            if all.len() < 2 {
+                return all.first().map(|s| named(&s.name));
+            }
+            // Of several, the one that runs there.
+            let on = own.runs_on.first()?;
+            let alone = all.iter().filter(|s| s.runs_on.first() == Some(on)).count() == 1;
+            return self.place(on).filter(|_| alone).map(|on| format!("{} on {on}", name(&own.name)));
         }
         let own = self.d.devices.get(target.device_id()?.as_str())?;
-        (service(&own.name).is_none() && self.is_first(own)).then(|| name(&own.name))
+        (same(&own.name).is_empty() && self.is_first(own)).then(|| named(&own.name))
+    }
+
+    /// What something runs on, where its name says which one that is.
+    fn place(&self, on: &Target) -> Option<String> {
+        if on.kind == TargetKind::Internet {
+            return Some("the internet".into());
+        }
+        let device = on.device_id().and_then(|id| self.d.devices.get(id.as_str())).map(|d| &d.name);
+        let service = on.service_id().and_then(|id| self.d.services.get(id.as_str())).map(|s| &s.name);
+        let own = device.or(service)?;
+        let devices = self.d.devices.iter().filter(|d| key(&d.name) == key(own)).count();
+        let services = self.d.services.iter().filter(|s| key(&s.name) == key(own)).count();
+        let odd = own.contains('"') || own.contains(" on ") || is_internet(own);
+        (devices + services == 1 && !odd).then(|| name(own))
     }
 
     fn service(&mut self, own: &'a Service, depth: usize, deep: usize) {
@@ -556,6 +602,13 @@ impl<'a> Book<'a> {
         }
         let mut said = Vec::new();
         let mut head = name(&own.name);
+        // A name that is nearly that of the catalogue would come back as that one.
+        let respelled =
+            |k: &known::Kind| super::plain(k.name) == super::plain(&own.name) && k.name != own.name;
+        if service_word(&own.name).is_some_and(respelled) && !head.starts_with('"') {
+            head = quoted(&head);
+        }
+        self.left += usize::from(own.name.contains('"'));
         match clean(own.address.as_ref()) {
             Some(address) if super::address(address).is_some() => head += &format!(" {address}"),
             Some(address) => {
@@ -575,7 +628,9 @@ impl<'a> Book<'a> {
                     let ways = [kind.name.to_owned(), format!("kind {}", kind.slug)];
                     self.piece(&mut said, &Said::Kind(kind.slug), &ways);
                 }
-                if clash || depth == 0 {
+                let on = own.runs_on.first().and_then(Target::device_id);
+                let on = on.and_then(|id| self.d.devices.get(id.as_str()));
+                if clash || depth == 0 || on.is_some_and(|d| d.device_type == DeviceType::Ups) {
                     said.push("service".into());
                 }
             }
@@ -587,6 +642,18 @@ impl<'a> Book<'a> {
         }
         if own.runs_on.first().is_some_and(|t| t.kind == TargetKind::Internet) {
             said.push("online".into());
+        }
+        let twins = |s: &&Service| key(&s.name) == key(&own.name);
+        let several = self.d.services.iter().filter(twins).count() > 1;
+        if several && self.nowhere(own) {
+            said.push("runs nowhere yet".into());
+        }
+        let beside = |s: &&Service| {
+            twins(s) && (self.nowhere(own) && self.nowhere(s) || s.runs_on.first() == own.runs_on.first())
+        };
+        let before = self.d.services.iter().take_while(|s| s.id != own.id).filter(beside).count();
+        if before > 0 {
+            said.push(nth_words(before + 1));
         }
         self.left += own.runs_on.len().saturating_sub(1);
         for port in &own.ports {
@@ -625,15 +692,24 @@ impl<'a> Book<'a> {
             .iter()
             .filter(|t| t.is_some())
             .count();
+        self.left +=
+            [&own.data_on, &own.backup_to].iter().map(|t| t.len()).sum::<usize>() + own.keepers.len();
         // These come last, as names after them belong to them.
-        let mut needs = Vec::new();
+        let (mut needs, mut better) = (Vec::new(), Vec::new());
         for need in own.needs.iter().filter(|n| n.suggested != Some(true)) {
             let all: Vec<Option<String>> = need.any_of.iter().map(|t| self.target(own, t)).collect();
-            if all.is_empty() || all.iter().any(Option::is_none) {
+            let least = need.at_least.filter(|n| *n > 1).unwrap_or(1) as usize;
+            if all.is_empty() || all.iter().any(Option::is_none) || least > all.len() {
                 self.left += 1;
-            } else {
-                needs.push(all.into_iter().flatten().collect::<Vec<_>>().join(" or "));
+                continue;
             }
+            self.left += usize::from(need.notes.is_some());
+            let words = all.into_iter().flatten().collect::<Vec<_>>().join(" or ");
+            let words = if least > 1 { format!("{least} of {words}") } else { words };
+            if need.is_optional() { better.push(words) } else { needs.push(words) }
+        }
+        if !better.is_empty() {
+            said.push(format!("works better with {}", better.join(" + ")));
         }
         if !needs.is_empty() {
             said.push(format!("needs {}", needs.join(" + ")));
@@ -648,17 +724,15 @@ impl<'a> Book<'a> {
         }
     }
 
+    /// Whether nobody has said where it runs.
+    fn nowhere(&self, own: &Service) -> bool {
+        !own.runs_on.first().is_some_and(|t| t.kind == TargetKind::Internet || self.d.has(t))
+    }
+
     /// What runs on the internet, or nobody has said where.
     fn elsewhere(&mut self) {
-        let there = |t: &Target| match t.kind {
-            TargetKind::Internet => false,
-            _ => {
-                t.device_id().is_some_and(|d| self.d.devices.contains(d.as_str()))
-                    || t.service_id().is_some_and(|s| self.d.services.contains(s.as_str()))
-            }
-        };
-        let all: Vec<&Service> =
-            self.d.services.iter().filter(|s| !s.runs_on.first().is_some_and(there)).collect();
+        let online = |s: &Service| s.runs_on.first().is_some_and(|t| t.kind == TargetKind::Internet);
+        let all: Vec<&Service> = self.d.services.iter().filter(|s| online(s) || self.nowhere(s)).collect();
         if !all.is_empty() {
             self.gap();
         }
@@ -695,6 +769,6 @@ impl<'a> Book<'a> {
                 self.line(1, &name(&own.name), &said);
             }
         }
-        self.left += self.d.plugs.iter().filter(|p| p.into_id.is_none()).count();
+        self.left += self.d.plugs.iter().filter(|p| p.into_id.is_none()).count() + self.d.people.len();
     }
 }

@@ -444,6 +444,7 @@ services[].backupTo: list
 services[].backupTo[].id: text
 services[].backupTo[].kind: text
 services[].backupTo[]: object
+services[].container: text
 services[].data: text
 services[].dataOn: list
 services[].dataOn[].id: text
@@ -483,6 +484,7 @@ services[].ports[].protocol: text
 services[].ports[].suggested: yes or no
 services[].ports[].to: whole number
 services[].ports[]: object
+services[].project: text
 services[].publicName: text
 services[].reach: text
 services[].runsOn: list

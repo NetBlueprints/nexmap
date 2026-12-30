@@ -714,6 +714,34 @@ fn the_list_can_begin_with_an_example_or_with_what_is_there(cx: &mut TestAppCont
     assert_eq!(nexmap_running::typed::write(&again), list);
 }
 
+/// A need that is typed again takes the place of the old one, or stands beside it, as one likes.
+#[gpui_kit::test]
+fn a_changed_need_can_be_added_instead(cx: &mut TestAppContext) {
+    let mut design = Document::new("Lab");
+    drop(nexmap_running::typed::enter(&mut design, "dc: server\n  DNS\n  Mail\n  Shop: needs DNS"));
+    let (bench, cx) = open(cx, design);
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    for (beside, needs) in [(false, 1), (true, 2)] {
+        bench.shell.update_in(cx, |s, window, cx| s.type_in(&TypeIn, window, cx));
+        settle(cx);
+        cx.simulate_input("Shop: needs DNS or Mail");
+        cx.executor().advance_clock(Duration::from_secs(2));
+        settle(cx);
+        if beside {
+            click(cx, "typing-beside-0");
+            cx.executor().advance_clock(Duration::from_secs(1));
+            settle(cx);
+        }
+        press(cx, "secondary-enter");
+        settle(cx);
+        assert_eq!(find(&bench.document(cx), "Shop").needs.len(), needs, "beside: {beside}");
+        press(cx, "secondary-z");
+        settle(cx);
+        assert_eq!(find(&bench.document(cx), "Shop").needs[0].any_of.len(), 1);
+    }
+}
+
 const STACK: &str = include_str!("../../import/tests/first/stack.yml");
 
 fn lab(names: &[(DeviceType, &str, &str)]) -> Document {
@@ -995,6 +1023,47 @@ fn containers_go_to_the_only_docker_there_is(cx: &mut TestAppContext) {
 }
 
 /// The words say "or drop the file", so it may land on the field under them.
+/// Each stack has a database of its own, and each server a proxy. What cannot be known is asked.
+#[gpui_kit::test]
+fn the_same_name_in_another_file_or_on_another_server_is_free_to_tick(cx: &mut TestAppContext) {
+    let two = [(DeviceType::Server, "dock", "192.0.2.10"), (DeviceType::Server, "spare", "192.0.2.11")];
+    let mut design = lab(&two);
+    let on = |d: &Document, name: &str| {
+        Target::device(d.devices.iter().find(|d| d.name == name).unwrap().id.clone())
+    };
+    let (dock, spare) = (on(&design, "dock"), on(&design, "spare"));
+    let read = |text: &str| nexmap_import::read_compose(text.as_bytes()).unwrap();
+    read("services:\n  shop: { image: nginx, depends_on: [db] }\n  db: { image: postgres }\n").apply(
+        &mut design,
+        &[0, 1].into(),
+        Some(&dock),
+    );
+    let (bench, cx) = open(cx, design);
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    let wiki = "services:\n  wiki: { image: requarks/wiki, depends_on: [db] }\n  db: { image: postgres }\n";
+    for (on, tick, services) in [(&dock, false, 4), (&dock, true, 3), (&spare, false, 4)] {
+        bench.shell.update_in(cx, |s, window, cx| s.open_compose(Some(on.clone()), None, window, cx));
+        settle(cx);
+        let view = bench.shell.read_with(cx, |s, _| s.on_top::<nexmap_app::running::plan::ComposeView>());
+        let view = view.expect("the window");
+        view.update_in(cx, |v, window, cx| v.set_text(wiki.into(), window, cx));
+        settle(cx);
+        if tick {
+            click(cx, "compose-take-1");
+        }
+        click(cx, "compose-add");
+        let now = bench.document(cx);
+        assert_eq!(now.services.len(), services);
+        let (needs, db) =
+            (&find(&now, "wiki").needs[0].any_of[0], now.services.iter().rev().find(|s| s.name == "db"));
+        assert_eq!(needs.service_id(), db.map(|s| &s.id), "its own, or the one that was left as it");
+        press(cx, "secondary-z");
+        settle(cx);
+        assert_eq!(bench.document(cx).services.len(), 2);
+    }
+}
+
 #[gpui_kit::test]
 fn a_compose_file_brought_to_import_goes_to_its_own_window(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, two_servers());

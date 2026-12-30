@@ -1272,6 +1272,7 @@ impl Plan {
                 });
             });
         });
+        let is_container = own.image.is_some() || own.project.is_some() || own.container.is_some();
         let mine = kind.is_some().then(|| {
             let service = id.clone();
             Button::new("plan-own-kind").ghost().xsmall().label("Make it something of my own").on_click(
@@ -1298,6 +1299,14 @@ impl Plan {
                     .child(self.text(Field::ServiceVersion, &id, window, cx))
                     .child(self.text(Field::ServiceImage, &id, window, cx)),
             )
+            // They tell it from another one of its name, when a Compose file is read again.
+            .children(is_container.then(|| {
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(self.text(Field::ServiceProject, &id, window, cx))
+                    .child(self.text(Field::ServiceContainer, &id, window, cx))
+            }))
             .children(mine.map(|b| div().flex().child(b)))
     }
 

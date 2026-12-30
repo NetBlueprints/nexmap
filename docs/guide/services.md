@@ -150,7 +150,9 @@ NexMap shows what it found before anything is added. Untick what you do not want
 
 - **Folders on a file server** become needs. If a volume is on `192.0.2.20`, the service needs the share of that name on the device with that address. If there is no such device, NexMap says so and joins them once you add it.
 - **A folder such as `/mnt/nas/films`** may be on your NAS, but the file does not say so. NexMap asks: *jellyfin uses /mnt/nas/films. Is that on vault?* Tick it, and the service needs the share of that name, or the NAS. With several file servers it asks about the one that is called like the folder.
-- **The same file again** doubles nothing. What is new in it is added. Once a file is added, the window opens empty the next time, also while that file is still on the clipboard.
+- **The same file again** doubles nothing. What is new in it is added, and where a port or a version is another one, NexMap says so and yours stays.
+- **Two of one name**, such as the `db` of two stacks or a proxy on each server, are two. NexMap tells them apart by the machine, and by the names of project and container that the file gives. These are in the details of a service, where you can change or clear them. If it cannot know, the box is yours to tick, and the line says what that does.
+- Once a file is added, the window opens empty the next time.
 - A part of a file is enough, also with other words before it or with its spaces gone. Pasted into [Type in what there is](typing.md), it opens here.
 
 ## Pictures of your own

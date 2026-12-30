@@ -637,6 +637,8 @@ impl Service {
             notes: None,
             version: None,
             image: None,
+            project: None,
+            container: None,
             status: None,
             suggested: Vec::new(),
             order: None,

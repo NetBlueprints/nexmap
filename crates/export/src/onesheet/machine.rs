@@ -136,6 +136,21 @@ impl Lay<'_> {
         out
     }
 
+    /// All that is on a machine, one after the other: its services, and the machines in it that they
+    /// run on. The system that all of it runs on says nothing here.
+    pub fn listed_on(&self, machine: usize) -> Vec<usize> {
+        let system = |t: &usize| {
+            let kind = nexmap_services::find(self.f.design.things[*t].slug);
+            kind.is_some_and(|k| {
+                matches!(k.group, Group::Machines | Group::Containers) && k.slug != "virtual-machine"
+            })
+        };
+        let of = |s: Section| {
+            s.host.filter(|h| !system(h)).into_iter().chain(s.entries.into_iter().map(|e| e.thing))
+        };
+        self.sections(machine).into_iter().flat_map(of).collect()
+    }
+
     fn net_of_service(&self, thing: usize) -> Option<usize> {
         let design = &self.f.design;
         let own = &design.things[thing];

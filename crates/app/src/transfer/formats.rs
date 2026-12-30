@@ -32,7 +32,7 @@ use nexmap_export::{
     sheet::{Page, Paper},
     viewer,
 };
-use nexmap_model::{Care, Document, Id, Logos, Projection, Spot, SpotKind, to_json};
+use nexmap_model::{Care, Document, Id, Logos, Projection, Service, Spot, SpotKind, to_json};
 use nexmap_plan::{
     colour::ColourBy,
     redact::{Dropped, RedactOptions, Redacted, redact},
@@ -729,6 +729,21 @@ impl Choices {
         }
     }
 
+    /// The design without the names that a Compose file gave its services, where names are left out:
+    /// also in the lists beside the drawings, as nothing there says that they have them.
+    fn without_containers(&self, design: &Document) -> Option<Document> {
+        let lists = matches!(self.kind, Kind::Documentation | Kind::Package) && !self.labels;
+        let has = |s: &&Service| s.project.is_some() || s.container.is_some();
+        let ids: Vec<Id> = design.services.iter().filter(has).map(|s| s.id.clone()).collect();
+        (!ids.is_empty() && (lists || self.hides_names())).then(|| {
+            let mut out = design.clone();
+            for id in ids {
+                out.services.update(id.as_str(), |s| (s.project, s.container) = (None, None));
+            }
+            out
+        })
+    }
+
     /// The design without its logo, where it is to be left out.
     fn bare(&self, design: &Document) -> Option<Document> {
         let labels = self.kind == Kind::Labels;
@@ -915,6 +930,8 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
     let whole = fewer.as_ref().unwrap_or(whole);
     let clean = choices.leaves_secrets().then(|| whole.without_secrets(Care::Strict));
     let whole = clean.as_ref().unwrap_or(whole);
+    let unnamed = choices.without_containers(whole);
+    let whole = unnamed.as_ref().unwrap_or(whole);
     let bare = choices.bare(whole);
     let design = bare.as_ref().unwrap_or(whole);
     let seen = choices.with_hidden(design);
@@ -1175,6 +1192,8 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
     let whole = fewer.as_ref().unwrap_or(whole);
     let clean = choices.leaves_secrets().then(|| whole.without_secrets(Care::Strict));
     let whole = clean.as_ref().unwrap_or(whole);
+    let unnamed = choices.without_containers(whole);
+    let whole = unnamed.as_ref().unwrap_or(whole);
     let bare = choices.bare(whole);
     let design = bare.as_ref().unwrap_or(whole);
     let seen = choices.with_hidden(design);

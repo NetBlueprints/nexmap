@@ -191,7 +191,6 @@ fn very_large_files() {
 
 /// Two stacks on one machine, each with a database of its own, as nearly everybody has them.
 #[test]
-#[ignore = "the second database is taken for the first"]
 fn two_stacks_keep_their_own_databases() {
     let (mut doc, on) = host();
     for text in [
@@ -206,7 +205,6 @@ fn two_stacks_keep_their_own_databases() {
 
 /// The same proxy on two servers.
 #[test]
-#[ignore = "the one on the second server is taken for the first and is not added"]
 fn two_servers_each_have_their_own() {
     let (mut doc, on) = host();
     let layer = doc.layers.at(0).unwrap().id.clone();

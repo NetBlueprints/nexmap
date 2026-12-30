@@ -19,7 +19,7 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 pub use nexmap_import::looks_like_compose;
-use nexmap_import::{Compose, ComposePort, Mounted, read_compose};
+use nexmap_import::{Compose, ComposePort, Mounted, There, read_compose};
 use nexmap_model::{DeviceType, Document, Id, Protocol, Target, far_words, hidden};
 use nexmap_running::plan::{Design, Is, Key, can_carry};
 
@@ -55,8 +55,8 @@ pub struct ComposeView {
     /// Somebody has said it, so the file does not change it.
     is_said: bool,
     places: Vec<Place>,
-    /// Which of them are in the design already.
-    there: Vec<bool>,
+    /// Which of them are in the design already, for the machine that is chosen.
+    there: Vec<There>,
     /// Places such as `/mnt/nas` that somebody has said are on the file server.
     elsewhere: HashSet<String>,
     /// It was pasted into the list of what there is.
@@ -202,7 +202,7 @@ impl ComposeView {
 
     /// The machine that the file names, or the only one there is for such things, or the only
     /// one with Docker. Among several somebody has to say it.
-    fn guess(&self, compose: &Compose) -> Option<Option<Target>> {
+    fn guess(&self, compose: &Compose, document: &Document) -> Option<Option<Target>> {
         let servers: Vec<&Place> = self.places.iter().filter(|p| p.is_server).collect();
         let named = servers.iter().find(|p| compose.names_machine(&p.machine));
         let mut machines: Vec<&SharedString> = servers.iter().map(|p| &p.machine).collect();
@@ -210,7 +210,13 @@ impl ComposeView {
         machines.sort();
         machines.dedup();
         let engines: Vec<&&Place> = servers.iter().filter(|p| p.is_engine).collect();
-        match (named, machines.len()) {
+        // Where all of it is already.
+        let holds = |p: &&&Place| {
+            let there = compose.there(document, Some(&p.target));
+            !there.is_empty() && there.iter().all(|t| matches!(t, There::Same(_)))
+        };
+        let known = servers.iter().find(holds);
+        match (named.or(known), machines.len()) {
             (Some(place), _) => Some(Some(place.target.clone())),
             (_, 1) => Some(Some(servers[0].target.clone())),
             _ if engines.len() == 1 => Some(Some(engines[0].target.clone())),
@@ -258,17 +264,40 @@ impl ComposeView {
             let _ = this.update(cx, |this, cx| {
                 this.elsewhere.clear();
                 if let Ok(compose) = &found {
-                    let there = compose.there(this.session.read(cx).document());
-                    this.there = there.iter().map(Option::is_some).collect();
-                    this.chosen = (0..compose.services.len()).filter(|i| !this.there[*i]).collect();
                     if !this.is_said {
-                        this.on = this.guess(compose);
+                        this.on = this.guess(compose, this.session.read(cx).document());
                     }
+                    (this.there, this.chosen) = (Vec::new(), HashSet::new());
                 }
                 this.found = Some(found);
+                this.compare(cx);
                 cx.notify();
             });
         });
+    }
+
+    /// Looks which of them are on the chosen machine already. What somebody ticked stays, where this
+    /// says the same as before.
+    fn compare(&mut self, cx: &App) {
+        let Some(Ok(compose)) = &self.found else { return };
+        let on = self.on.as_ref().and_then(Option::as_ref);
+        let there = compose.there(self.session.read(cx).document(), on);
+        for (i, now) in there.iter().enumerate().filter(|(i, now)| self.there.get(*i) != Some(*now)) {
+            match now {
+                There::New | There::Perhaps { another: true, .. } => self.chosen.insert(i),
+                There::Same(_) | There::Perhaps { .. } => self.chosen.remove(&i),
+            };
+        }
+        self.there = there;
+    }
+
+    /// The one of the design that a service of the file is, as it is ticked now.
+    fn known(&self, i: usize) -> Option<&Id> {
+        match self.there.get(i)? {
+            There::Same(id) => Some(id),
+            There::Perhaps { id, .. } if !self.chosen.contains(&i) => Some(id),
+            _ => None,
+        }
     }
 
     fn choose_file(&mut self, cx: &mut Context<Self>) {
@@ -301,7 +330,7 @@ impl ComposeView {
         let Some(Ok(compose)) = &self.found else { return };
         let Some(on) = self.on.clone() else { return };
         let (compose, chosen) = (compose.clone(), self.chosen.clone());
-        if chosen.is_empty() && !self.there.contains(&true) {
+        if chosen.is_empty() && (0..self.there.len()).all(|i| self.known(i).is_none()) {
             return;
         }
         let mut elsewhere = self.mounted(&compose, cx);
@@ -324,7 +353,7 @@ impl ComposeView {
     fn mounted(&self, compose: &Compose, cx: &App) -> Vec<Mounted> {
         let on = self.on.as_ref().and_then(Option::as_ref);
         let on = on.and_then(|on| self.places.iter().find(|p| p.target == *on)?.device.as_ref());
-        let of = |i: usize| self.chosen.contains(&i) || self.there.get(i).copied().unwrap_or_default();
+        let of = |i: usize| self.chosen.contains(&i) || self.known(i).is_some();
         compose.mounted(self.session.read(cx).document(), &of, on)
     }
 
@@ -385,7 +414,8 @@ impl ComposeView {
             .enumerate()
             .map(|(i, service)| {
                 let on = self.chosen.contains(&i);
-                let is_there = self.there.get(i).copied().unwrap_or_default();
+                let is_there = matches!(self.there.get(i), Some(There::Same(_)));
+                let perhaps = matches!(self.there.get(i), Some(There::Perhaps { .. }));
                 let (slug, group) = service.kind.map_or(("other", "other"), |k| (k.slug, k.group.slug()));
                 let known = service.kind.map_or("Something of your own", |k| k.name);
                 let ports: Vec<String> =
@@ -399,6 +429,12 @@ impl ComposeView {
                 if is_there {
                     about.insert(0, "There already".into());
                 }
+                let doubt = perhaps.then_some(match on {
+                    true => "One of this name is there. This is added as another one.",
+                    false => {
+                        "One of this name is there, and is taken for this. Tick it if this is another one."
+                    }
+                });
                 let far: Vec<&str> =
                     service.far.iter().map(|f| f.share.as_str()).filter(|s| !s.is_empty()).collect();
                 if !far.is_empty() {
@@ -423,7 +459,11 @@ impl ComposeView {
                         Checkbox::new(("compose-take", i))
                             .checked(on || is_there)
                             .disabled(is_there)
-                            .accessibility_label(format!("Add {}", hidden(&service.name)))
+                            .accessibility_label(match doubt {
+                                Some(words) => format!("Add {}. {words}", hidden(&service.name)),
+                                None => format!("Add {}", hidden(&service.name)),
+                            })
+                            .debug_selector(move || format!("compose-take-{i}"))
                             .on_click(cx.listener(move |this, on: &bool, _, cx| {
                                 if *on {
                                     this.chosen.insert(i)
@@ -439,7 +479,8 @@ impl ComposeView {
                             .flex_1()
                             .min_w_0()
                             .child(div().text_sm().truncate().child(hidden(&service.name)))
-                            .child(div().text_xs().text_color(muted).truncate().child(about.join(" · "))),
+                            .child(div().text_xs().text_color(muted).truncate().child(about.join(" · ")))
+                            .children(doubt.map(|words| div().text_xs().child(words))),
                     )
                     .child(
                         div()
@@ -475,8 +516,9 @@ impl Render for ComposeView {
             Some(Ok(compose)) => self.questions(compose, cx),
             _ => Vec::new(),
         };
-        let there = self.there.iter().filter(|t| **t).count();
-        let ready = list.is_some() && count + there > 0 && self.on.is_some();
+        let there = self.there.iter().filter(|t| matches!(t, There::Same(_))).count();
+        let known: Vec<Option<Id>> = (0..self.there.len()).map(|i| self.known(i).cloned()).collect();
+        let ready = list.is_some() && (count > 0 || known.iter().any(Option::is_some)) && self.on.is_some();
         let mut told: Vec<String> = Vec::new();
         if let Some(Ok(compose)) = &self.found {
             if self.is_moved {
@@ -491,6 +533,8 @@ impl Render for ComposeView {
                     (_, n) => format!("{n} of these are there already."),
                 });
             }
+            let otherwise = compose.otherwise(self.session.read(cx).document(), &known);
+            told.extend(otherwise.into_iter().take(6).map(|words| hidden(&words)));
             for (host, n) in compose.far_missing(self.session.read(cx).document()) {
                 told.push(format!(
                     "{} Without it, what stops is said too low. Add the machine with that address, and they are joined.",
@@ -517,6 +561,7 @@ impl Render for ComposeView {
                     );
                     this.is_said = true;
                     this.elsewhere.clear();
+                    this.compare(cx);
                     cx.notify();
                 });
             },

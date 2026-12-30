@@ -91,9 +91,47 @@ pub fn names_in(text: &str) -> Vec<String> {
     split(text, &[',', ';', '+']).iter().flat_map(|t| split_word(t, " and ")).collect()
 }
 
-/// "A or B"
-pub fn either(text: &str) -> Vec<String> {
-    split_word(text, " or ").iter().map(|t| unquoted(t)).collect()
+/// "A or B", and whether each stood between quotation marks.
+pub fn either(text: &str) -> Vec<(String, bool)> {
+    let whole = |t: &String| (unquoted(t), unquoted(t) != *t);
+    split_word(text, " or ").iter().map(whole).collect()
+}
+
+/// "Postgres on den" as the service and what it runs on.
+pub fn on_place(text: &str) -> Option<(String, String)> {
+    let mut parts = split_word(text, " on ");
+    let place = parts.pop().filter(|_| !parts.is_empty())?;
+    Some((unquoted(&parts.join(" on ")), unquoted(&place)))
+}
+
+/// "2 of a or b" as the number and the rest.
+pub fn count_of(text: &str) -> Option<(u32, &str)> {
+    let bare = |text: &'_ str, word: &str| {
+        text.get(..word.len()).is_some_and(|t| t.eq_ignore_ascii_case(word)).then_some(word.len())
+    };
+    let from = bare(text, "at least ").unwrap_or(0);
+    let from =
+        from + bare(&text[from..], "any ").filter(|_| bare(&text[from..], "any of ").is_none()).unwrap_or(0);
+    let (number, rest) = text[from..].split_once(' ')?;
+    let rest = &rest[bare(rest, "of ")?..];
+    let words = ["any", "one", "two", "three", "four", "five", "six"];
+    let word = words.iter().position(|w| number.eq_ignore_ascii_case(w)).map(|n| n.max(1) as u32);
+    let number = word.or_else(|| number.parse().ok()).filter(|n| (1..100).contains(n))?;
+    Some((number, rest.trim())).filter(|(_, rest)| !rest.is_empty())
+}
+
+/// Adds what is needed to a list. "2 of a, b and c" is one need, so while it is `open` the names
+/// after it go into it.
+pub fn add_needs(all: &mut Vec<String>, open: &mut bool, text: &str) {
+    for name in names_in(text) {
+        if count_of(&name).is_some() {
+            *open = !name.contains(" or ");
+        } else if let Some(last) = all.last_mut().filter(|_| *open) {
+            *last += &format!(" or {name}");
+            continue;
+        }
+        all.push(name);
+    }
 }
 
 /// Whether a line ends in a colon and is only the title of those below it.

@@ -39,7 +39,7 @@ const MORE: [(&str, &[&str]); 9] = [
     ("vlans", &["notes", "zone"]),
     ("subnets", &["name", "notes", "zone"]),
     ("locations", &["notes", "code"]),
-    ("services", &["notes", "publicName", "data", "backup", "group"]),
+    ("services", &["notes", "publicName", "data", "backup", "group", "project", "container"]),
     ("people", &["notes", "contact", "role"]),
 ];
 
@@ -231,8 +231,8 @@ fn mark(
             let kind = match key {
                 "name" | "label" | "hostname" | "owner" | "serial" | "assetTag" | "role" | "location"
                 | "vendor" | "model" | "system" | "notes" | "circuitId" | "site" | "zone" | "code"
-                | "publicName" | "data" | "backup" | "group" | "contact" | "sourceInterface"
-                | "targetInterface" | "text" | "title" => key.to_lowercase(),
+                | "project" | "container" | "publicName" | "data" | "backup" | "group" | "contact"
+                | "sourceInterface" | "targetInterface" | "text" | "title" => key.to_lowercase(),
                 _ => return,
             };
             if outlet || ["hardware", "parts", "layers", "invariants"].contains(&list) || KEPT.contains(&key)
@@ -1004,6 +1004,25 @@ fn wrong_in(full: &Full, kind: Kind) -> Vec<String> {
 }
 
 /// Racks alone have other files: there is no diagram, and the page with the lists has the racks.
+/// What a Compose file called them is a name, and no list says that it has it.
+#[test]
+fn without_names_no_container_is_named_in_any_file() {
+    use Kind::*;
+    let full = &full();
+    let named = |c: &Choices| {
+        let all = marks(&words(&make(&full.design, c).unwrap().bytes));
+        let of = |w: &String| full.said.get(w).map_or("", String::as_str);
+        all.iter().any(|w| ["services.project", "services.container"].contains(&of(w)))
+    };
+    for kind in [Diagram, Pdf, Viewer, RackDrawing, Plan, Floor, Documentation, Package, Sheet, SafeCopy] {
+        let bare = Choices { kind, labels: false, names: false, ..Default::default() };
+        assert!(!named(&bare), "{kind:?}");
+    }
+    for kind in [Package, Services] {
+        assert!(named(&Choices { kind, ..Default::default() }), "{kind:?}");
+    }
+}
+
 #[test]
 fn racks_alone_say_no_names_either() {
     let mut full = full();

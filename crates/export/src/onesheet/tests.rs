@@ -56,6 +56,34 @@ fn draw_to(document: &Document, folder: &str, name: &str) {
     }
 }
 
+/// A machine inside another one is on the first page as well as what runs in it, and what a power cut
+/// does is said to the end.
+#[test]
+fn a_small_page_leaves_no_machine_out_and_cuts_no_sentence() {
+    let mut document = Document::new("Food");
+    let mut list =
+        String::from("Internet > Firewall > Core switch\nFirewall: firewall\nCore switch: switch\n");
+    for host in 1..=3 {
+        list += &format!("  ESX-0{host}: server\n");
+        list += &format!("    DC0{host}: service\n      DNS {host}\n      DHCP {host}\n");
+        (1..=14).for_each(|n| list += &format!("    Program {host}-{n}: service\n"));
+    }
+    list += "UPS A\n  Firewall\n  Core switch\n  ESX-01\n  ESX-02\nUPS B\n  ESX-03";
+    nexmap_running::typed::enter(&mut document, &list);
+    let made = laid(&document, Paper::A4);
+    assert!(made.sheet.pages.len() > 1, "a design for several pages");
+    let first = texts_of(&made.sheet.pages[0]);
+    for name in ["DC01", "DC02", "DC03"] {
+        assert!(first.iter().any(|t| t == name), "{name} is not in {first:?}");
+    }
+    let all: String = made.sheet.pages.iter().flat_map(texts_of).map(|t| t + " ").collect();
+    assert!(all.contains("written down."), "{all}");
+    for page in &made.sheet.pages[1..] {
+        assert!(page.scale <= 1.55, "{}", page.scale);
+        assert!(!texts_of(page).iter().any(|t| t.ends_with('\u{2026}')), "{:?}", texts_of(page));
+    }
+}
+
 const PAPERS: [Paper; 2] = [Paper::A3, Paper::A4];
 
 fn laid(document: &Document, paper: Paper) -> Made {
