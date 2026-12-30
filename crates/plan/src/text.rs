@@ -12,6 +12,7 @@ pub fn plural(n: usize, one: &str) -> String {
 /// A type in words, including types this version does not know.
 pub fn type_label(device_type: &DeviceType) -> &str {
     match device_type {
+        outlet if outlet.is_wall_outlet() => "Wall outlet",
         DeviceType::Other(text) if !text.trim().is_empty() => text,
         known => known.label(),
     }

@@ -332,7 +332,10 @@ pub fn lines(document: &Document, scope: Scope) -> Vec<Line> {
         }
     }
     let racked = |id: &Id| fleet.device(id).is_some_and(|d| fleet.is_mounted(d));
-    for link in document.links.iter().filter(|l| !(racked(&l.source_id) && racked(&l.target_id))) {
+    let told: HashSet<&Id> =
+        cabled.iter().map(|(id, _)| id).chain(not_cabled.iter().map(|(id, _)| id)).collect();
+    let away = |l: &&Link| !(racked(&l.source_id) && racked(&l.target_id)) && !told.contains(&l.id);
+    for link in document.links.iter().filter(away) {
         // One rack's list holds only what touches it.
         if in_scope(&[&link.source_id, &link.target_id]) {
             let (from, to) = ends(link);
@@ -426,6 +429,16 @@ mod tests {
             ("a a-0", "The cable is in a a-2 and c c-2.")
         );
         assert!(lines(&doc, Scope::Rack("elsewhere")).is_empty());
+    }
+
+    #[test]
+    fn what_is_cabled_outside_the_racks_is_listed_once() {
+        let mut doc = site(vec![link("l", "a", "away")], vec![cable("1", ("a", "a-0"), ("away", "away-0"))]);
+        assert_eq!(states(&doc), [State::Agrees]);
+        assert!(crate::onto_diagram::plan(&doc).is_empty(), "and is not drawn again");
+        doc.links.update("l", |l| *l = named(l.clone(), "a-1", "away-0"));
+        assert_eq!(states(&doc), [State::OtherPorts]);
+        assert_eq!((settle_all(&mut doc), doc.links.len()), (1, 1));
     }
 
     #[test]
