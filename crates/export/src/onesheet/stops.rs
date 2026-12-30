@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use nexmap_running::{
     lasts::Lasts,
-    plan::{Ask, Carries, Is, Key},
+    plan::{Ask, Carries, Is, Key, ask_each},
 };
 
 use super::read::Facts;
@@ -84,13 +84,15 @@ impl Tolls {
             let gear =
                 f.gear.iter().filter(|g| g.services > 0 || g.thing.is_some_and(leans) || !g.down.is_empty());
             let things = gear.filter_map(|g| g.thing).filter(|t| !design.is_off(*t));
-            let count = |thing: usize| {
-                let ask = Ask::new(design, &[design.things[thing].key.clone()])?;
+            let things: Vec<usize> = things.collect();
+            let count = |thing: usize, ask: &Ask| {
                 let gone = ask.cut.iter().chain(&ask.offline).chain(&ask.strays);
                 let gone = gone.filter_map(|t| f.at(design.things[*t].key.device()?));
-                Some((thing, (Carries { thing, ..ask.carries(design) }, gone.collect())))
+                (Carries { thing, ..ask.carries(design) }, gone.collect())
             };
-            things.filter_map(count).collect()
+            let found = ask_each(design, &things, &crate::progress::stopper(), count);
+            crate::progress::check();
+            found.unwrap_or_default().into_iter().collect()
         };
         let mut out = Self {
             services: design.count(|is| *is == Is::Service),
@@ -99,7 +101,7 @@ impl Tolls {
             off: design.without_power(),
             most: (
                 known.values().map(|w| w.0.services).max().unwrap_or(0),
-                known.values().map(|w| w.0.dark.max(w.0.lost).max(w.1.len())).max().unwrap_or(0),
+                known.values().map(|w| w.0.dark.max(w.0.apart())).max().unwrap_or(0),
             ),
             ..Self::default()
         };
@@ -109,7 +111,7 @@ impl Tolls {
             let (how, mut gone) = known.get(&thing).cloned().unwrap_or_default();
             gone.sort_unstable();
             // What takes one thing with it says little. One of three is much, though.
-            let many = how.services > 1 || how.lost.max(gone.len()) > 1 || how.dark > 1;
+            let many = how.services > 1 || how.apart() > 1 || how.dark > 1;
             // Whatever a strip takes goes with the UPS that it is plugged into.
             let same = |up: &usize| {
                 known.get(up).is_some_and(|w| w.0.services >= how.services && w.0.dark >= how.dark)
@@ -154,7 +156,7 @@ impl Tolls {
         if how.services > 0 {
             part(how.services, self.services)
         } else {
-            part(how.dark.max(how.lost), self.devices)
+            part(how.dark.max(how.apart()), self.devices)
         }
     }
 

@@ -453,6 +453,8 @@ fn the_whole_order_to_bring_things_back_opens_in_its_place(cx: &mut TestAppConte
     bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
     settle(cx);
     press(cx, "w");
+    // What carries the most is worked out aside.
+    cx.executor().advance_clock(std::time::Duration::from_secs(2));
     settle(cx);
     let plan = bench.plan(cx);
     let (all, _) = cx.update(|_, cx| plan.read(cx).to_bring_back());

@@ -4,7 +4,7 @@ use std::{
     collections::HashSet,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -541,6 +541,7 @@ impl Ask {
             services: now + later,
             dark: self.dark(design),
             lost: self.lost,
+            cut: self.cut.len() + self.offline.len(),
             strays: self.strays.len(),
             is_way_out: self.is_way_out,
             offline: self.offline.len(),
@@ -707,7 +708,9 @@ pub struct Carries {
     pub dark: usize,
     /// Devices that lose their way out or each other, counted as Health does.
     pub lost: usize,
-    /// Those of them that are not cut off, and have lost the greater part of the network.
+    /// How many are told as cut off or without internet.
+    pub cut: usize,
+    /// Those of [`Self::lost`] that are not cut off, and have lost the greater part of the network.
     pub strays: usize,
     /// What those have lost is the way out.
     pub is_way_out: bool,
@@ -719,12 +722,18 @@ pub struct Carries {
 
 impl Carries {
     pub fn is_none(&self) -> bool {
-        self.services + self.dark + self.lost == 0 && self.people == 0
+        self.services + self.dark + self.apart() == 0 && self.people == 0
+    }
+
+    /// Devices that run on, and have lost something or somebody. A way out that is left alone is not
+    /// lost for Health, and is told where nothing else is.
+    pub fn apart(&self) -> usize {
+        self.lost.max(self.cut)
     }
 
     /// What stops the most comes first: services, then devices, then who notices.
     pub fn rank(&self) -> impl Ord + use<> {
-        std::cmp::Reverse((self.services, self.dark.max(self.lost), self.people))
+        std::cmp::Reverse((self.services, self.dark.max(self.apart()), self.people))
     }
 
     /// "7 stop, 8 cut off". Where no service stops, the devices that do are counted, and where
@@ -739,7 +748,7 @@ impl Carries {
             _ if self.is_way_out => "lose the way out",
             _ => "lose the network",
         };
-        match (stop, self.lost) {
+        match (stop, self.apart()) {
             (0, 0) if self.people > 0 => format!("{} notice", self.people),
             (n, 0) => format!("{n} stop"),
             (0, n) => format!("{n} {lost}"),
@@ -809,6 +818,43 @@ fn lower_first(text: &str) -> String {
     }
 }
 
+/// Asks about each of these things by itself, several at a time, and keeps what `take` makes of each
+/// answer, in their order. `None` when `stop` says so.
+pub fn ask_each<T: Send>(
+    design: &Design,
+    things: &[usize],
+    stop: &(dyn Fn() -> bool + Sync),
+    take: impl Fn(usize, &Ask) -> T + Sync,
+) -> Option<Vec<(usize, T)>> {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut out = Vec::new();
+        while !stop()
+            && let Some(at) = things.get(next.fetch_add(1, Ordering::Relaxed))
+        {
+            if let Some(ask) = Ask::new(design, &[design.things[*at].key.clone()]) {
+                out.push((*at, take(*at, &ask)));
+            }
+        }
+        out
+    };
+    // Half of what the machine has, so that whoever works meanwhile does not feel it.
+    let many = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 6);
+    let mut out = if things.len() < 200 || many == 1 {
+        work()
+    } else {
+        std::thread::scope(|scope| {
+            let all: Vec<_> = (0..many).map(|_| scope.spawn(work)).collect();
+            let done = |one: std::thread::ScopedJoinHandle<'_, Vec<(usize, T)>>| {
+                one.join().unwrap_or_else(|cause| std::panic::resume_unwind(cause))
+            };
+            all.into_iter().flat_map(done).collect()
+        })
+    };
+    out.sort_by_key(|own: &(usize, T)| own.0);
+    (!stop()).then_some(out)
+}
+
 /// How much each thing carries, worked out aside because it asks about every one of them.
 #[derive(Clone, Debug, Default)]
 pub struct Weights {
@@ -822,24 +868,31 @@ pub struct Weights {
 impl Weights {
     /// Asks about every thing. It gives up when `stop` says so.
     pub fn new(design: &Design, stop: &Arc<AtomicBool>) -> Option<Self> {
+        Self::until(design, &|| stop.load(Ordering::Relaxed))
+    }
+
+    /// The same for whoever has another way to say that it should stop.
+    pub fn until(design: &Design, stop: &(dyn Fn() -> bool + Sync)) -> Option<Self> {
         let count = design.things.len();
-        let mut out =
-            Self { all: Vec::with_capacity(count), down: vec![HashSet::new(); count], up: Vec::new() };
-        out.up = vec![HashSet::new(); count];
-        for at in 0..count {
-            if stop.load(Ordering::Relaxed) {
-                return None;
+        let mut out = Self {
+            all: Vec::with_capacity(count),
+            down: vec![HashSet::new(); count],
+            up: vec![HashSet::new(); count],
+        };
+        let is_none = |at: &usize| {
+            let own = &design.things[*at];
+            matches!(own.is, Is::People(_)) || design.is_off(*at) || own.folded.is_some()
+        };
+        let things: Vec<usize> = (0..count).filter(|at| !is_none(at)).collect();
+        let found = ask_each(design, &things, stop, |at, ask| {
+            let with: Vec<usize> = (0..count).filter(|i| *i != at && ask.end(*i).is_finite()).collect();
+            (with, Carries { thing: at, ..ask.carries(design) })
+        })?;
+        for (at, (with, own)) in found {
+            for i in &with {
+                out.down[*i].insert(at);
             }
-            let is_none = matches!(design.things[at].is, Is::People(_)) || design.is_off(at);
-            if is_none || design.things[at].folded.is_some() {
-                continue;
-            }
-            let Some(ask) = Ask::new(design, &[design.things[at].key.clone()]) else { continue };
-            for i in (0..count).filter(|i| *i != at && ask.end(*i).is_finite()) {
-                out.up[at].insert(i);
-                out.down[i].insert(at);
-            }
-            let own = Carries { thing: at, ..ask.carries(design) };
+            out.up[at].extend(with);
             if !own.is_none() {
                 out.all.push(own);
             }

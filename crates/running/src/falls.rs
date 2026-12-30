@@ -4,7 +4,10 @@
 
 use std::fmt::Write as _;
 
-use crate::{lasts::SOMETIME, net::Fallen};
+use crate::{
+    lasts::SOMETIME,
+    net::{Fallen, World},
+};
 
 /// What is told of the parts, all networks together.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -65,10 +68,7 @@ impl Open {
 pub(crate) struct Course {
     /// Every moment at which something is in parts: which one it is, the minute, and the networks.
     pub moments: Vec<(usize, f32, Vec<Fallen>)>,
-    /// The worst is taken of what is not cabled and of loads.
-    pub worst: bool,
-    /// Something gave out only because a load is not known.
-    pub gave: bool,
+    pub world: World,
 }
 
 /// One network in one world: the moment, the minute, the parts, whether more than one is online,
@@ -106,9 +106,36 @@ fn agree(a: &Option<Found>, b: &Option<Found>) -> bool {
     }
 }
 
+/// Why two worlds tell something else of a network. What they differ in is changed one by one, and
+/// the first that makes a difference is a reason.
+fn reason(net: u32, own: &[Option<Found>], worlds: &[Course], go: &mut dyn FnMut(World) -> Course) -> Open {
+    let is_told = own.iter().all(Option::is_some);
+    let parts = |f: &Option<Found>| f.as_ref().map(|f| if is_told { f.2.clone() } else { Vec::new() });
+    let differs = |a: &Option<Found>, b: &Option<Found>| parts(a) != parts(b);
+    // Where the parts are the same, it is the time that is not known, or what is online.
+    let is_by_parts = own.iter().any(|o| differs(o, &own[0]));
+    let differs =
+        |a: &Option<Found>, b: &Option<Found>| if is_by_parts { differs(a, b) } else { !agree(a, b) };
+    let Some(end) = (0..own.len()).find(|i| differs(&own[*i], &own[0])) else { return Open::Link };
+    let mut world = worlds[0].world;
+    for (at, open) in
+        [Open::Link, Open::Load, Open::Battery, Open::Load, Open::Battery].into_iter().enumerate()
+    {
+        let next = world.like(worlds[end].world, at);
+        if next == world {
+            continue;
+        }
+        if next == worlds[end].world || differs(&found(&go(next), net), &own[0]) {
+            return open;
+        }
+        world = next;
+    }
+    Open::Link
+}
+
 impl Falls {
-    /// What is certain, from how it goes in each world.
-    pub(crate) fn new(worlds: &[Course]) -> Self {
+    /// What is certain, from how it goes in each world. `go` says how it goes in another.
+    pub(crate) fn new(worlds: &[Course], go: &mut dyn FnMut(World) -> Course) -> Self {
         let mut nets: Vec<u32> =
             worlds.iter().flat_map(|w| &w.moments).flat_map(|m| m.2.iter().map(|f| f.net)).collect();
         nets.sort_unstable();
@@ -117,15 +144,8 @@ impl Falls {
         let mut is_open = false;
         for net in nets {
             let own: Vec<Option<Found>> = worlds.iter().map(|w| found(w, net)).collect();
-            // Two worlds that only differ in how long a battery lasts blame the battery.
-            let by_battery = (0..own.len())
-                .any(|i| (0..i).any(|j| worlds[i].worst == worlds[j].worst && !agree(&own[i], &own[j])));
-            let why = match worlds.iter().any(|w| w.gave) {
-                _ if own.iter().all(|o| agree(o, &own[0])) => None,
-                _ if by_battery => Some(Open::Battery),
-                true => Some(Open::Load),
-                false => Some(Open::Link),
-            };
+            let is_known = own.iter().all(|o| agree(o, &own[0]));
+            let why = (!is_known).then(|| reason(net, &own, worlds, go));
             let Some(own) = own.into_iter().collect::<Option<Vec<Found>>>() else {
                 all.push((Split { when: When::NotKnown, parts: None, online: None, why }, None));
                 continue;
@@ -330,11 +350,12 @@ mod tests {
     }
 
     fn course(worst: bool, moments: &[(usize, f32, Vec<Fallen>)]) -> Course {
-        Course { moments: moments.to_vec(), worst, gave: false }
+        Course { moments: moments.to_vec(), world: World::new(worst, false, false) }
     }
 
     fn said(worlds: &[Course]) -> String {
-        Falls::new(worlds).words().unwrap_or_default()
+        // What is asked in between goes as the first one.
+        Falls::new(worlds, &mut |_| worlds[0].clone()).words().unwrap_or_default()
     }
 
     #[test]
@@ -377,17 +398,22 @@ mod tests {
     #[test]
     fn what_is_not_known_names_its_reason() {
         let some = |sizes: &[usize]| course(false, &[(0, 0., vec![fallen(1, sizes)])]);
-        let none = course(true, &[]);
+        let none = |world: World| Course { world, moments: Vec::new() };
+        let usual = World::default();
+        let because = |world: World| said(&[some(&[4, 3]), none(world)]);
         assert_eq!(
-            said(&[some(&[4, 3]), none.clone()]),
+            because(World { worst: true, ..usual }),
             "Whether the network falls into parts is not known, because a link has no cable."
         );
-        let mut gave = none.clone();
-        gave.gave = true;
-        assert!(said(&[some(&[4, 3]), gave]).ends_with("because a load is not known."));
-        let short = Course { worst: false, ..none };
-        assert!(said(&[some(&[4, 3]), short]).ends_with("because how long a battery lasts is not known."));
-        let other = Course { worst: true, ..some(&[4, 2, 2]) };
+        assert!(because(World { heavy: true, ..usual }).ends_with("because a load is not known."));
+        // It holds something, and nobody knows what hangs on it.
+        let short = |short: [bool; 3]| because(World { short, ..usual });
+        assert!(short([false, true, false]).ends_with("because a load is not known."));
+        assert!(short([true, false, false]).ends_with("because how long a battery lasts is not known."));
+        let other = Course {
+            world: World { worst: true, ..usual },
+            moments: vec![(0, 0., vec![fallen(1, &[4, 2, 2])])],
+        };
         assert_eq!(
             said(&[some(&[4, 3]), other]),
             "The network falls into parts that cannot reach each other. How large they are is not known, because a link has no cable."

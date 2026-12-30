@@ -98,7 +98,7 @@ fn run(net: &Net, upset: &Upset) -> Run {
         cut: vec![f32::INFINITY; count],
         rest: HashSet::new(),
         is_shut: false,
-        course: Course { worst: upset.world.worst, ..Course::default() },
+        course: Course { world: upset.world, moments: Vec::new() },
         strays: (HashSet::new(), false),
     };
     let held = |n: usize| if let Kind::Ups { watt_hours } = net.nodes[n].kind { watt_hours } else { None };
@@ -107,24 +107,31 @@ fn run(net: &Net, upset: &Upset) -> Run {
     let mut now = 0.;
     // Each round empties a battery, so there are at most as many as those.
     for round in 0..=count {
-        let (state, loads) = loop {
-            let state = net.solve_in(&upset);
+        let (state, moment, loads) = loop {
+            let (state, moment) = net.solve_with(&upset);
+            if net.is_fed_as_before(&upset, &state) {
+                break (state, moment, Vec::new());
+            }
             let loads = net.loads(&upset, &state);
             // What cannot carry what it gets now gives out, all of those at once, and again.
             let more = net.too_much(&upset, &state, &loads);
             if more.is_empty() {
-                break (state, loads);
+                break (state, moment, loads);
             }
             upset.tripped.extend(more.iter().map(|m| m.0));
             out.tripped.extend(more);
         };
         out.note(net, &state, now);
-        let reach = net.reach(&state, &upset);
+        let reach = net.reach(&state, &moment, &upset);
         for node in reach.cut_off() {
             out.cut[node] = out.cut[node].min(now);
         }
         if round == 0 {
-            (out.rest, out.is_shut, out.strays) = (reach.main_part(), reach.is_shut(), reach.strays());
+            // Only of what is cut off is it asked what it still has.
+            if out.cut.iter().any(|c| c.is_finite()) {
+                out.rest = reach.main_part();
+            }
+            (out.is_shut, out.strays) = (reach.is_shut(), reach.strays());
         }
         let fallen = reach.fallen();
         if !fallen.is_empty() {
@@ -134,7 +141,9 @@ fn run(net: &Net, upset: &Upset) -> Run {
             net.on_battery(&upset, &state).into_iter().filter(|ups| !loads[*ups].is_none()).collect();
         let lasts = |ups: usize| match held(ups) {
             Some(_) if !loads[ups].open => left[ups] / loads[ups].watts * 60.,
-            _ if upset.world.short => 0.,
+            held if upset.world.short[if held.is_some() { 1 } else { 2 * usize::from(loads[ups].open) }] => {
+                0.
+            }
             _ => (SOMETIME - now).max(0.),
         };
         for ups in used.iter().filter(|u| held(**u).is_none() || loads[**u].open) {
@@ -145,8 +154,7 @@ fn run(net: &Net, upset: &Upset) -> Run {
         }
         let times: Vec<f32> = used.iter().map(|ups| lasts(*ups)).collect();
         let Some(next) = times.iter().copied().reduce(f32::min) else {
-            out.less = net.reduced(&upset, &state);
-            out.course.gave = out.tripped.iter().any(|t| t.1);
+            out.less = net.reduced(&upset, &state, &moment);
             break;
         };
         now += next;
@@ -205,38 +213,42 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
             if worst && !net.is_open {
                 break;
             }
-            let world = World { worst, planned, short: false };
+            let world = World::new(worst, false, planned);
             let long = run(net, &Upset { world, ..upset.clone() });
             // Only where there is a battery of which nobody knows the time.
             let is_guess = !long.bounds.is_empty();
             out.push(long);
             if is_guess {
-                out.push(run(net, &Upset { world: World { short: true, ..world }, ..upset.clone() }));
+                out.push(run(net, &Upset { world: World::new(worst, true, planned), ..upset.clone() }));
             }
         }
         out
     };
     let mut in_use = runs(false);
     let planned = if net.status.contains(&Status::Planned) { runs(true) } else { Vec::new() };
+    let less = [&in_use, &planned].map(|all| -> HashSet<usize> {
+        all.first().map_or_else(HashSet::new, |run| run.less.iter().copied().collect())
+    });
     let mut fates: Vec<Fate> = Vec::with_capacity(net.nodes.len());
     for node in 0..net.nodes.len() {
-        let all = if net.status[node] == Status::Planned { &planned } else { &in_use };
-        let ends: Option<Vec<f32>> = all.iter().map(|run| run.ends[node]).collect();
+        let is_planned = net.status[node] == Status::Planned;
+        let (all, less) = if is_planned { (&planned, &less[1]) } else { (&in_use, &less[0]) };
         // Whether it worked before is not known either, and that is said of the design as it is.
-        let Some(ends) = ends else {
+        if all.iter().any(|run| run.ends[node].is_none()) {
             fates.push(Fate::Off);
             continue;
-        };
+        }
+        let end = |run: &Run| run.ends[node].unwrap_or(f32::INFINITY);
         let usual = &all[0];
-        let first = ends[0];
-        fates.push(if ends.iter().all(|e| !e.is_finite()) {
-            if usual.less.contains(&node) { Fate::Less } else { Fate::GoesOn }
-        } else if ends.iter().any(|e| !e.is_finite()) {
-            let worst = all.iter().zip(&ends).filter(|(_, e)| e.is_finite());
-            let doubt = worst.map(|(run, _)| run.doubt(node)).find(Option::is_some).flatten();
+        let first = end(usual);
+        fates.push(if all.iter().all(|run| !end(run).is_finite()) {
+            if less.contains(&node) { Fate::Less } else { Fate::GoesOn }
+        } else if all.iter().any(|run| !end(run).is_finite()) {
+            let worst = all.iter().filter(|run| end(run).is_finite());
+            let doubt = worst.map(|run| run.doubt(node)).find(Option::is_some).flatten();
             Fate::NotKnown(doubt.unwrap_or(Doubt::Cable(node)))
         } else {
-            let same = ends.iter().all(|e| (e - first).abs() < 1e-3);
+            let same = all.iter().all(|run| (end(run) - first).abs() < 1e-3);
             Fate::Stops {
                 after: if same { first } else { SOMETIME },
                 step: usual.step[node],
@@ -280,7 +292,7 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
         cut,
         rest,
         is_shut: usual.is_shut,
-        falls: Falls::new(&courses),
+        falls: Falls::new(&courses, &mut |world| run(net, &Upset { world, ..upset.clone() }).course),
         strays,
         is_way_out: usual.strays.1,
         asked: upset.broken.clone(),

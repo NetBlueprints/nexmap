@@ -12,7 +12,7 @@ use nexmap_model::{Device, Document};
 
 use super::{
     Doubt, Kind, Net, State, Status, Upset, World,
-    solve::{Calm, Groups},
+    solve::{Calm, Groups, Moment},
 };
 
 /// A network that has fallen into parts, at one moment.
@@ -33,9 +33,11 @@ pub(crate) struct Reach<'a> {
     calm: &'a Calm,
     /// The groups of before with every link that is drawn.
     whole: &'a Groups,
-    now: Groups,
+    now: &'a Groups,
     /// Nothing is any different from before.
     is_calm: bool,
+    /// Something may have come apart.
+    is_split: bool,
 }
 
 impl Net {
@@ -76,21 +78,22 @@ impl Net {
         self.exits.contains(&node) && !self.calm_of(World::default()).groups.is_out(node)
     }
 
-    pub(crate) fn reach<'a>(&'a self, state: &'a State, upset: &Upset) -> Reach<'a> {
+    pub(crate) fn reach<'a>(&'a self, state: &'a State, now: &'a Moment, upset: &Upset) -> Reach<'a> {
         let calm = self.calm_of(upset.world);
         Reach {
             net: self,
             state,
             calm,
             whole: &self.calm_of(World { worst: false, ..upset.world }).groups,
-            now: self.groups(state, upset),
+            now: &now.groups,
+            is_split: now.is_split,
             is_calm: upset.pulled.is_empty() && state.up == calm.up,
         }
     }
 
     /// Whether something is a device in use that is counted as one of the design: no power, no line,
     /// and nothing that is somebody else's.
-    fn is_ours(&self, node: usize) -> bool {
+    pub(super) fn is_ours(&self, node: usize) -> bool {
         let own = &self.nodes[node];
         self.status[node] == Status::InUse
             && matches!(own.kind, Kind::Gear { .. })
@@ -123,7 +126,7 @@ impl Net {
 impl Reach<'_> {
     /// The devices of the design that run now.
     fn left(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.net.nodes.len()).filter(|n| self.state.up[*n] && self.net.is_ours(*n))
+        self.net.ours.iter().copied().filter(|n| self.state.up[*n])
     }
 
     /// Devices that run and are newly cut off, and people who notice only by that, in the world of
@@ -152,30 +155,31 @@ impl Reach<'_> {
     /// What is joined to the greater part of what is left: at least half of the devices that were
     /// joined with it and still run, and at least one other.
     pub fn main_part(&self) -> HashSet<usize> {
+        // A group has the number of a node, or that and the number of nodes.
         let count = |groups: &Groups| {
-            let mut out: HashMap<u32, usize> = HashMap::new();
-            self.left().for_each(|n| *out.entry(groups.of(n)).or_default() += 1);
+            let mut out = vec![0usize; self.net.nodes.len() * 2];
+            self.left().for_each(|n| out[groups.of(n) as usize] += 1);
             out
         };
-        let (whole, part) = (count(&self.calm.groups), count(&self.now));
+        let (whole, part) = (count(&self.calm.groups), count(self.now));
         let is_main = |n: &usize| {
-            let own = part[&self.now.of(*n)];
-            own > 1 && own * 2 >= whole[&self.calm.groups.of(*n)]
+            let own = part[self.now.of(*n) as usize];
+            own > 1 && own * 2 >= whole[self.calm.groups.of(*n) as usize]
         };
         self.left().filter(is_main).collect()
     }
 
     /// Whether nothing here has a way to the internet any more, where something had one.
     pub fn is_shut(&self) -> bool {
-        let gear = || (0..self.net.nodes.len()).filter(|n| self.net.is_ours(*n));
-        gear().any(|n| self.calm.up[n] && self.calm.groups.is_out(n))
+        let mut gear = self.net.ours.iter().copied();
+        gear.any(|n| self.calm.up[n] && self.calm.groups.is_out(n))
             && !self.left().any(|n| self.now.is_out(n))
     }
 
     /// Every network that is in parts now. A part is two or more devices that still run and are
     /// joined. What was apart before is nothing new.
     pub fn fallen(&self) -> Vec<Fallen> {
-        if self.is_calm {
+        if self.is_calm || !self.is_split {
             return Vec::new();
         }
         let mut nets: BTreeMap<u32, BTreeMap<u32, Vec<usize>>> = BTreeMap::new();
@@ -197,20 +201,28 @@ impl Reach<'_> {
     /// largest piece that is left, or all of them when that is less than half of what still runs.
     pub fn strays(&self) -> (HashSet<usize>, bool) {
         let mut out = HashSet::new();
-        if self.is_calm {
-            return (out, false);
+        let has_exit = !self.net.exits.is_empty();
+        // One that others are not joined over takes nobody with it, unless it is a way out.
+        let is_shut = self.net.exits.iter().any(|e| self.state.up[*e] != self.calm.up[*e]);
+        if self.is_calm || has_exit && !self.is_split && !is_shut {
+            return (out, has_exit);
         }
         let before = &self.calm.groups;
-        let has_exit = !self.net.exits.is_empty();
         let goes_out = |groups: &Groups, up: &[bool]| -> HashSet<u32> {
             self.net.exits.iter().filter(|e| up[**e]).map(|e| groups.of(*e)).collect()
         };
-        let (had, has) = (goes_out(before, &self.calm.up), goes_out(&self.now, &self.state.up));
+        let (had, has) = (goes_out(before, &self.calm.up), goes_out(self.now, &self.state.up));
         let mut nets: BTreeMap<u32, BTreeMap<u32, Vec<usize>>> = BTreeMap::new();
         for n in self.left().filter(|n| self.calm.up[*n] && !before.is_out(*n)) {
             nets.entry(before.of(n)).or_default().entry(self.now.of(n)).or_default().push(n);
         }
         for (net, pieces) in nets {
+            // One device alone is no network, and one that nothing has happened to is as it was.
+            let size = before.size[net as usize];
+            let is_same = pieces.len() == 1 && pieces.values().all(|p| self.now.size(p[0]) == size);
+            if size < 2 || is_same && !is_shut {
+                continue;
+            }
             if has_exit {
                 let lost = pieces.iter().filter(|(now, _)| had.contains(&net) && !has.contains(*now));
                 lost.for_each(|(_, piece)| out.extend(piece));
@@ -218,7 +230,7 @@ impl Reach<'_> {
             }
             let all: usize = pieces.values().map(Vec::len).sum();
             let most = pieces.values().map(Vec::len).max().unwrap_or(0);
-            let is_network = before.size[net as usize] > 1 && !(most == 1 && before.size[net as usize] > 2);
+            let is_network = most > 1 || size == 2;
             let stays = pieces.iter().find(|(_, p)| p.len() == most && is_network && most * 2 >= all);
             let stays = stays.map(|(now, _)| *now);
             pieces.iter().filter(|(now, _)| Some(**now) != stays).for_each(|(_, p)| out.extend(p));

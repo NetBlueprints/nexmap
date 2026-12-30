@@ -200,20 +200,20 @@ impl Tale {
         }
         // What is not written down is taken for the worst, and what stops only then may stop.
         let mut open = Vec::new();
-        let reach = net.reach(&state, &upset);
+        let moment = net.moment(&state, &upset);
+        let reach = net.reach(&state, &moment, &upset);
         let mut lost = reach.cut_off();
         let mut courses = vec![Course { moments: vec![(0, 0., reach.fallen())], ..Course::default() }];
         let mut perhaps = Vec::new();
         if net.is_open {
-            let world = World { worst: true, ..upset.world };
+            let world = World { worst: true, heavy: true, ..upset.world };
             let mut other = Upset { world, ..upset.clone() };
             let (worst, _) = net.course(&mut other);
-            let there = net.reach(&worst, &other);
+            let moment = net.moment(&worst, &other);
+            let there = net.reach(&worst, &moment, &other);
             open.extend((0..net.nodes.len()).filter(|i| state.up[*i] && !worst.up[*i]));
             let also = there.cut_off();
-            // More gives out there than here only by a load that nobody has written down.
-            let gave = other.tripped.len() > upset.tripped.len();
-            courses.push(Course { moments: vec![(0, 0., there.fallen())], worst: true, gave });
+            courses.push(Course { moments: vec![(0, 0., there.fallen())], world });
             perhaps.extend(lost.symmetric_difference(&also).copied().filter(|i| !open.contains(i)));
             perhaps.sort_unstable();
             lost.retain(|i| also.contains(i));
@@ -224,9 +224,8 @@ impl Tale {
             lost.into_iter().partition(|i| matches!(net.nodes[*i].kind, Kind::Person(_)));
         let rest = reach.main_part();
         let (offline, cut) = lost.into_iter().partition(|i| rest.contains(i));
-        drop(reach);
         Self {
-            falls: Falls::new(&courses),
+            falls: Falls::new(&courses, &mut |world| Course { world, ..courses[0].clone() }),
             mishap,
             upset,
             state,

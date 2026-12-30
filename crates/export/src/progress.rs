@@ -80,6 +80,13 @@ pub(crate) fn check() {
     }
 }
 
+/// Whether to stop, for threads that help with the work. Whoever started them calls [`check`] once
+/// they are done.
+pub(crate) fn stopper() -> impl Fn() -> bool + Sync {
+    let own = JOB.with_borrow(|job| job.as_ref().map(|job| job.progress.clone()));
+    move || own.as_ref().is_some_and(|own| own.is_stopped())
+}
+
 /// Work in a number of parts of about the same size. A stage inside another divides
 /// the part the other has reached.
 pub(crate) struct Stage {

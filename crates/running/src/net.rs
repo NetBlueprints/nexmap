@@ -185,6 +185,16 @@ pub struct Net {
     order: Vec<usize>,
     /// Power leads by the node they feed.
     feeds: Vec<Vec<usize>>,
+    /// The same leads by the node that gives the power.
+    gives: Vec<Vec<usize>>,
+    /// By node, the leads that join it to others over the network.
+    wires: Vec<Vec<usize>>,
+    /// Devices in use that are counted as those of the design.
+    ours: Vec<usize>,
+    /// What gives power to anything.
+    givers: Vec<usize>,
+    /// What needs something, or has more than one supply.
+    spare: Vec<usize>,
     /// By node, the nodes to look at again when it stops.
     leaning: Vec<Vec<usize>>,
     /// Links that are drawn while the racks have both ends cabled to something else, and the
@@ -400,9 +410,16 @@ impl Net {
     fn lean(&mut self) {
         let count = self.nodes.len();
         self.feeds = vec![Vec::new(); count];
+        self.gives = vec![Vec::new(); count];
         self.leaning = vec![Vec::new(); count];
+        self.wires = vec![Vec::new(); count];
+        for (i, lead) in self.leads.iter().enumerate().filter(|(_, l)| !l.power) {
+            self.wires[lead.from].push(i);
+            self.wires[lead.to].push(i);
+        }
         for (i, lead) in self.leads.iter().enumerate().filter(|(_, l)| l.power) {
             self.feeds[lead.to].push(i);
+            self.gives[lead.from].push(i);
             self.leaning[lead.from].push(lead.to);
         }
         for own in 0..count {
@@ -421,6 +438,10 @@ impl Net {
         for (device, own) in &self.twin {
             self.leaning[*own].push(*device);
         }
+        self.ours = (0..count).filter(|n| self.is_ours(*n)).collect();
+        self.givers = (0..count).filter(|n| !self.gives[*n].is_empty()).collect();
+        let is_spare = |n: &usize| !self.wants[*n].is_empty() || self.feeds[*n].len() > 1;
+        self.spare = (0..count).filter(is_spare).collect();
     }
 
     /// Devices that people use and that work, and have lost their way to the internet.
@@ -779,15 +800,17 @@ mod tests {
         let mut dice = Dice(0x2545_f491_4f6c_dd1d);
         for round in 0..400 {
             let net = Net::new(&jumble(&mut dice));
-            for _ in 0..6 {
+            for turn in 0..12 {
                 let mut upset = Upset::default();
                 for _ in 0..=dice.roll(3) {
                     upset.broken.insert(dice.roll(net.nodes.len()));
-                    upset.pulled.insert(dice.roll(net.leads.len()));
-                    upset.empty.insert(dice.roll(net.nodes.len()));
+                    if turn % 2 == 0 {
+                        upset.pulled.insert(dice.roll(net.leads.len()));
+                        upset.empty.insert(dice.roll(net.nodes.len()));
+                    }
                 }
-                upset.world = World { worst: dice.roll(2) == 0, short: false, planned: dice.roll(2) == 0 };
-                assert_eq!(net.solve_in(&upset), net.step_by_step(&upset, true), "round {round}");
+                upset.world = World::new(dice.roll(2) == 0, false, dice.roll(2) == 0);
+                assert_eq!(net.solve_in(&upset), net.step_by_step(&upset), "round {round}");
             }
             let outcome = crate::what_if::what_if(&net, &Upset { broken: [0].into(), ..Upset::default() });
             assert_eq!(outcome.fates.len(), net.nodes.len());

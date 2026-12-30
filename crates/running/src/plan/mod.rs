@@ -11,7 +11,7 @@ mod change;
 mod design;
 mod section;
 
-pub use ask::{Ask, Carries, Moment, Unsaid, Weights, advice, need_list, need_words};
+pub use ask::{Ask, Carries, Moment, Unsaid, Weights, advice, ask_each, need_list, need_words};
 pub use change::{
     Joined, Offer, accept, accept_all, add_cord, add_people, add_service, can_carry, change_need, cords,
     decline, join, move_to, offers, or, outlets, part, plug, plug_cord, plug_outlet, remove_cord,

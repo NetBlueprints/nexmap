@@ -72,13 +72,16 @@ fn differs(p: &Plan) -> (usize, Vec<(String, String)>) {
             }
         }
     }
-    list.sort_by_key(|(at, (services, dark, lost, _, people))| {
-        (std::cmp::Reverse((*services, *dark.max(lost), *people)), *at)
+    // The order goes by what Health counts as lost, which one_number_for_one_device holds against
+    // Health itself. That is more than what is cut off where no line is in reach.
+    let counted = |at: usize| weights.all.iter().find(|w| w.thing == at).map_or(0, |w| w.apart());
+    list.sort_by_key(|(at, (services, dark, _, _, people))| {
+        (std::cmp::Reverse((*services, *dark.max(&counted(*at)), *people)), *at)
     });
     let mut said: Vec<(usize, Line)> = weights
         .all
         .iter()
-        .map(|w| (w.thing, (w.services, w.dark, w.lost, w.offline, w.people as usize)))
+        .map(|w| (w.thing, (w.services, w.dark, w.cut, w.offline, w.people as usize)))
         .collect();
     let name = |at: usize| &design.things[at].name;
     for (at, line) in &list {
@@ -95,7 +98,7 @@ fn differs(p: &Plan) -> (usize, Vec<(String, String)>) {
         }
     }
     // Not "No machine yet", where a battery that nothing fills is empty whatever is asked.
-    said.retain(|s| design.things[s.0].key != Key::Nowhere);
+    said.retain(|s| design.things[s.0].key != Key::Nowhere && s.1 != Line::default());
     for (at, line) in said.iter().filter(|s| !list.iter().any(|l| l.0 == s.0)) {
         out.push(("listed for nothing".into(), format!("{}: {line:?}", name(*at))));
     }

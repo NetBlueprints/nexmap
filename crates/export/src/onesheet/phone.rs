@@ -706,6 +706,7 @@ impl Page<'_> {
         let unasked = all.split_off(all.len().min(ASKED));
         all.sort_unstable();
         for thing in all {
+            crate::progress::check();
             let own = &design.things[thing];
             let Some(stops) = Stops::new(f, std::slice::from_ref(&own.key)) else { continue };
             // Of what is not here the page says that nothing else stops, so that has to be true.

@@ -10,12 +10,31 @@ use super::{Goal, Kind, Net, Status, Upset, Want};
 /// Which way everything goes that nobody has written down.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct World {
-    /// Where no cable is drawn, no machine named and no load known, the worst is taken.
+    /// Where no cable is drawn and no machine named, the worst is taken.
     pub worst: bool,
-    /// Batteries of which nobody can say how long they last are empty at once.
-    pub short: bool,
+    /// And where no load is known.
+    pub heavy: bool,
+    /// Batteries of which nobody can say how long they last are empty at once: because it is not
+    /// written down what they hold, what hangs on them, or both.
+    pub short: [bool; 3],
     /// What is only planned is there.
     pub planned: bool,
+}
+
+impl World {
+    pub fn new(worst: bool, short: bool, planned: bool) -> Self {
+        Self { worst, heavy: worst, short: [short; 3], planned }
+    }
+
+    /// Takes the one that is `at` of what is not known, from 0 to 4, as another world does.
+    pub(crate) fn like(mut self, other: Self, at: usize) -> Self {
+        match at {
+            0 => self.worst = other.worst,
+            1 => self.heavy = other.heavy,
+            n => self.short[n - 2] = other.short[n - 2],
+        }
+        self
+    }
 }
 
 /// Something that is not written down, and that an answer hangs on.
@@ -97,6 +116,18 @@ pub(super) struct Calm {
     pub outside: Vec<bool>,
     /// The watts on each node.
     pub loads: Vec<Load>,
+    /// Where all that is off is so by itself, and not because something else is: what is asked
+    /// starts from here, and looks only at what is any different.
+    pub start: Option<Start>,
+}
+
+/// How everything stands before anything is asked.
+#[derive(Clone, Debug)]
+pub(super) struct Start {
+    state: State,
+    now: Moment,
+    /// Nothing is off, and nothing is out of reach.
+    is_whole: bool,
 }
 
 /// The watts that hang on something.
@@ -115,14 +146,17 @@ impl Load {
 }
 
 /// One moment while trouble runs its course.
-struct Moment {
-    groups: Groups,
+#[derive(Clone, Debug)]
+pub(crate) struct Moment {
+    pub(super) groups: Groups,
     /// Something that passes the network on has failed.
     way_gone: bool,
     /// A machine has failed on which something could run.
     machine_gone: bool,
     /// A line works, or none is drawn.
     line: bool,
+    /// Something may have come apart that was joined, other than by leaving it.
+    pub(super) is_split: bool,
 }
 
 /// What something missed when it stopped.
@@ -193,7 +227,8 @@ impl Net {
 
     /// What is ready for each world.
     pub(super) fn calm_of(&self, world: World) -> &Calm {
-        let at = usize::from(world.planned) * 2 + usize::from(world.worst);
+        // Where nothing is planned, that world is like the other.
+        let at = usize::from(world.planned && self.calm.len() > 2) * 2 + usize::from(world.worst);
         &self.calm[at.min(self.calm.len() - 1)]
     }
 
@@ -210,15 +245,31 @@ impl Net {
                 all.extend(all.last().cloned());
                 continue;
             }
-            let world = World { worst, planned, short: false };
+            let world = World::new(worst, false, planned);
             let upset = Upset { world, ..Upset::default() };
             let state = self.solve_in(&upset);
             let groups = self.groups(&state, &upset);
             let outside = self.find_outside(&state, world);
-            all.push(Calm { loads: self.loads(&upset, &state), up: state.up, groups, outside });
+            let loads = self.loads(&upset, &state);
+            all.push(Calm { loads, up: state.up, groups, outside, start: None });
         }
         self.calm = all;
         self.is_settled = true;
+        for at in 0..self.calm.len() {
+            let world = World::new(at % 2 == 1, false, at >= 2);
+            self.calm[at].start = match world.worst && self.doubtful.is_empty() {
+                true => self.calm[at - 1].start.clone(),
+                false => {
+                    let (state, mut now, steps) = self.steps(&Upset { world, ..Upset::default() }, true);
+                    now.is_split = false;
+                    (steps < 3 && state.up == self.calm[at].up).then_some(Start {
+                        state,
+                        now,
+                        is_whole: steps < 2,
+                    })
+                }
+            };
+        }
         self.rest = self.solve(&Upset::default());
     }
 
@@ -329,7 +380,7 @@ impl Net {
         Groups { of, outside, size, has_internet: !upset.no_internet }
     }
 
-    fn moment(&self, state: &State, upset: &Upset) -> Moment {
+    pub(crate) fn moment(&self, state: &State, upset: &Upset) -> Moment {
         let calm = self.calm_of(upset.world);
         let (mut way_gone, mut machine_gone) = (false, false);
         for (i, node) in self.nodes.iter().enumerate() {
@@ -346,7 +397,42 @@ impl Net {
         // A line that is only planned, or out of use, says nothing of how it is reached now.
         let mut lines = self.lines.iter().filter(|l| !self.is_absent(**l, upset.world)).peekable();
         let line = !upset.no_internet && (lines.peek().is_none() || lines.any(|l| state.on(*l)));
-        Moment { groups: self.groups(state, upset), way_gone, machine_gone, line }
+        Moment { groups: self.groups(state, upset), way_gone, machine_gone, line, is_split: true }
+    }
+
+    /// The same after these have stopped, from how it was before that.
+    fn moment_after(&self, mut now: Moment, failed: &[usize], state: &State, upset: &Upset) -> Moment {
+        if !failed.iter().all(|n| self.is_leaf(*n, failed, state, upset)) {
+            return self.moment(state, upset);
+        }
+        let calm = self.calm_of(upset.world);
+        for node in failed {
+            let own = &self.nodes[*node];
+            let is_gear = matches!(own.kind, Kind::Gear { .. });
+            if self.is_settled && is_gear && calm.up[*node] {
+                now.way_gone |= passes(own.sort.as_ref());
+                now.machine_gone |= !passes(own.sort.as_ref());
+            }
+            // Nobody else is in the group of one that is off.
+            let groups = &mut now.groups;
+            groups.size[groups.of[*node] as usize] -= u32::from(is_gear);
+            groups.of[*node] = (self.nodes.len() + node) as u32;
+        }
+        now
+    }
+
+    /// Whether nothing else is joined over a node, and it has no internet for others.
+    fn is_leaf(&self, node: usize, failed: &[usize], state: &State, upset: &Upset) -> bool {
+        let mut beside = self.wires[node].iter().filter_map(|i| {
+            let lead = &self.leads[*i];
+            let other = if lead.from == node { lead.to } else { lead.from };
+            let counts = !upset.pulled.contains(i) && !(upset.world.worst && self.doubtful.contains(i));
+            (counts && (state.on(other) || failed.contains(&other))).then_some(other)
+        });
+        let first = beside.next();
+        self.nodes[node].kind != Kind::Line
+            && !self.calm_of(upset.world).outside.get(node).is_some_and(|o| *o)
+            && beside.all(|other| Some(other) == first)
     }
 
     /// Whether one place reaches another. `worst` says what to take of what nobody has drawn.
@@ -631,24 +717,56 @@ impl Net {
 
     /// The same in one world.
     pub(crate) fn solve_in(&self, upset: &Upset) -> State {
-        self.step_by_step(upset, false)
+        self.steps(upset, false).0
+    }
+
+    /// The same, and how the network is then.
+    pub(crate) fn solve_with(&self, upset: &Upset) -> (State, Moment) {
+        let (state, now, _) = self.steps(upset, false);
+        (state, now)
     }
 
     /// Looks only at what leans on something that has changed, or at everything after each step,
     /// which is slow and gives the same.
-    pub(super) fn step_by_step(&self, upset: &Upset, everything: bool) -> State {
+    fn steps(&self, upset: &Upset, everything: bool) -> (State, Moment, usize) {
         let n = self.nodes.len();
-        let mut state = State {
-            up: vec![true; n],
-            step: vec![0; n],
-            because: vec![None; n],
-            doubt: vec![None; n],
-            places: self.first.clone(),
+        // Without a battery that is empty or a cable that is out, only what is broken itself can stop
+        // first. With one, that holds where nothing was off before.
+        let is_plain = upset.pulled.is_empty() && upset.empty.is_empty() && !upset.no_internet;
+        let start = self.is_settled.then(|| self.calm_of(upset.world).start.as_ref()).flatten();
+        let start = start.filter(|s| !everything && (is_plain || s.is_whole));
+        let (mut state, mut now, mut look) = match start {
+            Some(start) => {
+                let mut look: Vec<usize> = upset.broken.iter().chain(&upset.tripped).copied().collect();
+                look.extend(&upset.empty);
+                look.extend(upset.pulled.iter().filter_map(|l| self.leads.get(*l)).map(|l| l.to));
+                let is_cut = upset.no_internet
+                    || upset.pulled.iter().any(|l| self.leads.get(*l).is_some_and(|l| !l.power));
+                if is_cut {
+                    look.extend(&self.order);
+                }
+                look.retain(|i| *i < n);
+                look.sort_unstable();
+                look.dedup();
+                let now = if is_cut { self.moment(&start.state, upset) } else { start.now.clone() };
+                (start.state.clone(), now, look)
+            }
+            None => {
+                let state = State {
+                    up: vec![true; n],
+                    step: vec![0; n],
+                    because: vec![None; n],
+                    doubt: vec![None; n],
+                    places: self.first.clone(),
+                };
+                let now = self.moment(&state, upset);
+                (state, now, (0..n).collect())
+            }
         };
-        let mut now = self.moment(&state, upset);
-        let mut look: Vec<usize> = (0..n).collect();
         // Every step takes a node or a place away, so it ends.
+        let mut steps = 0;
         for step in 1.. {
+            steps = step;
             let mut failing: Vec<(usize, Missed)> = Vec::new();
             let mut left: Vec<(usize, Vec<Root>)> = Vec::new();
             for node in look.drain(..).filter(|i| state.up[*i]) {
@@ -679,20 +797,25 @@ impl Net {
             if failing.is_empty() && left.is_empty() {
                 break;
             }
-            let mut joins = false;
+            let mut joins: Vec<usize> = Vec::new();
             for (node, missed) in &failing {
                 state.up[*node] = false;
                 state.step[*node] = step;
                 (state.because[*node], state.doubt[*node]) = (missed.because, missed.doubt);
-                joins |= !matches!(self.nodes[*node].kind, Kind::Service(_) | Kind::Person(_));
+                if !matches!(self.nodes[*node].kind, Kind::Service(_) | Kind::Person(_)) {
+                    joins.push(*node);
+                }
             }
             let changed = failing.iter().map(|f| f.0).chain(left.iter().map(|l| l.0));
             look.extend(changed.flat_map(|n| &self.leaning[n]));
             for (node, places) in left {
                 state.places[node] = places;
             }
-            if joins {
-                now = self.moment(&state, upset);
+            if !joins.is_empty() {
+                now = match everything {
+                    true => self.moment(&state, upset),
+                    false => self.moment_after(now, &joins, &state, upset),
+                };
                 look.extend(&self.order);
             }
             if everything {
@@ -701,13 +824,17 @@ impl Net {
             look.sort_unstable();
             look.dedup();
         }
-        state
+        (state, now, steps)
+    }
+
+    #[cfg(test)]
+    pub(super) fn step_by_step(&self, upset: &Upset) -> State {
+        self.steps(upset, true).0
     }
 
     /// What goes on, but without something that it does better with, or with none to spare
     /// of what it had two of.
-    pub fn reduced(&self, upset: &Upset, state: &State) -> Vec<usize> {
-        let now = self.moment(state, upset);
+    pub(crate) fn reduced(&self, upset: &Upset, state: &State, now: &Moment) -> Vec<usize> {
         let is_less = |node: &usize| {
             if self.wants[*node].is_empty() {
                 return false;
@@ -717,12 +844,12 @@ impl Net {
                 _ => state.places[*node].clone(),
             };
             self.wants[*node].iter().any(|want| {
-                let met = |g: &&Goal| self.is_met(&from, **g, state, upset, &now, false);
+                let met = |g: &&Goal| self.is_met(&from, **g, state, upset, now, false);
                 let met = want.any.iter().filter(met).count();
                 met < want.any.len() && met <= want.least
             })
         };
-        let up = (0..self.nodes.len()).filter(|n| state.up[*n]);
+        let up = self.spare.iter().copied().filter(|n| state.up[*n]);
         let supplies = |node: &usize| {
             let live = |i: &&usize| !upset.pulled.contains(i) && state.on(self.leads[**i].from);
             let feeds = &self.feeds[*node];
@@ -779,13 +906,34 @@ impl Net {
         from.iter().map(|from| self.share(*from, over, up, pulled)).sum::<f32>() / from.len().max(1) as f32
     }
 
-    /// Whether more hangs on a node than before, of what nobody knows the watts.
-    fn gets_more(&self, node: usize, upset: &Upset, state: &State) -> bool {
+    /// What nobody knows the watts of, and has its power in another way than before: something above
+    /// it has stopped, or is there again. Only of these can more hang on anything.
+    fn fed_anew(&self, upset: &Upset, state: &State) -> Vec<usize> {
         let before = &self.calm_of(upset.world).up;
+        let mut next: Vec<usize> =
+            self.givers.iter().copied().filter(|n| state.up[*n] != before[*n]).collect();
+        let mut out: HashSet<usize> = HashSet::new();
+        next = next
+            .iter()
+            .flat_map(|n| &self.gives[*n])
+            .chain(&upset.pulled)
+            .filter_map(|l| Some(self.leads.get(*l)?.to))
+            .collect();
+        while let Some(at) = next.pop() {
+            if out.insert(at) {
+                next.extend(self.gives[at].iter().map(|l| self.leads[*l].to));
+            }
+        }
         let is_open = |i: &usize| matches!(self.nodes[*i].kind, Kind::Gear { watts: None, .. });
-        (0..self.nodes.len()).filter(|i| state.up[*i] && is_open(i)).any(|i| {
-            let now = self.share(i, node, &state.up, &upset.pulled);
-            now > self.share(i, node, before, &HashSet::new()) + 1e-6
+        out.into_iter().filter(|i| state.up[*i] && is_open(i)).collect()
+    }
+
+    /// Whether more hangs on a node than before, of those.
+    fn gets_more(&self, node: usize, anew: &[usize], upset: &Upset, state: &State) -> bool {
+        let before = &self.calm_of(upset.world).up;
+        anew.iter().any(|i| {
+            let now = self.share(*i, node, &state.up, &upset.pulled);
+            now > self.share(*i, node, before, &HashSet::new()) + 1e-6
         })
     }
 
@@ -797,6 +945,7 @@ impl Net {
         }
         let calm = &self.calm_of(upset.world).loads;
         let on = self.on_battery(upset, state);
+        let anew = if upset.world.heavy { self.fed_anew(upset, state) } else { Vec::new() };
         let mut out = Vec::new();
         for (node, rated) in &self.rated {
             let (node, load) = (*node, loads[*node]);
@@ -806,11 +955,21 @@ impl Net {
             let more = load.watts > calm[node].watts + 1e-3 || on.contains(&node);
             if more && load.watts > rated + 1e-2 {
                 out.push((node, false));
-            } else if upset.world.worst && load.open && (more || self.gets_more(node, upset, state)) {
+            } else if upset.world.heavy && load.open && (more || self.gets_more(node, &anew, upset, state)) {
                 out.push((node, true));
             }
         }
         out
+    }
+
+    /// Whether nothing can have more on it than before, and no battery is in use: all that gives power
+    /// gives it as it did.
+    pub(crate) fn is_fed_as_before(&self, upset: &Upset, state: &State) -> bool {
+        let before = &self.calm_of(upset.world).up;
+        upset.pulled.is_empty()
+            && upset.empty.is_empty()
+            && self.givers.iter().all(|n| state.up[*n] == before[*n])
+            && self.on_battery(upset, state).is_empty()
     }
 
     /// Whether more is on it than it is made for, before anything fails.
@@ -824,6 +983,7 @@ impl Net {
         let fed = |ups: usize| {
             self.feeds[ups].iter().any(|i| !upset.pulled.contains(i) && state.on(self.leads[*i].from))
         };
+        // One that nothing hangs on is listed too.
         (0..self.nodes.len())
             .filter(|i| matches!(self.nodes[*i].kind, Kind::Ups { .. }) && state.on(*i) && !fed(*i))
             .collect()

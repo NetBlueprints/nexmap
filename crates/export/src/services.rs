@@ -6,7 +6,6 @@ use std::{
     collections::{BTreeMap, HashMap},
     f64::consts::PI,
     rc::Rc,
-    sync::Arc,
 };
 
 use nexmap_art::{Cmd, Detail, Look, Rgb, Theme, model, service::symbol};
@@ -1001,13 +1000,15 @@ pub(crate) fn after_a_power_cut(document: &Document) -> (Vec<Vec<String>>, Optio
 /// What takes the most with it, the worst first, with the parts that the network falls into, and how many more take something with them.
 pub(crate) fn heaviest(document: &Document, most: usize) -> (Vec<Vec<String>>, usize) {
     let design = Design::new(document);
-    let Some(weights) = Weights::new(&design, &Arc::default()) else { return Default::default() };
+    let weights = Weights::until(&design, &crate::progress::stopper());
+    crate::progress::check();
+    let Some(weights) = weights else { return Default::default() };
     let names = Names::new(document);
     let named = |thing: usize| match design.things[thing].key.target() {
         Some(target) => names.of(&target),
         None => design.things[thing].name.to_string(),
     };
-    let rows = weights.all.iter().filter(|own| own.services + own.dark + own.lost > 1);
+    let rows = weights.all.iter().filter(|own| own.services + own.dark + own.apart() > 1);
     let parts = |own: &Carries| {
         let ask = Ask::new(&design, &[design.things[own.thing].key.clone()]);
         ask.and_then(|ask| ask.falls.detail(named)).unwrap_or_default()
@@ -1018,7 +1019,7 @@ pub(crate) fn heaviest(document: &Document, most: usize) -> (Vec<Vec<String>>, u
             own.services.to_string(),
             own.people.to_string(),
             own.dark.to_string(),
-            own.lost.to_string(),
+            own.apart().to_string(),
             parts(own),
         ]
     };
