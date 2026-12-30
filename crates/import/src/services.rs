@@ -12,7 +12,7 @@ use std::{
 
 use nexmap_model::{
     Device, DeviceType, Document, Id, Lifecycle, Need, Person, PersonKind, Running, Service, ServicePort,
-    Target, TargetKind, carries_others,
+    StartOrder, Target, TargetKind, carries_others,
 };
 
 use crate::{
@@ -24,12 +24,14 @@ use crate::{
 };
 
 mod names;
+mod order;
 mod words;
 
 pub use words::find_services;
 pub(crate) use words::{HEADINGS, are_these, heading};
 
 use names::{Index, Thing, key, near};
+use order::{Scale, order_words};
 use words::{
     Spot, Wanted, bare, is_internet, is_machine_list, is_online, is_open, kind_of, own_kind, ports, spots,
     wanted,
@@ -52,6 +54,9 @@ pub enum Meant {
     /// Of names with a stroke between them, for the whole table.
     Both,
     OneIsEnough,
+    /// Of a scale such as "1, 2, 3", for the whole table: which end is started first.
+    LowFirst,
+    HighFirst,
 }
 
 /// What a question is about.
@@ -63,6 +68,8 @@ pub enum Asked {
     Place,
     /// Whether "A/B" is both or either.
     Together,
+    /// Which end of the scale in "Priority" comes first.
+    Scale,
 }
 
 /// Something that a name could be.
@@ -187,7 +194,7 @@ fn machine_word(name: &str) -> Option<DeviceType> {
 
 /// What a machine is by its name, as in a list of devices. Something runs on it, so it is a server
 /// where the name says nothing.
-fn machine_type(name: &str) -> DeviceType {
+pub fn machine_type(name: &str) -> DeviceType {
     if words::is_cloud(name) {
         return DeviceType::Cloud;
     }
@@ -203,11 +210,24 @@ struct Row {
     own: Service,
     spots: Vec<Spot>,
     needs: String,
+    /// The names in it, as they are looked for.
+    named: HashSet<String>,
     owner: String,
+    /// What says when it is started again.
+    order: String,
     /// Nothing but a name stands in it.
     is_bare: bool,
     /// The one in the design that it is.
     same: Option<Id>,
+}
+
+/// What a name turned out to be.
+enum Found {
+    Is(Target),
+    /// Nobody has said yet.
+    Open,
+    /// It is passed over, and that is told.
+    Nothing,
 }
 
 impl Row {
@@ -271,6 +291,7 @@ pub(crate) fn plan(table: &Table, document: &Document, plan: &mut Plan) {
     reader.find_same();
     reader.join_doubles();
     reader.pass_by_addresses();
+    reader.orders();
     let needs = reader.find_needs();
     reader.keepers();
     reader.changes(needs);
@@ -367,6 +388,7 @@ impl Reader<'_, '_> {
             }
             own.status = self.status(&text(Field::Status), n);
             own.notes = long(&text(Field::Notes));
+            own.priority = short(&text(Field::Priority)).filter(|t| !words::is_nothing(t) && !is_open(t));
             let filled = row.iter().filter(|c| !c.trim().is_empty()).count();
             // What is known of the machines is filled in when all of them are.
             self.rows.push(Row {
@@ -374,7 +396,9 @@ impl Reader<'_, '_> {
                 own,
                 spots: Vec::new(),
                 needs: text(Field::Needs),
+                named: HashSet::new(),
                 owner: text(Field::Owner),
+                order: text(Field::StartOrder),
                 is_bare: filled < 2,
                 same: None,
             });
@@ -576,6 +600,12 @@ impl Reader<'_, '_> {
                 if !self.rows[i].own.runs_on.iter().any(|t| same(t, &target)) {
                     self.rows[i].own.runs_on.push(target);
                 }
+            }
+            // The name stays with it, so that it can be asked about later as well.
+            if self.rows[i].own.runs_on.is_empty() {
+                let is_unknown = |s: &&Spot| place_of(&s.name, &s.way, &index, &found).is_none();
+                let open = spots.iter().find(is_unknown);
+                self.rows[i].own.runs_on_named = open.map(|s| tidy(&s.name, limits::MAX_NAME));
             }
         }
         self.break_circles();
@@ -782,10 +812,15 @@ impl Reader<'_, '_> {
             }
             if to.own.runs_on.is_empty() {
                 to.own.runs_on = row.own.runs_on;
+                to.own.runs_on_named = to.own.runs_on_named.take().or(row.own.runs_on_named);
             }
             to.own.address = to.own.address.take().or(row.own.address);
             to.own.notes = to.own.notes.take().or(row.own.notes);
             to.own.status = to.own.status.take().or(row.own.status);
+            to.own.priority = to.own.priority.take().or(row.own.priority);
+            if to.order.is_empty() {
+                to.order = row.order;
+            }
             if to.own.ports.is_empty() {
                 to.own.ports = row.own.ports;
             }
@@ -896,6 +931,11 @@ impl Reader<'_, '_> {
         let mut out = Vec::with_capacity(all.len());
         for (i, all) in all.into_iter().enumerate() {
             let mut needs: Vec<Need> = Vec::new();
+            let named = all
+                .iter()
+                .flat_map(|w| w.names.iter().chain([&w.names.join("/")]).map(|n| key(n)).collect::<Vec<_>>());
+            self.rows[i].named = named.collect();
+            let mut unknown: Vec<(String, bool, Option<String>)> = Vec::new();
             for own in all {
                 let each: Vec<Vec<String>> = match (own.stroke, &stroke) {
                     (true, Some(Meant::Both)) => own.names.iter().map(|n| vec![n.clone()]).collect(),
@@ -904,26 +944,49 @@ impl Reader<'_, '_> {
                         for name in &own.names {
                             self.needed(i, name, &index, &on, &mut open);
                         }
+                        unknown.push((own.names.join("/"), own.optional, own.about));
                         continue;
                     }
                     _ => vec![own.names.clone()],
                 };
                 for names in each {
                     let mut need = Need::new([]);
+                    let mut left: Vec<&str> = Vec::new();
                     for name in &names {
-                        if let Some(target) = self.needed(i, name, &index, &on, &mut open)
-                            && !need.any_of.iter().any(|t| same(t, &target))
-                        {
-                            need.any_of.push(target);
+                        match self.needed(i, name, &index, &on, &mut open) {
+                            Found::Is(target) if !need.any_of.iter().any(|t| same(t, &target)) => {
+                                need.any_of.push(target);
+                            }
+                            Found::Open => left.push(name),
+                            _ => {}
                         }
                     }
-                    let is_there = |n: &Need| same_all(&n.any_of, &need.any_of);
-                    if need.any_of.is_empty() || needs.iter().any(is_there) {
+                    if need.any_of.is_empty() {
+                        // It is kept by its name, so that it can be asked about later as well.
+                        if !left.is_empty() {
+                            unknown.push((left.join(" or "), own.optional, own.about.clone()));
+                        }
+                        continue;
+                    }
+                    if let Some(name) = left.first() {
+                        self.plan.left_out.add(format!(
+                            "Row {}: {name} would do as well, and is left out until you say what it is.",
+                            self.rows[i].n
+                        ));
+                    }
+                    if needs.iter().any(|n| same_all(&n.any_of, &need.any_of)) {
                         continue;
                     }
                     need.optional = own.optional.then_some(true);
                     need.notes = own.about.as_deref().and_then(short);
                     needs.push(need);
+                }
+            }
+            for (name, optional, about) in unknown {
+                let named = Some(tidy(&name, limits::MAX_NAME));
+                if !needs.iter().any(|n| n.is_called(&name)) {
+                    let (optional, notes) = (optional.then_some(true), about.as_deref().and_then(short));
+                    needs.push(Need { named, optional, notes, ..Need::new([]) });
                 }
             }
             out.push(needs);
@@ -943,11 +1006,11 @@ impl Reader<'_, '_> {
         index: &Index,
         on: &[Option<Target>],
         open: &mut Vec<usize>,
-    ) -> Option<Target> {
+    ) -> Found {
         let n = self.rows[i].n;
         if is_open(name) {
             open.push(n);
-            return None;
+            return Found::Nothing;
         }
         let is_self = |thing: &Thing| thing.meant == Meant::Row(n);
         let mut all: Vec<usize> = index.named(name).to_vec();
@@ -961,11 +1024,11 @@ impl Reader<'_, '_> {
                     "Row {n}: {} does not need itself, so that is passed over.",
                     self.rows[i].own.name
                 ));
-                return None;
+                return Found::Nothing;
             }
         }
         if all.is_empty() && is_internet(name) {
-            return Some(Target::internet());
+            return Found::Is(Target::internet());
         }
         // A service comes before a machine of its name, as in the typed list.
         let is_service = |i: &usize| matches!(index.things[*i].meant, Meant::Row(_) | Meant::Service(_));
@@ -998,8 +1061,9 @@ impl Reader<'_, '_> {
                 self.ask(Asked::Need, name, &[n], index, near)
             }
             _ => self.ask(Asked::Need, name, &[n], index, all),
-        }?;
-        match meant {
+        };
+        let Some(meant) = meant else { return Found::Open };
+        let target = match meant {
             Meant::NewService => Some(Target::service(self.other(name))),
             Meant::NewMachine => {
                 let own = key(name);
@@ -1009,6 +1073,69 @@ impl Reader<'_, '_> {
                 self.machines.get(&own).cloned().map(Target::device)
             }
             meant => self.target(&meant).filter(|t| t.service_id() != Some(self.rows[i].id())),
+        };
+        target.map_or(Found::Nothing, Found::Is)
+    }
+
+    /// Takes the order to start in from "Priority", or from a column that says just that.
+    fn orders(&mut self) {
+        let told = order::scale(self.rows.iter().map(|r| r.order.as_str()).filter(|t| !t.is_empty()));
+        for row in &mut self.rows {
+            // Of an order the first is the first.
+            row.own.start_order = told.order(&row.order, false);
+        }
+        if told.ends().is_some() {
+            return;
+        }
+        let all = self.rows.iter().filter_map(|r| Some((r.n, r.own.priority.clone()?)));
+        let all: Vec<(usize, String)> = all.collect();
+        let scale = order::scale(all.iter().map(|(_, text)| text.as_str()));
+        let Some((first, last)) = scale.ends() else {
+            if !all.is_empty() {
+                self.plan.notes.add(
+                    "What stands in \"Priority\" comes in as it is written. It says no order to start in.",
+                );
+            }
+            return;
+        };
+        let own = "scale".to_owned();
+        let is_clear = matches!(scale, Scale::Clear(_));
+        let said = self.table.services.answers.get(&own).cloned();
+        // Words say it themselves. That can still be changed.
+        let answer = said.or_else(|| is_clear.then_some(Meant::LowFirst));
+        let offer = |meant, first: &str, last: &str| Offer {
+            meant,
+            name: format!("{first} comes first"),
+            about: format!("{last} can wait"),
+        };
+        let mut offers = vec![offer(Meant::LowFirst, first, last)];
+        if first != last {
+            offers.push(offer(Meant::HighFirst, last, first));
+        }
+        let mut words: Vec<&str> = Vec::new();
+        for (_, text) in &all {
+            if !words.contains(&text.as_str()) {
+                words.push(text);
+            }
+        }
+        words.truncate(6);
+        self.questions.push(Question {
+            key: own,
+            asked: Asked::Scale,
+            name: tidy(&words.join(", "), 100),
+            rows: all.iter().map(|(n, _)| *n).collect(),
+            near: offers.len(),
+            offers,
+            answer: answer.clone(),
+        });
+        let is_turned = match answer {
+            Some(Meant::LowFirst) => false,
+            Some(Meant::HighFirst) => true,
+            _ => return,
+        };
+        for row in &mut self.rows {
+            let text = row.own.priority.as_deref().unwrap_or_default();
+            row.own.start_order = scale.order(text, is_turned);
         }
     }
 
@@ -1168,6 +1295,12 @@ impl Reader<'_, '_> {
         let mut out: Vec<(&str, &str, Option<String>, String, ServiceValue)> = Vec::new();
         let on = |all: &[Target]| all.iter().map(|t| name_of(t, names)).collect::<Vec<_>>().join(", then ");
         let was = |text: String| Some(text).filter(|t| !t.is_empty());
+        if let Some(name) = own.open_place().filter(|_| there.runs_on.is_empty())
+            && there.open_place() != Some(name)
+        {
+            let words = format!("“{name}”, not known yet");
+            out.push(("place", "runs on", None, words, ServiceValue::RunsOnNamed(name.to_owned())));
+        }
         if !own.runs_on.is_empty() && !same_all(&own.runs_on, &there.runs_on) {
             // One place says nothing against others that it can move to.
             let is_part = own.runs_on.iter().all(|t| there.runs_on.iter().any(|o| same(o, t)))
@@ -1182,19 +1315,42 @@ impl Reader<'_, '_> {
                 ));
             }
         }
-        let has = |all: &[Need], need: &Need| all.iter().any(|n| same_all(&n.any_of, &need.any_of));
-        let new: Vec<Need> = own.needs.iter().filter(|n| !has(&there.needs, n)).cloned().collect();
-        if !new.is_empty() {
-            out.push((
-                "needs",
-                "needs as well",
-                None,
-                needs_in_words(&new, names),
-                ServiceValue::AddNeeds(new),
-            ));
+        let has = |all: &[Need], need: &Need| {
+            all.iter().any(|n| match need.open_name() {
+                Some(name) => n.is_called(name),
+                None => same_all(&n.any_of, &need.any_of),
+            })
+        };
+        let new = own.needs.iter().filter(|n| !has(&there.needs, n)).cloned();
+        let (open, new): (Vec<Need>, Vec<Need>) = new.partition(|n| n.open_name().is_some());
+        // Names of the table that were open in the design, and have an answer now.
+        let is_settled = |n: &&Need| {
+            n.open_name().is_some_and(|name| row.named.contains(&key(name)) && !has(&own.needs, n))
+        };
+        let settled: Vec<&Need> = there.needs.iter().filter(is_settled).collect();
+        let settled_ids: Vec<Id> = settled.iter().map(|n| n.id.clone()).collect();
+        // What it needs beside the table may be just what an open name means, as somebody has said since.
+        let more = there.needs.iter().filter(|n| !n.any_of.is_empty() && !has(&own.needs, n)).count();
+        if !new.is_empty() || !settled.is_empty() {
+            let words = match new.is_empty() {
+                true => format!("no {} any more", needs_in_words_of(&settled, names)),
+                false => needs_in_words(&new, names),
+            };
+            let settled = settled_ids.clone();
+            out.push(("needs", "needs as well", None, words, ServiceValue::AddNeeds { needs: new, settled }));
         }
-        let filled = |n: &&Need| !n.any_of.is_empty() && n.suggested != Some(true);
-        let is_open = self.questions.iter().any(|q| q.answer.is_none() && q.rows.contains(&row.n));
+        if open.len() > more {
+            let words = needs_in_words(&open, names);
+            let value = ServiceValue::AddNeeds { needs: open, settled: Vec::new() };
+            out.push(("open", "needs, not known yet", None, words, value));
+        }
+        let filled = |n: &&Need| {
+            let is_settled = settled_ids.contains(&n.id);
+            (!n.any_of.is_empty() || n.open_name().is_some()) && !is_settled && n.suggested != Some(true)
+        };
+        let is_asked =
+            |q: &Question| q.answer.is_none() && q.asked != Asked::Scale && q.rows.contains(&row.n);
+        let is_open = self.questions.iter().any(is_asked);
         let less = there.needs.iter().filter(filled).any(|n| !has(&own.needs, n));
         if less && !own.needs.is_empty() && !is_open {
             let before: Vec<Need> = there.needs.iter().filter(filled).cloned().collect();
@@ -1239,6 +1395,15 @@ impl Reader<'_, '_> {
             let word = |slug: &str| nexmap_services::find(slug).map_or(slug, |k| k.name).to_owned();
             out.push(("kind", "kind", there.kind.as_deref().map(word), word(&now), ServiceValue::Kind(now)));
         }
+        if let Some(now) = own.start_order.clone().filter(|o| there.start_order.as_ref() != Some(o)) {
+            let before = there.start_order.as_ref().map(|o| order_words(o).to_owned());
+            let words = order_words(&now).to_owned();
+            out.push(("order", "start again", before, words, ServiceValue::StartOrder(now)));
+        }
+        if let Some(now) = differs(&own.priority, &there.priority) {
+            let before = there.priority.clone();
+            out.push(("priority", "priority", before, now.clone(), ServiceValue::Priority(now)));
+        }
         if let Some(now) = own.status.clone().filter(|s| there.status.as_ref() != Some(s)) {
             let before = there.status.as_ref().map_or("active", Lifecycle::as_str).to_owned();
             out.push(("status", "status", Some(before), now.as_str().to_owned(), ServiceValue::Status(now)));
@@ -1270,7 +1435,7 @@ impl Reader<'_, '_> {
             let group = if from.is_some() { Group::Conflict } else { Group::New };
             let edit = Edit::SetService { id: there.id.clone(), value };
             let label = format!("{} {words}", there.name);
-            let change = Change::new(
+            let mut change = Change::new(
                 format!("row|{}|{what}", row.n),
                 group,
                 "Services that are there",
@@ -1278,6 +1443,10 @@ impl Reader<'_, '_> {
                 to,
                 edit,
             );
+            if what == "open" && more > 0 {
+                (change.on, change.group) = (false, Group::Conflict);
+                change.about = Some("It needs more than the table says. Perhaps it is that.".into());
+            }
             self.plan.changes.push(Change { from, ..change });
         }
     }
@@ -1359,7 +1528,14 @@ fn name_of(target: &Target, names: &HashMap<Id, String>) -> String {
 }
 
 fn needs_in_words(all: &[Need], names: &HashMap<Id, String>) -> String {
-    let one = |n: &Need| n.any_of.iter().map(|t| name_of(t, names)).collect::<Vec<_>>().join(" or ");
+    needs_in_words_of(&all.iter().collect::<Vec<_>>(), names)
+}
+
+fn needs_in_words_of(all: &[&Need], names: &HashMap<Id, String>) -> String {
+    let one = |n: &&Need| match n.open_name() {
+        Some(name) => format!("“{name}”"),
+        None => n.any_of.iter().map(|t| name_of(t, names)).collect::<Vec<_>>().join(" or "),
+    };
     all.iter().map(one).collect::<Vec<_>>().join(", ")
 }
 
@@ -1378,7 +1554,11 @@ fn in_words(own: &Service, names: &HashMap<Id, String>) -> String {
     let kind = own.kind.as_deref().and_then(nexmap_services::find).filter(|k| key(k.name) != key(&own.name));
     [
         kind.map(|k| k.name.to_owned()),
-        if on.is_empty() { Some("runs nowhere yet".into()) } else { said("runs on ", on.join(", then ")) },
+        match own.open_place() {
+            Some(name) => Some(format!("runs on “{name}”")),
+            None if on.is_empty() => Some("runs nowhere yet".into()),
+            None => said("runs on ", on.join(", then ")),
+        },
         said("needs ", needs_in_words(&needs, names)),
         said("works better with ", needs_in_words(&better, names)),
         said("looked after by ", keepers.join(", ")),
@@ -1386,6 +1566,11 @@ fn in_words(own: &Service, names: &HashMap<Id, String>) -> String {
         own.public_name.clone(),
         said("", own.ports.iter().map(port_in_words).collect::<Vec<_>>().join(", ")),
         own.status.as_ref().map(|s| s.as_str().to_owned()),
+        own.start_order.as_ref().map(|o| match o {
+            StartOrder::Later => "can wait after a power cut".to_owned(),
+            o => format!("starts {} after a power cut", order_words(o)),
+        }),
+        own.priority.as_ref().map(|p| format!("priority {p}")),
     ]
     .into_iter()
     .flatten()

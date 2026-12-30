@@ -57,6 +57,11 @@ pub(super) fn is_free(name: &str) -> bool {
             | "address"
             | "data"
             | "backup"
+            | "named"
+            | "runsOnNamed"
+            | "priority"
+            | "workaround"
+            | "steps"
     )
 }
 

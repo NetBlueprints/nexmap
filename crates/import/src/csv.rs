@@ -91,6 +91,7 @@ pub enum Field {
     RunsOn,
     Needs,
     Priority,
+    StartOrder,
     ServicePorts,
 }
 
@@ -142,6 +143,7 @@ impl Field {
             Self::RunsOn => "Runs on",
             Self::Needs => "Needs",
             Self::Priority => "Priority",
+            Self::StartOrder => "Start again",
             Self::ServicePorts => "Ports",
         }
     }

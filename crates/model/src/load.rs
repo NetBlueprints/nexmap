@@ -197,6 +197,22 @@ pub fn to_json(document: &Document) -> serde_json::Result<String> {
 /// older versions go on opening what they can show, and a design without anything new stays
 /// as it is.
 fn format_of(document: &Document) -> u32 {
+    let is_named = |needs: &[Need]| needs.iter().any(|n| n.named.is_some());
+    let has_order = |s: &Service| {
+        s.start_order.is_some()
+            || s.priority.is_some()
+            || s.runs_on_named.is_some()
+            || s.workaround.is_some()
+            || !(s.steps.is_empty() && s.not_needed.is_empty())
+            || is_named(&s.needs)
+    };
+    let has_help = |d: &Device| d.workaround.is_some() || !d.steps.is_empty();
+    if document.services.iter().any(has_order)
+        || document.people.iter().any(|p| is_named(&p.needs))
+        || document.devices.iter().any(has_help)
+    {
+        return 15;
+    }
     if !document.floor_plans.is_empty() || !document.room_outlines.is_empty() || !document.spots.is_empty() {
         return 14;
     }
@@ -621,6 +637,7 @@ const DEVICE: &[(&str, Rule)] = &[
     ("redundancy", Text),
     ("hostname", Text),
     ("system", Text),
+    ("workaround", Text),
 ];
 
 const HARDWARE: &[(&str, Rule)] = &[
@@ -776,6 +793,10 @@ const SERVICE: &[(&str, Rule)] = &[
     ("data", Text),
     ("backup", Text),
     ("start", Text),
+    ("workaround", Text),
+    ("startOrder", Text),
+    ("priority", Text),
+    ("runsOnNamed", Text),
     ("notes", Text),
     ("version", Text),
     ("image", Text),
@@ -789,6 +810,7 @@ const NEED: &[(&str, Rule)] = &[
     ("optional", Flag),
     ("role", Text),
     ("notes", Text),
+    ("named", Text),
     ("suggested", Flag),
 ];
 const SERVICE_PORT: &[(&str, Rule)] = &[("protocol", Text), ("name", Text), ("suggested", Flag)];
@@ -1236,9 +1258,10 @@ fn read_document(root: &mut Fields, version: u32, tally: &mut Tally) -> Document
             for list in ["runsOn", "dataOn", "backupTo"] {
                 fix_targets(service, list, tally);
             }
-            for list in ["keepers", "suggested"] {
+            for list in ["keepers", "suggested", "notNeeded"] {
                 fix_words(service, list, tally);
             }
+            fix_steps(service, tally);
             fix_needs(service, tally);
             fix_service_ports(service, tally);
             true
@@ -1398,6 +1421,7 @@ fn fix_device(device: &mut Fields, tally: &mut Tally) {
         });
     }
 
+    fix_steps(device, tally);
     fix_ports(device, tally);
 }
 
@@ -1516,6 +1540,26 @@ fn fix_words(fields: &mut Fields, name: &str, tally: &mut Tally) {
         let words = take_words(fields, name, tally);
         fields.insert(name.into(), words.into());
     }
+}
+
+/// What to do, one after the other: short, and not without end.
+fn fix_steps(fields: &mut Fields, tally: &mut Tally) {
+    if !fields.contains_key("steps") {
+        return;
+    }
+    let mut steps = take_words(fields, "steps", tally);
+    steps.retain(|step| !step.trim().is_empty());
+    for _ in MOST_STEPS..steps.len() {
+        tally.drop(("step of what to do", "steps of what to do"));
+    }
+    steps.truncate(MOST_STEPS);
+    for step in &mut steps {
+        if let Some((end, _)) = step.char_indices().nth(LONGEST_STEP) {
+            step.truncate(end);
+            tally.values += 1;
+        }
+    }
+    fields.insert("steps".into(), steps.into());
 }
 
 /// The objects of a list within an object, each repaired by `fix`.

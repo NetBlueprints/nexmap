@@ -79,7 +79,7 @@ Choose something and then **What stops without it?**, or run **What stops if…?
 - **Cut off** names what still runs but has no way to the rest, such as everything behind a switch. Only if nothing stops and nothing is cut off does it say **Nothing else stops**.
 - **Who notices** says for each team what they miss.
 - **What would help** has one piece of advice.
-- **Bring back in this order** is for afterwards. What others wait for comes first, and nothing before what it needs, whether or not the way between them is drawn. **Show more** opens the whole order. If services need each other all round, it says so. The [sheet](sheet.md) and the interactive page take their order from here.
+- **Bring back in this order** is for afterwards. What others wait for comes first, and nothing before what it needs, whether or not the way between them is drawn. Among the rest, **After a power cut** in the details of a service says which comes first. **Show more** opens the whole order. If services need each other all round, it says so. The [sheet](sheet.md) and the interactive page take their order from here.
 
 **Put it back**, or <kbd>Esc</kbd>, ends it. Asking changes nothing in the design.
 

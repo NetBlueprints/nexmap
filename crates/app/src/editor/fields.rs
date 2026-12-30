@@ -110,6 +110,7 @@ pub enum Field {
     ServiceData,
     ServiceBackup,
     ServiceStart,
+    ServicePriority,
     ServiceNotes,
     /// What a need is for, in one's own words. Of a service or of people.
     NeedNotes(Id),
@@ -237,6 +238,7 @@ impl Field {
             Self::ServiceData => "Its data",
             Self::ServiceBackup => "How it is backed up",
             Self::ServiceStart => "To start it again",
+            Self::ServicePriority => "Priority, as your table says it",
             Self::ServiceNotes | Self::PersonNotes => "Notes",
             Self::PersonSize => "How many",
             Self::PersonRole => "What they do",
@@ -365,6 +367,7 @@ impl Field {
             Self::ServiceData => some(&service()?.data),
             Self::ServiceBackup => some(&service()?.backup),
             Self::ServiceStart => some(&service()?.start),
+            Self::ServicePriority => some(&service()?.priority),
             Self::ServiceNotes => some(&service()?.notes),
             Self::NeedNotes(n) => {
                 let needs = service().map(|s| &s.needs).or_else(|| Some(&person()?.needs))?;
@@ -521,6 +524,7 @@ impl Field {
             Self::ServiceData => service(document, id, "data", |s| s.data = as_typed),
             Self::ServiceBackup => service(document, id, "backup", |s| s.backup = as_typed),
             Self::ServiceStart => service(document, id, "start", |s| s.start = as_typed),
+            Self::ServicePriority => service(document, id, "priority", |s| s.priority = value),
             Self::ServiceNotes => service(document, id, "notes", |s| s.notes = as_typed),
             Self::NeedNotes(n) => {
                 let write = |needs: &mut Vec<Need>| {

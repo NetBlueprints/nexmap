@@ -664,7 +664,13 @@ impl ImportWindow {
                             })
                         });
                         if done {
-                            let words = summary(&came.0, came.1, true).into();
+                            let mut words = summary(&came.0, came.1, true);
+                            let open = this.session.read(cx).document().open_names().len();
+                            if open > 0 && matches!(preview.source, Source::Table(_)) {
+                                let names = super::save::count(open, "name is", "names are");
+                                words += &format!(" {names} still open. Lifelines lists them.");
+                            }
+                            let words = words.into();
                             cx.emit(ImportEvent::Imported { shown, services, words });
                         } else {
                             this.problem.get_or_insert("The design already holds all of this.".into());
@@ -1198,16 +1204,17 @@ impl ImportWindow {
         }
     }
 
-    /// The names that only the person knows. Nothing waits for them: until then they are left out.
+    /// What only the person knows. Nothing waits for it: until then a name stays a name.
     fn render_questions(&self, questions: &[Question], cx: &mut Context<Self>) -> Div {
         let open = questions.iter().filter(|q| q.answer.is_none()).count();
         let words = match open {
-            0 => "All of them have an answer.".to_owned(),
-            _ => "Answer what you know. What stays open is left out, and nothing else.".to_owned(),
+            0 => "All of it has an answer.".to_owned(),
+            _ => "Answer what you know. What stays open comes in by its name, and Lifelines lists it for later."
+                .to_owned(),
         };
         let title = match open {
-            0 => "What these names mean".to_owned(),
-            n => format!("What these names mean ({n} open)"),
+            0 => "What only you know".to_owned(),
+            n => format!("What only you know ({n} open)"),
         };
         div()
             .debug_selector(|| "import-questions".into())
@@ -1234,6 +1241,11 @@ impl ImportWindow {
         if question.asked == Asked::Together {
             pick(Meant::Both, "Both are needed".into());
             pick(Meant::OneIsEnough, "One of them is enough".into());
+        } else if question.asked == Asked::Scale {
+            for offer in near {
+                pick(offer.meant.clone(), offered(offer));
+            }
+            pick(Meant::LeaveOut, "No order, only the words".into());
         } else {
             for offer in near {
                 pick(offer.meant.clone(), offered(offer));
@@ -1252,7 +1264,8 @@ impl ImportWindow {
                 picks.push((To::Search, "Find something else…".into()));
             }
         }
-        if question.answer.is_some() {
+        // Words such as "high" say it by themselves, so there is nothing to ask again.
+        if question.answer.is_some() && question.asked != Asked::Scale {
             picks.push((To::Meant(None), "Ask again".into()));
         }
         let (this, own) = (cx.entity().downgrade(), question.key.clone());
@@ -1295,6 +1308,10 @@ impl ImportWindow {
                     this.settle_name(own.clone(), Some(meant.clone()), cx);
                 }))
         });
+        let place = match question.asked {
+            Asked::Scale => "Priority, after a power cut".to_owned(),
+            _ => question.place(),
+        };
         let others = (!is_open || !is_two).then(|| {
             div().flex_1().min_w(px(120.)).child(menu(
                 key("question", &question.key),
@@ -1314,7 +1331,7 @@ impl ImportWindow {
                     .items_baseline()
                     .gap_2()
                     .child(mono(name.clone()).min_w_0().truncate())
-                    .child(quiet(question.place(), cx).flex_none()),
+                    .child(quiet(place, cx).flex_none()),
             )
             .child(div().flex().flex_wrap().gap_1p5().children(likely).children(others))
             .children(self.render_search(&question.key, cx))
@@ -2031,8 +2048,8 @@ impl ImportWindow {
                 }
                 let open = self.questions().iter().filter(|q| q.answer.is_none()).count();
                 if open > 0 {
-                    let names = super::save::count(open, "name is", "names are");
-                    sum += &format!(" {names} still open.");
+                    let open = super::save::count(open, "question is", "questions are");
+                    sum += &format!(" {open} still open.");
                 }
                 let words = review.doubles().map_or(sum.clone(), |doubles| format!("{sum} {doubles}"));
                 quiet(words, cx).text_color(cx.theme().foreground)

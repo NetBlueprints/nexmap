@@ -169,6 +169,10 @@ pub(crate) const HEADINGS: Headings = &[
         ],
     ),
     (
+        Field::StartOrder,
+        &["start_again", "start_order", "startup_order", "boot_order", "restart_order", "startreihenfolge"],
+    ),
+    (
         Field::Address,
         &[
             "address",

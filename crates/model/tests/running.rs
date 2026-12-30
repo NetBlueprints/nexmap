@@ -265,3 +265,151 @@ fn thousands_of_services_are_taken_out_at_once() {
     assert!(doc.services.is_empty());
     assert!(from.elapsed().as_secs() < 5, "{:?}", from.elapsed());
 }
+
+/// Three services with names of a table that nobody has explained yet.
+fn with_open_names() -> Document {
+    let mut doc = Document::new("Shop");
+    let host = Device::new(DeviceType::Server, 0., 0., Id::new());
+    doc.devices.insert(host);
+    let open = |name: &str| Need { named: Some(name.into()), ..Need::new([]) };
+    for (name, needs, on) in [
+        ("Shop", vec![open("mail server"), open("A/B")], None),
+        ("Desk", vec![open("Mail Server")], Some("old box")),
+        ("Mail", vec![open("mail server")], Some("old box")),
+    ] {
+        let own =
+            Service { id: name.into(), needs, runs_on_named: on.map(str::to_owned), ..Service::new(name) };
+        doc.services.insert(own);
+    }
+    doc
+}
+
+fn named<'a>(doc: &'a Document, id: &str) -> &'a Service {
+    doc.services.get(id).unwrap()
+}
+
+#[test]
+fn an_answer_takes_the_place_of_a_name_wherever_it_is_open() {
+    let mut doc = with_open_names();
+    let names: Vec<(String, usize)> = doc
+        .open_names()
+        .into_iter()
+        .map(|own| {
+            let n = own.waiting().len();
+            (own.name, n)
+        })
+        .collect();
+    assert_eq!(names, [("mail server".to_owned(), 3), ("old box".to_owned(), 2), ("A/B".to_owned(), 1)]);
+    assert_eq!(
+        doc.open_words().unwrap(),
+        "Nobody has said yet what “mail server”, “old box” and 1 more are, which 3 services need or run on."
+    );
+    let mail = [Target::service("Mail".into())];
+    assert!(doc.answer_name("mail server", &mail, false).is_empty());
+    assert_eq!(named(&doc, "Shop").needs[0].any_of, mail);
+    assert!(named(&doc, "Mail").needs.is_empty(), "nothing needs itself");
+    // Mail cannot run on itself, and Desk can.
+    assert_eq!(doc.answer_name("OLD BOX", &mail, false), [Id::from("Mail")]);
+    assert_eq!(named(&doc, "Desk").runs_on, mail);
+    assert_eq!(named(&doc, "Mail").open_place(), Some("old box"));
+    doc.forget_name("old box");
+    let host = Target::device(doc.devices.iter().next().unwrap().id.clone());
+    let [mail] = mail;
+    doc.answer_name("A/B", &[mail, host], true);
+    // Mail is needed already, so only the other is new.
+    assert_eq!(named(&doc, "Shop").needs.len(), 2);
+    assert_eq!((doc.open_names(), doc.open_words()), (Vec::new(), None));
+}
+
+#[test]
+fn a_name_counts_for_nothing_beside_an_answer() {
+    let mut doc = with_open_names();
+    let host = Target::device(doc.devices.iter().next().unwrap().id.clone());
+    // As an older version leaves it, which does not know of names.
+    doc.services.update("Desk", |s| {
+        s.runs_on = vec![host.clone()];
+        s.needs[0].any_of = vec![host.clone()];
+    });
+    assert_eq!((named(&doc, "Desk").open_place(), named(&doc, "Desk").needs[0].open_name()), (None, None));
+    doc.settle_names();
+    let desk = named(&doc, "Desk");
+    assert_eq!((&desk.runs_on_named, &desk.needs[0].named), (&None, &None));
+    assert_eq!(named(&doc, "Shop").needs[0].open_name(), Some("mail server"), "the others stay open");
+    let bare = doc.without_own_words().unwrap();
+    assert!(bare.open_names().is_empty() && bare.without_own_words().is_none());
+}
+
+#[test]
+fn what_a_table_said_is_kept_in_the_newest_format() {
+    let mut doc = with_open_names();
+    doc.services.update("Desk", |s| {
+        s.start_order = Some(StartOrder::from("after lunch"));
+        s.priority = Some("P2".into());
+    });
+    let format = |doc: &Document| {
+        let file: Value = serde_json::from_str(&to_json(doc).unwrap()).unwrap();
+        file["schemaVersion"].as_u64().unwrap()
+    };
+    assert_eq!(format(&doc), 15);
+    assert_eq!(load(to_json(&doc).unwrap().as_bytes()).unwrap().document, doc);
+    assert_eq!(named(&doc, "Desk").start_order.as_ref().unwrap().as_str(), "after lunch");
+    // Without any of it, older versions may have the design.
+    for id in ["Shop", "Desk", "Mail"] {
+        doc.services.update(id, |s| {
+            (s.start_order, s.priority, s.runs_on_named) = (None, None, None);
+            s.needs.clear();
+        });
+    }
+    assert_eq!(format(&doc), 12);
+}
+
+#[test]
+fn what_to_do_when_something_is_gone_is_kept_within_bounds() {
+    let mut doc = Document::new("Shop");
+    let host = gear(&mut doc, "Host");
+    let desk = service(&mut doc, "Desk", vec![], vec![]);
+    let format = |doc: &Document| {
+        let file: Value = serde_json::from_str(&to_json(doc).unwrap()).unwrap();
+        file["schemaVersion"].as_u64().unwrap()
+    };
+    assert_eq!(format(&doc), 12);
+    doc.services.update(desk.as_str(), |s| s.not_needed = vec!["mail-server".into(), "a-later-kind".into()]);
+    assert_eq!(format(&doc), 15);
+    doc.services.update(desk.as_str(), |s| s.not_needed.clear());
+    doc.devices.update(host.as_str(), |d| {
+        d.workaround = Some("Use the printer in the hall".into());
+        d.steps = ["Switch it off", " ", "Switch it on"].map(str::to_owned).into();
+    });
+    assert_eq!(format(&doc), 15);
+    // A step that is still empty is in the window, and in no file.
+    let mut file: Value = serde_json::from_str(&to_json(&doc).unwrap()).unwrap();
+    assert_eq!(file["devices"][0]["steps"], json!(["Switch it off", "Switch it on"]));
+
+    let many: Vec<Value> = (0..60).map(|n| json!("é".repeat(400 + n * 10))).chain([json!(7)]).collect();
+    file["devices"][0]["steps"] = many.into();
+    file["services"][0]["steps"] = json!("none");
+    let read = load(file.to_string().as_bytes()).unwrap();
+    let steps = &read.document.devices.get(host.as_str()).unwrap().steps;
+    assert_eq!(steps.len(), MOST_STEPS);
+    assert!(steps.iter().all(|s| s.chars().count() <= LONGEST_STEP));
+    assert!(read.document.services.get(desk.as_str()).unwrap().steps.is_empty());
+    assert!(read.repairs.iter().any(|r| r.contains("10 steps of what to do")), "{:?}", read.repairs);
+    assert!(
+        doc.without_own_words().unwrap().devices.iter().all(|d| d.workaround.is_none() && d.steps.is_empty())
+    );
+}
+
+#[test]
+fn a_password_among_the_steps_is_found_and_taken_out() {
+    let mut doc = Document::new("Shop");
+    let desk = service(&mut doc, "Desk", vec![], vec![]);
+    doc.services.update(desk.as_str(), |s| {
+        s.steps = vec!["Open the door".into(), "password: Tr0ub4dor&3".into()];
+        s.workaround = Some("Ask at the desk, password: Tr0ub4dor&3".into());
+    });
+    assert_eq!(doc.secrets(Care::Plain).len(), 2);
+    let clean = to_json(&doc.without_secrets(Care::Plain)).unwrap();
+    assert!(
+        !clean.contains("Tr0ub4dor") && clean.contains("Open the door") && clean.contains("Ask at the desk")
+    );
+}

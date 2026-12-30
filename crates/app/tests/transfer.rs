@@ -1074,7 +1074,7 @@ fn a_table_of_services_asks_what_a_name_means(cx: &mut TestAppContext) {
     let said = |name: &str| all.iter().find(|s| s.0 == name).map(|s| (s.1, s.2.clone())).unwrap();
     assert_eq!(said("Mail"), (1, vec![1]));
     assert_eq!(said("Wiki"), (1, vec![2]));
-    assert_eq!(said("Till"), (1, vec![]));
+    assert_eq!(said("Till"), (1, vec![0]), "it needs something that nobody has explained");
     assert_eq!(bench.design(cx).devices.len(), 2);
     // One step takes all of it back.
     bench.undo(cx);

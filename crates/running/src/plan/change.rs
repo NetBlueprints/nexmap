@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use nexmap_model::*;
 use nexmap_rack::{gear::is_power_port, power::is_outlet};
-use nexmap_services::{Group, How, Kind, candidates, fills, find, new_service};
+use nexmap_services::{Group, How, Kind, apart, candidates, fills, find, new_service};
 
 use super::design::{Key, purpose};
 
@@ -260,14 +260,20 @@ pub fn join(document: &mut Document, from: &Key, to: &Key) -> Result<Joined, &'s
     }
     let kind = target.service_id().and_then(|id| document.services.get(id.as_str())?.kind.clone());
     // It may be just what is missing.
-    let open = needs.iter_mut().find(|n| {
-        n.any_of.is_empty()
-            && n.role.as_deref().zip(kind.as_deref()).is_some_and(|(role, kind)| meets(kind, role))
+    let name = target.service_id().and_then(|id| Some(document.services.get(id.as_str())?.name.as_str()));
+    let device = target.device_id().and_then(|id| Some(document.devices.get(id.as_str())?.name.as_str()));
+    let is_called = |n: &Need| name.or(device).is_some_and(|name| n.is_called(name));
+    let named = needs.iter().position(is_called);
+    let open = named.or_else(|| {
+        needs.iter().position(|n| {
+            n.any_of.is_empty()
+                && n.role.as_deref().zip(kind.as_deref()).is_some_and(|(role, kind)| meets(kind, role))
+        })
     });
-    let id = match open {
+    let id = match open.map(|at| &mut needs[at]) {
         Some(need) => {
             need.any_of.push(target);
-            need.suggested = None;
+            (need.suggested, need.named) = (None, None);
             need.id.clone()
         }
         None => {
@@ -296,9 +302,68 @@ fn link(document: &mut Document, a: &Id, b: &Id) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Takes out what the last change has answered: names that are known by now, and a No to a kind of
+/// need that is there after all, in whatever way it came.
+pub fn settle(document: &mut Document) {
+    document.settle_names();
+    let kinds = |t: &Target| document.services.get(t.service_id()?.as_str())?.kind.as_deref();
+    let is_there = |s: &Service, word: &str| {
+        s.needs.iter().filter(|n| n.suggested != Some(true)).any(|n| {
+            n.role.as_deref().is_some_and(|role| role == word || meets(role, word))
+                || n.any_of.iter().filter_map(kinds).any(|kind| meets(kind, word))
+        })
+    };
+    let asked = document.services.iter().filter(|s| !s.not_needed.is_empty());
+    let left: Vec<(Id, Vec<String>)> = asked
+        .map(|s| (s.id.clone(), s.not_needed.iter().filter(|w| !is_there(s, w)).cloned().collect()))
+        .collect();
+    for (id, words) in left {
+        if document.services.get(id.as_str()).is_some_and(|s| s.not_needed != words) {
+            document.services.update(id.as_str(), |s| s.not_needed = words);
+        }
+    }
+}
+
 /// Whether a kind does what a role asks for.
 fn meets(kind: &str, role: &str) -> bool {
     fills(kind, role) || (find(kind).is_some() && find(role).is_some() && purpose(kind) == purpose(role))
+}
+
+/// How much a thing is like a name in somebody's table: the less, the more. Nothing is taken for
+/// it by that alone, it only comes higher in the list to choose from.
+pub fn likeness(thing: &str, kind: &str, name: &str) -> u8 {
+    let [thing, kind, name] = [thing, kind, name].map(|t| t.trim().to_lowercase());
+    let words = |t: &str| -> Vec<String> {
+        t.split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 2).map(str::to_owned).collect()
+    };
+    let is_in = |a: &str, b: &str| a.len() > 2 && b.contains(a);
+    let most = if name.chars().count() > 5 { 2 } else { 1 };
+    match () {
+        () if thing == name => 0,
+        () if apart(&thing, &name) <= most => 1,
+        () if is_in(&thing, &name) || is_in(&name, &thing) => 2,
+        () if kind == name || is_in(&name, &kind) => 3,
+        () if words(&name).iter().any(|w| words(&thing).contains(w) || words(&kind).contains(w)) => 4,
+        () => 5,
+    }
+}
+
+/// The things that "DC1/DC2" names, where each part is the name of one thing here.
+pub fn parts_of(document: &Document, name: &str) -> Vec<Target> {
+    let parts: Vec<&str> = name.split(['/', '&', '+']).flat_map(|p| p.split(" or ")).map(str::trim).collect();
+    let find = |part: &&str| {
+        let is = |own: &str| own.trim().to_lowercase() == part.to_lowercase();
+        let mut all = document.services.iter().filter(|s| is(&s.name)).map(|s| Target::service(s.id.clone()));
+        let mut devices =
+            document.devices.iter().filter(|d| is(&d.name)).map(|d| Target::device(d.id.clone()));
+        let first = all.next();
+        let none = first.is_none();
+        first
+            .or_else(|| devices.next())
+            .filter(|_| all.next().is_none() && (!none || devices.next().is_none()))
+    };
+    let found: Vec<Target> = parts.iter().filter_map(find).collect();
+    if parts.len() > 1 && found.len() == parts.len() { found } else { Vec::new() }
 }
 
 /// Adds another that will do as well to a need, such as a second name server.

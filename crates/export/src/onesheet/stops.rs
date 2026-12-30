@@ -454,6 +454,7 @@ impl Stops {
         if order.len() > 1 || self.called.is_none() && !order.is_empty() {
             parts.push(format!("Afterwards start with {}.", order.join(", then ")));
         }
+        parts.extend(self.ask.wish_words(design));
         parts.extend(self.ask.circle_words(design));
         parts.extend(design.missing());
         if parts.is_empty() {

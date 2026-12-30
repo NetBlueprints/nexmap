@@ -172,6 +172,26 @@ impl Drop for Plan {
     }
 }
 
+/// What a name of a table turns out to be.
+#[derive(Clone)]
+pub(super) enum Answer {
+    /// These, each of them or any one.
+    Is(Vec<Target>, bool),
+    Service,
+    Machine,
+    Nothing,
+}
+
+/// Under what is drawn, so that something new covers nothing there.
+fn below(document: &Document) -> nexmap_model::Point {
+    let drawn = document.devices.iter().filter(|d| !d.is_parked()).map(|d| d.bounds());
+    let all = drawn.reduce(|a, b| a.union(&b));
+    all.map_or(nexmap_model::Point { x: 0., y: 0. }, |all| nexmap_model::Point {
+        x: all.x + 60.,
+        y: all.y + all.height + 100.,
+    })
+}
+
 impl Plan {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let count = nexmap_services::all().len();
@@ -721,14 +741,7 @@ impl Plan {
         cx: &mut Context<Self>,
     ) {
         let made = self.session.update(cx, |session, cx| {
-            let document = session.document();
-            // Under what is drawn, so that it covers nothing there.
-            let drawn = document.devices.iter().filter(|d| !d.is_parked()).map(|d| d.bounds());
-            let all = drawn.reduce(|a, b| a.union(&b));
-            let at = all.map_or(nexmap_model::Point { x: 0., y: 0. }, |all| nexmap_model::Point {
-                x: all.x + 60.,
-                y: all.y + all.height + 100.,
-            });
+            let at = below(session.document());
             let line = kind == nexmap_model::DeviceType::Isp;
             let mut device = session.draft(crate::editor::Kind { device_type: kind, look }, at)?;
             if line {
@@ -858,6 +871,60 @@ impl Plan {
     pub fn show_added(&mut self, made: &[Id], cx: &mut Context<Self>) {
         self.refresh(cx);
         self.show_made(Some(made.to_vec()), "Added", cx);
+        // The names that are still open are in the panel of the whole design.
+        let open = self.document(cx).open_names().len();
+        if open > 0 {
+            self.choose_key(None, cx);
+            self.shut.remove("names");
+            self.panel_open = Some(true);
+            let names = if open == 1 { "1 name is".to_owned() } else { format!("{open} names are") };
+            self.say_done(format!("Added {} services. {names} still open.", made.len()), cx);
+        }
+    }
+
+    /// Says what a name of a table is, wherever it is open.
+    pub(super) fn answer_name(&mut self, name: &str, answer: Answer, cx: &mut Context<Self>) {
+        let machine = matches!(answer, Answer::Machine).then(|| {
+            let session = self.session.read(cx);
+            let kind = nexmap_import::machine_type(name);
+            session.draft(crate::editor::Kind { device_type: kind, look: None }, below(session.document()))
+        });
+        let stuck = self.change("Say what a name is", cx, |document| {
+            let (all, each) = match answer {
+                Answer::Is(all, each) => (all, each),
+                Answer::Service => {
+                    (vec![Target::service(plan::add_service(document, Err(name), None))], false)
+                }
+                Answer::Machine => {
+                    let device = machine.flatten().ok_or("There is no layer to put it on.")?;
+                    let id = device.id.clone();
+                    document.devices.insert(nexmap_model::Device { name: name.trim().to_owned(), ..device });
+                    (vec![Target::device(id)], false)
+                }
+                Answer::Nothing => {
+                    document.forget_name(name);
+                    return Ok(0);
+                }
+            };
+            Ok(document.answer_name(name, &all, each).len())
+        });
+        let Some(stuck) = stuck else { return };
+        audio::play(Sound::Connect, cx);
+        self.refresh(cx);
+        match (stuck, self.document(cx).open_names().len()) {
+            (0, 0) => self.say_done("That was the last open name.", cx),
+            (0, n) => self.say_done(format!("Done. {n} left to answer."), cx),
+            (1, _) => {
+                self.say("One service cannot run on that, so the name stays open there.", Tone::Warning, cx)
+            }
+            (n, _) => {
+                self.say(
+                    format!("{n} services cannot run on that, so the name stays open there."),
+                    Tone::Warning,
+                    cx,
+                );
+            }
+        }
     }
 
     /// Takes out what is chosen. What goes with it is said first.

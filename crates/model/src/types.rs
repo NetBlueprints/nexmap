@@ -325,6 +325,11 @@ vocabulary! {
     /// What a network may reach.
     ReachKind { Internet = "internet", Vlan = "vlan", Subnet = "subnet" }
 }
+vocabulary! {
+    /// When something is started again after a power cut, as far as somebody has a wish. It never
+    /// comes before what it needs.
+    StartOrder { First = "first", Soon = "soon", Later = "later" }
+}
 vocabulary! { PersonKind { Person = "person", Team = "team" } }
 vocabulary! { Mark { Bold = "bold", Italic = "italic", Code = "code" } }
 vocabulary! { Align { Left = "left", Center = "center", Right = "right" } }
@@ -682,6 +687,13 @@ pub struct Device {
     /// What it runs, with the version, such as `OPNsense 26.7`. Since format 13.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<String>,
+    /// What people do until it is back, in the words of whoever looks after it. Since format 15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workaround: Option<String>,
+    /// What somebody does who is not technical, one after the other: see [`MOST_STEPS`]. Since
+    /// format 15.
+    #[serde(default, skip_serializing_if = "no_steps", serialize_with = "write_steps")]
+    pub steps: Vec<String>,
     /// What is inside it and has no place on its front or back. Since format 13.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hardware: Vec<Hardware>,
@@ -1259,6 +1271,23 @@ pub struct Target {
     pub other: Other,
 }
 
+/// So many steps are kept for one thing, each with so many letters. More is a handbook.
+pub const MOST_STEPS: usize = 50;
+pub const LONGEST_STEP: usize = 500;
+
+fn is_step(step: &&String) -> bool {
+    !step.trim().is_empty()
+}
+
+fn no_steps(steps: &[String]) -> bool {
+    !steps.iter().any(|step| is_step(&step))
+}
+
+/// A step that is still empty is not written.
+fn write_steps<S: serde::Serializer>(steps: &[String], to: S) -> Result<S::Ok, S::Error> {
+    to.collect_seq(steps.iter().filter(is_step))
+}
+
 /// What a service or a person cannot do without, or does better with. Any one of `any_of`
 /// will do, such as either of two name servers. Since format 12.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1279,6 +1308,10 @@ pub struct Need {
     pub role: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// What somebody's table calls it, while nobody has said what that is. It counts only while
+    /// `any_of` is empty: see [`Need::open_name`]. Since format 15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named: Option<String>,
     /// NexMap filled it in, and nobody has said yet that it is right.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggested: Option<bool>,
@@ -1334,6 +1367,10 @@ pub struct Service {
     /// while nobody has said.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs_on: Vec<Target>,
+    /// What somebody's table says it runs on, while nobody has said what that is. It counts only
+    /// while `runs_on` is empty: see [`Service::open_place`]. Since format 15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_on_named: Option<String>,
     /// The device on the diagram that is this very thing, such as a virtual machine that is
     /// drawn there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1381,6 +1418,20 @@ pub struct Service {
     /// How to start it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<String>,
+    /// What people do until it is back, in the words of whoever looks after it. Since format 15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workaround: Option<String>,
+    /// What somebody does who is not technical, one after the other: see [`MOST_STEPS`]. Since
+    /// format 15.
+    #[serde(default, skip_serializing_if = "no_steps", serialize_with = "write_steps")]
+    pub steps: Vec<String>,
+    /// When, among the others. Absent means that nobody has said. Since format 15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_order: Option<StartOrder>,
+    /// How much it matters, in the words of somebody's table. Nothing is worked out from it.
+    /// Since format 15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1401,6 +1452,10 @@ pub struct Service {
     /// the file. Needs and ports say it themselves.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub suggested: Vec<String>,
+    /// Kinds of need, as in [`Need::role`], that somebody has said it does not have, so that
+    /// nobody asks again. Since format 15.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_needed: Vec<String>,
     /// Its place among those beside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<f64>,

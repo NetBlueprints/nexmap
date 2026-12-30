@@ -729,13 +729,18 @@ impl Choices {
         }
     }
 
-    /// The design without the names that a Compose file gave its services, where names are left out:
-    /// also in the lists beside the drawings, as nothing there says that they have them.
+    /// The design without the names that a Compose file gave its services and the words that came with
+    /// a table, where names are left out: also in the lists beside the drawings, as nothing there says that they have them.
     fn without_containers(&self, design: &Document) -> Option<Document> {
         let lists = matches!(self.kind, Kind::Documentation | Kind::Package) && !self.labels;
+        if !lists && !self.hides_names() {
+            return None;
+        }
+        let bare = design.without_own_words();
+        let design = bare.as_ref().unwrap_or(design);
         let has = |s: &&Service| s.project.is_some() || s.container.is_some();
         let ids: Vec<Id> = design.services.iter().filter(has).map(|s| s.id.clone()).collect();
-        (!ids.is_empty() && (lists || self.hides_names())).then(|| {
+        (!ids.is_empty() || bare.is_some()).then(|| {
             let mut out = design.clone();
             for id in ids {
                 out.services.update(id.as_str(), |s| (s.project, s.container) = (None, None));

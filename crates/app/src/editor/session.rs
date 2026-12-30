@@ -441,6 +441,7 @@ impl Session {
             nexmap_rack::power::keep_feeds(&was, document);
             nexmap_rack::trace::keep_backs(&was, document);
             lost = nexmap_rack::areas::let_lengths_go(&was, document);
+            nexmap_running::plan::settle(document);
         };
         let check = |before: &Document, next: &Document| {
             rules::check_enforced(before, next).inspect_err(|_| after = Some(next.clone()))

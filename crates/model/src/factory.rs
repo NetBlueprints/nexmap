@@ -7,7 +7,7 @@ use crate::*;
 
 /// The newest `.nexmap` format this build reads, and the one it writes for a design that
 /// has something of it. docs/FORMAT.md says when to raise it, and what else that takes.
-pub const SCHEMA_VERSION: u32 = 14;
+pub const SCHEMA_VERSION: u32 = 15;
 /// The format of every other design, so that older versions can go on opening it.
 pub const PLAIN_VERSION: u32 = 8;
 /// The oldest format whose readers may open and save what this build writes, without
@@ -220,6 +220,8 @@ impl Device {
             redundancy: None,
             hostname: None,
             system: None,
+            workaround: None,
+            steps: Vec::new(),
             hardware: Vec::new(),
             pools: Vec::new(),
             wifi: Vec::new(),
@@ -583,6 +585,7 @@ impl Need {
             optional: None,
             role: None,
             notes: None,
+            named: None,
             suggested: None,
             other: Map::new(),
         }
@@ -622,6 +625,7 @@ impl Service {
             group: None,
             picture_id: None,
             runs_on: Vec::new(),
+            runs_on_named: None,
             device_id: None,
             needs: Vec::new(),
             ports: Vec::new(),
@@ -634,6 +638,10 @@ impl Service {
             backup: None,
             backup_to: Vec::new(),
             start: None,
+            workaround: None,
+            steps: Vec::new(),
+            start_order: None,
+            priority: None,
             notes: None,
             version: None,
             image: None,
@@ -641,6 +649,7 @@ impl Service {
             container: None,
             status: None,
             suggested: Vec::new(),
+            not_needed: Vec::new(),
             order: None,
             other: Map::new(),
         }

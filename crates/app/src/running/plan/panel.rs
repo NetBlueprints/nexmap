@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 use nexmap_model::{
-    DeviceType, Id, Lifecycle, Person, Protocol, Reach, Running, Service, ServicePort, Target,
+    DeviceType, Id, Lifecycle, Person, Protocol, Reach, Running, Service, ServicePort, StartOrder, Target,
 };
 use nexmap_running::plan::{self, Ask, Is, Key, Need, advice};
 use nexmap_services::{Group, find};
@@ -64,7 +64,7 @@ impl Plan {
             (Some(ask), _) => self.stops(&ask, window, cx),
             (None, Some(_)) if !self.also.is_empty() => self.several(window, cx),
             (None, Some(thing)) => self.one(thing, window, cx),
-            _ => self.whole(cx),
+            _ => self.whole(window, cx),
         };
         div()
             .relative()
@@ -626,7 +626,13 @@ impl Plan {
                     .when(several, |el| el.ml(px(1.)).pl(px(9.)).border_l_1().border_color(edge))
                     .children(rows),
             )
-            .when(need.any.is_empty(), |el| {
+            .children(need.named.as_ref().map(|name| self.open_name(name, n, cx)))
+            .children(
+                need.named
+                    .as_ref()
+                    .and_then(|name| self.list_for(&Purpose::Named(name.to_string()), window, cx)),
+            )
+            .when(need.any.is_empty() && need.named.is_none(), |el| {
                 let words = if need.gone {
                     "What did this is not in the design any more."
                 } else {
@@ -645,6 +651,117 @@ impl Plan {
                 )
             })
             .children(self.list_for(&other, window, cx))
+    }
+
+    /// A name of a table that nobody has explained yet, with the way to do that.
+    fn open_name(&self, name: &str, n: usize, cx: &mut Context<Self>) -> Div {
+        let purpose = Purpose::Named(name.to_owned());
+        div()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .py_1()
+            .text_xs()
+            .text_color(Signal::of(cx).warning)
+            .child(icon(Icon::Warning).size(px(13.)))
+            .child(div().flex_1().min_w_0().child("Your table says so. What is it here?"))
+            .child(
+                Button::new(("plan-need-named", n))
+                    .debug_selector(move || format!("plan-need-named-{n}"))
+                    .outline()
+                    .xsmall()
+                    .label("Say what it is")
+                    .on_click(cx.listener(move |this, _, window, cx| this.pick(purpose.clone(), window, cx))),
+            )
+    }
+
+    /// Every name that is still open, with what waits for it. One answer counts for all of that.
+    fn open_names(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let all = self.document(cx).open_names();
+        if all.is_empty() {
+            return None;
+        }
+        let section = self.section("names", format!("Names from your table {}", all.len()), cx);
+        if !self.is_open("names") {
+            return Some(section);
+        }
+        let (muted, hover, ring) = (cx.theme().muted_foreground, cx.theme().accent, cx.theme().ring);
+        let radius = cx.theme().radius;
+        let shown = self.first_of("names", all.len(), 8);
+        let left = all.len() - shown;
+        let rows: Vec<_> = all
+            .into_iter()
+            .take(shown)
+            .enumerate()
+            .map(|(n, own)| {
+                let named = |ids: &[Id], one: &str, many: &str| {
+                    let names: Vec<String> = ids
+                        .iter()
+                        .take(2)
+                        .filter_map(|id| {
+                            let thing = self.design.at(&Key::Service(id.clone()));
+                            let thing = thing.or_else(|| self.design.at(&Key::Person(id.clone())))?;
+                            Some(self.design.things[thing].name.to_string())
+                        })
+                        .collect();
+                    let more = ids.len() - names.len();
+                    let verb = if ids.len() == 1 { one } else { many };
+                    let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+                    let names = names.join(if more.is_empty() { " and " } else { ", " });
+                    (!ids.is_empty()).then(|| format!("{names}{more} {verb} it"))
+                };
+                let said = [named(&own.needed_by, "needs", "need"), named(&own.carries, "runs on", "run on")];
+                let words = said.into_iter().flatten().collect::<Vec<_>>().join(". ");
+                let purpose = Purpose::Named(own.name.clone());
+                let list = self.list_for(&purpose, window, cx);
+                div()
+                    .child(
+                        div()
+                            .id(("plan-name", n))
+                            .debug_selector(move || format!("plan-name-{n}"))
+                            .role(Role::Button)
+                            .aria_label(format!("Say what {} is. {words}", own.name))
+                            .tab_index(0)
+                            .mx(px(-6.))
+                            .px(px(5.))
+                            .py(px(4.))
+                            .flex()
+                            .items_center()
+                            .gap_2p5()
+                            .rounded(radius)
+                            .border_1()
+                            .border_color(transparent_black())
+                            .focus_visible(move |el| el.border_color(ring))
+                            .cursor_pointer()
+                            .hover(move |el| el.bg(hover))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().text_sm().truncate().child(format!("“{}”", own.name)))
+                                    .child(div().text_xs().text_color(muted).truncate().child(words)),
+                            )
+                            .child(icon(Icon::ChevronDown).size(px(11.)).text_color(muted))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if this.is_picking(&purpose) {
+                                    this.picking = None;
+                                    return cx.notify();
+                                }
+                                this.pick(purpose.clone(), window, cx);
+                            })),
+                    )
+                    .children(list)
+            })
+            .collect();
+        Some(
+            section
+                .child(Self::quiet(
+                    "Nobody has said yet what these are. One answer counts wherever the name stands.",
+                    cx,
+                ))
+                .children(rows)
+                .children(self.rest("names", left, cx)),
+        )
     }
 
     /// Whether the words of a need are being written.
@@ -821,7 +938,11 @@ impl Plan {
         let id = own.id.clone();
         let there: SharedString =
             if words.is_empty() { "Nowhere yet".into() } else { words.join(" › ").into() };
-        let runs_on = self.pressable("plan-runs-on", "Runs on", there, Purpose::RunsOn, cx);
+        let (there, place) = match own.open_place() {
+            Some(name) => (format!("“{name}”, not known yet").into(), Purpose::Named(name.to_owned())),
+            None => (there, Purpose::RunsOn),
+        };
+        let runs_on = self.pressable("plan-runs-on", "Runs on", there, place.clone(), cx);
         let ports: Vec<_> = own
             .ports
             .iter()
@@ -887,7 +1008,7 @@ impl Plan {
         let add = id.clone();
         section
             .child(runs_on)
-            .children(self.list_for(&Purpose::RunsOn, window, cx))
+            .children(self.list_for(&place, window, cx))
             .child(
                 // An address is often a name, and long. It has the line to itself.
                 self.text(Field::ServiceAddress, &id, window, cx),
@@ -1191,7 +1312,34 @@ impl Plan {
                 )
             })
             .child(self.text(Field::ServiceStart, &id, window, cx))
+            .child(self.start_order(own, cx))
+            .when(own.priority.is_some(), |el| el.child(self.text(Field::ServicePriority, &id, window, cx)))
             .child(self.text(Field::ServiceNotes, &id, window, cx))
+    }
+
+    /// When it is started again after a power cut, among the others.
+    fn start_order(&self, own: &Service, cx: &mut Context<Self>) -> Div {
+        let mut picks = vec![
+            Pick::new("", "Not said"),
+            Pick::new("first", "First, with all that it needs"),
+            Pick::new("soon", "Soon after"),
+            Pick::new("later", "It can wait"),
+        ];
+        // From a later version, perhaps.
+        let now = own.start_order.as_ref().map_or("", |o| o.as_str()).to_owned();
+        if !now.is_empty() && !StartOrder::ALL.iter().any(|o| o.as_str() == now) {
+            picks.push(Pick::new(now.clone(), now.clone()));
+        }
+        let (view, service) = (cx.entity().downgrade(), own.id.clone());
+        choice("plan-order", "After a power cut", Some(now.into()), picks, cx, move |key, _, cx| {
+            let order = (!key.is_empty()).then(|| StartOrder::from(key.as_ref()));
+            let _ = view.update(cx, |this, cx| {
+                this.change("After a power cut", cx, |d| {
+                    d.services.update(service.as_str(), |s| s.start_order = order);
+                    Ok(())
+                });
+            });
+        })
     }
 
     fn what_it_is(&self, own: &Service, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -1761,7 +1909,8 @@ impl Plan {
 
     // ---- the whole ---------------------------------------------------------------
 
-    fn whole(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn whole(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let names = self.open_names(window, cx);
         let theme = cx.theme();
         let (muted, border, ink) = (theme.muted_foreground, theme.border, theme.foreground);
         let (hover, ring, radius) = (theme.accent, theme.ring, theme.radius);
@@ -1905,6 +2054,8 @@ impl Plan {
             .flex()
             .flex_col()
             .child(head)
+            // What came in and waits for a word is the first thing to do.
+            .children(names)
             .when(!rows.is_empty(), |el| {
                 let open = self.is_open("weight");
                 el.child(self.section("weight", "What carries the most", cx).when(open, |el| {
@@ -2066,7 +2217,8 @@ impl Plan {
             })
             .collect();
 
-        let circle = ask.circle_words(&design);
+        let about: Vec<String> =
+            [ask.wish_words(&design), ask.circle_words(&design)].into_iter().flatten().collect();
         let back = ask.back(&design);
         let shown = self.first_of("back", back.len(), 6);
         let more = back.len() - shown;
@@ -2207,7 +2359,7 @@ impl Plan {
                 el.child(self.section("back", "Bring back in this order", cx).gap_0p5().when(open, |el| {
                     el.children(back)
                         .children(self.rest("back", more, cx))
-                        .children(circle.map(|words| div().pt_1().child(Self::quiet(words, cx))))
+                        .children(about.into_iter().map(|words| div().pt_1().child(Self::quiet(words, cx))))
                 }))
             })
             .into_any_element()

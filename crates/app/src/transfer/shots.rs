@@ -301,6 +301,9 @@ pub fn shots() -> Vec<Shot> {
     let apps: Set = |t, w, cx| t.import(Some(Input::Text(APPS.into())), w, cx);
     add("import-services", WIDE, nothing_yet, Plain, apps);
     add("import-services-small", SMALL, nothing_yet, Plain, apps);
+    let school: Set = |t, w, cx| t.import(Some(Input::Text(SCHOOL.into())), w, cx);
+    add("import-services-order", WIDE, nothing_yet, Plain, school);
+    add("import-services-order-small", SMALL, nothing_yet, Plain, school);
     add("import", WIDE, harbour, Nowhere, |t, w, cx| t.import(None, w, cx));
     add("import-plan", WIDE, harbour, Nowhere, |t, w, cx| t.import_all(plans(), w, cx));
     add("import-plan-small", SMALL, harbour, Nowhere, |t, w, cx| t.import_all(plans(), w, cx));
@@ -442,6 +445,7 @@ fn later(
 }
 
 const APPS: &str = include_str!("../../../import/tests/fixtures/services_wiki.txt");
+const SCHOOL: &str = include_str!("../../../import/tests/fixtures/services_school.txt");
 const CSV: &str = include_str!("samples/devices.csv");
 const OUTPUT: &str = include_str!("samples/switches.txt");
 

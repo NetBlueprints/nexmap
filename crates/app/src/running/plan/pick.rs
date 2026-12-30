@@ -14,7 +14,7 @@ use nexmap_model::{Id, PersonKind, Target};
 use nexmap_running::plan::{self, Is, Key};
 use nexmap_services::{Kind, search};
 
-use super::view::Plan;
+use super::view::{Answer, Plan};
 use crate::{
     assets::icon,
     audio::{self, Sound},
@@ -48,11 +48,14 @@ pub enum Purpose {
     Outlet(Id, Id),
     /// What a service is, in the catalogue.
     Kind(Id),
+    /// What a name of somebody's table is, for everything that waits for it.
+    Named(String),
 }
 
 impl Purpose {
-    fn title(&self) -> &'static str {
-        match self {
+    fn title(&self) -> SharedString {
+        let words = match self {
+            Self::Named(name) => return format!("What is “{name}”?").into(),
             Self::Needs(Key::Person(_)) => "What do they use?",
             Self::Needs(_) => "What does it need?",
             Self::Or(..) => "What else will do?",
@@ -67,7 +70,8 @@ impl Purpose {
             Self::Into(_) => "What is it plugged into?",
             Self::Outlet(..) => "Which outlet?",
             Self::Kind(_) => "What is it?",
-        }
+        };
+        words.into()
     }
 }
 
@@ -88,6 +92,8 @@ enum Choice {
     Outlet(Id, String, Option<String>),
     /// Somebody who is not in the design yet, by the name that was typed.
     Somebody(String),
+    /// What a name of a table can be beside one thing that is here.
+    Answer(Answer, &'static str, &'static str, Icon),
 }
 
 /// Lines shown at once. Typing narrows them down.
@@ -253,6 +259,7 @@ impl Plan {
                 Purpose::Into(id) => {
                     *key != Key::Device(id.clone()) && matches!(is, Is::Power(_) | Is::Strip(_))
                 }
+                Purpose::Named(_) => key.target().is_some() && !matches!(is, Is::Strip(_) | Is::People(_)),
                 Purpose::Outlet(..) | Purpose::Kind(_) => false,
             }
         };
@@ -264,7 +271,13 @@ impl Plan {
                 Purpose::DataOn(_) => things[*i].group != "storage",
                 _ => false,
             };
-            (!name.starts_with(&typed), apt, name, *i)
+            let like = match &picking.purpose {
+                Purpose::Named(own) => {
+                    plan::likeness(&things[*i].name, plan::kind_name(things[*i].slug), own)
+                }
+                _ => 0,
+            };
+            (!name.starts_with(&typed), like, apt, name, *i)
         };
         let mut found: Vec<usize> = (0..things.len())
             .filter(|i| {
@@ -279,6 +292,19 @@ impl Plan {
         found.sort_by_cached_key(rank);
         let all = found.len();
         let mut out: Vec<Choice> = found.into_iter().take(SHOWN).map(Choice::Thing).collect();
+        if let Purpose::Named(name) = &picking.purpose {
+            // "DC1/DC2" can be both or either.
+            let parts = plan::parts_of(document, name);
+            if !parts.is_empty() && typed.is_empty() {
+                let both = Answer::Is(parts.clone(), true);
+                let either = Answer::Is(parts, false);
+                out.insert(0, Choice::Answer(both, "Both are needed", "", Icon::Check));
+                out.insert(1, Choice::Answer(either, "One of them is enough", "", Icon::Check));
+            }
+            out.push(Choice::Answer(Answer::Service, "A new service", "New", Icon::Plus));
+            out.push(Choice::Answer(Answer::Machine, "A new machine", "New", Icon::Plus));
+            out.push(Choice::Answer(Answer::Nothing, "Leave it out", "", Icon::Close));
+        }
         let people = matches!(picking.purpose, Purpose::Keeper(_) | Purpose::UsedBy(_) | Purpose::Team(_));
         let known = document.people.iter().any(|p| p.name.trim().to_lowercase() == typed);
         if people && !typed.is_empty() && !known {
@@ -302,6 +328,16 @@ impl Plan {
             _ => None,
         };
         let done = match picking.purpose {
+            Purpose::Named(name) => {
+                let answer = match choice {
+                    Choice::Answer(answer, ..) => answer,
+                    _ => match key.and_then(|key| key.target()) {
+                        Some(target) => Answer::Is(vec![target], false),
+                        None => return,
+                    },
+                };
+                return self.answer_name(&name, answer, cx);
+            }
             Purpose::RunsOn => {
                 if let Some(key) = key {
                     self.move_picked(&key, None, cx);
@@ -413,7 +449,8 @@ impl Plan {
     pub(super) fn picker(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         let picking = self.picking.as_ref()?;
         let (choices, all) = self.offered(cx);
-        let listed = choices.iter().filter(|c| !matches!(c, Choice::Somebody(_))).count();
+        let is_listed = |c: &&Choice| !matches!(c, Choice::Somebody(_) | Choice::Answer(..));
+        let listed = choices.iter().filter(is_listed).count();
         let theme = cx.theme();
         let (accent, muted, border) = (theme.accent, theme.muted_foreground, theme.border);
         let at = picking.at.min(choices.len().saturating_sub(1));
@@ -444,6 +481,9 @@ impl Plan {
                         has.clone().unwrap_or_else(|| "free".into()).into(),
                         div().child(icon(Icon::Power).size(px(14.))),
                     ),
+                    Choice::Answer(_, name, aside, mark) => {
+                        ((*name).into(), (*aside).into(), div().child(icon(*mark).size(px(14.))))
+                    }
                     Choice::Somebody(name) => (
                         format!("Add “{name}”").into(),
                         "New".into(),

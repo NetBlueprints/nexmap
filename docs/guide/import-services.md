@@ -2,6 +2,8 @@
 
 Many offices keep a list of what runs on their servers, in Excel or on a wiki page. Bring it in, and [Lifelines](services.md) shows what runs where, what needs what, and what stops together.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/importservices-dark.webp"><img src="images/importservices-light.webp" alt="A table of 40 services being imported: seven names that NexMap asks about on the left, each with what it could be, and the machines, people and services it would add on the right"></picture>
+
 1. In Lifelines, choose **Bring in a table**, or run **Import** from anywhere.
 2. Choose the workbook (`.xlsx`) or the CSV file, or copy the rows and paste them. Pasted into [Type in what there is](typing.md), a table goes to the same window.
 3. Look at what NexMap understood, answer what it asks, and choose **Import**.
@@ -28,6 +30,7 @@ Names of columns are found in English, German, French, Spanish and Dutch, and al
 | **Needs** | needs, depends on, dependencies, requires, braucht |
 | **Owner** | owner, looked after by, responsible, contact, team |
 | **Priority** | priority, criticality, importance, tier |
+| **Start again** | start order, boot order, restart order. The lowest number comes first. |
 | **Address** | address, URL, IP, FQDN |
 | **Ports** | ports, port. `443, 53/udp` and `8000-8010` are read. |
 | **Status** | status, state, powerstate |
@@ -45,12 +48,18 @@ A stroke, as in `DC01/DC02`, can mean both or either. NexMap asks once for the w
 
 ## What NexMap asks
 
-Few people write a name twice the same way. A name counts as found if only capitals, spaces and dashes differ. If it is only near, as `DCO1` is to `DC01`, or fits nothing, it stands under **What these names mean**, once for the whole table, with its rows:
+Few people write a name twice the same way. A name counts as found if only capitals, spaces and dashes differ. If it is only near, as `DCO1` is to `DC01`, or fits nothing, it stands under **What only you know**, once for the whole table, with its rows:
 
 - Press what NexMap proposes, if that is it.
 - Or open the menu and choose anything else that is there, **A new service**, **A new machine** or **Leave it out**.
 
-You need not answer everything. What stays open is left out, and the rest comes in.
+You need not answer everything. A name that stays open comes in as it is written. Lifelines lists it under **Names from your table** when nothing is chosen, and one answer there counts wherever the name stands. Until then it says that this is not known yet, and does not guess.
+
+### Priority
+
+Is 1 the most urgent or the least? NexMap shows the words of your table and asks once: press **1 comes first** or **3 comes first**. Words such as `high` and `low` need no question, and you can still turn them round.
+
+From that, each service is started again **First**, **Soon after** or when **It can wait**. [What to bring back first](services.md#what-stops-if) follows it, but never puts anything before what it needs. If your table wants that, Lifelines says so. The word from your table stays beside it. Choose **No order, only the words** if yours means something else.
 
 ## Machines and people
 

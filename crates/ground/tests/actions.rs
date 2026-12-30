@@ -177,7 +177,9 @@ fn a_design_brought_in_again_is_the_same() {
 }
 
 fn office_like(text: &str) -> Document {
-    serde_json::from_str(text).unwrap()
+    let own: Document = serde_json::from_str(text).unwrap();
+    // What is open is always of the newest format.
+    Document { schema_version: SCHEMA_VERSION, ..own }
 }
 
 #[test]

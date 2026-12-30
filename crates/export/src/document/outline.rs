@@ -454,8 +454,14 @@ fn running(document: &Document) -> Option<Section> {
     }
     let back = services::after_a_power_cut(document);
     if back.len() > 1 {
+        let mut intro =
+            "Start these in this order. What others wait for comes first, and nothing before what it needs."
+                .to_owned();
+        if let Some(about) = services::about_the_order(document) {
+            intro = format!("{intro} {about}");
+        }
         section.sections.push(Section {
-            intro: "Start these in this order. What others wait for comes first, and nothing before what it needs.".into(),
+            intro,
             table: Table::new(&["Order", "Start", "On"], back),
             ..Section::new("After a power cut")
         });

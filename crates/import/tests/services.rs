@@ -259,6 +259,81 @@ fn odd_tables_are_read_without_harm() {
     }
 }
 
+/// What nobody has answered comes in by its name, and an answer takes its place in whatever way it
+/// is given.
+#[test]
+fn an_open_name_stays_with_the_service_until_somebody_answers() {
+    let csv = "Service,Runs on,Needs\nDNS,DC01,\nMail,DC01,\"DNS, Datenbank\"\nShop,DCO1,DSN or DNS\nTill,DC01,DSN (tills only)\n";
+    let mut preview = read(csv.as_bytes(), Some("a.csv"), &empty()).unwrap();
+    assert_eq!(open(&preview), ["DCO1", "Datenbank", "DSN"]);
+    let line = preview.changes.iter().find(|c| c.label == "Mail").unwrap();
+    assert_eq!(line.to, "runs on DC01 · needs DNS, “Datenbank”");
+    let mut doc = empty();
+    preview.apply(&mut doc);
+    let names = |doc: &Document| doc.open_names().into_iter().map(|n| n.name).collect::<Vec<_>>();
+    assert_eq!(names(&doc), ["Datenbank", "DSN", "DCO1"]);
+    assert!(
+        preview.left_out.iter().any(|l| l.contains("Row 4: DSN would do as well")),
+        "{:?}",
+        preview.left_out
+    );
+    // The same again says nothing new, and an answer in the window takes the name away.
+    preview.refresh(&doc);
+    assert!(preview.changes.is_empty(), "{:?}", preview.changes);
+    let dns = doc.services.iter().find(|s| s.name == "DNS").unwrap().id.clone();
+    answer(&mut preview, &doc, "DSN", Meant::Service(dns.clone()));
+    answer(&mut preview, &doc, "Datenbank", Meant::LeaveOut);
+    answer(&mut preview, &doc, "DCO1", Meant::Device(doc.devices.iter().next().unwrap().id.clone()));
+    assert!(preview.changes.iter().all(|c| c.on && c.from.is_none()), "{:?}", preview.changes);
+    let mut answered = doc.clone();
+    preview.apply(&mut answered);
+    assert!(names(&answered).is_empty());
+    assert_eq!(told(&answered)[1..], ["Mail: DC01; DNS; ", "Shop: DC01; DNS; ", "Till: DC01; DNS; "]);
+    // Answered by hand in the design, a new reading does not bring the name back.
+    doc.answer_name("DSN", &[Target::service(dns)], false);
+    doc.forget_name("DCO1");
+    let again = read(csv.as_bytes(), Some("a.csv"), &doc).unwrap();
+    let lines: Vec<&str> = again.changes.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(lines, ["Shop runs on"], "that one has no place yet");
+}
+
+#[test]
+fn a_priority_becomes_an_order_and_keeps_its_word() {
+    let doc = empty();
+    let orders = |preview: &Preview| -> Vec<String> {
+        let mut doc = empty();
+        preview.apply(&mut doc);
+        let one = |s: &Service| {
+            let order = s.start_order.as_ref().map_or("-".into(), ToString::to_string);
+            format!("{} {order}", s.priority.as_deref().unwrap_or("-"))
+        };
+        doc.services.iter().map(one).collect()
+    };
+    let numbers = "Service,Runs on,Priority\nDNS,a1,1\nMail,a1,2\nWiki,a1,3\nShop,a1,\n";
+    let mut preview = read(numbers.as_bytes(), Some("a.csv"), &doc).unwrap();
+    let question = preview.questions[0].clone();
+    assert_eq!((question.asked, question.name.as_str(), question.offers.len()), (Asked::Scale, "1, 2, 3", 2));
+    assert_eq!(
+        (question.offers[1].name.as_str(), question.offers[1].about.as_str()),
+        ("3 comes first", "1 can wait")
+    );
+    assert_eq!(orders(&preview), ["1 -", "2 -", "3 -", "- -"], "nobody has said which end is the first");
+    answer(&mut preview, &doc, "1, 2, 3", Meant::HighFirst);
+    assert_eq!(orders(&preview), ["1 later", "2 soon", "3 first", "- -"]);
+    // Words say it themselves, and can be told otherwise.
+    let words = "Service,Runs on,Criticality\nDNS,a1,High\nMail,a1,low\nWiki,a1,as we like\n";
+    let mut preview = read(words.as_bytes(), Some("a.csv"), &doc).unwrap();
+    assert!(open(&preview).is_empty());
+    assert_eq!(orders(&preview), ["High first", "low later", "as we like -"]);
+    answer(&mut preview, &doc, "High, low, as we like", Meant::LeaveOut);
+    assert_eq!(orders(&preview), ["High -", "low -", "as we like -"]);
+    // A column for the order itself needs no answer.
+    let order = "Service,Runs on,Priority,Boot order\nDNS,a1,9,1\nMail,a1,5,2\nWiki,a1,1,3\n";
+    let preview = read(order.as_bytes(), Some("a.csv"), &doc).unwrap();
+    assert!(preview.questions.is_empty());
+    assert_eq!(orders(&preview), ["9 first", "5 soon", "1 later"]);
+}
+
 /// A sheet of a school, as Excel writes it, behind one that says something else.
 fn school() -> Vec<u8> {
     let rows: Vec<Vec<&str>> = SERVICES_SCHOOL.lines().map(|l| l.split('\t').collect()).collect();
@@ -273,7 +348,7 @@ fn messy_tables_of_forty_services() {
     let machines = import_file(SERVICES_MACHINES.as_bytes(), "vms.csv", &empty()).0;
     assert_eq!((machines.devices.len(), machines.services.len()), (3, 10));
     let tables: [(Vec<u8>, &str, Document, &[&str]); 3] = [
-        (school(), "it.xlsx", empty(), &["AD"]),
+        (school(), "it.xlsx", empty(), &["1, 2, 3", "AD"]),
         (
             SERVICES_WIKI.into(),
             "wiki.txt",

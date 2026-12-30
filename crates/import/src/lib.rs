@@ -42,7 +42,7 @@ pub use preview::{
     Applied, Change, DeviceValue, Edit, Group, LinkValues, PortValues, Preview, ServiceValue, Source, Totals,
     Withheld,
 };
-pub use services::{Asked, Choices, Meant, Offer, Question, find_services};
+pub use services::{Asked, Choices, Meant, Offer, Question, find_services, machine_type};
 pub use visio::{Drawing, Page, Shape, ShapeRole, StencilChoice, StencilUse};
 
 /// A kind of file or text that can be imported.

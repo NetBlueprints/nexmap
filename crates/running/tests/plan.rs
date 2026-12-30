@@ -471,6 +471,74 @@ fn nothing_comes_back_before_what_it_needs() {
     assert!(words.starts_with("sign-in and database need each other"), "{words}");
 }
 
+/// A wish changes the order, and never puts anything before what it needs.
+#[test]
+fn a_wished_order_gives_way_to_what_is_needed() {
+    use nexmap_model::{Need, Service, StartOrder, StartOrder::*};
+    let mut document = Document::new("Shop");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for name in ["one", "two"] {
+        let own = Device::new(DeviceType::Server, 0., 0., layer.clone());
+        document.devices.insert(Device { id: name.into(), name: name.into(), ..own });
+    }
+    let mut add = |name: &str, on: &str, need: Option<&str>, wish: Option<StartOrder>| {
+        let needs = need.iter().map(|n| Need::new([Target::service((*n).into())])).collect();
+        let runs_on = vec![Target::device(on.into())];
+        document.services.insert(Service {
+            id: name.into(),
+            needs,
+            runs_on,
+            start_order: wish,
+            ..Service::new(name)
+        });
+    };
+    add("wiki", "one", None, Some(Later));
+    add("clock", "one", None, None);
+    add("mail", "one", None, Some(Soon));
+    add("shop", "two", Some("orders"), Some(First));
+    add("orders", "one", Some("files"), None);
+    add("files", "one", None, Some(Later));
+    let design = Design::new(&document);
+    let ask = Ask::new(&design, &[Key::Mains]).unwrap();
+    let names = |all: Vec<usize>| -> Vec<String> {
+        all.into_iter().map(|i| design.things[i].name.to_string()).collect()
+    };
+    let all = names(ask.back(&design));
+    assert_eq!(all, ["one", "two", "files", "orders", "shop", "mail", "clock", "wiki"]);
+    assert_eq!(names(ask.first_back(&design)), all[..5]);
+    assert_eq!(
+        ask.wish_words(&design).unwrap(),
+        "You said that files can wait, but shop is to come first and needs it. So files is started before shop."
+    );
+    document.services.update("files", |s| s.start_order = None);
+    let design = Design::new(&document);
+    assert_eq!(Ask::new(&design, &[Key::Mains]).unwrap().wish_words(&design), None);
+}
+
+/// What a table names and nobody has explained makes an answer less sure, and is said by its name.
+#[test]
+fn a_name_that_is_open_is_not_known() {
+    use nexmap_model::{Need, Service};
+    let mut document = Document::new("Shop");
+    let need = Need { named: Some("mail server".into()), ..Need::new([]) };
+    document.services.insert(Service { id: "shop".into(), needs: vec![need], ..Service::new("Shop") });
+    let known = Service { id: "mail".into(), ..Service::new("Mail server") };
+    document.services.insert(known);
+    let design = Design::new(&document);
+    assert_eq!(
+        design.missing().unwrap(),
+        "Nobody has said yet what “mail server” is, which 1 service needs."
+    );
+    let own = &design.things[at(&design, "Shop")].needs[0];
+    assert_eq!((&*own.what, own.named.as_deref()), ("“mail server”", Some("mail server")));
+    // Joined by hand to the thing of that name, it is answered.
+    let key = |id: &str| Key::Service(id.into());
+    nexmap_running::plan::join(&mut document, &key("shop"), &key("mail")).unwrap();
+    let needs = &document.services.get("shop").unwrap().needs;
+    assert_eq!((needs.len(), needs[0].any_of.len(), &needs[0].named), (1, 1, &None));
+    assert_eq!(Design::new(&document).missing(), None);
+}
+
 /// That a battery stands in the same rack says nothing of what is plugged into it.
 #[test]
 fn a_battery_in_a_rack_carries_what_somebody_says_it_does() {
@@ -592,4 +660,31 @@ fn a_design_has_as_many_services_wherever_they_are_counted() {
         assert_eq!(now + later + on, tally.services, "{name}");
     }
     assert!(folded > 1, "{folded}");
+}
+
+#[test]
+fn a_no_is_forgotten_when_there_is_such_a_need_after_all() {
+    let mut document = Document::new("Shop");
+    let words = ["database", "mail-server", "a-later-kind"].map(str::to_owned).to_vec();
+    let store = Service { kind: Some("postgresql".into()), ..Service::new("Store") };
+    let shop = Service { not_needed: words.clone(), ..Service::new("Shop") };
+    let (store, shop) = {
+        let ids = (store.id.clone(), shop.id.clone());
+        document.services.extend([store, shop]);
+        ids
+    };
+    let left = |document: &mut Document, needs: Vec<nexmap_model::Need>| {
+        document.services.update(shop.as_str(), |s| (s.needs, s.not_needed) = (needs, words.clone()));
+        settle(document);
+        document.services.get(shop.as_str()).unwrap().not_needed.clone()
+    };
+    assert_eq!(left(&mut document, vec![]), words);
+    // Drawn by hand, it does not say what it is for.
+    let drawn = nexmap_model::Need::new([Target::service(store)]);
+    assert_eq!(left(&mut document, vec![drawn.clone()]), words[1..]);
+    // NexMap only thinks so.
+    let suggested = nexmap_model::Need { suggested: Some(true), ..drawn };
+    assert_eq!(left(&mut document, vec![suggested]), words);
+    let open = nexmap_model::Need { role: Some("mail-server".into()), ..nexmap_model::Need::new([]) };
+    assert_eq!(left(&mut document, vec![open]), [words[0].clone(), words[2].clone()]);
 }

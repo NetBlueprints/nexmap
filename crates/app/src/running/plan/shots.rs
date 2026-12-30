@@ -98,6 +98,29 @@ fn own_pictures() -> Document {
     document
 }
 
+/// The office after a table came in, with names that nobody has explained yet.
+fn from_a_table() -> Document {
+    use nexmap_model::{Need, StartOrder};
+    let mut document = examples::office();
+    let mut say = |name: &str, needs: &[&str], on: Option<&str>| {
+        let Some(id) = document.services.iter().find(|s| s.name == name).map(|s| s.id.clone()) else {
+            return;
+        };
+        document.services.update(id.as_str(), |s| {
+            s.needs.extend(needs.iter().map(|n| Need { named: Some((*n).into()), ..Need::new([]) }));
+            (s.start_order, s.priority) = (Some(StartOrder::Soon), Some("P2".into()));
+            if on.is_some() {
+                s.runs_on.clear();
+                s.runs_on_named = on.map(str::to_owned);
+            }
+        });
+    };
+    say("Handbook", &["DB old", "AD"], Some("Hots 2"));
+    say("Passwords", &["AD"], None);
+    say("Invoices", &["db old"], None);
+    document
+}
+
 fn blank() -> Document {
     Document::new("My services")
 }
@@ -170,6 +193,12 @@ pub fn shots() -> Vec<Shot> {
             (p.chosen, p.also) =
                 (last, p.picked.iter().filter_map(|k| p.design.at(k)).filter(|i| Some(*i) != last).collect());
             cx.notify();
+        }),
+        ("33-names", from_a_table, WIDE, |_, _, _| {}),
+        ("33-names-small", from_a_table, SMALL, |_, _, _| {}),
+        ("33-names-service", from_a_table, (1440., 1300.), |p, _, cx| choose(p, "Handbook", cx)),
+        ("33-names-choosing", from_a_table, WIDE, |p, w, cx| {
+            p.pick(super::pick::Purpose::Named("AD".into()), w, cx);
         }),
         ("28-kept", office, WIDE, |p, _, cx| {
             choose(p, "PostgreSQL", cx);

@@ -342,6 +342,8 @@ fn every_text_of_the_model_is_known_to_what_looks_through_it() {
         "toRole",
         "look",
         "suggested",
+        "notNeeded",
+        "steps",
         "id",
     ];
     let mut count = 0;

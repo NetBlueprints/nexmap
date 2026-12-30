@@ -34,6 +34,9 @@ pub(crate) const STEPS: [fn(&mut Fields); SCHEMA_VERSION as usize - 1] = [
     |_| {},
     // A design may hold plans of floors, with rooms and spots on them. It does not have to.
     |_| {},
+    // A service may say when it is started again, and keep a name that nobody has explained yet.
+    // It does not have to.
+    |_| {},
 ];
 
 /// Brings a file of format `from` up to the present one.

@@ -10,7 +10,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   it runs on, what it needs, who looks after it, its address and notes, in five languages and by what stands in them, and
   each can be chosen by hand. Several needs in one cell are read the way people write them.
 - **It asks where a name is not clear**, once for the whole table, with what it could be a press away. Nothing waits for the
-  answers, and nothing that is only near is taken by itself.
+  answers, and nothing that is only near is taken by itself. Names you leave open are kept, and Lifelines lists them for
+  later.
+- **Say what comes first after a power cut.** The priorities of your table say it for each service, or you choose it. What
+  something needs still comes before it, and where the two do not agree, NexMap tells you.
 - **Machines that are not in your design come along**, unless you untick them. A list of virtual machines from your
   hypervisor works too.
 - **The same table again doubles nothing.** Where it says something else than your design, you see both and decide.

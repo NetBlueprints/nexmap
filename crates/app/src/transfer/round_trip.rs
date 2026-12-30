@@ -156,3 +156,32 @@ fn the_list_of_services_is_read_back_the_same() {
         assert_eq!(*before, after);
     }
 }
+
+/// The order to start in, the word of the table, and names that nobody has explained.
+#[test]
+fn what_is_open_in_the_list_of_services_stays_open() {
+    use nexmap_model::{Need, StartOrder};
+    let mut from = nexmap_running::examples::office();
+    let id = |name: &str| from.services.iter().find(|s| s.name == name).unwrap().id.clone();
+    let (first, open) = (id("PostgreSQL"), id("Handbook"));
+    from.services.update(first.as_str(), |s| {
+        (s.start_order, s.priority) = (Some(StartOrder::First), Some("gold".into()));
+    });
+    from.services.update(open.as_str(), |s| {
+        s.start_order = Some(StartOrder::Later);
+        s.runs_on.clear();
+        s.runs_on_named = Some("Bakcup host".into());
+        s.needs.push(Need { named: Some("time server".into()), ..Need::new([]) });
+    });
+    let list = text(nexmap_export::services::table(&from));
+    assert_eq!(read(&list, &from).changes, [], "{list}");
+
+    let mut to = Document::new("Back");
+    let preview = read(&list, &to);
+    preview.apply(&mut to);
+    let own = |name: &str| to.services.iter().find(|s| s.name == name).unwrap();
+    let (first, open) = (own("PostgreSQL"), own("Handbook"));
+    assert_eq!((&first.start_order, first.priority.as_deref()), (&Some(StartOrder::First), Some("gold")));
+    assert_eq!((&open.start_order, open.open_place()), (&Some(StartOrder::Later), Some("Bakcup host")));
+    assert!(open.needs.iter().any(|n| n.open_name() == Some("time server")), "{:?}", open.needs);
+}

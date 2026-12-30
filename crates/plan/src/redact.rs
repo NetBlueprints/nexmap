@@ -725,7 +725,7 @@ mod tests {
             "fill": "~f", "rackId": "~rack", "ru": 3, "mount": "~m", "side": "~s", "bay": "~b",
             "rackAccessory": "~ra", "topologyRole": "~tr", "airflow": "~a", "powerFeed": "~pf",
             "status": "~st", "serial": "~sn", "assetTag": "~at", "owner": "~o",
-            "warrantyExpiry": "~2031", "groupId": "~g", "hostname": "~h", "system": "~s",
+            "warrantyExpiry": "~2031", "groupId": "~g", "hostname": "~h", "system": "~s", "workaround": "~w", "steps": ["~one", "~two"],
             "hardware": [{ "id": "~hw", "kind": "~cpu", "name": "~cpu", "size": "~s", "notes": "~n" }],
             "pools": [{ "id": "~pool", "name": "~pool", "layout": "~l", "size": "~s", "notes": "~n" }],
             "wifi": [{ "id": "~w", "name": "~wifi", "vlan": 10, "notes": "~n" }],

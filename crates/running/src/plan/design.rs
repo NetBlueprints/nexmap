@@ -8,7 +8,7 @@ use std::{
 
 use nexmap_art::{Device as Art, Look};
 use nexmap_engine::topology::display_name;
-use nexmap_model::{Device, Document, Id, Running, Service, Target, TargetKind, far_words};
+use nexmap_model::{Device, Document, Id, Running, Service, StartOrder, Target, TargetKind, far_words};
 use nexmap_plan::sites::{Level, NO_PLACE, split_where};
 use nexmap_services::{Group, find};
 
@@ -89,7 +89,16 @@ pub struct Need {
     pub suggested: bool,
     /// Something is named here that is not in the design any more.
     pub gone: bool,
+    /// Somebody's table names it, and nobody has said yet what that is.
+    pub named: Option<Arc<str>>,
     pub least: u32,
+}
+
+impl Need {
+    /// Nothing here does what it takes. A name of a table is asked about by itself.
+    fn is_missing(&self) -> bool {
+        !self.optional && !self.suggested && self.any.is_empty() && self.named.is_none()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -171,6 +180,9 @@ pub fn purpose(role: &str) -> &str {
 
 /// What a need of a service is for, in somebody's own words where there are any.
 pub fn purpose_of(need: &nexmap_model::Need, document: &Document) -> String {
+    if let Some(name) = need.open_name() {
+        return format!("“{name}”");
+    }
     if let Some(words) = need.notes.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
         return words.to_owned();
     }
@@ -446,6 +458,7 @@ impl Making<'_> {
                     Need {
                         id: need.id.clone(),
                         gone: known.iter().any(Option::is_none),
+                        named: need.open_name().map(Into::into),
                         any: known.into_iter().flatten().collect(),
                         what: purpose_of(need, document).into(),
                         optional: need.is_optional(),
@@ -703,6 +716,11 @@ impl Design {
         self.document.as_ref()?.services.get(thing.key.service()?.as_str())
     }
 
+    /// When somebody wants it started again, if they have said so.
+    pub fn start_order(&self, thing: usize) -> Option<StartOrder> {
+        self.written(self.things.get(thing)?)?.start_order.clone()
+    }
+
     /// What is not written down yet, worst first.
     pub fn gaps(&self) -> Vec<Gap> {
         let blank = |text: &Option<String>| text.as_deref().is_none_or(|t| t.trim().is_empty());
@@ -719,11 +737,15 @@ impl Design {
         let far: Vec<Gap> = far.collect();
         let is_far = |i: &usize| far.iter().any(|g| g.which.contains(i));
         let all: [(&str, &str, Vec<usize>); 5] = [
-            ("have no machine", "One has no machine", which(&|t, _| nowhere.is_some() && t.on == nowhere)),
+            (
+                "have no machine",
+                "One has no machine",
+                which(&|t, s| nowhere.is_some() && t.on == nowhere && s.open_place().is_none()),
+            ),
             (
                 "need something that is not here",
                 "One needs something that is not here",
-                which(&|t, _| t.needs.iter().any(|n| !n.optional && !n.suggested && n.any.is_empty())),
+                which(&|t, _| t.needs.iter().any(Need::is_missing)),
             ),
             (
                 "keep data that nothing backs up",
@@ -761,11 +783,12 @@ impl Design {
     /// not in the design. `None` when nothing is known to be missing.
     pub fn missing(&self) -> Option<String> {
         let far = self.document.iter().flat_map(Document::far_missing);
-        let far: Vec<String> = far.map(|(host, ids)| far_words(&host, ids.len())).collect();
-        if !far.is_empty() {
-            return Some(far.join(" "));
+        let mut said: Vec<String> = far.map(|(host, ids)| far_words(&host, ids.len())).collect();
+        said.extend(self.document.as_ref().and_then(Document::open_words));
+        if !said.is_empty() {
+            return Some(said.join(" "));
         }
-        let open = |t: &&Thing| t.needs.iter().any(|n| !n.optional && !n.suggested && n.any.is_empty());
+        let open = |t: &&Thing| t.needs.iter().any(Need::is_missing);
         match self.things.iter().filter(|t| t.is == Is::Service).filter(open).count() {
             0 => None,
             1 => Some("1 service needs something that is not in this design.".into()),

@@ -75,6 +75,7 @@ fn need(owner: &str) -> Need {
         optional: Some(true),
         role: text("database"),
         notes: text("Only for the search"),
+        named: text("search DB"),
         suggested: Some(true),
         other: unknown("need"),
     }
@@ -88,6 +89,7 @@ fn service(name: &str, runs_on: Vec<Target>, status: Lifecycle) -> Service {
         group: text("machines-virtual"),
         picture_id: Some("sha256-service".into()),
         runs_on,
+        runs_on_named: text("the old server"),
         device_id: Some(id("device-server")),
         needs: vec![need(name)],
         ports: Protocol::ALL
@@ -117,6 +119,10 @@ fn service(name: &str, runs_on: Vec<Target>, status: Lifecycle) -> Service {
         backup: text("Every night, kept for a month"),
         backup_to: targets(),
         start: text("Start the store first, then this."),
+        workaround: text("Write orders on paper"),
+        steps: vec!["Look whether the light is on".to_owned(), "Call the desk".to_owned()],
+        start_order: turn(StartOrder::ALL, name.len()),
+        priority: text("P1"),
         notes: text("Moved here in spring"),
         version: text("4.2"),
         image: text("registry.example.net/host:4.2"),
@@ -124,6 +130,7 @@ fn service(name: &str, runs_on: Vec<Target>, status: Lifecycle) -> Service {
         container: text("host-1"),
         status: Some(status),
         suggested: vec!["address".to_owned(), "a-later-field".to_owned()],
+        not_needed: vec!["mail-server".to_owned(), "a-later-kind".to_owned()],
         order: Some(2.),
         other: unknown("service"),
     }
@@ -218,6 +225,8 @@ fn device(n: usize, device_type: DeviceType) -> Device {
         redundancy: turn(Redundancy::ALL, n),
         hostname: text("kestrel.example.net"),
         system: text("KestrelOS 4.2"),
+        workaround: text("Use the printer in the hall"),
+        steps: vec!["Switch it off and on".to_owned(), "Wait two minutes".to_owned()],
         hardware: HardwareKind::ALL
             .iter()
             .map(|kind| Hardware {

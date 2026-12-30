@@ -8,6 +8,8 @@ use std::{
     },
 };
 
+use nexmap_model::StartOrder;
+
 use super::design::{Design, Is, Key};
 use crate::{
     cut::Ways,
@@ -251,8 +253,8 @@ impl Ask {
         out
     }
 
-    /// Gear and services to start again: nothing before what it needs, and first of all what
-    /// others wait for. Whoever shows an order takes it from here.
+    /// Gear and services to start again: nothing before what it needs, then as somebody wished it,
+    /// and what others wait for before the rest. Whoever shows an order takes it from here.
     pub fn back(&self, design: &Design) -> Vec<usize> {
         let depth = design.net.depth();
         let turn = |i: usize| design.node(i).and_then(|n| depth.get(n)).copied().unwrap_or(0);
@@ -263,8 +265,71 @@ impl Ask {
             .filter(|i| !matches!(design.things[*i].key, Key::Internet | Key::Nowhere))
             .collect();
         let waited = self.waited_for(design, &all);
-        all.sort_by_key(|i| (!waited.contains(i), turn(*i), *i));
+        let mut wish: Vec<u8> = (0..design.things.len()).map(|i| wish_of(design, i)).collect();
+        // A machine waits for power and for the network, so where anything has to be early, all
+        // machines are.
+        if all.iter().any(|i| wish[*i] < NO_WISH) {
+            all.iter().filter(|i| matches!(design.things[**i].is, Is::Machine(_))).for_each(|i| wish[*i] = 0);
+        }
+        // What something needs has to be there before it, whatever is wished for that.
+        for i in self.by_depth(design, &all) {
+            for before in before(design, i) {
+                wish[before] = wish[before].min(wish[i]);
+            }
+        }
+        all.sort_by_key(|i| (wish[*i], !waited.contains(i), turn(*i), *i));
         all
+    }
+
+    /// Those that wait for the most others first, so that a wish goes all the way down.
+    fn by_depth(&self, design: &Design, all: &[usize]) -> Vec<usize> {
+        let depth = design.net.depth();
+        let mut out = all.to_vec();
+        let turn = |i: usize| design.node(i).and_then(|n| depth.get(n)).copied().unwrap_or(0);
+        out.sort_by_key(|i| std::cmp::Reverse(turn(*i)));
+        out
+    }
+
+    /// "You said that Files can wait, but Shop is to come first and needs it. So Files is started
+    /// before Shop." Where what somebody wished and what is needed say two things.
+    pub fn wish_words(&self, design: &Design) -> Option<String> {
+        let all = self.back(design);
+        let has_wish = |i: &&usize| design.start_order(**i).is_some();
+        let mut seen: HashSet<usize> = HashSet::new();
+        let mut found: Vec<(usize, usize)> = Vec::new();
+        let mut early: Vec<usize> = all.iter().filter(has_wish).copied().collect();
+        // Whatever was reached from an earlier one was looked at with a stricter wish.
+        early.sort_by_key(|i| wish_of(design, *i));
+        for own in early {
+            let mut next = before(design, own);
+            while let Some(at) = next.pop() {
+                if at == own || !seen.insert(at) {
+                    continue;
+                }
+                if design.start_order(at).is_some() && wish_of(design, at) > wish_of(design, own) {
+                    found.push((at, own));
+                }
+                next.extend(before(design, at));
+            }
+        }
+        found.retain(|(at, _)| all.contains(at));
+        let (at, own) = *found.first()?;
+        let when = |i: usize| match design.start_order(i) {
+            Some(StartOrder::First) => "is to come first",
+            Some(StartOrder::Soon) => "is to come soon",
+            _ => "can wait",
+        };
+        let others = match found.len() - 1 {
+            0 => String::new(),
+            1 => " There is one more like that.".into(),
+            n => format!(" There are {n} more like that."),
+        };
+        let (a, b) = (&design.things[at].name, &design.things[own].name);
+        Some(format!(
+            "You said that {a} {}, but {b} {} and needs it. So {a} is started before {b}.{others}",
+            when(at),
+            when(own)
+        ))
     }
 
     /// The first of [`Self::back`]: those that others wait for. The rest comes back by itself,
@@ -278,10 +343,10 @@ impl Ask {
     fn waited_for(&self, design: &Design, all: &[usize]) -> HashSet<usize> {
         let mut out = HashSet::new();
         for own in all {
-            // What it is on, all the way down, and what it needs.
-            out.extend(design.above(*own));
-            let before = design.node(*own).map(|n| design.net.before(n)).unwrap_or_default();
-            out.extend(before.into_iter().filter_map(|n| design.thing_of(n)));
+            out.extend(before(design, *own));
+            if design.start_order(*own) == Some(StartOrder::First) {
+                out.insert(*own);
+            }
         }
         out.retain(|i| all.contains(i));
         // Whoever is waited for waits for others in turn, and they are in it by the same rule.
@@ -313,6 +378,26 @@ impl Ask {
             "{} and {last} need each other, so none can be the first. Start them together, and then look whether all of them are there.{others}",
             names.join(", ")
         ))
+    }
+}
+
+/// What has to be there before a thing: what it is on, all the way down, and what it needs.
+fn before(design: &Design, thing: usize) -> Vec<usize> {
+    let mut out = design.above(thing);
+    let needed = design.node(thing).map(|n| design.net.before(n)).unwrap_or_default();
+    out.extend(needed.into_iter().filter_map(|n| design.thing_of(n)));
+    out
+}
+
+const NO_WISH: u8 = 2;
+
+/// The place of a wish among the others. Where there is none, it comes before what can wait.
+fn wish_of(design: &Design, thing: usize) -> u8 {
+    match design.start_order(thing) {
+        Some(StartOrder::First) => 0,
+        Some(StartOrder::Soon) => 1,
+        Some(StartOrder::Later) => 3,
+        _ => NO_WISH,
     }
 }
 

@@ -39,7 +39,7 @@ const MORE: [(&str, &[&str]); 9] = [
     ("vlans", &["notes", "zone"]),
     ("subnets", &["name", "notes", "zone"]),
     ("locations", &["notes", "code"]),
-    ("services", &["notes", "publicName", "data", "backup", "group", "project", "container"]),
+    ("services", &["notes", "publicName", "data", "backup", "group", "project", "container", "priority"]),
     ("people", &["notes", "contact", "role"]),
 ];
 
@@ -231,8 +231,8 @@ fn mark(
             let kind = match key {
                 "name" | "label" | "hostname" | "owner" | "serial" | "assetTag" | "role" | "location"
                 | "vendor" | "model" | "system" | "notes" | "circuitId" | "site" | "zone" | "code"
-                | "project" | "container" | "publicName" | "data" | "backup" | "group" | "contact"
-                | "sourceInterface" | "targetInterface" | "text" | "title" => key.to_lowercase(),
+                | "project" | "container" | "priority" | "publicName" | "data" | "backup" | "group"
+                | "contact" | "sourceInterface" | "targetInterface" | "text" | "title" => key.to_lowercase(),
                 _ => return,
             };
             if outlet || ["hardware", "parts", "layers", "invariants"].contains(&list) || KEPT.contains(&key)
@@ -1021,6 +1021,39 @@ fn without_names_no_container_is_named_in_any_file() {
     for kind in [Package, Services] {
         assert!(named(&Choices { kind, ..Default::default() }), "{kind:?}");
     }
+}
+
+/// What a table called something that nobody has explained yet is a name as well.
+#[test]
+fn without_names_nobodys_own_words_are_in_any_file() {
+    use Kind::*;
+    let mut design = full().design;
+    let named = |name: &str| Need { named: Some(name.into()), ..Need::new([]) };
+    let ids: Vec<Id> = design.services.iter().map(|s| s.id.clone()).collect();
+    for id in &ids[..3] {
+        design.services.update(id.as_str(), |s| {
+            s.needs.push(named("qopenneed"));
+            (s.runs_on, s.runs_on_named) = (Vec::new(), Some("qopenplace".into()));
+            s.priority = Some("qhowmuch".into());
+            (s.workaround, s.steps) = (Some("quntilthen".into()), vec!["qfirststep".into()]);
+        });
+    }
+    for id in design.devices.ids().cloned().collect::<Vec<Id>>() {
+        design.devices.update(id.as_str(), |d| {
+            (d.workaround, d.steps) = (Some("quntilthen".into()), vec!["qfirststep".into()]);
+        });
+    }
+    let says = |c: &Choices| {
+        let all = words(&make(&design, c).unwrap().bytes);
+        ["qopenneed", "qopenplace", "qhowmuch", "quntilthen", "qfirststep"].map(|w| all.contains(w))
+    };
+    for kind in [Diagram, Pdf, Viewer, RackDrawing, Plan, Floor, Documentation, Package, SafeCopy] {
+        let bare = Choices { kind, labels: false, names: false, ..Default::default() };
+        assert_eq!(says(&bare), [false; 5], "{kind:?}");
+    }
+    // What to do is in no list yet.
+    let told = [true, true, true, false, false];
+    assert_eq!(says(&Choices { kind: Services, ..Default::default() }), told);
 }
 
 #[test]

@@ -777,13 +777,15 @@ struct Names<'a> {
     running: Running<'a>,
     /// How many services have each name.
     shared: HashMap<&'a str, usize>,
+    /// Names that nobody has explained yet are given as they are, for a list that is read back.
+    bare: bool,
 }
 
 impl<'a> Names<'a> {
     fn new(document: &'a Document) -> Self {
         let mut shared = HashMap::new();
         document.services.iter().for_each(|s| *shared.entry(s.name.as_str()).or_default() += 1);
-        Self { document, running: Running::new(document), shared }
+        Self { document, running: Running::new(document), shared, bare: false }
     }
 
     /// Its name, and where it runs when another has the same name.
@@ -826,7 +828,15 @@ impl<'a> Names<'a> {
         let way = self.running.way_down(&service.id);
         let names: Vec<String> =
             way.into_iter().rev().map(|t| self.plain(t)).filter(|n| !n.is_empty()).collect();
-        names.join(" › ")
+        match service.open_place() {
+            Some(name) if names.is_empty() => self.open(name),
+            _ => names.join(" › "),
+        }
+    }
+
+    /// A name that nobody has explained yet. A list that is read back has it as it was.
+    fn open(&self, name: &str) -> String {
+        if self.bare { name.to_owned() } else { format!("“{name}”, not known yet") }
     }
 
     fn address(&self, service: &Service) -> String {
@@ -849,9 +859,10 @@ impl<'a> Names<'a> {
         let one = |need: &nexmap_model::Need| {
             let names: Vec<String> =
                 need.any_of.iter().map(|t| self.of(t)).filter(|n| !n.is_empty()).collect();
-            match names.is_empty() {
-                true => format!("{} (missing)", purpose_of(need, self.document)),
-                false => names.join(" or "),
+            match (names.is_empty(), need.open_name()) {
+                (true, Some(name)) => self.open(name),
+                (true, None) => format!("{} (missing)", purpose_of(need, self.document)),
+                (false, _) => names.join(" or "),
             }
         };
         service.needs.iter().filter(|n| !n.is_optional()).map(one).collect::<Vec<_>>().join(", ")
@@ -964,6 +975,15 @@ pub(crate) fn after_a_power_cut(document: &Document) -> Vec<Vec<String>> {
     ask.back(&design).into_iter().enumerate().map(row).collect()
 }
 
+/// What to know of that order: services that need each other, and wishes that cannot be met.
+pub(crate) fn about_the_order(document: &Document) -> Option<String> {
+    let design = Design::new(document);
+    let ask = Ask::new(&design, &[Key::Mains])?;
+    let all: Vec<String> =
+        [ask.wish_words(&design), ask.circle_words(&design)].into_iter().flatten().collect();
+    (!all.is_empty()).then(|| all.join(" "))
+}
+
 /// What takes the most with it, the worst first.
 pub(crate) fn heaviest(document: &Document, most: usize) -> Vec<Vec<String>> {
     let design = Design::new(document);
@@ -995,6 +1015,8 @@ pub fn table(document: &Document) -> Export {
         "backup",
         "backup_to",
         "how_to_start",
+        "start_again",
+        "priority",
         "version",
         "image",
         "compose_project",
@@ -1002,7 +1024,7 @@ pub fn table(document: &Document) -> Export {
         "status",
         "notes",
     ];
-    let names = Names::new(document);
+    let names = Names { bare: true, ..Names::new(document) };
     let own = |text: &Option<String>| text.clone().unwrap_or_default();
     let ports = |s: &Service| {
         let one = |p: &nexmap_model::ServicePort| {
@@ -1035,6 +1057,8 @@ pub fn table(document: &Document) -> Export {
                 own(&s.backup),
                 names.all(&s.backup_to),
                 own(&s.start),
+                s.start_order.as_ref().map_or(String::new(), |o| o.as_str().to_owned()),
+                own(&s.priority),
                 own(&s.version),
                 own(&s.image),
                 own(&s.project),

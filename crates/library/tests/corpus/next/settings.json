@@ -1,0 +1,39 @@
+{
+  "nexmapSettings": 6,
+  "minReader": 2,
+  "look": "light",
+  "settings": {
+    "form": 6,
+    "minReader": 2,
+    "spark": "teal",
+    "density": "compact",
+    "text": "large",
+    "grid": "strong",
+    "snap": true,
+    "nameSize": "large",
+    "showAddresses": false,
+    "showLinkNames": false,
+    "showPorts": false,
+    "linkShape": "curved",
+    "linkArrow": "both",
+    "minimap": false,
+    "cableLengths": "system",
+    "kindColours": true,
+    "cablesByKind": false,
+    "cableKinds": {},
+    "services": true,
+    "floors": true,
+    "wheel": "zoom",
+    "zoomSpeed": 2.0,
+    "zoomReversed": true,
+    "sound": false,
+    "volume": 0.5,
+    "roomSounds": true,
+    "motion": "less",
+    "motionOff": false,
+    "deviceLooks": {},
+    "keys": {
+      "canvas::Fit": "ctrl-9"
+    }
+  }
+}

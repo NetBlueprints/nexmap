@@ -469,6 +469,7 @@ impl Plan {
     fn status(&self, cx: &App) -> Div {
         let muted = cx.theme().muted_foreground;
         let gaps: usize = self.design.gaps().iter().map(|gap| gap.which.len()).sum();
+        let gaps = gaps + self.document(cx).open_names().len();
         let (tone, said) = match gaps {
             _ if self.design.is_bare() => (Tone::Neutral, "Nothing runs here yet".to_owned()),
             0 => (Tone::Good, "All written down".to_owned()),

@@ -28,7 +28,7 @@ are stored in it, and nothing is ever fetched.
 
 Every object has an `id` that is text and never changes. Things refer to each other by it,
 never by name. The whole list of fields is in
-[`crates/model/tests/shape/14.txt`](../crates/model/tests/shape/14.txt), and their meaning in
+[`crates/model/tests/shape/15.txt`](../crates/model/tests/shape/15.txt), and their meaning in
 [`types.rs`](../crates/model/src/types.rs).
 
 A project with a password is an envelope around that object, encrypted:
@@ -57,6 +57,7 @@ A project with a password is an envelope around that object, encrypted:
 | 12 | `services`, `people` and `plugs`, and `batteryWh` on a UPS. All may be absent. |
 | 13 | On a device `hostname`, `system`, `hardware`, `pools` and `wifi`. On a port `taggedVlans`. On a link `poe`, `speedDown` and `speedUp`. On a VLAN and a subnet `mayReach`. On a service `publicName`, `reach`, `throughId`, `poolId` and `size`. A subnet whose `cidr` is empty. All may be absent. |
 | 14 | `floorPlans`, `roomOutlines` and `spots`. On a cable `estimatedFt` and `givenFt`: the length that NexMap estimated, or the one that somebody gave. Either counts only while `lengthFt` says the same, as an older version may change that and keep these. With neither, nobody knows which it is. On a service `project` and `container`: what a Compose file called them. All may be absent, and a file with nothing else of format 14 is written in an older one, which opens with these fields and keeps them. |
+| 15 | On a service `startOrder`, `priority`, `runsOnNamed` and `notNeeded`. On a need `named`. On a service and a device `workaround` and `steps`. All may be absent. |
 
 The id of a picture is `sha256-` and the hash of its bytes in hexadecimal. A picture whose hash is another is not shown. Whatever
 shows a picture refers to its id, and is named in `pictures_shown` in [`pictures.rs`](../crates/model/src/pictures.rs):
@@ -113,12 +114,29 @@ Of format 14:
 - All turns are in degrees clockwise. The turn of a spot says which way its front looks: 0 is down the
   sheet, 90 is to the left. Without it, nobody has said.
 
-A design is written in the lowest format that holds it: 8 to 14. 0.1.0 and 0.2.0 refuse
+Of format 15:
+
+- `named` of a need and `runsOnNamed` of a service are words from somebody's table that nobody has explained yet: what is
+  needed, or what it runs on. They count only while there is no answer, so while `anyOf` or `runsOn` is empty. An older
+  version may fill these and keep the name, which is then passed over. Whoever writes an answer takes the name out.
+  What is open like this is not known. It never counts as something that is there, or as something that is missing.
+- `startOrder` says when a service is started after a power cut: `first`, `soon` or `later`. It is a wish among things that do
+  not wait for each other, and never puts one before what it needs. A word that a version does not know is kept.
+- `priority` is the word of the table as it was written. Nothing reads it, so it may say something else than `startOrder`.
+- `workaround` is what people do until a thing is back, such as "Use the printer in the hall". `steps` is what somebody
+  does who is not technical, in order, to be ticked one after the other: 50 at most, of 500 characters. An empty one is not
+  written. Both are for the page that says what to do if something is gone, in the words of whoever looks after it. `start`
+  of a service is something else, the technical way to start it.
+- `notNeeded` has the kinds of need, as in `role`, that somebody has said a service does not have, so that nobody asks
+  again. A need of that kind takes the word out. A word that a version does not know is kept.
+
+A design is written in the lowest format that holds it: 8 to 15. 0.1.0 and 0.2.0 refuse
 every format above 8, and go on opening a design that has nothing newer. 0.3.0 to 0.5.0 open
 a file of format 12 and keep all of it, but show nothing of its services. 0.3.0 to 0.6.0 do the same with a file of format 13, and 0.3.0 to 0.7.3 with one of format 14:
 they say that a newer version saved it, show the diagram, the racks and the services as usual, and leave
 out Whereabouts. They write the plans, their pictures, the outlines and the spots back as they were. When a device
-is deleted there, its spot stays, and is passed over here. Their safe copy has no plans in it. 0.3.0 to 0.4.0 open
+is deleted there, its spot stays, and is passed over here. Their safe copy has no plans in it. 0.3.0 to 0.8.0
+open a file of format 15 and keep all of it, and show an open need as one that nothing fills. 0.3.0 to 0.4.0 open
 a file of format 10 and keep all of it, but show a device's ports without its parts, and
 count a cord for each feed and not for each supply. 0.3.0 to 0.5.0 open a file of format 11 and keep
 all of it, but do not show the logo. `format_of` in [`load.rs`](../crates/model/src/load.rs)

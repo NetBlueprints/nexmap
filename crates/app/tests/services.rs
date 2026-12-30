@@ -926,6 +926,60 @@ fn a_table_pasted_into_the_list_is_read_as_one(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, cx| v.text(cx)).trim(), "core: switch");
 }
 
+/// What stayed open in the import is listed in the plan. One answer counts wherever the name
+/// stands, and undo brings the name back with its question.
+#[gpui_kit::test]
+fn names_that_stayed_open_are_answered_later(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, Document::new("Table"));
+    bench.shell.update_in(cx, |s, window, cx| s.type_in(&TypeIn, window, cx));
+    settle(cx);
+    let table =
+        "Service\tRuns on\tNeeds\nPostfix\tbox1\t\nShop\tbox1\tmail server\nDesk\tbox1\tMail server; Quux\n";
+    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(table.into())));
+    press(cx, "secondary-v");
+    settle(cx);
+    cx.update(|window, cx| window.click("import-apply", cx));
+    settle(cx);
+    let names = |cx: &mut VisualTestContext| -> Vec<(String, usize)> {
+        let document = bench.document(cx);
+        document.open_names().into_iter().map(|n| (n.name.clone(), n.waiting().len())).collect()
+    };
+    assert_eq!(names(cx), [("mail server".to_owned(), 2), ("Quux".to_owned(), 1)]);
+    let said = bench.words(cx);
+    assert_eq!(said, "Added 3 services. 2 names are still open.");
+
+    // The list is in the panel at once, with everything that it could be.
+    click(cx, "plan-name-0");
+    type_in(cx, "postf");
+    press(cx, "enter");
+    assert_eq!(names(cx), [("Quux".to_owned(), 1)]);
+    let document = bench.document(cx);
+    let postfix = document.services.iter().find(|s| s.name == "Postfix").unwrap().id.clone();
+    let filled = document.services.iter().flat_map(|s| &s.needs).filter(|n| !n.any_of.is_empty());
+    let filled: Vec<_> = filled.map(|n| (n.any_of.clone(), n.named.clone())).collect();
+    assert_eq!(filled, vec![(vec![Target::service(postfix)], None); 2]);
+    press(cx, "secondary-z");
+    assert_eq!(names(cx).len(), 2, "undo brings the question back");
+    press(cx, "secondary-shift-z");
+    assert_eq!(names(cx).len(), 1, "and redo the answer");
+
+    // Answered by hand in any other way, the name goes as well.
+    let session = bench.session(cx);
+    session.update(cx, |session, cx| {
+        session.edit("By hand", cx, |document| {
+            let desk = document.services.iter().find(|s| s.name == "Desk").unwrap().id.clone();
+            let device = document.devices.iter().next().unwrap().id.clone();
+            document.services.update(desk.as_str(), |s| {
+                let open = s.needs.iter_mut().find(|n| n.named.is_some()).unwrap();
+                open.any_of.push(Target::device(device));
+            });
+        });
+    });
+    settle(cx);
+    assert!(names(cx).is_empty());
+    assert!(bench.document(cx).services.iter().flat_map(|s| &s.needs).all(|n| n.named.is_none()));
+}
+
 /// Nobody is held in the field: Shift and Tab goes back, Ctrl and Tab goes on, and so does
 /// Tab after Escape.
 #[gpui_kit::test]

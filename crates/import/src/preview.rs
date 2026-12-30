@@ -9,8 +9,8 @@ use nexmap_engine::fit::Plugged;
 use nexmap_engine::fit::check_link_among;
 use nexmap_model::{
     CanvasObject, Care, Device, DeviceType, Document, Face, Found, Id, Interface, Layer, Lifecycle, Link,
-    LinkMode, MAX_COORD, Need, Person, PortRef, RackCable, Service, ServicePort, Subnet, Target, Vlan, clear,
-    hidden, is_secret_name, secrets, secrets_in, without,
+    LinkMode, MAX_COORD, Need, Person, PortRef, RackCable, Service, ServicePort, StartOrder, Subnet, Target,
+    Vlan, clear, hidden, is_secret_name, secrets, secrets_in, without,
 };
 use serde::{Deserialize, Serialize};
 
@@ -52,8 +52,13 @@ pub enum DeviceValue {
 pub enum ServiceValue {
     Kind(String),
     RunsOn(Vec<Target>),
-    /// Beside those it has.
-    AddNeeds(Vec<Need>),
+    /// What the table says it runs on, while nobody has said what that is.
+    RunsOnNamed(String),
+    /// Beside those it has, and in the place of names that have an answer now.
+    AddNeeds {
+        needs: Vec<Need>,
+        settled: Vec<Id>,
+    },
     /// In the place of those that somebody has filled.
     Needs(Vec<Need>),
     Keepers(Vec<Id>),
@@ -61,6 +66,8 @@ pub enum ServiceValue {
     PublicName(String),
     Ports(Vec<ServicePort>),
     Status(Lifecycle),
+    StartOrder(StartOrder),
+    Priority(String),
     Notes(String),
 }
 
@@ -733,7 +740,9 @@ fn found_in(edit: &Edit) -> Vec<Found> {
             ServiceValue::Address(t) => text("address", t),
             ServiceValue::PublicName(t) => text("name", t),
             ServiceValue::Notes(t) => text("notes", t),
-            ServiceValue::AddNeeds(all) | ServiceValue::Needs(all) => secrets_in(all, care),
+            ServiceValue::RunsOnNamed(t) => text("runsOnNamed", t),
+            ServiceValue::Priority(t) => text("priority", t),
+            ServiceValue::AddNeeds { needs: all, .. } | ServiceValue::Needs(all) => secrets_in(all, care),
             _ => Vec::new(),
         },
         Edit::SetLink { .. } => Vec::new(),
@@ -780,7 +789,11 @@ fn cleared(edit: &Edit, keep: impl Fn(&Found) -> bool) -> Option<Edit> {
                 ServiceValue::Address(t) => ServiceValue::Address(text("address", t)?),
                 ServiceValue::PublicName(t) => ServiceValue::PublicName(text("name", t)?),
                 ServiceValue::Notes(t) => ServiceValue::Notes(text("notes", t)?),
-                ServiceValue::AddNeeds(all) => ServiceValue::AddNeeds(clear(all, care, keep)?),
+                ServiceValue::RunsOnNamed(t) => ServiceValue::RunsOnNamed(text("runsOnNamed", t)?),
+                ServiceValue::Priority(t) => ServiceValue::Priority(text("priority", t)?),
+                ServiceValue::AddNeeds { needs, settled } => {
+                    ServiceValue::AddNeeds { needs: clear(needs, care, keep)?, settled: settled.clone() }
+                }
                 ServiceValue::Needs(all) => ServiceValue::Needs(clear(all, care, keep)?),
                 _ => return None,
             };
@@ -799,10 +812,15 @@ impl ServiceValue {
                 said("kind");
                 own.kind = Some(kind);
             }
-            Self::RunsOn(all) => own.runs_on = all,
-            Self::AddNeeds(all) => own.needs.extend(all),
+            Self::RunsOn(all) => (own.runs_on, own.runs_on_named) = (all, None),
+            Self::RunsOnNamed(name) => own.runs_on_named = Some(name),
+            Self::AddNeeds { needs, settled } => {
+                own.needs.retain(|n| !settled.contains(&n.id));
+                own.needs.extend(needs);
+            }
             Self::Needs(all) => {
-                own.needs.retain(|n| n.any_of.is_empty() || n.suggested == Some(true));
+                let is_open = |n: &Need| n.any_of.is_empty() && n.named.is_none();
+                own.needs.retain(|n| is_open(n) || n.suggested == Some(true));
                 own.needs.extend(all);
             }
             Self::Keepers(all) => own.keepers = all,
@@ -810,6 +828,8 @@ impl ServiceValue {
             Self::PublicName(text) => own.public_name = Some(text),
             Self::Ports(all) => own.ports = all,
             Self::Status(status) => own.status = Some(status),
+            Self::StartOrder(order) => own.start_order = Some(order),
+            Self::Priority(text) => own.priority = Some(text),
             Self::Notes(text) => own.notes = Some(text),
         }
     }
