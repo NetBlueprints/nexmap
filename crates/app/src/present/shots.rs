@@ -64,6 +64,14 @@ pub fn shots() -> Vec<Shot> {
     let plan = Begin::Plan(nexmap_running::plan::Arranged::ByMachine);
     shots.extend(Shot::both("present-plan", 1600., 900., runs(plan.clone())));
     shots.extend(Shot::both("present-plan-small", 880., 600., runs(plan)));
+    let floors = |window: &mut Window, cx: &mut App| -> AnyView {
+        cx.set_reduce_motion(true);
+        let document = nexmap_ground::samples::drawn();
+        let begin = Begin::Floor("plan".into());
+        cx.new(|cx| Presentation::new(&document, Projection::Flat, None, &begin, window, cx)).into()
+    };
+    shots.extend(Shot::both("present-floor", 1600., 900., floors));
+    shots.extend(Shot::both("present-floor-small", 880., 600., floors));
     shots.extend(Shot::both("present-rooms", 1600., 900., runs(Begin::Rooms(0))));
     shots
 }

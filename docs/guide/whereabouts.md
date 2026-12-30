@@ -124,6 +124,14 @@ The blue shape in front of a camera is only its direction. It does not show how 
 
 The details at the right are the same as beside the diagram, with where it stands above them. **On the diagram** or **Open in Racks** goes to where it is drawn, as **Show where it is drawn** does in the menu of a right click, and **Take off** takes it off the plan.
 
+## Print it, hand it over, show it
+
+**Export** begins with the floor that is open, as a PDF, PNG or SVG with a scale bar and a legend. See [Floor plan](export.md#floor-plan). The [handoff package](export.md#handoff-package) has all floors in one PDF. A sheet, a documentation and an interactive page do not have the floors, and say so.
+
+Of a page under a floor, only the part that is shown ever goes into such a file.
+
+To show the floors on the whole screen, [present](present.md) them with <kbd>F5</kbd>.
+
 ## Look around
 
 Pan and zoom as on the diagram. **Fit to window** (<kbd>F</kbd>) shows all of the floor. **The next floor** and **The floor before** are <kbd>Page Down</kbd> and <kbd>Page Up</kbd>. Drag the floors in the list to put them in order.

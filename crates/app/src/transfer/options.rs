@@ -10,12 +10,14 @@ use gpui_kit::{
 use nexmap_export::{
     Export,
     config::Syntax,
+    floors,
     labels::{self, Fields, SheetSize, Style},
     pages::Pages,
     racks::leaves_out,
     sheet::Paper,
 };
-use nexmap_model::{LocationKind, look_like};
+use nexmap_ground::plans;
+use nexmap_model::{Id, LocationKind, look_like};
 use nexmap_plan::{colour::ColourBy, sites::Level};
 use nexmap_running::plan::Arranged;
 
@@ -70,6 +72,26 @@ impl ExportWindow {
                         .small()
                         .label("Take the whole design")
                         .on_click(cx.listener(|this, _, _, cx| this.choose(Kind::Sheet, cx))),
+                );
+            out.push(field("What is in it", own, cx).into_any_element());
+        }
+        // These tell of the whole design, so nobody would miss the floors before it is handed over.
+        let whole = matches!(kind, Kind::Pdf | Kind::Viewer | Kind::Documentation | Kind::Sheet);
+        if whole && !self.design.floor_plans.is_empty() {
+            let own = div()
+                .debug_selector(|| "export-no-floors".into())
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_1p5()
+                .child(quiet("The floor plans are not in it. They have a file of their own.", cx))
+                .child(
+                    Button::new("export-floors")
+                        .debug_selector(|| "export-floors".into())
+                        .outline()
+                        .small()
+                        .label("Take the floor plans")
+                        .on_click(cx.listener(|this, _, _, cx| this.choose(Kind::Floor, cx))),
                 );
             out.push(field("What is in it", own, cx).into_any_element());
         }
@@ -135,7 +157,8 @@ impl ExportWindow {
         }
         let page = kind == Kind::Pdf
             || kind == Kind::InstallPacket
-            || (matches!(kind, Kind::RackDrawing | Kind::Plan) && c.rack_picture == RackPicture::Pdf);
+            || (matches!(kind, Kind::RackDrawing | Kind::Plan | Kind::Floor)
+                && c.rack_picture == RackPicture::Pdf);
         match kind {
             Kind::Diagram => {
                 let types = [(Picture::Png, "PNG"), (Picture::Jpg, "JPG"), (Picture::Svg, "SVG")];
@@ -145,7 +168,7 @@ impl ExportWindow {
                         .into_any_element(),
                 );
             }
-            Kind::RackDrawing | Kind::Plan | Kind::Sheet => {
+            Kind::RackDrawing | Kind::Plan | Kind::Floor | Kind::Sheet => {
                 let types = [(RackPicture::Pdf, "PDF"), (RackPicture::Png, "PNG"), (RackPicture::Svg, "SVG")];
                 let choose = Self::pick(cx, |c, v| c.rack_picture = v);
                 out.push(
@@ -192,6 +215,9 @@ impl ExportWindow {
         }
         if kind == Kind::Plan {
             self.plan_options(&mut out, cx);
+        }
+        if kind == Kind::Floor {
+            self.one_floor_options(&mut out, cx);
         }
         if kind == Kind::Sheet {
             let choose = Self::pick(cx, |c, v| c.sheet_paper = v);
@@ -269,7 +295,7 @@ impl ExportWindow {
             );
         }
         let sized = (kind == Kind::Diagram && c.picture != Picture::Svg)
-            || (matches!(kind, Kind::RackDrawing | Kind::Plan | Kind::Sheet)
+            || (matches!(kind, Kind::RackDrawing | Kind::Plan | Kind::Floor | Kind::Sheet)
                 && c.rack_picture == RackPicture::Png)
             || (kind == Kind::InstallPacket && c.packet_png)
             || kind == Kind::Package;
@@ -524,6 +550,92 @@ impl ExportWindow {
         );
     }
 
+    /// Which floor, and what is on it.
+    fn one_floor_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
+        let c = &self.choices;
+        let paper = c.rack_picture == RackPicture::Pdf;
+        let floors = plans::in_order(&self.design);
+        if floors.len() > 1 {
+            let mut picks: Vec<(Option<Id>, SharedString)> = Vec::new();
+            if paper {
+                picks.push((None, format!("All {} floors", floors.len()).into()));
+            }
+            picks.extend(
+                floors.iter().map(|p| (Some(p.id.clone()), plans::told_apart(&self.design, p).into())),
+            );
+            // A picture has one, so it is the first when none was chosen.
+            let now =
+                if paper { c.floor.clone() } else { floors::inside(&self.design, &c.floors(), false).pop() };
+            let choose = Self::pick(cx, |c, v| c.floor = v);
+            let left = floors::left_out(&self.design, &c.floors(), paper);
+            let own = div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_1p5()
+                .child(menu("floor", "Floor", &now, picks, choose))
+                .when_some(floors::say_left_out(&left), |el, words| {
+                    let all = Self::pick(cx, |c, ()| (c.floor, c.rack_picture) = (None, RackPicture::Pdf));
+                    el.child(div().debug_selector(|| "floors-left-out".into()).child(quiet(words, cx))).child(
+                        Button::new("export-all-floors")
+                            .debug_selector(|| "export-all-floors".into())
+                            .outline()
+                            .small()
+                            .label(if paper { "Take all floors" } else { "Take all floors as a PDF" })
+                            .on_click(move |_, window, cx| all((), window, cx)),
+                    )
+                });
+            out.push(field("Floor", own, cx).into_any_element());
+        }
+        let waiting = nexmap_ground::placing::not_placed(&self.design, None, None);
+        let waiting = waiting.iter().filter(|w| !w.nowhere).count();
+        if waiting > 0 {
+            let words = match waiting {
+                1 => "One thing has no place on a floor yet, so it is not in it.".to_owned(),
+                n => format!("{n} things have no place on a floor yet, so they are not in it."),
+            };
+            out.push(quiet(words, cx).into_any_element());
+        }
+        let pictures = self.design.floor_plans.iter().any(|p| p.picture.is_some());
+        let shown = div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(eyebrow("Show", cx))
+            .child(toggle("names", "Names", c.labels, cx, Self::pick(cx, |c, v| c.labels = v)))
+            .when(!c.labels, |el| {
+                el.child(quiet(
+                    "Each thing says only what kind it is. Rooms and floors have no names either.",
+                    cx,
+                ))
+            })
+            .when(pictures, |el| {
+                let choose = Self::pick(cx, |c, v| c.floor_picture = v);
+                el.child(toggle("floor-picture", "The plan under it", c.floor_picture, cx, choose))
+            })
+            .when(pictures && c.floor_picture, |el| {
+                if c.labels {
+                    el.child(quiet("Only the part that a floor shows is in the file.", cx))
+                } else {
+                    let words =
+                        "What is written on the plan can still be read, such as a name or an address.";
+                    el.child(remark(Tone::Warning, words, cx))
+                }
+            });
+        out.push(shown.into_any_element());
+        if self.unscaled(paper) {
+            let words = "A floor without a scale says \u{201c}Not to scale\u{201d} where the others have a scale bar.";
+            out.push(quiet(words, cx).into_any_element());
+        }
+    }
+
+    /// Whether one of the floors that are taken has no scale.
+    fn unscaled(&self, paper: bool) -> bool {
+        let inside = floors::inside(&self.design, &self.choices.floors(), paper);
+        let plans = inside.iter().filter_map(|id| self.design.floor_plans.get(id.as_str()));
+        plans.into_iter().any(|p| p.metres_per_unit.is_none_or(|m| m <= 0.))
+    }
+
     /// Where things stand is left out of a safe copy unless somebody says otherwise.
     fn floor_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
         let c = &self.choices;
@@ -575,7 +687,11 @@ impl ExportWindow {
             Sealed::Unread(why) => remark(Tone::Bad, why.clone(), cx).into_any_element(),
         });
         if self.design.floor_plans.iter().any(|p| p.picture.is_some()) {
-            let words = "The project file in it has the floor plans with their whole pages, also what a floor does not show.";
+            let words = if matches!(c.sealed, Sealed::Protected(_)) {
+                "The project file in it has the floor plans with their whole pages, also what a floor does not show."
+            } else {
+                "Of the page under a floor, only the part that is shown goes along."
+            };
             out.push(quiet(words, cx).into_any_element());
         }
     }

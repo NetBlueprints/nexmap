@@ -1990,6 +1990,14 @@ impl Shell {
                 if running.face() == Face::Sheet { transfer::Kind::Sheet } else { transfer::Kind::Plan };
             return Start { kind: Some(kind), arranged, ..Start::default() };
         }
+        if let (Side::Floors, Some(floors)) = (design.showing, &design.floors) {
+            let floor = floors.read(cx).floor().cloned();
+            return Start {
+                kind: floor.is_some().then_some(transfer::Kind::Floor),
+                floor,
+                ..Start::default()
+            };
+        }
         let diagram = design.diagram.read(cx);
         let canvas = diagram.canvas().read(cx);
         let projection = match canvas.plane() {

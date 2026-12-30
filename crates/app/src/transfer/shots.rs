@@ -116,6 +116,14 @@ fn open(kind: Kind, transfer: &mut Transfer, window: &mut Window, cx: &mut Conte
     transfer.export(super::Start { kind: Some(kind), ..Default::default() }, window, cx);
 }
 
+/// An office with a second floor that is not drawn yet.
+fn two_floors() -> Document {
+    let mut doc = nexmap_ground::samples::drawn();
+    let size = nexmap_ground::plans::Start::Sized { width: 20., height: 12. };
+    let _ = nexmap_ground::plans::add(&mut doc, Some(&"upper".into()), size);
+    doc
+}
+
 /// Ten sites, each by itself.
 fn sites_tidy() -> Document {
     let mixed = sites::example::enterprise();
@@ -233,6 +241,20 @@ pub fn shots() -> Vec<Shot> {
     });
     add("safe-copy", WIDE, harbour, Plain, |t, w, cx| open(Kind::SafeCopy, t, w, cx));
     let floors = nexmap_ground::samples::drawn as fn() -> Document;
+    add("floor", WIDE, floors, Plain, |t, w, cx| open(Kind::Floor, t, w, cx));
+    add("floor-small", SMALL, two_floors, Plain, |t, w, cx| {
+        open(Kind::Floor, t, w, cx);
+        choose(t, cx, |c| c.rack_picture = super::formats::RackPicture::Png);
+    });
+    add("floor-two", WIDE, two_floors, Plain, |t, w, cx| {
+        t.export(
+            super::Start { kind: Some(Kind::Floor), floor: Some("plan".into()), ..Default::default() },
+            w,
+            cx,
+        );
+        choose(t, cx, |c| c.labels = false);
+    });
+    add("sheet-floors", WIDE, floors, Plain, |t, w, cx| open(Kind::Sheet, t, w, cx));
     add("safe-copy-floors", WIDE, floors, Plain, |t, w, cx| open(Kind::SafeCopy, t, w, cx));
     add("safe-copy-pictures", WIDE, floors, Plain, |t, w, cx| {
         open(Kind::SafeCopy, t, w, cx);

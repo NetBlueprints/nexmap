@@ -20,6 +20,7 @@ use nexmap_export::{
     diagram::{self, DiagramOptions, Scope},
     document::{self, Outline},
     file_name,
+    floors::{self, FloorOptions},
     labels::{self, CustomSheet, Fields, Job, JobOptions, LabelScope, Sheet, Stock, Style},
     logo::Mark,
     onesheet::{self, SheetOptions},
@@ -63,6 +64,8 @@ pub enum Kind {
     SafeCopy,
     /// The plan of what runs, as a picture or a PDF.
     Plan,
+    /// Where things stand, floor by floor.
+    Floor,
     Services,
     /// The whole design as one page, or a few.
     Sheet,
@@ -72,7 +75,7 @@ pub enum Kind {
 
 /// Kinds by what a person is after.
 pub const GROUPS: [(&str, &[Kind]); 5] = [
-    ("Picture", &[Kind::Diagram, Kind::RackDrawing, Kind::Plan]),
+    ("Picture", &[Kind::Diagram, Kind::RackDrawing, Kind::Plan, Kind::Floor]),
     ("Document", &[Kind::Sheet, Kind::Pdf, Kind::Viewer, Kind::Documentation, Kind::InstallPacket]),
     (
         "Data",
@@ -119,6 +122,7 @@ impl Kind {
             Self::Package => "Handoff package",
             Self::SafeCopy => "Safe copy",
             Self::Plan => crate::running::name(),
+            Self::Floor => "Floor plan",
             Self::Services => "Services",
             Self::Sheet => "Sheet",
             Self::TypedList => "Typed list",
@@ -146,6 +150,7 @@ impl Kind {
             Self::Package => "Everything about the project in one ZIP.",
             Self::SafeCopy => "The same design without its identity, to share with a vendor or a forum.",
             Self::Plan => "What runs where, and what it needs, as a picture or for printing.",
+            Self::Floor => "Where things stand, with a scale bar and a legend. A PDF has every floor.",
             Self::Sheet => {
                 "The whole design on one page, for somebody who has never seen it. A large one has more pages."
             }
@@ -175,6 +180,7 @@ impl Kind {
             Self::Package => Icon::Archive,
             Self::SafeCopy => Icon::Redact,
             Self::Plan => Icon::Isometric,
+            Self::Floor => Icon::Location,
             Self::Services => Icon::Server,
             Self::Sheet => Icon::Docs,
             Self::TypedList => Icon::Keyboard,
@@ -203,6 +209,7 @@ impl Kind {
             | Self::Package
             | Self::SafeCopy
             | Self::Plan
+            | Self::Floor
             | Self::Sheet
             | Self::TypedList
             | Self::Services => Cut::Whole,
@@ -214,6 +221,7 @@ impl Kind {
     pub fn is_for(self, design: &Document) -> bool {
         match self {
             Self::Plan | Self::Services => !design.services.is_empty(),
+            Self::Floor => !design.floor_plans.is_empty(),
             Self::Sheet | Self::TypedList => !onesheet::is_empty(design),
             _ => true,
         }
@@ -380,6 +388,10 @@ pub struct Choices {
     pub arranged: Arranged,
     /// The Sheet is laid out for its paper, and reads best on a large one.
     pub sheet_paper: Paper,
+    /// Which floor. `None` is all of them in a PDF, and the first as a picture.
+    pub floor: Option<Id>,
+    /// The page or the drawing that lies under a floor.
+    pub floor_picture: bool,
 }
 
 impl Default for Choices {
@@ -434,6 +446,8 @@ impl Default for Choices {
             logo: true,
             arranged: Arranged::ByMachine,
             sheet_paper: Paper::A3,
+            floor: None,
+            floor_picture: true,
         }
     }
 }
@@ -537,6 +551,18 @@ impl Choices {
         }
     }
 
+    pub fn floors(&self) -> FloorOptions {
+        FloorOptions {
+            floor: self.floor.clone(),
+            names: self.labels,
+            picture: self.floor_picture,
+            paper: self.paper,
+            unit: self.unit,
+            date: self.date.clone(),
+            author: self.author.clone(),
+        }
+    }
+
     fn sheet(&self) -> SheetOptions {
         SheetOptions {
             paper: self.sheet_paper,
@@ -600,6 +626,7 @@ impl Choices {
             | Kind::InstallPacket
             | Kind::Package
             | Kind::Plan
+            | Kind::Floor
             | Kind::Sheet => design.has_logo(),
             _ => false,
         }
@@ -608,7 +635,7 @@ impl Choices {
     /// Whether names are left out of the drawing. Whose it is goes with them.
     pub fn hides_names(&self) -> bool {
         match self.kind {
-            Kind::Diagram | Kind::Pdf | Kind::Plan => !self.labels,
+            Kind::Diagram | Kind::Pdf | Kind::Plan | Kind::Floor => !self.labels,
             Kind::RackDrawing => !self.names,
             _ => false,
         }
@@ -631,6 +658,7 @@ impl Choices {
             Kind::InstallPacket if self.packet_png => true,
             Kind::RackDrawing | Kind::InstallPacket => design.racks.len() > 12,
             Kind::Plan => design.services.len() > 300,
+            Kind::Floor => design.floor_plans.len() > 3 || design.spots.len() > 1000,
             Kind::Sheet => design.devices.len() + design.services.len() > 2000,
             Kind::Labels => design.rack_cables.len() > 1500,
             _ => false,
@@ -648,6 +676,9 @@ impl Choices {
         match self.kind {
             Kind::Plan | Kind::Services if design.services.is_empty() => {
                 Some(("Nothing runs here yet", "Add a service to a machine. It will show here."))
+            }
+            Kind::Floor if design.floor_plans.is_empty() => {
+                Some(("There are no floors yet", "Add a floor to the project. It will show here."))
             }
             Kind::Diagram | Kind::Pdf | Kind::Viewer if !design.services.is_empty() && !design.is_drawn() => {
                 Some(("Nothing is on the diagram yet", "What runs on the machines has a picture of its own."))
@@ -699,6 +730,33 @@ fn safe(design: &Document, choices: &Choices) -> Redacted {
         keep_floor_pictures: pictures,
     };
     if pictures { redact(&crate::ground::only_shown(design), options) } else { redact(design, options) }
+}
+
+/// Whether some floor shows only a part of its page.
+fn crops(design: &Document) -> bool {
+    design.floor_plans.iter().any(|p| nexmap_ground::plans::is_cropped(design, p))
+}
+
+/// The design with only what is shown of the pages under these floors. The other floors have none
+/// at all, as nobody would see it. Also says of which floors the picture could not be cut.
+fn floors_cut(design: &Document, choices: &Choices, floors: &[Id]) -> (Document, Vec<String>) {
+    let mut out = design.clone();
+    for plan in design.floor_plans.iter() {
+        if !choices.floor_picture || !floors.contains(&plan.id) {
+            out.floor_plans.update(plan.id.as_str(), |p| p.picture = None);
+        }
+    }
+    let before: Vec<Id> =
+        out.floor_plans.iter().filter(|p| p.picture.is_some()).map(|p| p.id.clone()).collect();
+    let out = crate::ground::only_shown(&out);
+    let lost =
+        before.iter().filter_map(|id| out.floor_plans.get(id.as_str()).filter(|p| p.picture.is_none()));
+    let lost = lost.map(|p| nexmap_ground::plans::told_apart(design, p));
+    let lost = lost.map(|name| {
+        format!("The picture under {name} could not be cut to what is shown, so it is left out.")
+    });
+    let lost = lost.collect();
+    (out, lost)
 }
 
 /// Makes the finished file.
@@ -762,6 +820,17 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
                 RackPicture::Pdf => services::pdf(design, &options),
             }
         }
+        Kind::Floor => {
+            let (options, paper) = (choices.floors(), choices.rack_picture == RackPicture::Pdf);
+            let (own, lost) = floors_cut(design, choices, &floors::inside(design, &options, paper));
+            let mut made = match choices.rack_picture {
+                RackPicture::Png => floors::png(&own, &options, scale).map_err(words)?,
+                RackPicture::Svg => floors::svg(&own, &options).map_err(words)?,
+                RackPicture::Pdf => floors::pdf(&own, &options),
+            };
+            made.notes.extend(lost);
+            made
+        }
         Kind::Sheet => match choices.rack_picture {
             RackPicture::Png => onesheet::png(design, &choices.sheet(), scale).map_err(words)?,
             RackPicture::Svg => onesheet::svg(design, &choices.sheet()),
@@ -772,8 +841,11 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
             .ok_or("There is nothing to label here. Pick another kind of label or another rack.")?,
         Kind::Package => {
             let project = match &choices.sealed {
-                // The project itself is always all of it.
-                Sealed::Plain if bare.is_some() => {
+                // The project itself is always all of it, but for what a floor does not show of its
+                // page: that is for nobody else.
+                Sealed::Plain if bare.is_some() || crops(whole) => {
+                    let shown = crops(whole).then(|| crate::ground::only_shown(whole));
+                    let whole = shown.as_ref().unwrap_or(whole);
                     Some(to_json(whole).map_err(|e| e.to_string())?.into_bytes())
                 }
                 Sealed::Plain => None,
@@ -788,7 +860,8 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
                 unit: choices.unit,
                 project,
             };
-            package::handoff(design, &options).map_err(words)?
+            let shown = crops(design).then(|| crate::ground::only_shown(design));
+            package::handoff(shown.as_ref().unwrap_or(design), &options).map_err(words)?
         }
         Kind::SafeCopy => {
             let copy = safe(design, choices).document;
@@ -1009,6 +1082,31 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
                 }),
             }
         }
+        Kind::Floor if choices.rack_picture == RackPicture::Pdf => {
+            let options = choices.floors();
+            let all = floors::inside(design, &options, true);
+            let at = choices.page.min(all.len().saturating_sub(1));
+            let (own, lost) = floors_cut(design, choices, all.get(at..=at).unwrap_or_default());
+            let made = floors::preview(&own, &options, at, PREVIEW).map_err(|e| e.to_string())?;
+            let mut notes = made.notes;
+            notes.extend(lost);
+            View::Pages {
+                shown: Shown::png(made.png).ok_or("The preview could not be drawn.")?,
+                paper: Some(made.ratio as f32),
+                pages: Arc::new(made.pages),
+                at: made.at,
+                notes,
+            }
+        }
+        Kind::Floor => {
+            let options = choices.floors();
+            let (own, _) = floors_cut(design, choices, &floors::inside(design, &options, false));
+            let view = floors::draw(&own, &options).view;
+            let scale = (PREVIEW / view.width.max(view.height).max(1.)).clamp(0.01, 2.);
+            let made = floors::png(&own, &options, scale).map_err(|e| e.to_string())?;
+            let shown = Shown::png(made.bytes).ok_or("The preview could not be drawn.")?;
+            View::Picture { shown, paper: None, caption: None, papers: Vec::new() }
+        }
         Kind::Sheet => {
             let paged = choices.rack_picture == RackPicture::Pdf;
             let options = choices.sheet();
@@ -1198,6 +1296,10 @@ fn contents(design: &Document, choices: &Choices) -> Vec<(SharedString, SharedSt
         let what = services.into_iter().chain(hosts).collect::<Vec<_>>().join(" and ");
         files.push(("services.csv, .svg, .pdf".into(), format!("{what}: a list and the plan").into()));
     }
+    if !design.floor_plans.is_empty() {
+        let floors = count(design.floor_plans.len(), "floor", "floors");
+        files.push(("floor-plans.pdf".into(), format!("{floors}, with what stands there").into()));
+    }
     if !design.invariants.is_empty() || !design.custom_rules.is_empty() {
         files.push(("rules.csv".into(), "Your rules, and whether each holds".into()));
     }
@@ -1276,6 +1378,50 @@ mod tests {
     use nexmap_plan::templates;
 
     use super::*;
+
+    #[test]
+    fn a_floor_goes_out_with_only_what_it_shows_of_its_page() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let secret = ["Fictitious", "Holdings"].join("-");
+        let mut design = nexmap_ground::samples::drawn();
+        let page = nexmap_ground::samples::page(&nexmap_ground::samples::office(), "plan", &secret);
+        let href = format!("data:image/svg+xml;base64,{}", STANDARD.encode(page));
+        let page = nexmap_ground::picture::keep(&href, 42000., 29700.).unwrap();
+        design.add_picture(&page);
+        design.floor_plans.update("plan", |p| p.picture.as_mut().unwrap().picture_id = page.id.clone());
+        // Without the foot of the page, where the title is.
+        let part = nexmap_model::Rect { x: 0., y: 0., width: 2100., height: 1330. };
+        nexmap_ground::plans::crop(&mut design, &"plan".into(), part).unwrap();
+        assert!(crops(&design));
+        let holds = |bytes: &[u8]| {
+            let text = String::from_utf8_lossy(bytes).into_owned();
+            let inside = text.split("base64,").skip(1).any(|part| {
+                let own: String =
+                    part.chars().take_while(|c| c.is_ascii_alphanumeric() || "+/=".contains(*c)).collect();
+                nexmap_picture::embedded(&format!("data:image/svg+xml;base64,{own}"))
+                    .is_some_and(|b| String::from_utf8_lossy(&b).contains(&secret))
+            });
+            inside || text.contains(&secret)
+        };
+        assert!(holds(to_json(&design).unwrap().as_bytes()), "the project keeps the whole page");
+        for (kind, rack_picture) in [
+            (Kind::Floor, RackPicture::Svg),
+            (Kind::Floor, RackPicture::Pdf),
+            (Kind::Package, RackPicture::Pdf),
+        ] {
+            let choices = Choices { kind, rack_picture, scale: 1, configs: false, ..Default::default() };
+            let made = make(&design, &choices).unwrap();
+            assert!(!holds(&made.bytes), "{kind:?}");
+            if kind == Kind::Package {
+                let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&made.bytes)).unwrap();
+                let mut project = Vec::new();
+                std::io::Read::read_to_end(&mut zip.by_name("project.nexmap").unwrap(), &mut project)
+                    .unwrap();
+                assert!(!holds(&project), "the file in the package");
+                assert!(String::from_utf8_lossy(&project).contains("floorPlans"));
+            }
+        }
+    }
 
     fn office() -> Document {
         templates::build("small-office").unwrap()

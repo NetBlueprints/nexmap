@@ -617,7 +617,10 @@ impl Shell {
         let (projection, seen) = (canvas.projection(), canvas.window_size());
         // It begins with what is on the screen.
         let begin = match design.showing {
-            Side::Diagram | Side::Floors => None,
+            Side::Diagram => None,
+            Side::Floors => {
+                design.floors.as_ref().and_then(|f| f.read(cx).floor().cloned()).map(Begin::Floor)
+            }
             Side::Racks => {
                 design.racks.as_ref().and_then(|r| r.read(cx).current_rack().cloned()).map(Begin::Rack)
             }

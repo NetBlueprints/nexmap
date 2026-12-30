@@ -11,6 +11,7 @@ use crate::{
     Export, ExportError, config, csv,
     diagram::{self, DiagramOptions, Scope},
     document::{self, is_only_racks},
+    floors::{self, FloorOptions},
     names::{self, line, plural},
     onesheet::{self, SheetOptions},
     pages::{self, Pages, PdfOptions},
@@ -175,6 +176,17 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
         add("services.csv", services::table(document));
         add("services.svg", services::svg(document, &plan));
         add("services.pdf", services::pdf(document, &plan));
+    }
+    if !document.floor_plans.is_empty() {
+        let floors = FloorOptions {
+            paper: options.paper,
+            unit: options.unit,
+            names: diagram.labels,
+            date: diagram.date.clone(),
+            author: diagram.author.clone(),
+            ..FloorOptions::default()
+        };
+        add("floor-plans.pdf", floors::pdf(drawn, &floors));
     }
     if !document.invariants.is_empty() || !document.custom_rules.is_empty() {
         add("rules.csv", csv::rules(document));

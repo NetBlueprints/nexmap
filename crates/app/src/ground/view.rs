@@ -186,6 +186,8 @@ pub struct Floors {
     pub(super) panel_scroll: ScrollHandle,
     /// What is chosen is to be brought into sight once its place is known.
     pub(super) follow: bool,
+    /// Shown to other people: only the floor, and nothing that could be changed.
+    pub(super) bare: bool,
     _events: Vec<Subscription>,
 }
 
@@ -202,6 +204,19 @@ impl Floors {
     pub fn alone(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let analysis = cx.new(|cx| Analysis::new(session.clone(), cx));
         Self::new(session, analysis, window, cx)
+    }
+
+    /// The floors by themselves, to show them to other people.
+    pub fn to_show(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self { bare: true, ..Self::alone(session, window, cx) }
+    }
+
+    /// Shows all of a floor, for that.
+    pub fn present(&mut self, plan: &Id, cx: &mut Context<Self>) {
+        self.show_floor_quietly(Some(plan.clone()));
+        self.fits = true;
+        self.settle(cx);
+        cx.notify();
     }
 
     pub fn new(
@@ -325,6 +340,7 @@ impl Floors {
             list_scroll: UniformListScrollHandle::new(),
             panel_scroll: ScrollHandle::new(),
             follow: false,
+            bare: false,
             _events: events,
         };
         this.refresh(cx);

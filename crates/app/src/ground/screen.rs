@@ -554,6 +554,9 @@ fn more(menu: PopupMenu) -> PopupMenu {
 
 impl Render for Floors {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.bare {
+            return div().size_full().child(Self::painted(cx.entity())).into_any_element();
+        }
         let width = f32::from(window.viewport_size().width);
         let (list, panel) = self.sides(width);
         let list = list.then(|| self.shelf(window, cx));
@@ -583,6 +586,7 @@ impl Render for Floors {
             .child(header)
             .child(div().flex_1().min_h_0().flex().children(list).child(stage).children(panel))
             .child(self.status(cx))
+            .into_any_element()
     }
 }
 

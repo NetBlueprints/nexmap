@@ -11,10 +11,12 @@ use gpui_kit::{
 use nexmap_app::{
     editor,
     ground::{Floors, Tool},
-    home, rack,
+    home,
+    present::Step,
+    rack,
     shell::{self, Shell, Side, Then},
     store::Store,
-    transfer,
+    transfer::{self, Kind},
 };
 use nexmap_ground::{plans, samples};
 use nexmap_images::worker;
@@ -926,4 +928,48 @@ fn a_link_leads_to_the_floor_from_every_side_and_back_again(cx: &mut TestAppCont
     where_it_stands(cx);
     assert_eq!(floors.read_with(cx, |f, _| f.holding().cloned()), Some(device("screen")));
     assert!(!session.read_with(cx, |s, _| s.has_unsaved_changes()));
+}
+
+#[gpui_kit::test]
+fn a_floor_is_exported_and_presented(cx: &mut TestAppContext) {
+    let mut design = samples::office();
+    let size = nexmap_ground::plans::Start::Sized { width: 20., height: 12. };
+    let upper = nexmap_ground::plans::add(&mut design, Some(&"upper".into()), size).unwrap();
+    let (bench, cx) = open(cx, design);
+    let floors = bench.floors(cx);
+    floors.update(cx, |f, cx| f.show_floor(&upper, cx));
+    settle(cx);
+
+    // It begins with the floor that is open, and says which is not in it.
+    press(cx, "secondary-e");
+    let transfer = bench.shell.read_with(cx, |s, _| s.transfer().clone());
+    let window = transfer.read_with(cx, |t, _| t.export_window().cloned()).unwrap();
+    let chosen = |cx: &mut VisualTestContext| {
+        window.read_with(cx, |w, _| (w.choices().kind, w.choices().floor.clone()))
+    };
+    assert_eq!(chosen(cx), (Kind::Floor, Some(upper.clone())));
+    wait_to_see(cx, "floors-left-out");
+    click(cx, "export-all-floors");
+    assert_eq!(chosen(cx), (Kind::Floor, None));
+    assert!(bounds(cx, "floors-left-out").is_none());
+    // What tells of the whole design says that they are not in it.
+    window.update(cx, |w, cx| w.choose(Kind::Sheet, cx));
+    settle(cx);
+    click(cx, "export-floors");
+    assert_eq!(chosen(cx).0, Kind::Floor);
+    press(cx, "escape");
+    assert!(transfer.read_with(cx, |t, _| t.export_window().is_none()));
+
+    // The same floor comes first when it is shown to others, and the others are there too.
+    press(cx, "f5");
+    let shown = bench.shell.read_with(cx, |s, _| s.presentation()).unwrap();
+    let step = |cx: &mut VisualTestContext| shown.read_with(cx, |p, _| p.step().cloned());
+    assert_eq!(step(cx), Some(Step::Floor(upper)));
+    press(cx, "left");
+    assert_eq!(step(cx), Some(Step::Floor("plan".into())));
+    let before = bench.document(cx);
+    press(cx, "delete");
+    press(cx, "escape");
+    assert!(bench.shell.read_with(cx, |s, _| s.presentation()).is_none());
+    assert_eq!(bench.document(cx), before);
 }

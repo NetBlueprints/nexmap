@@ -51,6 +51,21 @@ What runs on your machines, once you have [written it down](services.md). It is 
 | **Background** | White, Dark or None, for a picture |
 | **Names** | Off, each thing says only what kind it is. Names of machines, services and people, addresses, ports, places, your own pictures and your logo are left out, and so is the list. |
 
+### Floor plan
+
+[Where things stand](whereabouts.md), floor by floor, with the name of the floor, the day, a scale bar and a legend that counts each kind of thing. It is offered once the project has a floor.
+
+| Choice | Values |
+| --- | --- |
+| **File type** | PDF, PNG or SVG. A PDF has a page for each floor, turned whichever way makes it larger. A picture has one floor. |
+| **Floor** | All of them, or one. It begins with the one that is open. NexMap says which floors are not in the file, and **Take all floors** changes that. |
+| **Names** | Off, each thing says only what kind it is, and rooms and floors have no names |
+| **The plan under it** | The page or drawing under the floor. Only the part that the floor shows is in the file. What is written there can be read, also without **Names**. |
+| **Paper** | A4, A3 or Letter, for a PDF |
+| **Size** | 1 to 4 times, for a PNG |
+
+Where things stand so close together that their names have no room, NexMap says how many. A larger paper has room for more. A floor without a scale says **Not to scale**.
+
 ## Document
 
 ### Sheet
@@ -145,10 +160,10 @@ A cell that a spreadsheet would run as a formula gets a quote mark in front, so 
 
 ### Handoff package
 
-Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the [sheet](#sheet) as PDF, the documentation, the lists, and a report of the checks. If something runs on your machines, it adds the plan as SVG and PDF and the list of services. For racks it adds the drawing, the install packet, the rack lists and a list of the [rooms](rack-areas.md). **Starter configs** can be left out.
+Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the [sheet](#sheet) as PDF, the documentation, the lists, and a report of the checks. If something runs on your machines, it adds the plan as SVG and PDF and the list of services. For racks it adds the drawing, the install packet, the rack lists and a list of the [rooms](rack-areas.md). If things stand on [floors](whereabouts.md), it adds a PDF of all floors, and the project file has only the part of each page that a floor shows. **Starter configs** can be left out.
 
 > [!WARNING]
-> Anyone with the package can open everything in it. If your project has a password, only the project file in it stays protected.
+> Anyone with the package can open everything in it. If your project has a password, only the project file in it stays protected. That one goes along as it is, with the whole page under each floor.
 
 ### Safe copy
 

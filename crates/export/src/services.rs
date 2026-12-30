@@ -499,7 +499,10 @@ fn arc(
 
 /// A device's model as shapes, in the light or the dark.
 pub(crate) fn model_items(look: Look, theme: Theme) -> Vec<Item> {
-    let polys = &model(look, Detail::High).polys;
+    poly_items(&model(look, Detail::High).polys, theme)
+}
+
+pub(crate) fn poly_items(polys: &[nexmap_art::Poly], theme: Theme) -> Vec<Item> {
     let one = |poly: &nexmap_art::Poly| {
         let points: Vec<Point> = poly.points.iter().map(|p| pt(p[0].into(), p[1].into())).collect();
         let mut paint = Paint::default();

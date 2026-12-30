@@ -171,7 +171,7 @@ impl Floors {
     }
 
     /// Goes closer, or moves, as on the diagram.
-    fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+    pub fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         match turned(event, cx) {
             Turned::Closer(by) => self.zoom(by.into(), Some(self.local(event.position)), cx),
             Turned::Along(dx, dy) => {
@@ -738,39 +738,7 @@ impl Floors {
                         this.put(&carried.0, at, cx);
                         this.focus.focus(window, cx);
                     }))
-                    .child(
-                        canvas(
-                            {
-                                let this = this.clone();
-                                move |bounds, window, cx| {
-                                    let again = this.clone();
-                                    this.update(cx, |this, cx| {
-                                        this.origin = bounds.origin;
-                                        this.size = (bounds.size.width.into(), bounds.size.height.into());
-                                        this.advance(window, cx);
-                                        if this.fits {
-                                            let before = this.eye.scale;
-                                            this.eye = this.fitted();
-                                            // How close it is stands in the corner, and that is drawn.
-                                            if before != this.eye.scale {
-                                                cx.defer(move |cx| again.update(cx, |_, cx| cx.notify()));
-                                            }
-                                        }
-                                        if std::mem::take(&mut this.follow) {
-                                            this.bring_into_sight();
-                                        }
-                                        this.follow_cross();
-                                        this.lay_out(window, cx);
-                                        this.look_below(window, cx);
-                                    });
-                                }
-                            },
-                            move |bounds, (), window, cx| {
-                                this.update(cx, |this, cx| this.paint(bounds, window, cx));
-                            },
-                        )
-                        .size_full(),
-                    ),
+                    .child(Self::painted(this)),
             )
             .children(hint.map(|(at, words)| {
                 let at = at - self.origin;
@@ -803,6 +771,41 @@ impl Floors {
                 let spark = Signal::of(cx).spark;
                 move |style, _, _, _| style.bg(spark.opacity(0.04))
             })
+    }
+
+    /// The floor itself, without anything round it or over it.
+    pub(super) fn painted(this: Entity<Self>) -> impl IntoElement {
+        canvas(
+            {
+                let this = this.clone();
+                move |bounds, window, cx| {
+                    let again = this.clone();
+                    this.update(cx, |this, cx| {
+                        this.origin = bounds.origin;
+                        this.size = (bounds.size.width.into(), bounds.size.height.into());
+                        this.advance(window, cx);
+                        if this.fits {
+                            let before = this.eye.scale;
+                            this.eye = this.fitted();
+                            // How close it is stands in the corner, and that is drawn.
+                            if before != this.eye.scale {
+                                cx.defer(move |cx| again.update(cx, |_, cx| cx.notify()));
+                            }
+                        }
+                        if std::mem::take(&mut this.follow) {
+                            this.bring_into_sight();
+                        }
+                        this.follow_cross();
+                        this.lay_out(window, cx);
+                        this.look_below(window, cx);
+                    });
+                }
+            },
+            move |bounds, (), window, cx| {
+                this.update(cx, |this, cx| this.paint(bounds, window, cx));
+            },
+        )
+        .size_full()
     }
 
     /// Chooses what a menu is about, unless it is among what is chosen.

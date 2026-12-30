@@ -15,6 +15,7 @@ pub mod csv;
 pub mod diagram;
 pub mod document;
 pub mod draw;
+pub mod floors;
 pub mod fonts;
 pub mod labels;
 pub mod logo;

@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 nexmap-model.workspace = true
 nexmap-engine.workspace = true
+nexmap-ground.workspace = true
 nexmap-images.workspace = true
 nexmap-picture.workspace = true
 nexmap-plan.workspace = true

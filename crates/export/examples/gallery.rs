@@ -8,7 +8,7 @@ use nexmap_engine::LengthUnit;
 use nexmap_export::{
     Export, config, csv,
     diagram::{self, DiagramOptions},
-    document,
+    document, floors,
     labels::{self, Fields, Job, JobOptions, Kind, LabelScope, Stock, Style},
     logo::Mark,
     package::{self, PackageOptions},
@@ -120,6 +120,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         "install-packet.pdf",
         racks::install_packet(&design, all, Paper::A4, "2026-03-14", LengthUnit::Metres),
     )?;
+
+    let floor = floors::FloorOptions { date: "2026-03-14".into(), ..Default::default() };
+    let office = nexmap_ground::samples::drawn();
+    save("floor.png", floors::png(&office, &floor, 2.)?)?;
+    save("floor.svg", floors::svg(&office, &floor)?)?;
+    save("floor.pdf", floors::pdf(&office, &floor))?;
+    let bare = floors::FloorOptions { names: false, picture: false, ..floor.clone() };
+    save("floor-no-names.pdf", floors::pdf(&office, &bare))?;
+    save("floor-large.pdf", floors::pdf(&nexmap_ground::samples::large(), &floor))?;
+    save("floor-large.png", floors::png(&nexmap_ground::samples::large(), &floor, 1.)?)?;
 
     // Racks in several areas, on the floor and on walls.
     let mut school = nexmap_model::Document::new("Alder School");

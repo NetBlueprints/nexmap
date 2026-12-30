@@ -13,6 +13,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
+use nexmap_ground::plans;
 use nexmap_model::{Document, Id, Projection, View};
 use nexmap_rack::Side;
 use nexmap_running::plan::Arranged;
@@ -23,6 +24,7 @@ use crate::{
     assets::icon,
     audio::{self, Sound},
     editor::{Canvas, Session},
+    ground::Floors,
     home::pieces::{KitScale, quiet},
     keys,
     logo::Followed,
@@ -74,6 +76,8 @@ pub enum Step {
     Plan(Arranged),
     /// The same as rooms, a few at a time.
     Rooms(usize),
+    /// Where things stand.
+    Floor(Id),
 }
 
 /// What to begin with.
@@ -85,6 +89,7 @@ pub enum Begin {
     Sheet,
     Plan(Arranged),
     Rooms(usize),
+    Floor(Id),
 }
 
 /// Rooms are for looking round, not for every one of a hundred.
@@ -107,6 +112,8 @@ pub struct Presentation {
     /// Where there is anything to put on it.
     sheet: Option<Entity<SheetView>>,
     rooms: Option<Entity<Rooms>>,
+    /// Where there is a floor.
+    floors: Option<Entity<Floors>>,
     side: Side,
     logo: Followed,
     focus: FocusHandle,
@@ -137,7 +144,7 @@ impl Presentation {
         let mut steps = Vec::new();
         let mut names: Vec<SharedString> = Vec::new();
         let runs = !document.services.is_empty();
-        if drawn || (racks.ids().is_empty() && !runs) {
+        if drawn || (racks.ids().is_empty() && !runs && document.floor_plans.is_empty()) {
             steps.push(Step::Diagram);
             names.push("Whole diagram".into());
         }
@@ -149,6 +156,10 @@ impl Presentation {
             let name = document.racks.get(id.as_str()).map(|r| r.name.clone()).unwrap_or_default();
             steps.push(Step::Rack(i));
             names.push(name.into());
+        }
+        for plan in plans::in_order(document) {
+            steps.push(Step::Floor(plan.id.clone()));
+            names.push(plans::told_apart(document, plan).into());
         }
         let mut plain = View::new("");
         plain.hidden_layers = document.layers.iter().filter(|l| !l.visible).map(|l| l.id.clone()).collect();
@@ -177,12 +188,15 @@ impl Presentation {
             }
             rooms = Some(shown);
         }
+        let floors = (!document.floor_plans.is_empty())
+            .then(|| cx.new(|cx| Floors::to_show(session.clone(), window, cx)));
         let first = match begin {
             Begin::Diagram => None,
             Begin::Rack(id) => racks.ids().iter().position(|r| r == id).map(Step::Rack),
             Begin::Sheet => Some(Step::Sheet),
             Begin::Plan(way) => Some(Step::Plan(*way)),
             Begin::Rooms(i) => Some(Step::Rooms(*i)),
+            Begin::Floor(id) => Some(Step::Floor(id.clone())),
         };
         let at = first.and_then(|first| steps.iter().position(|s| *s == first)).unwrap_or(0);
         let mut this = Self {
@@ -198,6 +212,7 @@ impl Presentation {
             plan,
             sheet,
             rooms,
+            floors,
             side: Side::Front,
             logo: Followed::default(),
             focus: cx.focus_handle(),
@@ -239,6 +254,9 @@ impl Presentation {
         };
         if let (Some(Step::Rooms(i)), Some(rooms)) = (self.step().cloned(), &self.rooms) {
             rooms.update(cx, |rooms, cx| rooms.go(i, cx));
+        }
+        if let (Some(Step::Floor(id)), Some(floors)) = (self.step().cloned(), &self.floors) {
+            floors.update(cx, |floors, cx| floors.present(&id, cx));
         }
         if let (Some(Step::Plan(_)), Some(plan)) = (self.step(), &self.plan) {
             plan.update(cx, |plan, _| plan.fit());
@@ -293,6 +311,7 @@ impl Presentation {
             Some(Step::Sheet) => "Sheet",
             Some(Step::Plan(_)) => crate::running::name(),
             Some(Step::Rooms(_)) => "Rooms",
+            Some(Step::Floor(_)) => crate::ground::name(),
             _ => "Diagram",
         };
         div()
@@ -392,10 +411,12 @@ impl Render for Presentation {
             Some(Step::Sheet) => div().size_full().flex().children(self.sheet.clone()).into_any_element(),
             Some(Step::Plan(_)) => div().size_full().children(self.plan.clone()).into_any_element(),
             Some(Step::Rooms(_)) => div().size_full().flex().children(self.rooms.clone()).into_any_element(),
+            Some(Step::Floor(_)) => div().size_full().children(self.floors.clone()).into_any_element(),
             _ => self.canvas.clone().into_any_element(),
         };
         let canvas = self.canvas.clone();
         let (plan, rooms, sheet) = (self.plan.clone(), self.rooms.clone(), self.sheet.clone());
+        let floors = self.floors.clone();
         let step = self.step().cloned();
         KitScale(
             div()
@@ -450,6 +471,11 @@ impl Render for Presentation {
                                     Some(Step::Rooms(_)) => {
                                         if let Some(rooms) = &rooms {
                                             rooms.update(cx, |rooms, cx| rooms.scroll(event, cx));
+                                        }
+                                    }
+                                    Some(Step::Floor(_)) => {
+                                        if let Some(floors) = &floors {
+                                            floors.update(cx, |floors, cx| floors.scroll(event, cx));
                                         }
                                     }
                                     _ => canvas.update(cx, |canvas, cx| canvas.scroll(event, cx)),

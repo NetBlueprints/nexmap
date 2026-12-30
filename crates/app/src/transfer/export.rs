@@ -92,6 +92,8 @@ pub struct Start {
     pub arranged: Arranged,
     /// Whose configuration to show first.
     pub device: Option<Id>,
+    /// The floor that is open.
+    pub floor: Option<Id>,
 }
 
 pub struct ExportWindow {
@@ -179,6 +181,7 @@ impl ExportWindow {
             kind: start.kind.unwrap_or(match Shape::of(&design).only() {
                 Some(Side::Racks) => Kind::RackDrawing,
                 Some(Side::Services) => Kind::Plan,
+                Some(Side::Floors) => Kind::Floor,
                 _ => Kind::Diagram,
             }),
             selection: start.selection,
@@ -187,6 +190,7 @@ impl ExportWindow {
             author: settings::with(cx, |s| s.name.trim().to_owned()),
             unit: settings::length_unit(cx),
             arranged: start.arranged,
+            floor: start.floor,
             by_kind: settings::with(cx, |s| s.cables_by_kind.then(|| s.cable_colours())),
             logo: logo::on_exports(cx),
             addresses: addresses::shown(cx),
