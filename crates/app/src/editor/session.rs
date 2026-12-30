@@ -126,6 +126,8 @@ pub struct Session {
     gesture: u64,
     typing: Option<Typing>,
     refused: Option<Refused>,
+    /// How many cables lost their length in an edit, and which revision that made.
+    lost_lengths: (u64, usize),
     /// The design as it was before each large change, until the project keeps it.
     earlier: Vec<(VersionReason, Document)>,
     /// The place that is shown by itself. How one looks at a design is not part of it.
@@ -149,6 +151,7 @@ impl Session {
             gesture: 0,
             typing: None,
             refused: None,
+            lost_lengths: (0, 0),
             earlier: Vec::new(),
             focus: None,
             hides_rack_gear: false,
@@ -394,6 +397,27 @@ impl Session {
         }
     }
 
+    /// What the last edit did beside what it was for, whichever way it was made. Whoever says
+    /// what was done says this too.
+    pub fn aside(&self) -> Option<String> {
+        match self.lost_lengths {
+            (at, _) if at != self.editor.revision() => None,
+            (_, 0) => None,
+            (_, 1) => Some("1 cable now runs between rooms, so its length is not known.".into()),
+            (_, n) => Some(format!("{n} cables now run between rooms, so their lengths are not known.")),
+        }
+    }
+
+    /// Words for what was just done, with what else it did.
+    pub fn with_aside(&self, text: impl Into<SharedString>) -> SharedString {
+        let text = text.into();
+        match self.aside() {
+            Some(aside) if text.is_empty() => aside.into(),
+            Some(aside) => format!("{text} {aside}").into(),
+            None => text,
+        }
+    }
+
     /// Runs an edit as one undo step. An edit that would break an enforced rule is
     /// taken back, and the person is told which rule.
     pub fn edit(&mut self, label: &str, cx: &mut Context<Self>, edit: impl FnOnce(&mut Document)) -> bool {
@@ -409,23 +433,21 @@ impl Session {
     ) -> Outcome {
         self.finish_typing(cx);
         let before = self.document().clone();
-        let mut after = None;
+        let (mut after, mut lost) = (None, 0);
         let was = before.clone();
         let edit = |document: &mut Document| {
             edit(document);
             // A cord that is pulled leaves its supply on the feed it was on.
             nexmap_rack::power::keep_feeds(&was, document);
+            lost = nexmap_rack::areas::let_lengths_go(&was, document);
         };
         let check = |before: &Document, next: &Document| {
             rules::check_enforced(before, next).inspect_err(|_| after = Some(next.clone()))
         };
         match self.editor.try_edit(label, edit, check) {
             Ok(changed) => {
-                if self.after_change(changed, cx) {
-                    Outcome::Changed
-                } else {
-                    Outcome::Same
-                }
+                self.lost_lengths = (self.editor.revision(), lost);
+                if self.after_change(changed, cx) { Outcome::Changed } else { Outcome::Same }
             }
             Err(blocked) => {
                 self.refuse(label, before, after, &blocked, cx);

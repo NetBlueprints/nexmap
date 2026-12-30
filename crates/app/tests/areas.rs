@@ -236,6 +236,8 @@ fn a_rack_is_dragged_into_an_area_and_its_estimate_goes(cx: &mut TestAppContext)
     drag(cx, from, point(to.x + px(40.), to.y));
     is_row(&session, &[("Server room", "a"), ("Reception", "w b"), ("No room yet", "x")], cx);
     assert_eq!(length(cx), None, "nobody can estimate it any more");
+    let said = view.read_with(cx, |v, _| v.notice_words()).unwrap();
+    assert_eq!(said.matches("so its length is not known").count(), 1, "{said}");
     // It is one step, length and all.
     cx.simulate_keystrokes("secondary-z");
     settle(cx);

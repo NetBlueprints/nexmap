@@ -164,7 +164,12 @@ impl Workbench {
             cx.subscribe_in(&session, window, |this, _, event, window, cx| {
                 match event {
                     Event::Notice(notice) => this.say(notice.clone(), cx),
-                    Event::Edited => this.forget_done(cx),
+                    Event::Edited => {
+                        this.forget_done(cx);
+                        if let Some(aside) = this.session.read(cx).aside() {
+                            this.say_quietly(Notice::done(aside), cx);
+                        }
+                    }
                     Event::Propose(ask) => this.propose(ask.clone(), window, cx),
                     _ => {}
                 }
@@ -375,10 +380,17 @@ impl Workbench {
     }
 
     /// Shows a few words for a moment.
-    pub fn say(&mut self, notice: Notice, cx: &mut Context<Self>) {
+    pub fn say(&mut self, mut notice: Notice, cx: &mut Context<Self>) {
         if !notice.remark {
             audio::play(if notice.refused { Sound::Error } else { Sound::Success }, cx);
         }
+        if !notice.remark && !notice.refused {
+            notice.text = self.session.read(cx).with_aside(notice.text);
+        }
+        self.say_quietly(notice, cx);
+    }
+
+    fn say_quietly(&mut self, notice: Notice, cx: &mut Context<Self>) {
         let gone = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(6)).await;
             let _ = this.update(cx, |this, cx| {

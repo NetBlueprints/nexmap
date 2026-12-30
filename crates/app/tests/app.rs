@@ -1071,3 +1071,40 @@ fn a_file_that_is_no_project_says_what_it_is(cx: &mut TestAppContext) {
     }
     assert!(cx.debug_bounds("import-list").is_some(), "what it would add is shown first");
 }
+
+#[gpui_kit::test]
+fn a_rack_moved_beside_the_diagram_says_which_lengths_went(cx: &mut TestAppContext) {
+    let mut design = office();
+    let place = |id: &str| nexmap_model::Location {
+        id: id.into(),
+        ..nexmap_model::Location::new(id, nexmap_model::LocationKind::Room)
+    };
+    design.locations.extend([place("hall"), place("store")]);
+    let mut ends = Vec::new();
+    for rack in ["one", "two"] {
+        let made = nexmap_model::Rack { id: rack.into(), ..nexmap_model::Rack::new(rack, 12) };
+        design.racks.insert(nexmap_model::Rack { location_id: Some("hall".into()), ..made });
+        let slot = nexmap_rack::placement::Slot::new(3, 1);
+        let gear = nexmap_rack::catalogue::gear("sw-24").unwrap();
+        let id = nexmap_rack::placement::mount_new(&mut design, gear, rack, &slot).unwrap();
+        let iface_id = design.devices.get(id.as_str()).unwrap().interfaces[0].id.clone();
+        ends.push(nexmap_model::PortRef { device_id: id, iface_id });
+    }
+    let (b, a) = (ends.pop().unwrap(), ends.pop().unwrap());
+    nexmap_rack::cabling::connect(&mut design, a, b, "#2563eb", nexmap_engine::LengthUnit::Metres).unwrap();
+
+    let (bench, cx) = open(cx, |_| {});
+    let session = bench.draw(design, cx);
+    let workbench = bench.shell.read_with(cx, |s, _| s.diagram()).unwrap();
+    session.update(cx, |s, cx| {
+        s.edit("Move rack", cx, |d| nexmap_rack::areas::set_place(d, "two", Some(&"store".into())));
+    });
+    settle(cx);
+    assert_eq!(
+        workbench.read_with(cx, |w, _| w.notice_words()).unwrap(),
+        "1 cable now runs between rooms, so its length is not known."
+    );
+    session.update(cx, |s, cx| s.undo(cx));
+    settle(cx);
+    assert_eq!(workbench.read_with(cx, |w, _| w.notice_words()), None);
+}

@@ -448,12 +448,11 @@ impl RackDesigner {
     /// Puts all of one room in another.
     pub fn merge_rooms(&mut self, from: &Id, into: &Id, cx: &mut Context<Self>) {
         let (was, now) = (areas::name(self.document(), Some(from)), areas::name(self.document(), Some(into)));
-        let mut lost = 0;
-        if self.edit("Merge rooms", cx, |d| lost = areas::merge(d, from, into)) {
+        if self.edit("Merge rooms", cx, |d| areas::merge(d, from, into)) {
             audio::play(Sound::Place, cx);
             self.edited(cx);
             self.choose_area(Some(into.clone()), cx);
-            self.say_done(format!("Everything in {was} is in {now} now.{}", lengths(lost)), cx);
+            self.say_done(format!("Everything in {was} is in {now} now."), cx);
         }
     }
 
@@ -480,8 +479,7 @@ impl RackDesigner {
             Fate::Move(to) => areas::name(self.document(), Some(to)),
             _ => String::new(),
         };
-        let mut lost = 0;
-        let done = self.edit("Delete room", cx, |d| lost = areas::remove(d, place, fate));
+        let done = self.edit("Delete room", cx, |d| areas::remove(d, place, fate));
         self.finish_dialog(window, cx);
         if !done {
             return;
@@ -495,7 +493,7 @@ impl RackDesigner {
             (_, Fate::Move(_)) => format!(" Its racks are in {to}."),
             (n, Fate::Delete) => format!(" {} went with it.", count(n, "rack")),
         };
-        self.say_done(format!("Deleted {name}.{racks}{}", lengths(lost)), cx);
+        self.say_done(format!("Deleted {name}.{racks}"), cx);
     }
 
     /// Does what the open question says.
@@ -1780,14 +1778,5 @@ impl RackDesigner {
         shown.empty.retain(|id| is_room(&id));
         shown.closed.retain(|p| p.as_ref().is_none_or(|id| document.locations.contains(id.as_str())));
         shown
-    }
-}
-
-/// Says how many estimated lengths went, as their cables run between rooms now.
-pub(super) fn lengths(lost: usize) -> String {
-    match lost {
-        0 => String::new(),
-        1 => " 1 cable now runs between rooms, so its length is not known.".into(),
-        n => format!(" {n} cables now run between rooms, so their lengths are not known."),
     }
 }

@@ -101,7 +101,7 @@ In 3D, rooms stand side by side with their names on the floor. Click the floor f
 
 A cable to another room leaves one and enters the other, dashed in between. Each room says where its cables go: *2 to Science, Science block*.
 
-NexMap cannot tell how far one room is from another. So it does not estimate the length of such a cable, and says **not known** until you type it. If you move a rack to another room, estimated lengths that no longer hold are taken out. Lengths you typed stay.
+NexMap cannot tell how far one room is from another. So it does not estimate the length of such a cable, and says **not known** until you type it. If you move a rack to another room, estimated lengths that no longer hold are taken out. NexMap says how many, and undo brings them back. Lengths you typed stay, unless one is just what NexMap would have estimated.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/areasbetween-dark.webp"><img src="images/areasbetween-light.webp" alt="The list Between rooms: six cables, with the room, rack and port at both ends, and their lengths. One is not known"></picture>
 

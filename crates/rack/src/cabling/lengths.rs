@@ -22,6 +22,9 @@ const TRAY_MM: f64 = 230.;
 /// More than this comes from a broken file.
 const MOST_FT: f64 = 1000.;
 
+/// What NexMap before 0.8 took for the way from one rack to the next.
+const ROW_STEP_FT: f64 = 2.5;
+
 /// Lengths patch cables are sold in, in feet or in metres.
 pub fn stock_lengths(unit: LengthUnit) -> [f64; 10] {
     match unit {
@@ -40,6 +43,11 @@ pub fn stock_length(feet: f64, unit: LengthUnit) -> f64 {
     };
     let longer = || unit.to_feet((unit.of_feet(feet.min(MOST_FT)) / step).ceil() * step);
     stock.into_iter().find(|s| feet <= *s).unwrap_or_else(longer)
+}
+
+/// NexMap before 0.8 had none longer than the longest of the list.
+fn stock_length_before(feet: f64, unit: LengthUnit) -> f64 {
+    stock_length(feet, unit).min(unit.to_feet(stock_lengths(unit)[9]))
 }
 
 /// Estimates cable lengths from where the ports are. Every length that nobody has typed comes
@@ -97,11 +105,39 @@ impl<'a> Lengths<'a> {
     /// Whether a length is what would be estimated, in one unit or the other, or what NexMap
     /// before 0.8 made of the same two ends.
     pub(crate) fn is_estimate(&self, feet: f64, a: &PortRef, b: &PortRef) -> bool {
-        let before = |n: f64, unit| stock_length(n, unit).min(unit.to_feet(stock_lengths(unit)[9]));
         let is = |needed: Option<f64>, stock: fn(f64, LengthUnit) -> f64| {
             needed.is_some_and(|n| LengthUnit::ALL.iter().any(|unit| stock(n, *unit) == feet))
         };
-        is(self.needed(a, b), stock_length) || is(self.needed_before(&a.device_id, &b.device_id), before)
+        is(self.needed(a, b), stock_length)
+            || is(self.needed_before(&a.device_id, &b.device_id), stock_length_before)
+    }
+
+    /// The same, however the racks of that room stood when it was estimated: a length stays as it
+    /// is when they are put in another order.
+    pub(crate) fn may_be_estimate(&self, feet: f64, a: &PortRef, b: &PortRef) -> bool {
+        if self.is_estimate(feet, a, b) {
+            return true;
+        }
+        let Some([from, to]) = self.places(&a.device_id, &b.device_id) else { return false };
+        let own = |area: usize| self.fleet.areas()[area].racks.clone();
+        let Some(racks) = self.fleet.area_at(from).map(own).filter(|_| from != to) else { return false };
+        let (Some(now), Some(before)) = (self.needed(a, b), self.needed_before(&a.device_id, &b.device_id))
+        else {
+            return false;
+        };
+        let row = self.row.get_or_init(|| Row::new(self.fleet));
+        let x = |rack: usize| row.cabinets[rack].rect.x;
+        let least = now - (x(from) - x(to)).abs() / FOOT_MM;
+        let most = least + (x(racks.end - 1) - x(racks.start)) / FOOT_MM;
+        LengthUnit::ALL.iter().any(|&unit| {
+            let on_sale = stock_length(feet, unit) == feet;
+            let old = |apart: usize| {
+                let feet = before + (apart as f64 - from.abs_diff(to) as f64) * ROW_STEP_FT;
+                stock_length_before(feet, unit)
+            };
+            on_sale && (stock_length(least, unit)..=stock_length(most, unit)).contains(&feet)
+                || (1..racks.len()).any(|apart| old(apart) == feet)
+        })
     }
 
     /// Where the racks of two devices are in the row, when a length can be told at all.
@@ -200,7 +236,7 @@ impl<'a> Lengths<'a> {
         let ru = |id: &Id| self.fleet.device(id)?.ru;
         let height = (i64::from(ru(a)?) - i64::from(ru(b)?)).unsigned_abs() as f64 * 1.75 / 12.;
         let slack = if rack_a == rack_b { 3. } else { 6. };
-        Some(height + rack_a.abs_diff(rack_b) as f64 * 2.5 + slack)
+        Some(height + rack_a.abs_diff(rack_b) as f64 * ROW_STEP_FT + slack)
     }
 }
 

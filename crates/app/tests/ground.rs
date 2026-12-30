@@ -1602,3 +1602,34 @@ fn a_device_is_added_where_it_stands(cx: &mut TestAppContext) {
         |d: &Document| d.devices.iter().filter(|d| d.device_type == nexmap_model::DeviceType::Camera).count();
     assert_eq!(cameras(&bench.document(cx)), 2);
 }
+
+#[gpui_kit::test]
+fn a_rack_taken_to_another_room_says_which_lengths_went(cx: &mut TestAppContext) {
+    let mut doc = samples::office();
+    let gear = |doc: &mut Document, rack: &str| {
+        let (gear, slot) =
+            (nexmap_rack::catalogue::gear("sw-24").unwrap(), nexmap_rack::placement::Slot::new(5, 1));
+        let id = nexmap_rack::placement::mount_new(doc, gear, rack, &slot).unwrap();
+        let port = doc.devices.get(id.as_str()).unwrap().interfaces[0].id.clone();
+        nexmap_model::PortRef { device_id: id, iface_id: port }
+    };
+    let (from, to) = (gear(&mut doc, "rack-1"), gear(&mut doc, "rack-2"));
+    let unit = nexmap_engine::LengthUnit::Metres;
+    let cable = nexmap_rack::cabling::connect(&mut doc, from, to, "#2563eb", unit).unwrap();
+    let (bench, cx) = open(cx, doc);
+    let length =
+        |cx: &mut VisualTestContext| bench.document(cx).rack_cables.get(cable.as_str()).unwrap().length_ft;
+    let (from, to) = (bench.at(cx, 1660., 260.), bench.at(cx, 1600., 1000.));
+    drag(cx, from, to);
+    let floors = bench.floors(cx);
+    assert!(floors.read_with(cx, |f, _| f.offer_words()).is_some() && length(cx).is_some());
+    floors.update(cx, |f, cx| f.take_offer(cx));
+    settle(cx);
+    assert_eq!(length(cx), None);
+    assert_eq!(
+        bench.words(cx),
+        "Rack 2 is in Kitchen now. 1 cable now runs between rooms, so its length is not known."
+    );
+    bench.undo(cx);
+    assert!(length(cx).is_some() && bench.words(cx).is_empty(), "{}", bench.words(cx));
+}
