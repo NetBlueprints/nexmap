@@ -628,10 +628,33 @@ impl Plan {
             )
             .when(need.any.is_empty(), |el| {
                 let words = if need.gone {
-                    "What did this is not in the design any more."
+                    "It is not in the design any more."
                 } else {
                     "Nothing here does that yet."
                 };
+                let (owner, id, picking) = (owner.clone(), need.id.clone(), other.clone());
+                let choices = need.gone.then(|| {
+                    let choose = Button::new(("plan-gone-choose", n))
+                        .debug_selector(move || format!("plan-gone-choose-{n}"))
+                        .outline()
+                        .xsmall()
+                        .label("Choose another")
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| this.pick(picking.clone(), window, cx)),
+                        );
+                    let without = Button::new(("plan-gone-without", n))
+                        .debug_selector(move || format!("plan-gone-without-{n}"))
+                        .ghost()
+                        .xsmall()
+                        .label("It no longer needs it")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.change("It no longer needs it", cx, |d| {
+                                plan::change_need(d, &owner, &id, |_| false);
+                                Ok(())
+                            });
+                        }));
+                    div().flex().flex_wrap().gap_1p5().pb_1().child(choose).child(without)
+                });
                 el.child(
                     div()
                         .flex()
@@ -643,6 +666,7 @@ impl Plan {
                         .child(icon(Icon::Warning).size(px(13.)))
                         .child(words),
                 )
+                .children(choices)
             })
             .children(self.list_for(&other, window, cx))
     }
@@ -1013,18 +1037,19 @@ impl Plan {
     /// A value that is chosen from a list.
     fn pressable(
         &self,
-        id: &'static str,
-        name: &'static str,
+        id: impl Into<SharedString>,
+        name: impl Into<SharedString>,
         value: SharedString,
         purpose: Purpose,
         cx: &mut Context<Self>,
     ) -> Div {
+        let (id, name): (SharedString, SharedString) = (id.into(), name.into());
         let theme = cx.theme();
         let (ring, hover) = (theme.ring, theme.accent);
-        div().flex().flex_col().gap_1().child(eyebrow(name, cx)).child(
+        div().flex().flex_col().gap_1().child(eyebrow(name.clone(), cx)).child(
             div()
-                .id(id)
-                .debug_selector(move || id.into())
+                .id(id.clone())
+                .debug_selector(move || id.to_string())
                 .role(Role::Button)
                 .aria_label(format!("{name}: {value}. Change it"))
                 .tab_index(0)
@@ -1436,44 +1461,94 @@ impl Plan {
             });
         if powered {
             let purpose = Purpose::Into(id.clone());
-            let node = self.design.node(thing);
-            let from: Vec<usize> = self
-                .design
-                .net
-                .leads
-                .iter()
-                .filter(|l| l.power && Some(l.to) == node)
-                .filter_map(|l| self.design.thing_of(l.from))
-                .collect();
-            let from: Vec<usize> = {
-                let mut seen = std::collections::HashSet::new();
-                from.into_iter().filter(|i| seen.insert(*i)).collect()
-            };
             let document = self.document(cx);
-            let words: Vec<String> = from
+            let net = &self.design.net;
+            let written = document.plugs.iter().filter(|p| p.device_id == *id);
+            let outlets: Vec<Option<Id>> = written.map(|p| p.outlet_id.clone()).collect();
+            let name_of = |into: Option<&Id>| {
+                let at = into.map_or(Some(0), |id| net.of(id)).and_then(|n| self.design.thing_of(n));
+                at.map_or_else(
+                    || "Something without a name".into(),
+                    |i| self.design.things[i].name.to_string(),
+                )
+            };
+            let cords: Vec<SharedString> = plan::cords(document, net, id)
                 .iter()
-                .map(|i| {
-                    let into = self.design.things[*i].key.device();
-                    let plug =
-                        document.plugs.iter().find(|p| p.device_id == *id && p.into_id.as_ref() == into);
-                    let port = plug
-                        .and_then(|p| p.outlet_id.as_ref())
-                        .and_then(|outlet| document.devices.get(into?.as_str())?.interface(outlet.as_str()));
-                    let name = &self.design.things[*i].name;
-                    port.map_or_else(|| name.to_string(), |port| format!("{name}, {}", port.name))
+                .enumerate()
+                .map(|(n, into)| {
+                    let port =
+                        into.as_ref().zip(outlets.get(n).cloned().flatten()).and_then(|(into, outlet)| {
+                            document.devices.get(into.as_str())?.interface(outlet.as_str())
+                        });
+                    let name = name_of(into.as_ref());
+                    port.map_or_else(|| name.clone(), |port| format!("{name}, {}", port.name)).into()
                 })
                 .collect();
-            let value: SharedString =
-                if words.is_empty() { "Its own battery".into() } else { words.join(", ").into() };
+            // What comes over a cable of the network, from the switch.
+            let node = self.design.node(thing);
+            let over = net.leads.iter().filter(|l| l.power && Some(l.to) == node && l.id.is_some());
+            let over: Vec<String> = over
+                .filter_map(|l| net.nodes.get(l.from)?.device.as_ref())
+                .map(|d| name_of(Some(d)))
+                .collect();
+            let value: SharedString = match (cords.first(), over.is_empty()) {
+                (Some(only), _) => only.clone(),
+                (None, false) => over.join(", ").into(),
+                (None, true) => "Its own battery".into(),
+            };
             // Which outlet is asked in the same place, once it is known of what.
             let outlet = self.picking.as_ref().map(|p| p.purpose.clone());
             let outlet = outlet.filter(|p| matches!(p, Purpose::Outlet(device, _) if device == id));
             let open = self.is_open("power");
             let ups = matches!(own.is, Is::Power(Some(_)));
-            let field = self.pressable("plan-into", "Plugged into", value, purpose.clone(), cx);
+            let mut fields: Vec<AnyElement> = Vec::new();
+            if cords.len() < 2 {
+                fields.push(
+                    self.pressable("plan-into", "Plugged into", value, purpose.clone(), cx)
+                        .into_any_element(),
+                );
+                fields.extend(self.list_for(&purpose, window, cx).map(IntoElement::into_any_element));
+            }
+            for (n, value) in cords.iter().enumerate().filter(|_| cords.len() > 1) {
+                let (purpose, id) = (Purpose::Cord(id.clone(), n), id.clone());
+                let name = format!("Cord {}", n + 1);
+                let label = format!("Take cord {} away", n + 1);
+                let field =
+                    self.pressable(format!("plan-cord-{n}"), name, value.clone(), purpose.clone(), cx);
+                let field = div().flex_1().min_w_0().child(field);
+                let row = self.removable(("plan-cord-off", n), field, label, cx, move |this, cx| {
+                    let done = this.change("Take a cord away", cx, |d| {
+                        plan::remove_cord(d, &id, n);
+                        Ok(())
+                    });
+                    if done.is_some() {
+                        audio::play(Sound::Disconnect, cx);
+                    }
+                });
+                fields.push(row.items_end().into_any_element());
+                fields.extend(self.list_for(&purpose, window, cx).map(IntoElement::into_any_element));
+            }
+            // A machine with two supplies has two cords, and they are best in two places.
+            if over.is_empty() && !cords.is_empty() {
+                let another = Purpose::AnotherCord(id.clone());
+                let picking = another.clone();
+                let button = Button::new("plan-another-cord")
+                    .debug_selector(|| "plan-another-cord".into())
+                    .ghost()
+                    .xsmall()
+                    .label("Another cord")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.is_picking(&picking) {
+                            this.picking = None;
+                            return cx.notify();
+                        }
+                        this.pick(picking.clone(), window, cx);
+                    }));
+                fields.push(div().flex().child(button).into_any_element());
+                fields.extend(self.list_for(&another, window, cx).map(IntoElement::into_any_element));
+            }
             all = all.child(self.section("power", "Power", cx).when(open, |el| {
-                el.child(field)
-                    .children(self.list_for(&purpose, window, cx))
+                el.children(fields)
                     .children(outlet.and_then(|purpose| self.list_for(&purpose, window, cx)))
                     .when(ups, |el| el.child(self.text(Field::Battery, id, window, cx)))
             }));

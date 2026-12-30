@@ -44,6 +44,10 @@ pub enum Purpose {
     Team(Id),
     /// What a machine is plugged into.
     Into(Id),
+    /// What one of its cords is in, by its place among them.
+    Cord(Id, usize),
+    /// What another cord of it goes into.
+    AnotherCord(Id),
     /// Which outlet of what it is plugged into: the machine, and the strip or the UPS.
     Outlet(Id, Id),
     /// What a service is, in the catalogue.
@@ -64,7 +68,8 @@ impl Purpose {
             Self::Keeper(_) => "Who looks after it?",
             Self::At(_) => "What do they work at?",
             Self::Team(_) => "Which team are they in?",
-            Self::Into(_) => "What is it plugged into?",
+            Self::Into(_) | Self::Cord(..) => "What is it plugged into?",
+            Self::AnotherCord(_) => "What does the other cord go into?",
             Self::Outlet(..) => "Which outlet?",
             Self::Kind(_) => "What is it?",
         }
@@ -250,7 +255,7 @@ impl Plan {
                     }
                     _ => false,
                 },
-                Purpose::Into(id) => {
+                Purpose::Into(id) | Purpose::Cord(id, _) | Purpose::AnotherCord(id) => {
                     *key != Key::Device(id.clone()) && matches!(is, Is::Power(_) | Is::Strip(_))
                 }
                 Purpose::Outlet(..) | Purpose::Kind(_) => false,
@@ -398,6 +403,14 @@ impl Plan {
                     return self.pick(Purpose::Outlet(id, into), window, cx);
                 }
                 done
+            }
+            Purpose::Cord(id, cord) => {
+                let into = key.as_ref().and_then(Key::device).cloned();
+                self.change("Plug in", cx, |d| plan::plug_cord(d, &id, cord, into.as_ref()))
+            }
+            Purpose::AnotherCord(id) => {
+                let into = key.as_ref().and_then(Key::device).cloned();
+                self.change("Another cord", cx, |d| plan::add_cord(d, &id, into.as_ref()))
             }
             Purpose::Outlet(id, _) => {
                 let Choice::Outlet(outlet, ..) = choice else { return };

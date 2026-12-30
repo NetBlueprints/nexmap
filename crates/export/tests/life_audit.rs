@@ -1784,7 +1784,6 @@ mod faults {
     }
 
     #[test]
-    #[ignore = "a need without a word for what it is goes with what filled it"]
     fn a_need_stays_and_is_missing_when_what_filled_it_is_deleted() {
         let mut d = typed("box: server\n  Mine: service\n  Web: service, needs Mine");
         let mine = svc(&d, "Mine");

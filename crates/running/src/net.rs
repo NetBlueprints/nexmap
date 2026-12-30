@@ -814,10 +814,21 @@ impl Net {
     pub fn moved(&self, device: usize, to: usize) -> Self {
         let mut net = self.clone();
         net.dark.retain(|n| *n != device);
-        for lead in &mut net.leads {
-            if lead.power && lead.to == device && device != to {
-                lead.from = to;
-            }
+        let is_cord = |l: &Lead| l.power && l.to == device;
+        let now: Vec<usize> = (0..net.leads.len()).filter(|i| is_cord(&net.leads[*i])).collect();
+        if device == to || now.iter().any(|i| net.leads[*i].from == to) {
+            return net;
+        }
+        let in_wall = now.iter().copied().find(|i| net.leads[*i].from == 0);
+        // As it is written down: of several cords only the one in the wall moves, and where
+        // there is none it gets another.
+        if now.len() == 1 || now.iter().any(|i| net.leads[*i].id.is_some()) {
+            net.leads.retain(|l| !is_cord(l));
+            net.cord(to, device, None, None);
+        } else if let Some(wall) = in_wall {
+            net.leads[wall].from = to;
+        } else {
+            net.cord(to, device, None, Some("tried".into()));
         }
         net.without_circles();
         net.lean();

@@ -49,6 +49,15 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **Older versions keep your floors.** NexMap 0.3.0 to 0.7.3 open a project that has some, say that a newer version saved
   it, do not show them, and leave them in the file. A project without floors is saved as before.
 
+### Lifelines: what stops
+
+Some answers to "What stops?" were wrong. Look at yours again if you rely on them.
+
+- **A need stays when what filled it is deleted.** It went without a word before, unless its kind was known, and after that
+  nothing depended on it. Now it says "Licence server (gone)", with **Choose another** and **It no longer needs it**.
+- **A machine keeps its other cords when you plug one in elsewhere.** One that was on a UPS and in the wall was on the new
+  one alone afterwards. Now each cord has its own line in the panel, and **Another cord** adds one.
+
 ### Changed
 
 - **Skip at the first start** takes you to your library, and leaves no sample project in your folder.

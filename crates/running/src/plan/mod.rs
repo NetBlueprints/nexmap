@@ -13,8 +13,8 @@ mod section;
 
 pub use ask::{Ask, Moment, Weights, advice};
 pub use change::{
-    Joined, Offer, accept, accept_all, add_people, add_service, can_carry, change_need, decline, join,
-    move_to, offers, or, outlets, part, plug, plug_outlet,
+    Joined, Offer, accept, accept_all, add_cord, add_people, add_service, can_carry, change_need, cords,
+    decline, join, move_to, offers, or, outlets, part, plug, plug_cord, plug_outlet, remove_cord,
 };
 pub use design::{Design, Gap, Is, Key, Need, Thing, kind_name, purpose, purpose_of};
 pub use section::{ALONE, FOOT, HOST, Leg, Part, ROW, Sheet, Spot, WIDE, lay_some};

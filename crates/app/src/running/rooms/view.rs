@@ -33,7 +33,7 @@ use nexmap_running::{
     layout::{Block, blocks, key_of, set_out},
     net::{Kind, Net},
     page::{Edge, Shape, Tone as Hue, stroke, through},
-    plan::{Design, Key, plug},
+    plan::{Design, Key, add_cord, plug},
     scene::{Cable, Scene},
     tale::{Mishap, Tale, advice, words},
 };
@@ -388,8 +388,11 @@ impl Rooms {
         let (Some(device), Some(to)) = (of(device), of(to)) else { return };
         self.session.update(cx, |session, cx| {
             session.edit("Plug it in elsewhere", cx, |d| {
-                // Refused only in a circle, which was never offered.
-                let _ = plug(d, &device, Some(&to));
+                // One with several cords and none in the wall gets another. A circle is refused, and
+                // was never offered.
+                if plug(d, &device, Some(&to)).is_err() {
+                    let _ = add_cord(d, &device, Some(&to));
+                }
             });
         });
         self.say(Sound::Connect, cx);

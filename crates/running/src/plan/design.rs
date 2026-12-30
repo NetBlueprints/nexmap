@@ -445,7 +445,7 @@ impl Making<'_> {
                         .collect();
                     Need {
                         id: need.id.clone(),
-                        gone: known.iter().any(Option::is_none),
+                        gone: known.iter().any(Option::is_none) || need.is_gone(),
                         any: known.into_iter().flatten().collect(),
                         what: purpose_of(need, document).into(),
                         optional: need.is_optional(),

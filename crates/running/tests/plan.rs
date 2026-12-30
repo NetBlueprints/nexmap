@@ -593,3 +593,35 @@ fn a_design_has_as_many_services_wherever_they_are_counted() {
     }
     assert!(folded > 1, "{folded}");
 }
+
+/// Of several cords one moves and the others stay, and what is tried in Rooms does the same.
+#[test]
+fn a_cord_moves_and_the_others_stay() {
+    use nexmap_running::net::Net;
+    let mut document = Document::new("Cords");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    let [host, one, two] =
+        [DeviceType::Server, DeviceType::Ups, DeviceType::Ups].map(|k| Device::new(k, 0., 0., layer.clone()));
+    let [host_id, one_id, two_id] = [&host, &one, &two].map(|d| d.id.clone());
+    [host, one, two].into_iter().for_each(|d| drop(document.devices.insert(d)));
+    let now = |d: &Document| cords(d, &Net::new(d), &host_id);
+    assert_eq!(now(&document), [None]);
+    // The one in the wall is not lost when another is added.
+    add_cord(&mut document, &host_id, Some(&one_id)).unwrap();
+    assert_eq!(now(&document), [None, Some(one_id.clone())]);
+    let net = Net::new(&document);
+    let tried = net.moved(net.of(&host_id).unwrap(), net.of(&two_id).unwrap());
+    plug(&mut document, &host_id, Some(&two_id)).unwrap();
+    assert_eq!(now(&document), [Some(two_id.clone()), Some(one_id.clone())]);
+    let from = |net: &Net| -> HashSet<usize> {
+        let to = net.of(&host_id);
+        net.leads.iter().filter(|l| l.power && Some(l.to) == to).map(|l| l.from).collect()
+    };
+    assert_eq!(from(&tried), from(&Net::new(&document)));
+    assert!(plug(&mut document, &host_id, Some(&one_id)).is_err());
+    assert!(plug(&mut document, &host_id, None).is_err(), "which of the two is not said");
+    plug_cord(&mut document, &host_id, 1, None).unwrap();
+    remove_cord(&mut document, &host_id, 0);
+    assert_eq!(now(&document), [None]);
+    assert!(add_cord(&mut document, &one_id, Some(&one_id)).is_err(), "round in a circle");
+}
