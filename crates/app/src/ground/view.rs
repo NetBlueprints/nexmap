@@ -60,6 +60,8 @@ pub enum FloorsEvent {
     Export,
     /// Show a device where it is drawn, or a rack in the rack designer.
     Show(Id),
+    /// Show a device among the racks, where it is connected to a port.
+    Connect(Id),
     /// Show what runs on a device.
     ShowRunning(Id),
     /// Show a room on another side.
@@ -119,8 +121,23 @@ pub(super) enum Then {
     Another(Sort),
     /// The rest of what belongs to the chosen room goes into it.
     PutAll,
-    /// The new picture goes under the other floors that showed the old one.
-    ReplaceToo(Vec<Id>, Box<Picture>),
+}
+
+/// A picture that was replaced, while it can still be had back with one click.
+pub(super) struct Replaced {
+    pub(super) plan: Id,
+    /// The floor as it was before.
+    pub(super) before: FloorPlan,
+    pub(super) by: Picture,
+    /// The design as the change left it.
+    pub(super) revision: u64,
+}
+
+/// What other floors are asked about that still show a picture that was replaced here.
+pub(super) struct AlsoThere {
+    pub(super) plan: Id,
+    pub(super) old: Id,
+    pub(super) by: Picture,
 }
 
 /// Something from the list on its way to its place.
@@ -202,11 +219,17 @@ pub struct Floors {
     /// How far down the words of a task reach over the drawing.
     pub(super) card_ends: f32,
     pub(super) drag: Option<Drag>,
+    /// Whether the pointer has been pressed on this floor before.
+    pub(super) pressed_here: bool,
+    /// How many clicks the last press makes, counting only those that were here.
+    pub(super) clicks: usize,
     pub(super) draft: Draft,
     pub(super) snapped: Option<Snapped>,
     pub(super) naming: Option<Naming>,
     /// A floor of the list that is getting another name.
     pub(super) floor_naming: Option<FloorNaming>,
+    /// A device or a rack on the plan that is getting another name.
+    pub(super) calling: Option<super::calling::Calling>,
     pub(super) hand: Option<Hand>,
     /// The kinds a new device can be, while they are shown.
     pub(super) picking: Option<Picking>,
@@ -232,6 +255,11 @@ pub struct Floors {
     pub(super) strong: Option<f64>,
     /// A file that is being brought in.
     pub(super) adding: Option<Adding>,
+    /// The picture that a new one has just taken the place of.
+    pub(super) replaced: Option<Replaced>,
+    pub(super) also: Option<AlsoThere>,
+    /// A length that makes the floor larger than houses are, once it was asked about.
+    pub(super) huge: Option<String>,
     /// The PDF used last, as the next floor is mostly on another page of it.
     pub(super) last_file: Option<(SharedString, Box<Choosing>)>,
     /// What the pages say about their size, by their pictures, while the project is open.
@@ -375,10 +403,13 @@ impl Floors {
             cross: None,
             card_ends: 0.,
             drag: None,
+            pressed_here: false,
+            clicks: 1,
             draft: Draft::default(),
             snapped: None,
             naming: None,
             floor_naming: None,
+            calling: None,
             hand: None,
             picking: None,
             made_last: None,
@@ -396,6 +427,9 @@ impl Floors {
             strength,
             strong: None,
             adding: None,
+            replaced: None,
+            also: None,
+            huge: None,
             last_file: None,
             papers: HashMap::new(),
             below: RefCell::default(),
@@ -485,7 +519,7 @@ impl Floors {
         place.map_or_else(|| "Room without a name".into(), |l| l.name.clone())
     }
 
-    fn place_name(&self, id: &Id) -> String {
+    pub(super) fn place_name(&self, id: &Id) -> String {
         self.doc.locations.get(id.as_str()).map_or_else(String::new, |l| l.name.clone())
     }
 
@@ -512,7 +546,7 @@ impl Floors {
         self.measured.clear();
         self.picked.clear();
         self.walk = None;
-        (self.strong, self.picking) = (None, None);
+        (self.strong, self.picking, self.calling) = (None, None, None);
         if self.tool.is_task() {
             self.tool = Tool::Select;
         }
@@ -624,6 +658,20 @@ impl Floors {
         }
     }
 
+    /// A side longer than houses are is asked about once.
+    fn asks_of_size(&mut self, side: f64, was: (f64, f64)) -> bool {
+        let typed = format!("{side}");
+        if side <= super::lying::HUGE
+            || was.0.max(was.1) > super::lying::HUGE
+            || self.huge.as_ref() == Some(&typed)
+        {
+            self.huge = None;
+            return false;
+        }
+        self.huge = Some(typed);
+        true
+    }
+
     fn take_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((id, was)) = self.open_plan().and_then(|p| Some((p.id.clone(), plans::size_of(p)?))) else {
             return;
@@ -636,6 +684,15 @@ impl Floors {
         };
         let now = (typed(&self.wide, was.0, cx), typed(&self.deep, was.1, cx));
         match now {
+            (Ok(wide), Ok(deep)) if (wide, deep) != was && self.asks_of_size(wide.max(deep), was) => {
+                let size = units::show(wide.max(deep), unit);
+                self.refuse(
+                    format!(
+                        "{size} is larger than most buildings. If the floor is that large, type it once more."
+                    ),
+                    cx,
+                );
+            }
             (Ok(wide), Ok(deep)) if (wide, deep) != was => {
                 self.change("Size of the floor", cx, |doc| plans::set_size(doc, &id, wide, deep));
                 self.fits = true;
@@ -1307,7 +1364,7 @@ impl Floors {
 
     /// Whether anything is under way that Esc would leave.
     pub(super) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.floor_naming.take().is_some() {
+        if self.floor_naming.take().is_some() || self.calling.take().is_some() {
             self.focus.focus(window, cx);
             return cx.notify();
         }
@@ -1336,7 +1393,11 @@ impl Floors {
             return cx.notify();
         }
         if self.tool != Tool::Select {
+            let later = self.tool == Tool::LineUp && self.open_plan().is_some_and(plans::is_unsure);
             (self.tool, self.cross) = (Tool::Select, None);
+            if later {
+                return self.line_up_later(cx);
+            }
             return cx.notify();
         }
         self.choose(Vec::new(), cx);
@@ -1379,6 +1440,7 @@ impl Floors {
         self.drag.is_some()
             || self.hand.is_some()
             || self.naming.is_some()
+            || self.calling.is_some()
             || self.adding.is_some()
             || self.picking.is_some()
             || self.tool.is_task()
@@ -1389,6 +1451,25 @@ impl Floors {
         if let Some(spot) = self.picked.last().and_then(|id| self.spot(id)) {
             let id = spot.what.id.clone();
             cx.emit(FloorsEvent::Show(id));
+        }
+    }
+
+    /// The device that is chosen, if it stands by itself and there are racks with ports to join it
+    /// to.
+    pub(super) fn to_connect(&self) -> Option<Id> {
+        let [one] = self.picked.as_slice() else { return None };
+        let device = self.doc.devices.get(self.spot(one)?.what.id.as_str())?;
+        (!self.doc.racks.is_empty() && !nexmap_rack::placement::belongs_in_a_rack(device))
+            .then(|| device.id.clone())
+    }
+
+    pub(super) fn connect(&mut self, cx: &mut Context<Self>) {
+        match self.to_connect() {
+            Some(id) => cx.emit(FloorsEvent::Connect(id)),
+            None if self.doc.racks.is_empty() => {
+                self.refuse("There is no rack with a port in this project yet.", cx);
+            }
+            None => self.refuse("Choose one device that stands on the plan by itself.", cx),
         }
     }
 

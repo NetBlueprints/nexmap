@@ -179,8 +179,9 @@ impl Transfer {
         self.open = None;
         self.before = None;
         self.queue.clear();
-        // Undo would act on a design that is no longer shown.
-        self.cards.retain(|(_, card)| !matches!(card, Card::Said { undo: Some(_), .. }));
+        // Undo would act on a design that is no longer shown, and what was said of a file is about
+        // that design as well.
+        self.cards.retain(|(_, card)| !matches!(card, Card::Said { undo: Some(_), .. } | Card::Saved { .. }));
         // Whether a card can still offer it depends on what is done to the design.
         self._edits = Some(cx.subscribe(&session, |this, _, event: &Event, cx| {
             if matches!(event, Event::Edited) && !this.cards.is_empty() {

@@ -439,6 +439,7 @@ impl Library {
                     units: 0,
                     services: 0,
                     floors: 0,
+                    placed: false,
                 })
             });
             list.push(Project {

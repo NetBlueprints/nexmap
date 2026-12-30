@@ -28,9 +28,9 @@ use nexmap_images::{
     Cancel, Source,
     pdf::{self, Page, Pages, PdfError, PdfFile, Scale},
 };
-use nexmap_model::{Id, Picture};
+use nexmap_model::{FloorPlan, Id, Picture};
 
-use super::view::{Floors, FloorsEvent, Then, Tool};
+use super::view::{AlsoThere, Floors, FloorsEvent, Replaced, Tool};
 use crate::{
     assets::icon,
     audio::{self, Sound},
@@ -62,6 +62,8 @@ pub(super) struct Paper {
     pub mm: f64,
     /// The file it is from. Its pages are mostly drawn at one scale.
     pub file: PathBuf,
+    /// Which page of it.
+    pub page: u32,
     pub scales: Vec<Scale>,
 }
 
@@ -162,7 +164,8 @@ fn page(file: &PdfFile, path: &Path, number: u32, cancel: &Cancel) -> Result<Tak
         pdf::Drawing::Pixels { width, height, .. } => (f64::from(*width), f64::from(*height)),
     };
     let picture = picture::keep(&plan.drawing.href(), width, height).ok_or(KINDLESS)?;
-    let paper = Some(Paper { mm: plan.width_mm / width, file: path.to_owned(), scales: plan.scales });
+    let paper =
+        Some(Paper { mm: plan.width_mm / width, file: path.to_owned(), page: number, scales: plan.scales });
     Ok(Taken { picture, paper, notes: plan.notes })
 }
 
@@ -412,8 +415,9 @@ impl Floors {
                     .floor_plans
                     .iter()
                     .find(|p| p.picture.as_ref().is_some_and(|lies| lies.picture_id == picture.id));
-                let twin =
-                    twin.map(|p| format!(" It is the same picture as under {}.", plans::name(&self.doc, p)));
+                let twin = twin.map(|p| {
+                    format!(" It is the same picture as under {}.", plans::told_apart(&self.doc, p))
+                });
                 let twin = twin.unwrap_or_default();
                 let Some(id) = self.change("Add floor plan", cx, |doc| plans::begin_over(doc, &picture))
                 else {
@@ -429,21 +433,26 @@ impl Floors {
                 let before = self.doc.floor_plans.get(id.as_str()).and_then(|p| p.picture.as_ref());
                 let before = before.map(|lies| lies.picture_id.clone());
                 let first = before.is_none();
+                let was = self.doc.floor_plans.get(id.as_str()).cloned();
                 if before.as_ref() == Some(&picture.id) {
                     return self.say("That is the picture that was there already.", Tone::Info, cx);
                 }
                 // Two floors can be parts of one page, and then the new page is mostly for both.
-                let others = before.map(|before| plans::showing(&self.doc, &before, &id));
-                let others: Vec<(Id, String)> = others
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|p| (p.id.clone(), plans::name(&self.doc, p)))
-                    .collect();
+                let others = before.as_ref().is_some_and(|b| !plans::showing(&self.doc, b, &id).is_empty());
+                let also = before.filter(|_| others);
                 let done = self.change("Change the picture of a floor", cx, |doc| {
                     plans::set_picture(doc, &id, &picture)
                 });
                 let Some(lies) = done else { return };
                 self.show_floor(&id, cx);
+                self.also = also.map(|old| AlsoThere { plan: id.clone(), old, by: picture.clone() });
+                let revision = self.session.read(cx).editor().revision();
+                self.replaced = was.filter(|_| lies == Lies::Check).map(|before| Replaced {
+                    plan: id.clone(),
+                    before,
+                    by: picture.clone(),
+                    revision,
+                });
                 // All of the new one is to be seen, unless nothing has changed its place.
                 self.fits |= lies != Lies::Same;
                 match lies {
@@ -463,38 +472,74 @@ impl Floors {
                         "The new picture has another shape, so see whether it lies right. Everything on it stayed."
                     }
                 };
-                let (floors, names): (Vec<Id>, Vec<String>) = others.into_iter().unzip();
-                let too = match names.as_slice() {
-                    [] => String::new(),
-                    [one] => format!(" {one} still shows the old one."),
-                    many => format!(" {} still show the old one.", many.join(" and ")),
-                };
-                self.say_done(format!("{how}{too}{notes}"), cx);
-                if let Some(said) = self.said.as_mut().filter(|_| !floors.is_empty()) {
-                    said.then = Some(Then::ReplaceToo(floors, Box::new(picture)));
-                }
+                self.say_done(format!("{how}{notes}"), cx);
             }
         }
         audio::play(Sound::Place, cx);
     }
 
-    /// Lays the picture that is under one floor now under others too, each as its old one lay.
-    pub(super) fn replace_too(&mut self, floors: &[Id], picture: &Picture, cx: &mut Context<Self>) {
+    /// Floors that still show the picture that was replaced here, while nobody has said whether they
+    /// should.
+    pub(super) fn others_to_replace(&self) -> Vec<&FloorPlan> {
+        let Some(also) = &self.also else { return Vec::new() };
+        let here = self.doc.floor_plans.get(also.plan.as_str()).and_then(|p| p.picture.as_ref());
+        let is = here.is_some_and(|lies| lies.picture_id == also.by.id);
+        if is { plans::showing(&self.doc, &also.old, &also.plan) } else { Vec::new() }
+    }
+
+    /// Lays the picture that is under one floor now under the others too, each as its old one lay.
+    pub(super) fn replace_too(&mut self, cx: &mut Context<Self>) {
+        let floors: Vec<Id> = self.others_to_replace().into_iter().map(|p| p.id.clone()).collect();
+        let Some(also) = self.also.take() else { return };
         let done = self.change("Change the picture of a floor", cx, |doc| {
-            floors.iter().map(|id| plans::set_picture(doc, id, picture)).collect::<Result<Vec<_>, _>>()
+            floors.iter().map(|id| plans::set_picture(doc, id, &also.by)).collect::<Result<Vec<_>, _>>()
         });
         let Some(lies) = done else { return };
         audio::play(Sound::Place, cx);
         let names: Vec<String> = (floors.iter())
-            .filter_map(|id| Some(plans::name(&self.doc, self.doc.floor_plans.get(id.as_str())?)))
+            .filter_map(|id| Some(plans::told_apart(&self.doc, self.doc.floor_plans.get(id.as_str())?)))
             .collect();
+        let shows = if names.len() == 1 { "shows" } else { "show" };
         let names = names.join(" and ");
         let check = if lies.contains(&Lies::Check) {
-            " It has another shape, so see there whether it lies right."
+            " It has another shape, so it is marked until it is lined up there."
         } else {
             ""
         };
-        self.say_done(format!("{names} shows the new picture as well.{check}"), cx);
+        self.say_done(format!("{names} {shows} the new picture as well.{check}"), cx);
+    }
+
+    /// Leaves everything as it was before a picture was replaced.
+    pub(super) fn keep_the_old(&mut self, cx: &mut Context<Self>) {
+        let Some(Replaced { plan, before, by, revision }) = self.replaced.take() else { return };
+        self.leave_tools(cx);
+        self.also = None;
+        let now = self.doc.floor_plans.get(plan.as_str()).and_then(|p| p.picture.as_ref());
+        if now.is_none_or(|lies| lies.picture_id != by.id) {
+            return cx.notify();
+        }
+        if self.session.read(cx).editor().revision() == revision {
+            self.undo(cx);
+        } else {
+            self.change("Keep the old picture", cx, |doc| plans::put_back(doc, &plan, &before));
+        }
+        self.fits = true;
+        let words = if before.picture.is_some() {
+            "The old drawing is back, and everything on it is where it was."
+        } else {
+            "The drawing is taken away again. Everything on the floor is where it was."
+        };
+        self.say(words, Tone::Good, cx);
+    }
+
+    /// The new picture stays, with a mark by the floor until somebody lines it up.
+    pub(super) fn line_up_later(&mut self, cx: &mut Context<Self>) {
+        self.leave_tools(cx);
+        self.say(
+            "The drawing is not lined up yet, so lengths in it are not true. The floor is marked until it is.",
+            Tone::Warning,
+            cx,
+        );
     }
 
     // ---- how it looks ---------------------------------------------------------------
@@ -591,7 +636,7 @@ impl Floors {
 
     fn which(&self, path: &Path, cx: &mut Context<Self>) -> Div {
         let Some(plan) = self.open_plan() else { return div() };
-        let (id, floor) = (plan.id.clone(), plans::name(&self.doc, plan));
+        let (id, floor) = (plan.id.clone(), plans::told_apart(&self.doc, plan));
         let other = if plan.picture.is_some() {
             format!("The new picture of {floor}")
         } else {
@@ -661,7 +706,22 @@ impl Floors {
             )
     }
 
+    /// The floors that a page is under already, as far as it was read since the project was opened.
+    fn floors_of_page(&self, file: &Path, page: u32) -> Option<String> {
+        let is = |p: &&FloorPlan| {
+            let paper = p.picture.as_ref().and_then(|lies| self.papers.get(&lies.picture_id));
+            paper.is_some_and(|paper| paper.page == page && paper.file == file)
+        };
+        let names: Vec<String> = plans::in_order(&self.doc)
+            .into_iter()
+            .filter(is)
+            .map(|p| plans::told_apart(&self.doc, p))
+            .collect();
+        (!names.is_empty()).then(|| names.join(", "))
+    }
+
     fn pages(&self, choosing: &Choosing, scroll: &ScrollHandle, cx: &mut Context<Self>) -> Div {
+        let good = crate::theme::Signal::of(cx).good;
         let theme = cx.theme();
         let (muted, border, ring, ground) =
             (theme.muted_foreground, theme.border, theme.ring, theme.muted.opacity(0.5));
@@ -674,11 +734,13 @@ impl Floors {
                     None => format!("{:.0} \u{d7} {:.0} mm", page.width_mm, page.height_mm),
                 };
                 let picture = choosing.small.get(&number).cloned();
+                let used = self.floors_of_page(&choosing.path, number);
+                let spoken = used.as_ref().map(|n| format!(", in use for {n}")).unwrap_or_default();
                 div()
                     .id(("plan-page", number))
                     .debug_selector(move || format!("plan-page-{number}"))
                     .role(Role::Button)
-                    .aria_label(format!("Page {number}, {size}"))
+                    .aria_label(format!("Page {number}, {size}{spoken}"))
                     .tab_index(0)
                     .w(px(166.))
                     .flex()
@@ -715,6 +777,17 @@ impl Floors {
                             .child(div().font_weight(FontWeight::MEDIUM).child(format!("Page {number}")))
                             .child(div().text_color(muted).child(size)),
                     )
+                    .children(used.map(|names| {
+                        div()
+                            .debug_selector(move || format!("plan-page-{number}-used"))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(icon(Icon::Check).size(px(11.)).text_color(good))
+                            .child(div().min_w_0().truncate().child(names))
+                    }))
                     .on_click(cx.listener(move |this, _, window, cx| this.take_page(number, window, cx)))
             })
             .collect();

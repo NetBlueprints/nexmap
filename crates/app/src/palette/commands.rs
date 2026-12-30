@@ -427,7 +427,8 @@ commands! {
         "Choose and move things" Select Nothing "select tool pointer" => g::SelectTool;
         "Measure between two points" Measure Nothing "length distance tool ruler" => g::MeasureTool;
         "Put all of this room here" Location Nothing "place devices racks" => g::PutAllHere;
-        "Say which room it is" Edit Nothing "name rename room" => g::SayRoom;
+        "Rename it, or say which room it is" Edit Nothing "name call device rack room" => g::SayRoom;
+        "Connect it to a port" Cable Nothing "plug cable switch panel rack join" => g::Connect;
         "Turn to the right" Rotate Nothing "rotate clockwise front direction" => g::TurnRight;
         "Turn to the left" RotateLeft Nothing "rotate front direction" => g::TurnLeft;
         "Choose everything in the room or on the floor" Select Nothing "select all several" => g::ChooseAll;

@@ -338,7 +338,7 @@ pub fn lines(document: &Document, scope: Scope) -> Vec<Line> {
             state: State::Unplugged,
             from: port(&run.a),
             to: port(&run.b),
-            detail: format!("Ends at outlet {}, nothing plugged in.", name(&run.b.device_id)),
+            detail: format!("Ends at outlet {}.", name(&run.b.device_id)),
             link: None,
             cables: run.cables.clone(),
             ways: Vec::new(),

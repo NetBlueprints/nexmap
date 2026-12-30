@@ -548,6 +548,7 @@ pub fn maximal(name: &str) -> Document {
             scale: 1.25,
             turn: Some(0.5),
             strength: Some(0.35),
+            unsure: Some(true),
             other: unknown("plan-picture"),
         }),
         order: Some(1.),

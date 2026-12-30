@@ -115,6 +115,16 @@ impl Home {
                         HomeEvent::Make(Making::Racks),
                         cx,
                     ))
+                    .when(Making::offered(cx).contains(&Making::Floors), |el| {
+                        el.child(way(
+                            "start-floor",
+                            Icon::Location,
+                            "Floor plan",
+                            "Say where everything stands, on a PDF or a picture of your floor.",
+                            HomeEvent::Make(Making::Floors),
+                            cx,
+                        ))
+                    })
                     .child(way(
                         "start-open",
                         Icon::FolderOpen,

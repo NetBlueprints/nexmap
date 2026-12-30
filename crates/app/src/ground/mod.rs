@@ -8,6 +8,7 @@
 
 mod adding;
 mod below;
+mod calling;
 mod cross;
 mod finding;
 mod joined;
@@ -74,6 +75,7 @@ actions!(
         DeleteFloor,
         PutAllHere,
         SayRoom,
+        Connect,
         TurnRight,
         TurnLeft,
         ChooseAll,

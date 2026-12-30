@@ -525,6 +525,8 @@ fn nothing_new(choices: Choices) {
         logo: _,
         floor: _,
         floor_picture: _,
+        // How large it is drawn.
+        floor_ratio: _,
         leave_out: _,
         floor_leave_out: _,
         floor_racks: _,
@@ -867,10 +869,14 @@ fn a_floor_without_something_is_the_same_as_one_that_never_had_it() {
     };
     let camera = |s: &Spot| full.design.devices.get(s.what.id.as_str()).is_some_and(is);
     let rack = |s: &Spot| s.what.kind == SpotKind::Rack;
+    // A floor on which nothing is left gets no page.
+    let mut only_cameras = stays(&camera);
+    let with: BTreeSet<Id> = only_cameras.spots.iter().map(|s| s.floor_plan_id.clone()).collect();
+    only_cameras.floor_plans.retain(|p| with.contains(&p.id));
     let each = [
         (Switch::Names, renamed),
         (Switch::LeaveKinds, stays(&|s| !camera(s))),
-        (Switch::OnlyKind, stays(&camera)),
+        (Switch::OnlyKind, only_cameras),
         (Switch::FloorRacks, stays(&|s| !rack(s))),
     ];
     for on in files(Kind::Floor) {

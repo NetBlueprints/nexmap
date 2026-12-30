@@ -152,7 +152,9 @@ impl Floors {
     }
 
     pub(super) fn zoom(&mut self, factor: f64, at: Option<(f32, f32)>, cx: &mut Context<Self>) {
-        let at = at.unwrap_or((self.size.0 / 2., self.size.1 / 2.));
+        // With the keys it goes where they have brought the cross.
+        let cross = self.cross.map(|at| self.eye.over(at)).map(|(x, y)| (x as f32, y as f32));
+        let at = at.or(cross).unwrap_or((self.size.0 / 2., self.size.1 / 2.));
         let on = self.eye.back(at);
         let (least, most) = self.limits();
         let scale = (self.eye.scale * factor).clamp(least, most);
@@ -342,6 +344,8 @@ impl Floors {
 
     pub(super) fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        // The second press of a double click that opened the project is not meant for the floor.
+        self.clicks = if std::mem::replace(&mut self.pressed_here, true) { event.click_count } else { 1 };
         if self.naming.is_some() {
             return;
         }
@@ -486,9 +490,7 @@ impl Floors {
         match drag {
             // The wheel only slides, and a press of it chooses nothing.
             Some(Drag::Pressed { .. }) if event.button == MouseButton::Middle => {}
-            Some(Drag::Pressed { on, extend, .. }) => {
-                self.clicked(at, on, extend, event.click_count, window, cx)
-            }
+            Some(Drag::Pressed { on, extend, .. }) => self.clicked(at, on, extend, self.clicks, window, cx),
             Some(Drag::Moving { by, .. }) => {
                 self.move_picked(by, cx);
                 audio::play(Sound::Place, cx);
@@ -591,6 +593,9 @@ impl Floors {
                 Some(On::Spot(id)) => {
                     self.choose(vec![id], cx);
                     audio::play(Sound::Select, cx);
+                    if clicks > 1 {
+                        self.rename_picked(window, cx);
+                    }
                 }
                 Some(On::Wall(room, i, at)) if clicks > 1 => {
                     self.change("Add a corner", cx, |doc| outlines::add_corner(doc, &room, i, at));
@@ -830,6 +835,7 @@ impl Floors {
             .children(self.foot(cx))
             .children(self.task_card(window, cx))
             .children(self.naming_card(window, cx))
+            .children(self.calling_field(cx))
             .children(self.first_card(cx))
             .children(self.adding_card(cx))
             .when(self.popup.is_some(), |el| el.children(self.render_popup()))
@@ -849,15 +855,16 @@ impl Floors {
                     let again = this.clone();
                     this.update(cx, |this, cx| {
                         this.origin = bounds.origin;
+                        let before = (this.size, this.eye.scale);
                         this.size = (bounds.size.width.into(), bounds.size.height.into());
                         this.advance(window, cx);
                         if this.fits {
-                            let before = this.eye.scale;
                             this.eye = this.fitted();
-                            // How close it is stands in the corner, and that is drawn.
-                            if before != this.eye.scale {
-                                cx.defer(move |cx| again.update(cx, |_, cx| cx.notify()));
-                            }
+                        }
+                        // How close it is stands in the corner, and the cards are as wide as there is
+                        // room. Both are drawn already.
+                        if before != (this.size, this.eye.scale) {
+                            cx.defer(move |cx| again.update(cx, |_, cx| cx.notify()));
                         }
                         if std::mem::take(&mut this.follow) {
                             this.bring_into_sight();
@@ -888,7 +895,7 @@ impl Floors {
     /// What is said beside the pointer.
     fn hint(&self) -> Option<(Point<Pixels>, String)> {
         let at = self.pointer?;
-        if self.popup.is_some() || self.naming.is_some() || self.picking.is_some() {
+        if self.popup.is_some() || self.calling.is_some() || self.naming.is_some() || self.picking.is_some() {
             return None;
         }
         let plan = self.open_plan()?;

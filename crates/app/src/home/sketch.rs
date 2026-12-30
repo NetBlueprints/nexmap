@@ -55,6 +55,9 @@ pub fn read(path: &Path) -> (Option<Drawing>, Logos) {
 
 impl Drawing {
     pub fn of(document: &Document) -> Option<Self> {
+        if nexmap_library::Shape::is_placed(document) {
+            return Sketch::of_floor(document).map(Self::Diagram);
+        }
         match Sketch::of(document) {
             Some(sketch) => Some(Self::Diagram(sketch)),
             None if document.racks.is_empty() => None,
@@ -127,6 +130,38 @@ impl Sketch {
             zones,
             hub,
         })
+    }
+
+    /// The first floor with something on it: its walls, and what stands there.
+    fn of_floor(document: &Document) -> Option<Self> {
+        let all = nexmap_ground::plans::in_order(document);
+        let holds = |id: &nexmap_model::Id| {
+            document.spots.iter().any(|s| s.floor_plan_id == *id)
+                || document.room_outlines.iter().any(|o| o.floor_plan_id == *id)
+        };
+        let plan = all.iter().find(|p| holds(&p.id)).or(all.first())?;
+        let at = |x: f64, y: f64| [x as f32, y as f32];
+        let mut links = Vec::new();
+        for room in document.room_outlines.iter().filter(|o| o.floor_plan_id == plan.id) {
+            let ends = room.corners.iter().chain(room.corners.first());
+            let ends: Vec<_> = ends.map(|p| at(p.x, p.y)).collect();
+            links.extend(
+                ends.windows(2).map(|two| [two[0], two[1]]).take(MAX_LINKS - links.len().min(MAX_LINKS)),
+            );
+        }
+        let here = document.spots.iter().filter(|s| s.floor_plan_id == plan.id).take(MAX_DEVICES);
+        let devices = here
+            .filter_map(|spot| {
+                let slug = match spot.what.kind {
+                    nexmap_model::SpotKind::Rack => "rack",
+                    _ => document.devices.get(spot.what.id.as_str())?.device_type.as_str(),
+                };
+                let icon = ArtDevice::from_slug(slug).map_or(Icon::Generic, |a| a.icon());
+                Some((at(spot.x, spot.y), icon))
+            })
+            .collect();
+        let (width, height) = ((plan.width as f32).max(1.), (plan.height as f32).max(1.));
+        Some(Self { width, height, devices, links, zones: vec![[0., 0., width, height]], hub: None })
     }
 
     /// The gap between neighbours decides how large a device can be drawn.

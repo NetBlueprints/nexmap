@@ -329,7 +329,7 @@ pub fn menus(scope: Scope, alone: bool, offered: Offered) -> Vec<Menu> {
             item("Rename the Floor", Box::new(g::RenameFloor)),
             rule(),
             item("Draw a Room", Box::new(g::RoomTool)),
-            item("Say Which Room It Is", Box::new(g::SayRoom)),
+            item("Rename It, or Say Which Room It Is", Box::new(g::SayRoom)),
             item("Put All of This Room Here", Box::new(g::PutAllHere)),
             rule(),
             item("Measure", Box::new(g::MeasureTool)),

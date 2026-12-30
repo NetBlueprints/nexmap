@@ -306,6 +306,8 @@ impl Plan {
 
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        // The second press of a double click that opened the project is not meant for this.
+        self.clicks = if std::mem::replace(&mut self.pressed_here, true) { event.click_count } else { 1 };
         let pan = event.button == MouseButton::Middle || self.tool == Tool::Pan;
         let on = self.aim(event.position).filter(|_| !pan);
         if let (Tool::Join, Some(from)) = (self.tool, on.and_then(|i| self.design.get(i))) {
@@ -387,7 +389,7 @@ impl Plan {
                         if on.is_some() {
                             audio::play(Sound::Select, cx);
                         }
-                        if event.click_count == 2 && on.is_some() {
+                        if self.clicks == 2 && on.is_some() {
                             self.rename(window, cx);
                         }
                     }

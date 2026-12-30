@@ -15,7 +15,8 @@ use nexmap_engine::LengthUnit;
 use nexmap_ground::{
     lay,
     order::{Edge, Way},
-    placing, plans, units,
+    placing::{self, Offer},
+    plans, units,
     written::Homes,
 };
 use nexmap_model::{Id, Rack, RoomOutline, Spot, SpotKind, SpotThing};
@@ -24,7 +25,7 @@ use nexmap_plan::text::plural;
 use super::view::{Floors, FloorsEvent, offer_of};
 use crate::{
     assets::icon,
-    editor::fields::{self, Field, Pick, choice},
+    editor::fields::{self, Field, Pick, chooser},
     home::pieces::{icon_button, quiet},
     settings,
     shell::Side,
@@ -112,7 +113,7 @@ impl Floors {
         let rack = one.and_then(|s| Some((self.doc.racks.get(s.what.id.as_str())?.clone(), s)));
         let room = self.room.as_ref().and_then(|id| self.outline(id)).cloned();
         let body = match (rack, room) {
-            (Some((rack, spot)), _) => self.about_rack(&rack, &spot, cx),
+            (Some((rack, spot)), _) => self.about_rack(&rack, &spot, window, cx),
             (_, Some(room)) => self.about_room(&room, window, cx),
             _ if !self.picked.is_empty() => self.about_several(cx),
             _ if self.open_plan().is_some() => self.about_floor(window, cx),
@@ -135,7 +136,15 @@ impl Floors {
     /// Where a thing stands and which way it looks.
     fn standing(&mut self, spot: &Spot, cx: &mut Context<Self>) -> Div {
         let room = self.doc.outline_at(&spot.floor_plan_id, spot.at()).map(|o| self.room_name(o));
-        let offer = offer_of(&self.doc, &spot.what).is_some() && self.offers.is_empty();
+        let offer = offer_of(&self.doc, &spot.what).filter(|_| self.offers.is_empty());
+        // What Racks and the lists say, where that is not the room it stands in.
+        let written = offer.as_ref().and_then(|offer| match offer {
+            Offer::Narrow { from, .. } | Offer::Change { from, .. } => Some(self.place_name(from)),
+            Offer::Said { words, .. } => Some(words.clone()),
+            Offer::Set(_) => Some("No room yet".into()),
+            Offer::Nothing => None,
+        });
+        let offer = offer.is_some();
         let (what, rack) = (spot.what.clone(), spot.what.kind == SpotKind::Rack);
         let device = self.doc.devices.get(what.id.as_str()).filter(|_| !rack).cloned();
         // Something runs on it, or somebody works at it.
@@ -154,6 +163,7 @@ impl Floors {
             .children(back)
             .child(div().flex().items_center().gap_1().child(eyebrow("On the plan", cx)))
             .child(fact("Stands in", room.unwrap_or_else(|| "No drawn room".into()), cx))
+            .children(written.map(|room| fact("Written down for", room, cx)))
             .child(self.turning(spot, cx))
             .when(self.points(spot), |el| {
                 el.child(quiet("The blue shape shows which way it looks, not what it sees.", cx))
@@ -239,7 +249,7 @@ impl Floors {
             )
     }
 
-    fn about_rack(&mut self, rack: &Rack, spot: &Spot, cx: &mut Context<Self>) -> Div {
+    fn about_rack(&mut self, rack: &Rack, spot: &Spot, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let mut gear: Vec<_> =
             self.doc.devices.iter().filter(|d| d.rack_id.as_ref() == Some(&rack.id)).collect();
         // From the top, as one stands before it.
@@ -253,6 +263,7 @@ impl Floors {
         }
         section()
             .child(title(placing::name(&self.doc, &spot.what), "Rack", cx))
+            .child(fields::field(&self.session, Field::RackName, std::slice::from_ref(&rack.id), window, cx))
             .child(fact("Height", format!("{} U", rack.ru_height), cx))
             .child(fact("Holds", plural(count, "device"), cx))
             .when(count > 0, |el| {
@@ -404,18 +415,32 @@ impl Floors {
         let Some(plan) = self.open_plan().cloned() else { return div() };
         let name = plans::name(&self.doc, &plan);
         let round = plan.location_id.as_ref().map(|id| plans::round(&self.doc, id)).unwrap_or_default();
+        // Where it is not said yet, or not right, as with a room.
         let mut picks: Vec<Pick> = plans::floors_to_choose(&self.doc)
             .into_iter()
+            .filter(|c| plan.location_id.as_ref() != Some(&c.id))
             .map(|c| Pick::new(c.id.to_string(), c.name))
             .collect();
-        picks.push(Pick::new("", "No floor in particular"));
+        let known = plans::floor(&self.doc, &plan).is_some();
         picks.push(Pick::new("new", "A new floor"));
-        let now = plan.location_id.as_ref().filter(|id| self.doc.locations.contains(id.as_str()));
-        let now = now.map(ToString::to_string).unwrap_or_default();
+        if known {
+            picks.push(Pick::new("", "No floor in particular"));
+        }
+        let words = if known { "It is another floor" } else { "Say which floor it is" };
         let this = cx.entity().downgrade();
-        let floor = choice("floor-of", "Floor", Some(now.into()), picks, cx, move |key, _, cx| {
-            let key = key.clone();
-            let _ = this.update(cx, |this, cx| this.take_floor(&key, cx));
+        let floor =
+            chooser("floor-of", "Which floor this is", Some(words.into()), picks, move |key, _, cx| {
+                let key = key.clone();
+                let _ = this.update(cx, |this, cx| this.take_floor(&key, cx));
+            });
+        // Two plans of one floor belong together, and two floors of one name mostly do not.
+        let twins = plans::twins(&self.doc, &plan);
+        let twin = twins.first().map(|twin| {
+            if twin.location_id == plan.location_id && known {
+                "This floor has another plan as well."
+            } else {
+                "Another floor has the same name. Give one of them another, and lists and exports are clearer."
+            }
         });
         // The sheet is larger than the building, so this is what somebody lays a carpet by.
         let rooms: Vec<f64> = (self.doc.room_outlines.iter())
@@ -446,7 +471,7 @@ impl Floors {
         section()
             .child(title(name, round, cx))
             .children(called)
-            .child(floor)
+            .children(twin.map(|words| quiet(words, cx).debug_selector(|| "floor-twin".into())))
             .when(size.is_some(), |el| {
                 el.child(
                     div()
@@ -466,6 +491,7 @@ impl Floors {
             .child(div().h(px(1.)).bg(cx.theme().border))
             .child(self.about_picture(cx))
             .child(div().h(px(1.)).bg(cx.theme().border))
+            .child(floor)
             .child(
                 button("floor-remove", Icon::Trash, "Delete this plan")
                     .tooltip("What stands on it loses its place there, and stays in the project")

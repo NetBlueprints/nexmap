@@ -188,6 +188,8 @@ fn an_empty_floor_is_begun_drawn_and_filled(cx: &mut TestAppContext) {
     let begun = bench.document(cx);
     assert_eq!((begun.floor_plans.len(), begun.room_outlines.len()), (1, 0));
     assert!(bounds(cx, "floor-first").is_none());
+    let many = begun.devices.len() >= 12;
+    assert_eq!(bounds(cx, "floor-import").is_none(), many, "a list is asked for while there are few");
 
     // A rectangle, from one corner to the other. Escape goes back without a room.
     press(cx, "r");
@@ -375,10 +377,167 @@ fn a_chosen_device_is_renamed_with_the_same_key(cx: &mut TestAppContext) {
     bench.click_at(cx, at.0, at.1);
     press(cx, "f2");
     settle(cx);
+    assert!(bounds(cx, "spot-name").is_some());
     press(cx, "secondary-a");
     type_in(cx, "Copier");
     press(cx, "enter");
     assert_eq!(bench.document(cx).devices.get("printer").unwrap().name, "Copier");
+    // Escape leaves the old name, and an empty one is none.
+    press(cx, "f2 secondary-a");
+    type_in(cx, "Something");
+    press(cx, "escape");
+    press(cx, "f2 secondary-a backspace enter");
+    assert!(bounds(cx, "spot-name").is_none());
+    assert_eq!(bench.document(cx).devices.get("printer").unwrap().name, "Copier");
+
+    // A rack is renamed the same way, with a double click or from its menu, each in one step.
+    let rack = start.spots.iter().find(|s| s.what.id.as_str() == "rack-1").map(|s| (s.x, s.y)).unwrap();
+    let at = bench.at(cx, rack.0, rack.1);
+    double(cx, at);
+    assert!(bounds(cx, "spot-name").is_some());
+    press(cx, "secondary-a");
+    type_in(cx, "Cabinet A");
+    press(cx, "enter");
+    assert_eq!(bench.document(cx).racks.get("rack-1").unwrap().name, "Cabinet A");
+    bench.undo(cx);
+    assert_eq!(bench.document(cx).racks.get("rack-1").unwrap().name, "Rack 1");
+}
+
+fn double(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    for click_count in [1, 2] {
+        second(cx, at, click_count);
+    }
+}
+
+fn second(cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    cx.simulate_event(gpui_kit::MouseDownEvent {
+        button,
+        position,
+        modifiers,
+        click_count,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui_kit::MouseUpEvent { button, position, modifiers, click_count });
+    settle(cx);
+}
+
+/// A double click on a project opens it, and its second half is not for the floor.
+#[gpui_kit::test]
+fn the_click_that_opened_a_project_adds_nothing(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, samples::office());
+    let at = bench.at(cx, 30., 30.);
+    second(cx, at, 2);
+    assert!(bounds(cx, "floor-kinds").is_none());
+    double(cx, at);
+    assert!(bounds(cx, "floor-kinds").is_some(), "a whole one does");
+}
+
+/// From a device without a cable to the racks, and back with it still chosen.
+#[gpui_kit::test]
+fn a_device_without_a_cable_leads_to_where_it_gets_one(cx: &mut TestAppContext) {
+    let mut design = samples::office();
+    design.rack_cables.retain(|_| false);
+    design.links.retain(|_| false);
+    let at = design.spot_of(&device("printer")).map(|s| (s.x, s.y)).unwrap();
+    let rack = design.spots.iter().find(|s| s.what.id.as_str() == "rack-1").map(|s| (s.x, s.y)).unwrap();
+    let (bench, cx) = open(cx, design);
+    bench.click_at(cx, rack.0, rack.1);
+    assert!(bounds(cx, "spot-connect").is_none());
+    bench.click_at(cx, at.0, at.1);
+    assert!(bounds(cx, "no-cable").is_some());
+    click(cx, "spot-connect");
+    assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Racks));
+    click(cx, "rack-plug-outside");
+    press(cx, "secondary-shift-b");
+    assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Floors));
+    let floors = bench.floors(cx);
+    let spot = bench.document(cx).spot_of(&device("printer")).unwrap().id.clone();
+    assert_eq!(floors.read_with(cx, |f, _| f.picked().to_vec()), [spot]);
+}
+
+/// A drawing of another shape is lined up, said to lie right, put off, or not taken at all.
+#[gpui_kit::test]
+fn a_new_drawing_of_another_shape_never_lies_wrong_in_silence(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, samples::drawn());
+    let before = bench.document(cx);
+    let new = tempfile::tempdir().unwrap();
+    let file = new.path().join("New.svg");
+    let page = samples::page(&before, "plan", "Another shape");
+    let long = page
+        .replace(r#"height="297mm" viewBox="0 0 2100 1485""#, r#"height="380mm" viewBox="0 0 2100 1900""#);
+    assert_ne!(page, long);
+    std::fs::write(&file, long).unwrap();
+    let floors = bench.floors(cx);
+    let unsure = |cx: &mut VisualTestContext| plans::is_unsure(&plan_of(&bench.document(cx), 0));
+    let bring = |cx: &mut VisualTestContext| {
+        drop_on(cx, &file);
+        click(cx, "adding-under");
+        wait_to_see(cx, "task-old");
+        assert!(bounds(cx, "task-leave").is_none(), "nothing says just Cancel");
+    };
+    bring(cx);
+    assert!(unsure(cx) && bounds(cx, "floor-unsure").is_some());
+    click(cx, "task-old");
+    let same = |cx: &mut VisualTestContext| {
+        let now = bench.document(cx);
+        (now.floor_plans == before.floor_plans, now.spots == before.spots)
+    };
+    assert_eq!(same(cx), (true, true));
+    assert!(bounds(cx, "floor-unsure").is_none() && bounds(cx, "floor-task").is_none());
+
+    // Something else has been done since, so that stays, and the drawing goes back all the same.
+    bring(cx);
+    bench.shell.update(cx, |shell, cx| {
+        let session = shell.project().unwrap().read(cx).session.clone();
+        session.update(cx, |s, cx| {
+            s.attempt("Rename", cx, |d| {
+                d.devices.update("printer", |x| x.name = "Copier".into());
+            });
+        });
+    });
+    settle(cx);
+    click(cx, "task-old");
+    assert_eq!(same(cx), (true, true));
+    assert_eq!(bench.document(cx).devices.get("printer").unwrap().name, "Copier");
+
+    // Later is a choice too, and Escape means the same. The mark stays by the floor.
+    bring(cx);
+    click(cx, "task-later");
+    assert_eq!(floors.read_with(cx, |f, _| f.tool()), Tool::Select);
+    assert!(unsure(cx) && bounds(cx, "floor-unsure").is_some() && bounds(cx, "picture-unsure").is_some());
+    click(cx, "unsure-line-up");
+    assert_eq!(floors.read_with(cx, |f, _| f.tool()), Tool::LineUp);
+    press(cx, "escape");
+    assert!(unsure(cx));
+    click(cx, "unsure-right");
+    assert!(!unsure(cx) && bounds(cx, "floor-unsure").is_none() && bounds(cx, "picture-unsure").is_none());
+}
+
+/// Floors of one name are told apart, and the project says so once somebody looks at one.
+#[gpui_kit::test]
+fn floors_of_one_name_are_told_apart(cx: &mut TestAppContext) {
+    let mut design = samples::office();
+    let plan = design.floor_plans.at(0).unwrap().clone();
+    let floor = design.locations.get(plan.location_id.as_ref().unwrap().as_str()).unwrap().clone();
+    design.locations.insert(nexmap_model::Location { id: "twin".into(), ..floor });
+    design.floor_plans.insert(nexmap_model::FloorPlan {
+        id: "above".into(),
+        location_id: Some("twin".into()),
+        order: Some(9.),
+        ..plan
+    });
+    let (bench, cx) = open(cx, design);
+    let doc = bench.document(cx);
+    let names: Vec<_> = plans::in_order(&doc).into_iter().map(|p| plans::told_apart(&doc, p)).collect();
+    assert!(names[0].ends_with(", plan 1") && names[1].ends_with(", plan 2"), "{names:?}");
+    assert!(bounds(cx, "floor-twin").is_some());
+    press(cx, "f2 secondary-a");
+    type_in(cx, "Attic");
+    press(cx, "enter");
+    let doc = bench.document(cx);
+    assert!(doc.floor_plans.iter().all(|p| !plans::told_apart(&doc, p).contains("plan")));
+    assert!(bounds(cx, "floor-twin").is_none());
 }
 
 #[gpui_kit::test]
@@ -598,6 +757,12 @@ fn a_scale_is_set_by_two_points_or_left_for_later(cx: &mut TestAppContext) {
     click(cx, "task-leave");
     let floors = bench.floors(cx);
     assert_eq!(floors.read_with(cx, |f, _| f.tool()), Tool::Select);
+    // The page that is in use says so.
+    drop_on(cx, PAGES);
+    click(cx, "adding-new");
+    wait_to_see(cx, "plan-page-1");
+    assert!(bounds(cx, "plan-page-1-used").is_some() && bounds(cx, "plan-page-2-used").is_none());
+    press(cx, "escape");
     assert!(plan_of(&bench.document(cx), 0).metres_per_unit.is_none());
     click(cx, "floor-scale");
     // The upper wall of the large office is 13.60 long: from 22 to 294 of the 420 mm.
@@ -623,7 +788,17 @@ fn a_scale_is_set_by_two_points_or_left_for_later(cx: &mut TestAppContext) {
     type_in(cx, "a lot");
     press(cx, "enter");
     assert!(plan_of(&bench.document(cx), 0).metres_per_unit.is_none());
+    // A point that was left out makes a town of it, so that is asked about once.
     press(cx, "secondary-a");
+    type_in(cx, "1360");
+    press(cx, "enter");
+    assert!(plan_of(&bench.document(cx), 0).metres_per_unit.is_none());
+    press(cx, "enter");
+    assert!(plan_of(&bench.document(cx), 0).metres_per_unit.is_some(), "it may be that large");
+    bench.undo(cx);
+    click(cx, "floor-scale");
+    bench.click_at(cx, at(22.), at(22.));
+    bench.click_at(cx, at(294.), at(22.));
     type_in(cx, "13.6 m");
     press(cx, "enter");
     let sized = plans::size_of(&plan_of(&bench.document(cx), 0)).unwrap();
@@ -709,13 +884,13 @@ fn a_file_dropped_on_a_floor_is_for_that_one_or_another(cx: &mut TestAppContext)
     std::fs::write(&third, samples::page(&before, "plan", "Ground floor, third edition")).unwrap();
     drop_on(cx, &third);
     click(cx, "adding-under");
-    wait_to_see(cx, "floor-said-then");
+    wait_to_see(cx, "also-take");
     let ids = |doc: &Document| {
         doc.floor_plans.iter().map(|p| p.picture.clone().unwrap().picture_id).collect::<Vec<_>>()
     };
     let now = ids(&bench.document(cx));
     assert_ne!(now[0], now[1]);
-    click(cx, "floor-said-then");
+    click(cx, "also-take");
     let now = ids(&bench.document(cx));
     assert!(now[0] == now[1] && now[0] != id(&after), "{}", bench.words(cx));
     bench.undo(cx);
@@ -910,7 +1085,20 @@ fn a_scale_and_a_room_need_no_pointer(cx: &mut TestAppContext) {
     // Escape takes the cross away with the tool.
     press(cx, "escape");
     press(cx, "m right");
-    assert!(cross(cx).is_some());
+    // Coming closer goes to the cross, and the steps get smaller.
+    let step = |cx: &mut VisualTestContext| {
+        let from = cross(cx).unwrap();
+        press(cx, "right");
+        cross(cx).unwrap().x - from.x
+    };
+    let far = step(cx);
+    let seen = |cx: &mut VisualTestContext| floors.read_with(cx, |f, _| f.window_at(f.cross().unwrap()));
+    let was = seen(cx);
+    press(cx, "+ + + + + + + + + + + +");
+    let now = seen(cx);
+    assert!((now.x - was.x).abs() < px(2.) && (now.y - was.y).abs() < px(2.), "{was:?} {now:?}");
+    let near = step(cx);
+    assert!(near > 0. && near < far * 0.6, "{near} of {far}");
     press(cx, "escape");
     assert_eq!((cross(cx), floors.read_with(cx, |f, _| f.tool())), (None, Tool::Select));
 }

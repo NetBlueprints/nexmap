@@ -91,6 +91,7 @@ pub enum Field {
     PlaceName,
     PlaceCode,
     PlaceNotes,
+    RackName,
     RackSite,
     RackNotes,
     /// What a battery holds, of a UPS.
@@ -188,7 +189,7 @@ impl Field {
             Self::Owner => "Owner",
             Self::Warranty => "Warranty ends",
             Self::Place | Self::RackSite => "Location in words",
-            Self::PlaceName => "Name",
+            Self::PlaceName | Self::RackName => "Name",
             Self::PlaceCode => "Short code",
             Self::Notes
             | Self::SubnetNotes
@@ -403,6 +404,7 @@ impl Field {
             Self::PlaceName => document.locations.get(id)?.name.clone(),
             Self::PlaceCode => some(&document.locations.get(id)?.code),
             Self::PlaceNotes => some(&document.locations.get(id)?.notes),
+            Self::RackName => document.racks.get(id)?.name.clone(),
             Self::RackSite => some(&document.racks.get(id)?.site),
             Self::RackNotes => some(&document.racks.get(id)?.notes),
             Self::PortMedia(p) => some(&document.devices.get(id)?.interface(p.as_str())?.kind),
@@ -574,6 +576,7 @@ impl Field {
             Self::PlaceName => drop(document.locations.update(id, |l| l.name = text.to_owned())),
             Self::PlaceCode => drop(document.locations.update(id, |l| l.code = value)),
             Self::PlaceNotes => drop(document.locations.update(id, |l| l.notes = as_typed)),
+            Self::RackName => drop(document.racks.update(id, |r| r.name = text.to_owned())),
             Self::RackSite => drop(document.racks.update(id, |r| r.site = value)),
             Self::RackNotes => drop(document.racks.update(id, |r| r.notes = as_typed)),
             Self::PortMedia(p) => port(document, id, p, |i| i.kind = value),
@@ -646,6 +649,7 @@ impl Field {
                 Self::SubnetRange => Some("Write a range, such as 10.0.0.0/24.".into()),
                 Self::VlanNumber => Some("Write a number from 1 to 4094.".into()),
                 Self::PlaceName => Some("Give this place a name.".into()),
+                Self::RackName => Some("Give this rack a name.".into()),
                 Self::ServiceName | Self::PersonName => Some("Give it a name.".into()),
                 _ => None,
             };

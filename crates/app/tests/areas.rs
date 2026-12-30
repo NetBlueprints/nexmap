@@ -844,6 +844,58 @@ fn rooms_of_the_diagram_stay_out_of_the_way(cx: &mut TestAppContext) {
     assert_eq!(listed.last().map(String::as_str), Some("Spare"), "but the list has them");
 }
 
+/// A room that is in no building is at least on the floor whose plan it is drawn on.
+#[gpui_kit::test]
+fn a_room_drawn_on_a_floor_is_listed_with_it(cx: &mut TestAppContext) {
+    let mut design = with_spare();
+    let floor = Location { id: "f1".into(), ..Location::new("Floor 1", LocationKind::Floor) };
+    design.locations.insert(floor);
+    let plan = nexmap_model::FloorPlan::new(Some("f1".into()), 100., 100.);
+    let corners = [(0., 0.), (9., 0.), (9., 9.)].map(|(x, y)| Point { x, y });
+    for room in ["spare", "server"] {
+        let outline = nexmap_model::RoomOutline::new(plan.id.clone(), Some(room.into()), corners.to_vec());
+        design.room_outlines.insert(outline);
+    }
+    design.floor_plans.insert(plan);
+    design.locations.update("server", |l| l.parent_id = None);
+    let (_, view, _, cx) = open(design, cx);
+    keys(cx, "r");
+    let places = view.read_with(cx, |v, cx| v.listed_places(cx));
+    let of = |name: &str| places.iter().find(|(n, _)| n == name).map(|(_, within)| within.as_str());
+    assert_eq!((of("Spare"), of("Server room")), (Some("Floor 1"), Some("Floor 1")));
+    assert_eq!(of("Reception"), Some(""));
+}
+
+/// Its name is under a rack, in a row and alone, and a double click there changes it.
+#[gpui_kit::test]
+fn the_name_under_a_rack_is_changed_by_a_double_click(cx: &mut TestAppContext) {
+    let (session, view, _, cx) = open(office(), cx);
+    for (single, name) in [(false, "Core"), (true, "Cabinet A")] {
+        view.update(cx, |v, cx| {
+            v.show_rack("a".into(), cx);
+            v.show_single(single, cx);
+        });
+        settle(cx);
+        let before = document(&session, cx);
+        let at = view.read_with(cx, |v, _| v.rack_name_point("a")).unwrap();
+        click(cx, at, 1);
+        assert!(!view.read_with(cx, |v, _| v.is_naming()));
+        click(cx, at, 2);
+        assert!(view.read_with(cx, |v, _| v.is_naming()), "alone: {single}");
+        keys(cx, "secondary-a");
+        cx.simulate_input(name);
+        keys(cx, "enter");
+        assert_eq!(document(&session, cx).racks.get("a").unwrap().name, name);
+        is_one_step(&session, &before, cx);
+        // Alone there is nowhere to drag it to.
+        if single {
+            let named = document(&session, cx);
+            drag(cx, at, point(at.x + px(90.), at.y));
+            assert_eq!(document(&session, cx), named);
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn the_arrow_keys_reach_an_empty_room_and_the_right_button_has_a_menu(cx: &mut TestAppContext) {
     let (session, view, _, cx) = open(with_spare(), cx);

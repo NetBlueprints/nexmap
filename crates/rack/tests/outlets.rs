@@ -73,7 +73,7 @@ fn an_outlet_with_nothing_plugged_in_is_no_fault() {
     let [line] = all.as_slice() else { panic!("{all:?}") };
     assert_eq!((line.state, line.ways.len(), line.cables.len()), (State::Unplugged, 0, 2));
     assert!(!line.state.is_open() && line.from.starts_with("SW-1 "), "{line:?}");
-    assert_eq!(line.detail, "Ends at outlet W-103, nothing plugged in.");
+    assert_eq!(line.detail, "Ends at outlet W-103.");
     assert_eq!(compare_with_diagram(&sample).loose_cables, 0);
 
     // The same before the panel is patched.

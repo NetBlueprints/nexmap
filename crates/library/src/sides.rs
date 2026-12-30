@@ -49,7 +49,17 @@ impl Shape {
             units: u32::try_from(units).unwrap_or(u32::MAX),
             services: u32::try_from(services).unwrap_or(u32::MAX),
             floors: u32::try_from(document.floor_plans.len()).unwrap_or(u32::MAX),
+            placed: Self::is_placed(document),
         }
+    }
+
+    /// Whether it is about where things stand, and the diagram only has what was put on a floor.
+    pub fn is_placed(document: &Document) -> bool {
+        !document.floor_plans.is_empty()
+            && document.links.is_empty()
+            && document.subnets.is_empty()
+            && document.objects.is_empty()
+            && !document.devices.iter().any(|d| d.is_parked())
     }
 
     /// Whether anything is drawn on the diagram, or planned for the network. Notes on a
@@ -71,6 +81,7 @@ impl Shape {
             // Versions that know nothing of them do not say.
             services: row["services"].as_u64().and_then(|n| n.try_into().ok()).unwrap_or(0),
             floors: row["floors"].as_u64().and_then(|n| n.try_into().ok()).unwrap_or(0),
+            placed: row["placed"].as_bool().unwrap_or(false),
         })
     }
 }
@@ -131,6 +142,7 @@ pub(crate) fn note(
     now["units"] = json!(shape.units);
     now["services"] = json!(shape.services);
     now["floors"] = json!(shape.floors);
+    now["placed"] = json!(shape.placed);
     ahead::put_warranties(&mut now, warranties, hash);
     write(conn, project, &now)
 }
@@ -233,7 +245,10 @@ mod tests {
         assert_eq!(blank.opens_on(Some(Side::Racks)), Side::Racks);
         assert_eq!(blank.opens_on(None), Side::Diagram);
         let mut design = racks();
-        assert_eq!(shape(&design), Shape { network: false, racks: true, units: 3, services: 0, floors: 0 });
+        assert_eq!(
+            shape(&design),
+            Shape { network: false, racks: true, units: 3, services: 0, floors: 0, placed: false }
+        );
         assert_eq!(shape(&design).opens_on(Some(Side::Diagram)), Side::Racks);
         let layer = design.layers.at(0).unwrap().id.clone();
         design.devices.insert(Device::new(DeviceType::Router, 0., 0., layer));

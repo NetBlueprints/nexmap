@@ -1480,6 +1480,10 @@ pub struct PlanPicture {
     /// How strongly it shows through, from 0 to 1. Absent when nobody has said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strength: Option<f64>,
+    /// It took the place of one with another shape, and nobody has lined it up yet or said that it
+    /// lies right.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsure: Option<bool>,
     #[serde(flatten)]
     pub other: Other,
 }

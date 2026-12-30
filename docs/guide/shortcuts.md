@@ -316,7 +316,8 @@ These work on the floors, where you say where everything stands.
 | Choose and move things | <kbd>V</kbd> | <kbd>V</kbd> |
 | Measure between two points | <kbd>M</kbd> | <kbd>M</kbd> |
 | Put all of this room here | <kbd>P</kbd> | <kbd>P</kbd> |
-| Say which room it is | <kbd>F2</kbd> | <kbd>F2</kbd> |
+| Rename it, or say which room it is | <kbd>F2</kbd> | <kbd>F2</kbd> |
+| Connect it to a port | - | - |
 | Turn to the right | <kbd>T</kbd> | <kbd>T</kbd> |
 | Turn to the left | <kbd>Shift</kbd>+<kbd>T</kbd> | <kbd>Shift</kbd>+<kbd>T</kbd> |
 | Choose everything in the room or on the floor | <kbd>Ctrl</kbd>+<kbd>A</kbd> | <kbd>Cmd</kbd>+<kbd>A</kbd> |

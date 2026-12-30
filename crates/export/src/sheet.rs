@@ -20,6 +20,16 @@ pub enum Paper {
     Letter,
 }
 
+impl Paper {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::A4 => "A4",
+            Self::A3 => "A3",
+            Self::Letter => "Letter",
+        }
+    }
+}
+
 /// A page's paper and which way it is turned.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Page {

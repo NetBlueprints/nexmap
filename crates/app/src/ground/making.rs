@@ -204,7 +204,9 @@ impl Floors {
             cx.notify();
         });
         let middle = || self.origin + point(px((self.size.0 / 2. - 150.).max(8.)), px(66.));
-        let at = place.map_or_else(middle, |place| self.window_at(place));
+        let mut at = place.map_or_else(middle, |place| self.window_at(place));
+        // All of it is to be seen from the start, however long it gets while somebody types.
+        at.y = at.y.min(window.viewport_size().height - px(PICKER)).max(px(8.));
         self.picking = Some(Picking { picker, at, _heard: heard });
         cx.notify();
     }
@@ -355,7 +357,28 @@ impl Floors {
             .map(|b| if first { b.primary() } else { b.outline().small() })
             .on_click(cx.listener(|this, _, window, cx| this.begin_device(None, window, cx)))
     }
+
+    /// The way in for whoever has a list of them, while there are few.
+    pub(super) fn import_button(&self) -> Option<Button> {
+        (self.doc.devices.len() < FEW).then(|| {
+            Button::new("floor-import")
+                .debug_selector(|| "floor-import".into())
+                .ghost()
+                .small()
+                .icon(icon(Icon::Import))
+                .label("Have a list? Import it")
+                .tooltip("A CSV file or a spreadsheet, or rows you have copied")
+                .w_full()
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(editor::Import), cx))
+        })
+    }
 }
+
+/// How high the longest list is, with the space below it.
+const PICKER: f32 = 316.;
+
+/// With so few devices somebody may well have a list of the others.
+const FEW: usize = 12;
 
 /// Where a new device goes on the diagram: beside the last of its room, or of its floor, or
 /// under everything. Room for it is made there afterwards.

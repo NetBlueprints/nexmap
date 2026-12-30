@@ -13,7 +13,13 @@ impl Floors {
     /// what is seen.
     pub(super) fn move_cross(&mut self, by: Place, further: bool, cx: &mut Context<Self>) {
         let least = if further { 24. } else { 1. } / self.eye.scale;
-        let step = |n: f64| if n == 0. { 0. } else { n.signum() * n.abs().max(least) };
+        let most = if further { 80. } else { 8. } / self.eye.scale;
+        // From close by it goes in smaller steps, or no corner could be met.
+        let finer = |n: f64| [1., 0.5, 0.2, 0.1, 0.05, 0.02, 0.01].map(|by| n * by);
+        let step = |n: f64| {
+            let long = finer(n.abs()).into_iter().find(|n| *n <= most).unwrap_or(most);
+            if n == 0. { 0. } else { n.signum() * long.max(least) }
+        };
         let by = Place { x: step(by.x), y: step(by.y) };
         let at = self.cross_begins();
         self.bring_cross(Place { x: at.x + by.x, y: at.y + by.y }, cx);

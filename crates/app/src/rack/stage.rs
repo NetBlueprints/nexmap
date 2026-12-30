@@ -169,7 +169,38 @@ impl RackDesigner {
                 let end = nexmap_rack::layout::CABINET_END_MM * 0.8;
                 at.y < c.y + end || at.y > c.y + c.height - end
             });
-        device.map(Hit::Device).or(index.map(if edge { Hit::Plate } else { Hit::Cabinet }))
+        let hit = device.map(Hit::Device).or(index.map(if edge { Hit::Plate } else { Hit::Cabinet }));
+        // So does its name, below it.
+        hit.or_else(|| self.named_at(at, view).map(Hit::Plate))
+    }
+
+    /// Where the name of a rack stands on the stage: its middle, and the line it is written on.
+    pub(super) fn name_under(&self, index: usize, view: Viewport) -> Option<Point> {
+        let (rack, cabinet) = (self.floor.rack(index)?, self.floor.cabinet(index)?);
+        let (foot, lower) = paint::foot_of(&self.floor, self.only().is_some(), rack, cabinet);
+        let foot = view.to_screen(foot);
+        Some(Point { x: foot.x, y: foot.y + lower + 24. })
+    }
+
+    /// The middle of a rack's name in the window. Used by tests.
+    pub fn rack_name_point(&self, rack: &str) -> Option<gpui_kit::Point<Pixels>> {
+        let camera = self.camera.borrow();
+        let at = self.name_under(self.floor.place_of(&Id::from(rack))?, camera.view)?;
+        Some(camera.bounds.origin + point(px(at.x as f32), px(at.y as f32)))
+    }
+
+    /// The rack whose name is at a point of the floor.
+    fn named_at(&self, at: Point, view: Viewport) -> Option<usize> {
+        let at = view.to_screen(at);
+        let near = |i: usize| {
+            let Some((name, cabinet)) = self.name_under(i, view).zip(self.floor.cabinet(i)) else {
+                return false;
+            };
+            let wide = (cabinet.width * view.scale + 40.).max(60.) / 2.;
+            (at.y - name.y).abs() <= 12. && (at.x - name.x).abs() <= wide
+        };
+        (0..self.floor.racks.len())
+            .find(|i| self.sees(*i) && self.floor.row.cabinets.get(*i).is_some_and(|c| !c.hidden) && near(*i))
     }
 
     /// The note under a point, the one drawn last first.
@@ -458,7 +489,7 @@ impl RackDesigner {
                 };
                 self.gesture = Gesture::Cable { from, to: at, moving };
             }
-            Some(Hit::Plate(rack)) => {
+            Some(Hit::Plate(rack)) if self.only().is_none() => {
                 let start = self.camera.borrow().view.to_scene(from);
                 let Some(cabinet) = self.floor.cabinet(rack) else { return };
                 let grab = Point { x: start.x - cabinet.x, y: start.y - cabinet.y };
@@ -834,6 +865,7 @@ impl RackDesigner {
                 Some(Hit::Note(id)) if self.on_note_edge(id, self.on_floor(self.pointer)) => {
                     CursorStyle::ResizeLeftRight
                 }
+                Some(Hit::Plate(_)) if self.only().is_some() => CursorStyle::PointingHand,
                 Some(Hit::Note(_) | Hit::Plate(_)) => CursorStyle::OpenHand,
                 Some(Hit::Device(_) | Hit::Cable(_) | Hit::Area(_) | Hit::Tool(..)) => {
                     CursorStyle::PointingHand

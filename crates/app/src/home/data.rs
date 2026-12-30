@@ -271,7 +271,8 @@ impl Kind {
     /// nothing in it yet is what it was begun as.
     pub fn of(project: &Project) -> Option<Self> {
         let shape = project.shape?;
-        Some(match shape.only().or(project.side).unwrap_or_default() {
+        let placed = shape.placed.then_some(Side::Floors);
+        Some(match shape.only().or(project.side).or(placed).unwrap_or_default() {
             // Whoever has machines there too was on that side last.
             Side::Services if shape.services > 0 || shape.is_blank() => Self::Services,
             Side::Floors if shape.floors > 0 || shape.is_blank() => Self::Floors,
@@ -704,7 +705,8 @@ mod tests {
                 (p.shape, p.counts, p.side) = (Some(shape), Some(Counts { devices, links, racks }), side);
             })
         };
-        let shape = |network, racks, units| Shape { network, racks, units, services: 0, floors: 0 };
+        let shape =
+            |network, racks, units| Shape { network, racks, units, services: 0, floors: 0, placed: false };
         let seen = |p: Arc<Project>| (Kind::of(&p), holds(&p));
         let racks = made(shape(false, true, 41), (30, 0, 3), Some(Side::Diagram));
         assert_eq!(seen(racks), (Some(Kind::Racks), "3 racks, 41 units used".into()));

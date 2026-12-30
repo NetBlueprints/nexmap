@@ -14,7 +14,7 @@ use nexmap_art::{Detail, Device as Art, Look, Rgb, Seen, Theme};
 use nexmap_engine::LengthUnit;
 use nexmap_ground::{
     lay::{self, Crowd, Drawn, Front, Laid, Words},
-    plans,
+    placing, plans,
     sheet::Sheet,
     units,
 };
@@ -43,6 +43,12 @@ pub struct FloorOptions {
     /// The page or the drawing that lies under a floor.
     pub picture: bool,
     pub paper: Paper,
+    /// The scale on paper, such as 100 for 1:100. `None` is as large as the paper has room for, and
+    /// so is one that a floor is too large for.
+    pub ratio: Option<u32>,
+    /// Floors that go without a page when all of them are taken, as nothing that is wanted stands
+    /// there. At least one always has its page.
+    pub skip: Vec<Id>,
     pub unit: LengthUnit,
     /// `YYYY-MM-DD`.
     pub date: String,
@@ -57,6 +63,8 @@ impl Default for FloorOptions {
             names: true,
             picture: true,
             paper: Paper::A4,
+            ratio: None,
+            skip: Vec::new(),
             unit: LengthUnit::default(),
             date: names::today(),
             author: String::new(),
@@ -75,8 +83,10 @@ const PADDING: f64 = 28.;
 const GAP: f64 = 18.;
 /// Said under the bar when the picture of a plan is on the paper.
 const FOREIGN: [&str; 2] = ["Measure with this bar. A scale written", "on the plan is for its own paper."];
+/// Said there while nobody has lined up a new picture.
+const UNSURE: [&str; 2] = ["The plan is not lined up with the rooms yet,", "so lengths in it are not true."];
 /// The part of the foot that says how large everything is.
-const RULER: f64 = 230.;
+const RULER: f64 = 320.;
 const COLUMN: f64 = 178.;
 const ROW: f64 = 27.;
 /// Over the walls of a room, and what is written.
@@ -128,11 +138,53 @@ fn kinds(document: &Document, sheet: &Sheet) -> Vec<Kind> {
 }
 
 /// What there was no room for at a size.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Lost {
-    unnamed: usize,
-    /// Drawn as a dot, or only counted.
+    /// Things that stand there without their name, by that.
+    unnamed: Vec<String>,
+    /// Things and rooms of whose name only the beginning is there.
+    cut: Vec<String>,
+    /// Rooms without theirs.
+    rooms: Vec<String>,
+    /// How many things are drawn as a dot, or only counted.
     small: usize,
+    /// The scale that was asked for, where the floor is too large for it.
+    ratio: Option<u32>,
+}
+
+impl Lost {
+    fn how_much(&self) -> (usize, usize, usize) {
+        (self.unnamed.len(), self.rooms.len() + self.cut.len(), self.small)
+    }
+
+    /// All that `laid` could not say of what is on the sheet.
+    fn of(document: &Document, sheet: &Sheet, laid: &Laid) -> Self {
+        let own = |i: usize| placing::name(document, &sheet.spots[i].what);
+        let mut lost = Self::default();
+        let mut named = vec![false; sheet.spots.len()];
+        for name in &laid.names {
+            named[name.of] = true;
+            name.with.iter().for_each(|i| named[*i] = true);
+            if name.with.is_empty() && !name.is_whole(&own(name.of)) {
+                lost.cut.push(own(name.of));
+            }
+        }
+        lost.unnamed = (0..named.len()).filter(|i| !named[*i]).map(own).collect();
+        let mut said: Vec<Option<&lay::Name>> = vec![None; sheet.rooms.len()];
+        laid.rooms.iter().for_each(|n| said[n.of] = Some(n));
+        for (room, said) in sheet.rooms.iter().zip(said) {
+            let place = room.outline.location_id.as_ref().and_then(|id| document.locations.get(id.as_str()));
+            let Some(name) = place.map(|l| l.name.trim()).filter(|n| !n.is_empty()) else { continue };
+            match said {
+                None => lost.rooms.push(name.to_owned()),
+                // "Room 1.01" may be "1.01" where all of them begin alike.
+                Some(n) if n.text.ends_with('\u{2026}') => lost.cut.push(name.to_owned()),
+                Some(_) => {}
+            }
+        }
+        lost.small = laid.things.iter().filter(|d| matches!(d, Drawn::Dot | Drawn::Counted)).count();
+        lost
+    }
 }
 
 struct Made {
@@ -171,9 +223,13 @@ impl Pen<'_> {
             self.items.push(Item::rect(x - 2.5, y - 1.5, area[2] + 5., area[3] + 3., 3., paint));
         }
         let (font, size) = font(words);
-        let text = Text::new(x, y + words.height() / 2. + size * 0.36, size, text).font(font).colour(colour);
-        let wide = text.width();
-        self.text(text);
+        let mut wide = 0f64;
+        for (n, line) in text.lines().enumerate() {
+            let y = y + lay::LINE * n as f64 + words.height() / 2. + size * 0.36;
+            let text = Text::new(x, y, size, line).font(font).colour(colour);
+            wide = wide.max(text.width());
+            self.text(text);
+        }
         wide
     }
 
@@ -251,6 +307,12 @@ impl Pen<'_> {
         match drawn {
             Drawn::Counted => {}
             Drawn::Dot => {
+                let device = self.document.devices.get(what.id.as_str());
+                let device = device.filter(|_| what.kind == SpotKind::Device).zip(turn);
+                let front = device.and_then(|(device, turn)| lay::front_of(device, turn, drawn));
+                if let Some((front, turn)) = front.zip(turn) {
+                    self.front(front, turn, at);
+                }
                 self.items.push(Item::dot(at, 4.5, Paint::fill(WHITE)));
                 self.items.push(Item::dot(at, 3.5, Paint::fill(mix(WHITE, INK, 0.6))));
             }
@@ -326,6 +388,10 @@ impl Pen<'_> {
             let text = Text::new(middle.x, middle.y, size, group.text.clone());
             self.text(text.font(font).anchor(Anchor::Middle));
         }
+        for (a, b) in laid.names.iter().filter_map(|n| n.line) {
+            let to = |p: Point| pt(self.zero.0 + p.x, self.zero.1 + p.y);
+            self.items.push(Item::line(&[to(a), to(b)], Paint::line(mix(WHITE, INK, 0.5), 0.8)));
+        }
         for name in &laid.names {
             let plate = self.pictured || name.over;
             self.words(Words::Thing, &name.text, name.area, mix(WHITE, INK, 0.86), plate);
@@ -334,21 +400,38 @@ impl Pen<'_> {
 
     /// How large everything is, and where north is.
     fn ruler(&mut self, x: f64, y: f64) {
-        if self.pictured {
-            // A plan often names its scale, which only holds on paper of its own size.
-            for (n, words) in FOREIGN.into_iter().enumerate() {
-                let y = y + 40. + 12. * n as f64;
-                self.text(Text::new(x, y, 9.5, words).colour(MUTED));
-            }
-        }
         let small = |x: f64, text: String| Text::new(x, y + 25., 10.5, text).font(Font::Mono).colour(MUTED);
         let mut end = x;
+        let unsure = self.pictured && plans::is_unsure(self.plan);
         match bar(self.plan, self.scale, self.options.unit) {
-            None => self.text(small(x, "Not to scale".into())),
-            Some((long, words)) => {
+            None => {
+                self.text(small(x, "Not to scale".into()));
+                for (n, words) in UNSURE.into_iter().enumerate().filter(|_| unsure) {
+                    let y = y + 40. + 12. * n as f64;
+                    self.text(Text::new(x, y, 9.5, words.to_owned()).colour(MUTED));
+                }
+            }
+            Some(Bar { long, parts, words }) => {
+                let own = self.options.ratio.map(|r| {
+                    format!(
+                        "{} on {}, printed at 100 %.",
+                        say_ratio(r, self.options.unit),
+                        self.options.paper.name()
+                    )
+                });
+                // A plan often names its scale, which only holds on paper of its own size.
+                let foreign = if unsure { UNSURE } else { FOREIGN };
+                let foreign = if self.pictured { foreign.map(str::to_owned).to_vec() } else { Vec::new() };
+                for (n, words) in own.into_iter().chain(foreign).enumerate() {
+                    let y = y + 40. + 12. * n as f64;
+                    self.text(Text::new(x, y, 9.5, words).colour(MUTED));
+                }
                 let ink = mix(WHITE, INK, 0.8);
-                let half = long / 2.;
-                self.items.push(Item::rect(x, y + 6., half, 5., 0., Paint::fill(ink)));
+                let part = long / f64::from(parts);
+                for n in (0..parts).step_by(2) {
+                    let x = x + part * f64::from(n);
+                    self.items.push(Item::rect(x, y + 6., part, 5., 0., Paint::fill(ink)));
+                }
                 self.items.push(Item::rect(x, y + 6., long, 5., 0., Paint::line(ink, 1.)));
                 self.text(small(x, "0".into()));
                 self.text(small(x + long, words).anchor(Anchor::Middle));
@@ -394,19 +477,101 @@ impl Pen<'_> {
     }
 }
 
+/// What is measured with.
+struct Bar {
+    long: f64,
+    /// Light and dark in turn, each a round length too.
+    parts: u32,
+    words: String,
+}
+
 /// How long the bar is, and what that is in the units people use.
-fn bar(plan: &FloorPlan, scale: f64, unit: LengthUnit) -> Option<(f64, String)> {
-    const MOST: f64 = 130.;
+fn bar(plan: &FloorPlan, scale: f64, unit: LengthUnit) -> Option<Bar> {
+    const MOST: f64 = 225.;
     let metres = plan.metres_per_unit.filter(|m| *m > 0.)?;
     let one = if unit == LengthUnit::Feet { 0.3048 } else { 1. } / metres * scale;
     let most = MOST / one;
     let ten = 10f64.powf(most.log10().floor());
-    let long = [5., 2., 1.].map(|n| n * ten).into_iter().find(|n| *n <= most * (1. + 1e-9))?;
+    let long = [(5., 5), (4., 4), (3., 3), (2., 2), (1., 2)].map(|(n, parts)| (n * ten, parts));
+    let (long, parts) = long.into_iter().find(|(n, _)| *n <= most * (1. + 1e-9))?;
     let wide = long * one;
     let suffix = if unit == LengthUnit::Feet { "ft" } else { "m" };
     // Two or five of a tenth, without the dust of counting in twos.
     let long = (long * 1e6).round() / 1e6;
-    (wide.is_finite() && wide > 1. && long > 0.).then(|| (wide, format!("{long} {suffix}")))
+    let words = format!("{long} {suffix}");
+    (wide.is_finite() && wide > 1. && long > 0.).then_some(Bar { long: wide, parts, words })
+}
+
+/// Scales that drawings have. The second are those of plans in feet, by how many inches or parts
+/// of one stand for how many feet.
+const RATIOS: [u32; 16] = [10, 20, 25, 50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 1000, 2000, 5000];
+const IN_FEET: [(u32, &str); 11] = [
+    (12, "1 in = 1 ft"),
+    (24, "1/2 in = 1 ft"),
+    (48, "1/4 in = 1 ft"),
+    (96, "1/8 in = 1 ft"),
+    (120, "1 in = 10 ft"),
+    (192, "1/16 in = 1 ft"),
+    (240, "1 in = 20 ft"),
+    (480, "1 in = 40 ft"),
+    (600, "1 in = 50 ft"),
+    (1200, "1 in = 100 ft"),
+    (2400, "1 in = 200 ft"),
+];
+
+/// "1:100", and for people who count in feet "1:48 (1/4 in = 1 ft)".
+pub fn say_ratio(ratio: u32, unit: LengthUnit) -> String {
+    match IN_FEET.iter().find(|(r, _)| *r == ratio && unit == LengthUnit::Feet) {
+        Some((_, words)) => format!("1:{ratio} ({words})"),
+        None => format!("1:{ratio}"),
+    }
+}
+
+/// How large a unit of the drawing is in a floor drawn to a scale, with `k` points to one.
+fn exactly(plan: &FloorPlan, ratio: u32, k: f64) -> Option<f64> {
+    let metres = plan.metres_per_unit.filter(|m| *m > 0.)?;
+    Some(metres / f64::from(ratio.max(1)) / 0.0254 * 72. / k)
+}
+
+/// Which way round the paper is on which a floor fits at a scale, and how large the names can be.
+fn exact_page(
+    all: Rect,
+    kinds: usize,
+    plan: &FloorPlan,
+    options: &FloorOptions,
+    ratio: u32,
+) -> Option<(Page, f64)> {
+    let fits = |page: Page, k: f64| {
+        let (w, h) = (page.body().width / k, page.body().height / k);
+        let foot = foot(w, kinds, least(has_picture(plan, options), true));
+        exactly(plan, ratio, k)
+            .is_some_and(|scale| all.width * scale <= w && all.height * scale <= h - foot - GAP)
+    };
+    let sides = [true, false].map(|landscape| Page { paper: options.paper, landscape });
+    // Wide floors on wide paper, where both have room.
+    let sides = if all.width >= all.height { sides } else { [sides[1], sides[0]] };
+    POINTS.into_iter().flat_map(|k| sides.map(|page| (page, k))).find(|(page, k)| fits(*page, *k))
+}
+
+/// The round scales at which every floor of a PDF fits its paper, the largest first. Floors that
+/// nobody has given a scale do not count.
+pub fn ratios(document: &Document, options: &FloorOptions) -> Vec<u32> {
+    let floors: Vec<(&FloorPlan, Rect, usize)> = wanted(document, options, true)
+        .into_iter()
+        .filter(|p| p.metres_per_unit.is_some_and(|m| m > 0.))
+        .filter_map(|p| {
+            Some((p, plans::bounds(document, p), kinds(document, &Sheet::new(document, &p.id)?).len()))
+        })
+        .collect();
+    if floors.is_empty() {
+        return Vec::new();
+    }
+    let all: Vec<u32> =
+        if options.unit == LengthUnit::Feet { IN_FEET.map(|r| r.0).to_vec() } else { RATIOS.to_vec() };
+    let fits = |ratio: &u32| {
+        floors.iter().all(|(plan, all, kinds)| exact_page(*all, *kinds, plan, options, *ratio).is_some())
+    };
+    all.into_iter().filter(fits).take(4).collect()
 }
 
 /// How large a floor may come out.
@@ -416,6 +581,8 @@ enum Room {
     Side(f64),
     /// All of it in so much.
     Within(f64, f64),
+    /// So wide with what is under it, and a unit of the floor exactly so large.
+    Exact(f64, f64),
 }
 
 /// The copy without names that every other drawing is made from, and the floor that is wanted in it.
@@ -423,7 +590,8 @@ enum Room {
 fn nameless(document: &Document, options: &FloorOptions) -> (Document, FloorOptions) {
     let bare = Nameless::with_floors(document);
     let floor = options.floor.as_ref().and_then(|id| bare.id(id));
-    let options = FloorOptions { floor, author: String::new(), ..options.clone() };
+    let skip = options.skip.iter().filter_map(|id| bare.id(id)).collect();
+    let options = FloorOptions { floor, skip, author: String::new(), ..options.clone() };
     let mut out = bare.document;
     let ids: Vec<Id> = out.devices.ids().cloned().collect();
     for id in &ids {
@@ -441,8 +609,14 @@ fn nameless(document: &Document, options: &FloorOptions) -> (Document, FloorOpti
 }
 
 /// How high the foot is at least, for the bar and what is under it.
-fn least(pictured: bool) -> f64 {
-    if pictured { 56. } else { 34. }
+fn least(pictured: bool, exact: bool) -> f64 {
+    let lines = if pictured { 2. } else { 0. } + if exact { 1. } else { 0. };
+    34. + if lines > 0. { 12. * lines - 2. } else { 0. }
+}
+
+/// The same with the legend, where one more line may be needed for what is only a dot.
+fn foot(wide: f64, kinds: usize, least: f64) -> f64 {
+    ((kinds + 1).div_ceil(columns(wide)) as f64 * ROW).max(least)
 }
 
 /// Whether the picture of a plan is on the paper.
@@ -458,14 +632,16 @@ fn columns(wide: f64) -> usize {
 /// the foot has to explain.
 fn measures(all: Rect, kinds: usize, pictured: bool, room: Room) -> (f64, f64) {
     let (pw, ph) = (all.width.max(1e-6), all.height.max(1e-6));
-    // One more line may be needed for what is only a dot.
-    let foot = |wide: f64| ((kinds + 1).div_ceil(columns(wide)) as f64 * ROW).max(least(pictured));
     match room {
         Room::Side(side) => {
             let scale = side / pw.max(ph);
             ((pw * scale).max(LEAST), scale)
         }
-        Room::Within(w, h) => (w, (w / pw).min((h - foot(w) - GAP).max(40.) / ph)),
+        Room::Within(w, h) => {
+            let foot = foot(w, kinds, least(pictured, false));
+            (w, (w / pw).min((h - foot - GAP).max(40.) / ph))
+        }
+        Room::Exact(w, scale) => (w, scale),
     }
 }
 
@@ -495,7 +671,7 @@ fn draw_in(
         document,
         &sheet,
         crowd,
-        &lay::View { scale, chosen: &chosen, extent: &extent, measure: &measure },
+        &lay::View { scale, chosen: &chosen, extent: &extent, measure: &measure, paper: true },
     );
 
     let left = (wide - all.width * scale) / 2.;
@@ -516,16 +692,14 @@ fn draw_in(
         pen.thing(&spot.what, spot.turn, *drawn, at);
     }
     pen.names(&laid);
-    let named: HashSet<usize> =
-        laid.names.iter().flat_map(|n| std::iter::once(n.of).chain(n.with.iter().copied())).collect();
-    let small = laid.things.iter().filter(|d| matches!(d, Drawn::Dot | Drawn::Counted)).count();
-    let lost = Lost { unnamed: sheet.spots.len().saturating_sub(named.len()), small };
+    let lost = Lost::of(document, &sheet, &laid);
+    let small = lost.small;
     let under = all.height * scale + GAP;
     pen.ruler(0., under);
     let columns = columns(wide);
     pen.legend(&kinds, small, if wide > RULER + COLUMN { RULER } else { 0. }, under, columns);
     let rows = (kinds.len() + usize::from(small > 0)).div_ceil(columns) as f64;
-    let high = under + (rows * ROW).max(least(has_picture(plan, options)));
+    let high = under + (rows * ROW).max(least(has_picture(plan, options), options.ratio.is_some()));
     let symbols = pen.models.iter().map(|(name, look)| (*name, Rc::new(model_items(*look, Theme::Light))));
     let drawing = Drawing {
         view: Rect { x: 0., y: 0., width: wide, height: high },
@@ -537,7 +711,7 @@ fn draw_in(
     Some(Made { drawing, lost })
 }
 
-/// The first of some sizes at which all of it can be read, or else the last.
+/// The first of some sizes at which all of it can be read, or else the one that says most.
 fn best(
     document: &Document,
     plan: &FloorPlan,
@@ -545,15 +719,19 @@ fn best(
     rooms: impl IntoIterator<Item = Room>,
 ) -> Option<Made> {
     let crowd = Crowd::new(document, &Sheet::new(document, &plan.id)?);
-    let mut last = None;
+    let mut best: Option<Made> = None;
     for room in rooms {
         let made = draw_in(document, plan, options, &crowd, room)?;
-        if made.lost == Lost::default() {
+        let lost = made.lost.how_much();
+        if lost == (0, 0, 0) {
             return Some(made);
         }
-        last = Some(made);
+        // Of two that say as much, the one with larger names.
+        if best.as_ref().is_none_or(|b| lost < b.lost.how_much()) {
+            best = Some(made);
+        }
     }
-    last
+    best
 }
 
 /// The design as these options show it, and the options for that.
@@ -571,7 +749,10 @@ fn wanted<'a>(document: &'a Document, options: &FloorOptions, paper: bool) -> Ve
     let one = options.floor.as_ref().and_then(|id| all.iter().find(|p| p.id == *id)).copied();
     match one {
         Some(plan) => vec![plan],
-        None if paper => all,
+        None if paper => {
+            let some = all.iter().any(|p| !options.skip.contains(&p.id));
+            all.into_iter().filter(|p| !some || !options.skip.contains(&p.id)).collect()
+        }
         None => all.into_iter().take(1).collect(),
     }
 }
@@ -579,8 +760,33 @@ fn wanted<'a>(document: &'a Document, options: &FloorOptions, paper: bool) -> Ve
 /// The names of the floors that are not in the file.
 pub fn left_out(document: &Document, options: &FloorOptions, paper: bool) -> Vec<String> {
     let inside: Vec<&Id> = wanted(document, options, paper).into_iter().map(|p| &p.id).collect();
-    let rest = plans::in_order(document).into_iter().filter(|p| !inside.contains(&&p.id));
+    let one = options.floor.as_ref().is_some_and(|id| document.floor_plans.contains(id.as_str()));
+    // Those that go without a page are told of by themselves.
+    let empty = |id: &Id| paper && !one && options.skip.contains(id);
+    let rest = plans::in_order(document).into_iter().filter(|p| !inside.contains(&&p.id) && !empty(&p.id));
     rest.map(|p| plans::told_apart(document, p)).collect()
+}
+
+/// "2 floors have none of these and are left out: Floor 1, Floor 2."
+pub fn say_skipped(document: &Document, options: &FloorOptions) -> Option<String> {
+    let inside = inside(document, options, true);
+    let one = options.floor.as_ref().is_some_and(|id| document.floor_plans.contains(id.as_str()));
+    let gone = plans::in_order(document)
+        .into_iter()
+        .filter(|p| !one && options.skip.contains(&p.id) && !inside.contains(&p.id));
+    let gone: Vec<String> = gone.map(|p| names::short(&plans::told_apart(document, p), 60)).collect();
+    match gone.len() {
+        0 => None,
+        1 => Some(format!("One floor has none of these and is left out: {}.", gone[0])),
+        n => Some(format!("{n} floors have none of these and are left out: {}.", names::few(&gone, 4))),
+    }
+}
+
+/// Said beside the file, as it is on the paper.
+fn say_unsure(plan: &FloorPlan, title: &str, options: &FloorOptions) -> Option<String> {
+    (has_picture(plan, options) && plans::is_unsure(plan)).then(|| {
+        format!("On {title}, the plan is not lined up with the rooms yet, so lengths in it are not true.")
+    })
 }
 
 /// "2 floors are not in it: Floor 1, Floor 2."
@@ -596,8 +802,7 @@ pub fn say_left_out(floors: &[String]) -> Option<String> {
 /// What a floor is called on paper. Without names it only has a number.
 fn title(document: &Document, plan: &FloorPlan, options: &FloorOptions) -> String {
     if options.names {
-        return plans::floor(document, plan)
-            .map_or_else(|| plans::name(document, plan), |floor| plans::label(document, &floor.id));
+        return plans::in_full(document, plan);
     }
     let all = plans::in_order(document);
     match all.iter().position(|p| p.id == plan.id) {
@@ -615,24 +820,48 @@ fn stem(document: &Document, floors: &[&FloorPlan], options: &FloorOptions) -> S
     }
 }
 
-/// What to tell the person about names and things there was no room for.
-fn say_lost(floor: &str, lost: Lost, paper: Option<Paper>) -> Option<String> {
-    let what = match (lost.small, lost.unnamed) {
-        (0, 0) => return None,
-        (0, n) => names::plural_as(n, "thing has no name", "things have no names"),
-        (n, _) => names::plural_as(n, "thing is only a dot", "things are only dots"),
+/// What to tell the person about names there was no room for: how many, and which.
+fn say_lost(floor: &str, lost: &Lost, options: &FloorOptions, paper: bool) -> Vec<String> {
+    const MOST: usize = 24;
+    let on = names::short(floor, 60);
+    let mut out = Vec::new();
+    // Without names there are none to tell of.
+    let which = |all: &[String]| {
+        let all: Vec<String> = all.iter().map(|n| names::short(n, 60)).collect();
+        if options.names { format!(": {}", names::few(&all, MOST)) } else { String::new() }
     };
-    let more = match paper {
-        Some(Paper::A3) | None => "They stand too close together.",
-        Some(_) => "They stand too close together for this paper. A3 has room for more.",
+    let larger = match options.paper {
+        _ if !paper => "",
+        Paper::A3 => "",
+        _ => " A3 has room for more.",
     };
-    Some(format!("On {}, {what}. {more}", names::short(floor, 60)))
+    if let Some(ratio) = lost.ratio {
+        let words = say_ratio(ratio, options.unit);
+        let paper = options.paper.name();
+        out.push(format!("{on} is too large for {words} on {paper}, so it is as large as it fits."));
+    }
+    if !lost.unnamed.is_empty() {
+        let n = lost.unnamed.len();
+        let what = names::plural_as(n, "thing has no name", "things have no name");
+        let what = if paper { format!("{what} on this paper") } else { what };
+        out.push(format!("On {on}, {what}{}. Nothing near was free for it.{larger}", which(&lost.unnamed)));
+    }
+    if !lost.rooms.is_empty() {
+        let what = names::plural_as(lost.rooms.len(), "room has no name", "rooms have no name");
+        out.push(format!("On {on}, {what} for want of room{}.{larger}", which(&lost.rooms)));
+    }
+    if !lost.cut.is_empty() {
+        let what = names::plural_as(lost.cut.len(), "name is cut short", "names are cut short");
+        out.push(format!("On {on}, {what}{}.{larger}", which(&lost.cut)));
+    }
+    out
 }
 
 /// One floor as a picture: its name over it, and what explains it under it.
 fn picture(document: &Document, options: &FloorOptions) -> Option<(Drawing, Vec<String>)> {
     let (own, options) = seen(document, options);
-    let options = &*options;
+    // A picture has no size on paper.
+    let options = &FloorOptions { ratio: None, ..options.into_owned() };
     let plan = *wanted(&own, options, false).first()?;
     let made = best(&own, plan, options, SIDES.map(Room::Side))?;
     let name = title(&own, plan, options);
@@ -656,7 +885,8 @@ fn picture(document: &Document, options: &FloorOptions) -> Option<(Drawing, Vec<
     }
     let mut notes: Vec<String> =
         say_left_out(&left_out(&own, options, false)).filter(|_| options.names).into_iter().collect();
-    notes.extend(say_lost(&name, lost, None));
+    notes.extend(say_unsure(plan, &name, options));
+    notes.extend(say_lost(&name, &lost, options, false));
     Some((drawing, notes))
 }
 
@@ -667,14 +897,26 @@ pub fn draw(document: &Document, options: &FloorOptions) -> Drawing {
 
 /// The page of one floor, how large the names on it print, and what there was no room for.
 fn page(document: &Document, plan: &FloorPlan, options: &FloorOptions, head: &Head) -> Option<OnPage> {
-    let sides = [true, false].map(|landscape| Page { paper: options.paper, landscape });
-    let within = |page: Page, k: f64| Room::Within(page.body().width / k, page.body().height / k);
     let on = Sheet::new(document, &plan.id)?;
     let (all, kinds) = (plans::bounds(document, plan), kinds(document, &on).len());
-    // Whichever way round it is larger.
-    let size = |page: Page| measures(all, kinds, has_picture(plan, options), within(page, POINTS[0])).1;
-    let page = if size(sides[1]) > size(sides[0]) * 1.02 { sides[1] } else { sides[0] };
-    let made = best(document, plan, options, POINTS.map(|k| within(page, k)))?;
+    let scaled = plan.metres_per_unit.is_some_and(|m| m > 0.);
+    let exact = options.ratio.filter(|_| scaled);
+    let exact = exact.and_then(|ratio| Some((ratio, exact_page(all, kinds, plan, options, ratio)?)));
+    let fitting = FloorOptions { ratio: None, ..options.clone() };
+    let (page, mut made) = if let Some((ratio, (page, first))) = exact {
+        let sizes = POINTS.into_iter().filter(|k| *k <= first);
+        let room = |k: f64| Some(Room::Exact(page.body().width / k, exactly(plan, ratio, k)?));
+        // Smaller words take less room under it too, so all that follow fit as well.
+        (page, best(document, plan, options, sizes.filter_map(room))?)
+    } else {
+        let sides = [true, false].map(|landscape| Page { paper: options.paper, landscape });
+        let within = |page: Page, k: f64| Room::Within(page.body().width / k, page.body().height / k);
+        // Whichever way round it is larger.
+        let size = |page: Page| measures(all, kinds, has_picture(plan, options), within(page, POINTS[0])).1;
+        let page = if size(sides[1]) > size(sides[0]) * 1.02 { sides[1] } else { sides[0] };
+        (page, best(document, plan, &fitting, POINTS.map(|k| within(page, k)))?)
+    };
+    made.lost.ratio = options.ratio.filter(|_| scaled && exact.is_none());
     let title = title(document, plan, options);
     let (body, view) = (page.body(), made.drawing.view);
     let k = (body.width / view.width).min(body.height / view.height);
@@ -682,11 +924,12 @@ fn page(document: &Document, plan: &FloorPlan, options: &FloorOptions, head: &He
     sheet::heading(&mut drawing, &title, head);
     drawing.symbols = made.drawing.symbols;
     drawing.push(Item::placed(Affine::place(body.x, body.y, k), None, made.drawing.items));
-    let note = say_lost(&title, made.lost, Some(options.paper));
-    Some((drawing, PageInfo { title, points: Some(k * font(Words::Thing).1) }, note))
+    let mut notes: Vec<String> = say_unsure(plan, &title, options).into_iter().collect();
+    notes.extend(say_lost(&title, &made.lost, options, true));
+    Some((drawing, PageInfo { title, points: Some(k * font(Words::Thing).1) }, notes))
 }
 
-type OnPage = (Drawing, PageInfo, Option<String>);
+type OnPage = (Drawing, PageInfo, Vec<String>);
 
 fn head_of(document: &Document, options: &FloorOptions) -> Head {
     if options.names { Head::of(document) } else { Head::default() }
@@ -703,11 +946,12 @@ fn pages(document: &Document, options: &FloorOptions) -> (Vec<Drawing>, Vec<Stri
     let head = head_of(document, options);
     let mut notes: Vec<String> =
         say_left_out(&left_out(&own, options, true)).filter(|_| options.names).into_iter().collect();
+    notes.extend(say_skipped(&own, options).filter(|_| options.names));
     let mut out = Vec::new();
     for plan in wanted(&own, options, true) {
-        let Some((drawing, _, note)) = page(&own, plan, options, &head) else { continue };
+        let Some((drawing, _, lost)) = page(&own, plan, options, &head) else { continue };
         out.push(drawing);
-        notes.extend(note);
+        notes.extend(lost);
     }
     sheet::number(&mut out, &stamp(options), &head, 0);
     (out, notes)
@@ -747,7 +991,7 @@ pub fn pdf(document: &Document, options: &FloorOptions) -> Export {
     Export {
         file_name: names::file_name(&title, "pdf"),
         media_type: "application/pdf",
-        bytes: pdf::write(&pages, &pdf::Meta { title: &title, true_size: false }),
+        bytes: pdf::write(&pages, &pdf::Meta { title: &title, true_size: options.ratio.is_some() }),
         notes,
     }
 }
@@ -781,7 +1025,7 @@ pub fn preview(
     let floors = wanted(&own, options, true);
     let at = at.min(floors.len().saturating_sub(1));
     let plan = floors.get(at).ok_or(ExportError::Drawing)?;
-    let (drawing, info, note) = page(&own, plan, options, &head).ok_or(ExportError::Drawing)?;
+    let (drawing, info, notes) = page(&own, plan, options, &head).ok_or(ExportError::Drawing)?;
     let mut infos: Vec<PageInfo> =
         floors.iter().map(|p| PageInfo { title: title(&own, p, options), points: None }).collect();
     infos[at] = info;
@@ -792,12 +1036,13 @@ pub fn preview(
     let page = all.swap_remove(at);
     let (width, height) = (page.view.width, page.view.height);
     let (png, _) = raster::png(&page, pixels / width.max(height).max(1.))?;
-    Ok(Preview { png, ratio: width / height, pages: infos, at, notes: note.into_iter().collect() })
+    Ok(Preview { png, ratio: width / height, pages: infos, at, notes })
 }
 
 #[cfg(test)]
 mod tests {
     use nexmap_ground::samples;
+    use nexmap_model::DeviceType;
 
     use super::*;
 
@@ -827,7 +1072,7 @@ mod tests {
         for text in ["Ground floor (Harbour, North wing)", "2026-03-14", "Reception", "Printer", "0", "N"] {
             assert!(has(&all, text), "{text}: {all:?}");
         }
-        assert!(all.iter().any(|t| t == "2 m"), "{all:?}");
+        assert!(all.iter().any(|t| t == "3 m"), "{all:?}");
         // Each kind once, with how many there are.
         assert_eq!(all.iter().filter(|t| *t == "AP").count(), 1, "{all:?}");
         assert!(notes.is_empty(), "{notes:?}");
@@ -857,6 +1102,11 @@ mod tests {
         };
         assert!(said(&FloorOptions::default()));
         assert!(!said(&FloorOptions { picture: false, ..Default::default() }));
+        // There is no bar to measure with while nobody has said how large the floor is.
+        let mut doc = samples::drawn();
+        plans::clear_scale(&mut doc, &"plan".into()).unwrap();
+        let all = words(&draw(&doc, &FloorOptions::default()));
+        assert!(has(&all, "Not to scale") && !all.iter().any(|t| t.contains("bar")), "{all:?}");
     }
 
     #[test]
@@ -954,9 +1204,148 @@ mod tests {
             doc.spots.insert(spot);
         }
         let made = pdf(&doc, &FloorOptions::default());
-        assert!(made.notes[0].contains("close together") && made.notes[0].contains("A3"), "{:?}", made.notes);
+        assert!(made.notes[0].contains("have no name on this paper: "), "{:?}", made.notes);
+        assert!(made.notes[0].contains(" more. Nothing near was free for it. A3"), "{:?}", made.notes);
         let all = words(&draw(&doc, &FloorOptions::default()));
         assert!(has(&all, "901"), "all of them are counted, however small they are drawn");
+    }
+
+    /// Whether something is on a floor by its name, looked up in what is written there.
+    fn is_said(all: &[String], name: &str) -> bool {
+        all.iter().any(|t| t == name || t.split(", ").any(|part| part == name))
+    }
+
+    /// What the note tells of has no name on the paper, and all the rest has one.
+    #[test]
+    fn the_note_names_exactly_what_has_no_name() {
+        let mut seed = 7u64;
+        let mut next = |most: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % most
+        };
+        let kinds = [DeviceType::Camera, DeviceType::IpPhone, DeviceType::Printer, DeviceType::AccessPoint];
+        let (mut told, mut all_named) = (0, 0);
+        for round in 0..60 {
+            let mut doc = samples::office();
+            let ids: Vec<Id> = doc.spots.ids().cloned().collect();
+            ids.iter().for_each(|id| drop(doc.spots.remove(id.as_str())));
+            let layer = doc.layers.at(0).map(|l| l.id.clone()).unwrap_or_default();
+            let mut names = Vec::new();
+            for i in 0..4 + next(40) {
+                let id = format!("thing-{i}");
+                let name =
+                    format!("{} {round}-{i}", ["Cam", "Desk by the window", "Telephone"][next(3) as usize]);
+                let kind = kinds[next(4) as usize].clone();
+                let device = Device::new(kind, 0., 0., layer.clone());
+                doc.devices.insert(Device { id: id.as_str().into(), name: name.clone(), ..device });
+                // Some in a corner together, and some anywhere.
+                let plan = doc.floor_plans.at(0).unwrap();
+                let all = (plan.width as u64 - 160, plan.height as u64 - 160);
+                let (wide, high) = if next(4) == 0 { (400, 300) } else { all };
+                let at = pt(80. + next(wide) as f64, 80. + next(high) as f64);
+                let mut spot =
+                    nexmap_model::Spot::new("plan".into(), SpotThing::device(id.as_str().into()), at);
+                spot.turn = (next(2) == 0).then(|| next(360) as f64);
+                doc.spots.insert(spot);
+                names.push(name);
+            }
+            let options = FloorOptions {
+                paper: [Paper::A4, Paper::Letter, Paper::A3][round % 3],
+                ..Default::default()
+            };
+            let (made, notes) = pages(&doc, &options);
+            let written = words(&made[0]);
+            let gone: Vec<&String> = names.iter().filter(|n| !is_said(&written, n)).collect();
+            let note = notes.iter().find(|n| n.contains("no name"));
+            match (gone.len(), note) {
+                (0, None) => all_named += 1,
+                (n, Some(note)) => {
+                    told += 1;
+                    assert!(note.contains(&format!("{n} thing")), "{note}: {gone:?}");
+                    let list = note.split_once(": ").unwrap().1.split_once(". Nothing").unwrap().0;
+                    let list: HashSet<&str> = list.split(", ").collect();
+                    assert!(n > 24 || list == gone.iter().map(|n| n.as_str()).collect(), "{note}: {gone:?}");
+                }
+                other => panic!("{other:?}: {gone:?}"),
+            }
+            assert!(!notes.iter().any(|n| n.contains("cut short")), "{notes:?}");
+        }
+        assert!(all_named > 20 && told > 5, "{all_named} floors have every name, {told} say which have none");
+    }
+
+    #[test]
+    fn a_thing_alone_has_its_name_and_a_camera_says_which_way_it_looks() {
+        let mut doc = samples::office();
+        let camera = doc.spots.iter().find(|s| s.what.id.as_str() == "camera").unwrap().id.clone();
+        let phone = doc.spots.iter().find(|s| s.what.id.as_str() == "front-desk").map(|s| s.id.clone());
+        doc.spots.update(camera.as_str(), |s| s.turn = Some(90.));
+        if let Some(phone) = phone {
+            let at = doc.spots.get(camera.as_str()).unwrap().at();
+            doc.spots.update(phone.as_str(), |s| (s.x, s.y) = (at.x + 20., at.y));
+        }
+        let (made, notes) = pages(&doc, &FloorOptions::default());
+        assert!(notes.is_empty(), "{notes:?}");
+        assert!(is_said(&words(&made[0]), "Camera 1"));
+        let cone = |d: &Drawing| format!("{:?}", d.items).contains(&format!("{:?}", Paint::tint(SPARK, 0.2)));
+        assert!(cone(&made[0]), "its cone is there though the phone is beside it");
+    }
+
+    #[test]
+    fn a_floor_comes_out_at_a_round_scale_that_fits() {
+        let doc = two();
+        let options = FloorOptions::default();
+        let all = ratios(&doc, &options);
+        assert!(!all.is_empty() && all.is_sorted(), "{all:?}");
+        let on_a3 = ratios(&doc, &FloorOptions { paper: Paper::A3, ..options.clone() });
+        assert!(on_a3[0] < all[0], "{on_a3:?} {all:?}");
+        for ratio in all {
+            let options = FloorOptions { ratio: Some(ratio), ..options.clone() };
+            let (made, notes) = pages(&doc, &options);
+            assert!(!notes.iter().any(|n| n.contains("too large")), "{notes:?}");
+            let page = &made[0];
+            let words = words(page);
+            assert!(has(&words, &format!("1:{ratio} on A4, printed at 100 %.")), "{words:?}");
+            // The sheet is as wide on paper as it says.
+            let plan = plans::in_order(&doc)[0];
+            let wide = plan.width * plan.metres_per_unit.unwrap() / f64::from(ratio) / 0.0254 * 72.;
+            let Some(Item::Group(group)) = page.items.iter().find(|i| matches!(i, Item::Group(_))) else {
+                panic!("{:?}", page.items)
+            };
+            let own = group.items[0].bounds().unwrap().width * group.transform.0[0];
+            assert!((own - wide).abs() < 1.5, "1:{ratio}: {own} and {wide}");
+            let b = group.items.iter().filter_map(Item::bounds).map(|b| b.y + b.height).fold(0., f64::max);
+            assert!(
+                b * group.transform.0[0] <= Page { paper: Paper::A4, landscape: true }.body().height + 1.
+            );
+        }
+        let (_, notes) = pages(&doc, &FloorOptions { ratio: Some(1), ..options.clone() });
+        assert!(notes[0].contains("is too large for 1:1 on A4, so it is as large as it fits."), "{notes:?}");
+        let feet = ratios(&doc, &FloorOptions { unit: LengthUnit::Feet, ..options });
+        assert!(feet.iter().all(|r| r % 12 == 0), "{feet:?}");
+        assert_eq!(say_ratio(48, LengthUnit::Feet), "1:48 (1/4 in = 1 ft)");
+        assert_eq!(say_ratio(50, LengthUnit::Feet), "1:50");
+    }
+
+    #[test]
+    fn floors_that_are_passed_over_are_told_of() {
+        let doc = two();
+        let upper = plans::in_order(&doc)[1].id.clone();
+        let options = FloorOptions { skip: vec![upper.clone()], ..Default::default() };
+        let (made, notes) = pages(&doc, &options);
+        assert_eq!(
+            (made.len(), notes),
+            (1, vec!["One floor has none of these and is left out: First floor.".into()])
+        );
+        assert!(left_out(&doc, &options, true).is_empty());
+        // One that was asked for by itself comes, and so does everything if nothing would be left.
+        let one = FloorOptions { floor: Some(upper.clone()), ..options.clone() };
+        assert_eq!(inside(&doc, &one, true), std::slice::from_ref(&upper));
+        assert_eq!(say_skipped(&doc, &one), None);
+        let both = FloorOptions { skip: vec![upper, "plan".into()], ..options.clone() };
+        assert_eq!(pages(&doc, &both).0.len(), 2);
+        assert_eq!(say_skipped(&doc, &both), None);
+        let bare = pages(&doc, &FloorOptions { names: false, ..options });
+        assert_eq!((bare.0.len(), bare.1.len()), (1, 0));
     }
 
     #[test]
@@ -965,8 +1354,8 @@ mod tests {
             for scale in [0.02, 0.6, 1., 3.3] {
                 let plan = FloorPlan { metres_per_unit: Some(metres), ..FloorPlan::new(None, 2000., 1300.) };
                 for unit in [LengthUnit::Metres, LengthUnit::Feet] {
-                    let (long, words) = bar(&plan, scale, unit).unwrap();
-                    assert!((50. ..=130.1).contains(&long), "{long} {words}");
+                    let Bar { long, words, .. } = bar(&plan, scale, unit).unwrap();
+                    assert!((112. ..=225.1).contains(&long), "{long} {words}");
                     assert!(words.trim_end_matches([' ', 'm', 'f', 't']).len() <= 7, "{words}");
                 }
             }

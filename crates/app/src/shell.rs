@@ -829,6 +829,8 @@ impl Shell {
                 this.open_project(project.clone(), Then::Restore(version.clone()), window, cx);
             }
             HomeEvent::New => this.begin(None, window, cx),
+            // There is one way to begin a floor, so nothing is asked.
+            HomeEvent::Make(Making::Floors) => this.begin_floors(window, cx),
             HomeEvent::Make(making) => this.begin(Some(*making), window, cx),
             HomeEvent::OpenFile => this.open_file(window, cx),
             HomeEvent::Logo { project, name, logos } => {
@@ -1643,6 +1645,17 @@ impl Shell {
             FloorsEvent::Dropped(paths) => self.dropped(paths.paths(), window, cx),
             FloorsEvent::Show(id) => {
                 self.led(window, cx, |this, window, cx| this.show_object(id.clone(), window, cx));
+            }
+            FloorsEvent::Connect(id) => {
+                let id = id.clone();
+                self.led(window, cx, |this, window, cx| {
+                    this.turn_to(Side::Racks, window, cx);
+                    if let Some(design) = this.design() {
+                        design.session.clone().update(cx, |session, cx| {
+                            session.choose_only(std::collections::HashSet::from([id]), cx);
+                        });
+                    }
+                });
             }
             FloorsEvent::ShowRunning(id) => self.show_running(id.clone(), window, cx),
             FloorsEvent::ShowRoom(room, side) => self.show_room(room.clone(), *side, window, cx),
@@ -2865,7 +2878,9 @@ impl Shell {
         let logo = design.logo.badge("title-logo", &document, cx.theme().title_bar, (84., 20.), window, cx);
         let design_showing = design.showing;
         let from = design.came.last().map(|left| left.side);
-        let bar = bar.children(logo).child(div().min_w_0().max_w(px(260.)).truncate().child(name));
+        let wide = f32::from(window.viewport_size().width);
+        let most = (wide - 680.).clamp(90., 260.);
+        let bar = bar.children(logo).child(div().min_w_0().max_w(px(most)).truncate().child(name));
         // The title bar would take a press for the start of a drag.
         let hold = |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
             window.prevent_default();
@@ -2988,8 +3003,9 @@ impl Shell {
             sides.push((Side::Floors, crate::ground::name(), "side-floors"));
         }
         let showing = design_showing;
-        // In a small window only the one that is showing has its name beside its sign.
-        let tight = sides.len() > 3 && f32::from(window.viewport_size().width) < 1080.;
+        // In a very small window only the one that is showing has its name beside its sign. Before
+        // that the name of the project gets shorter.
+        let tight = sides.len() > 3 && f32::from(window.viewport_size().width) < 760.;
         // There is no room for a fourth thing in a small window. The menus have it too.
         let more = more.filter(|_| f32::from(window.viewport_size().width) >= 1000.);
         let more = more.map(|(other, words, says)| quiet("add-side", words.into(), says, other, cx));
