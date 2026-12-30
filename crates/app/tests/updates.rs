@@ -351,7 +351,7 @@ fn one_from_the_store_leaves_new_versions_to_it(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(server.heard(), 0);
     let why = bench.updates.read_with(cx, |u, _| u.why_not()).unwrap();
-    assert_eq!(why, "The Microsoft Store brings new versions.");
+    assert_eq!(why, "The Microsoft Store brings new versions, often later than the download page.");
     assert!(downloads.join("nexmap-updating-to").exists(), "that is not its own");
     button(cx, "updates-store");
     assert!(cx.opened_url().unwrap().starts_with("ms-windows-store://"));

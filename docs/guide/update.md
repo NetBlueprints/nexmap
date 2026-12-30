@@ -24,7 +24,7 @@ NexMap checks every download against a signature before it uses it. If something
 
 | How you installed it | What happens |
 | --- | --- |
-| Microsoft Store | The Store brings new versions. NexMap never looks and never asks. |
+| Microsoft Store | The Store brings new versions, often later than the download page. NexMap never looks and never asks. |
 | Windows with the installer, AppImage, Mac | NexMap replaces itself. |
 | `.deb`, `.rpm`, Arch package | Your system asks for your password, because it installs the package. If it cannot ask, or the password is wrong, NexMap shows a command to copy into a terminal, and **Try again**. |
 | Flatpak, or a Linux whose own files cannot change | Get the new version from the download page. |
@@ -42,7 +42,9 @@ What gets your permission can do one thing only: put a newer version in place th
 
 ### From the Microsoft Store
 
-There is nothing to do. The Store installs new versions while NexMap is closed, unless you have turned that off in the Store's settings. To look at once, choose **Check for updates** in NexMap, then **Open the Microsoft Store**, and **Get updates** or **Check for updates** there.
+The Store can be behind. New versions are sent there by hand, so they arrive later than on the [download page](https://github.com/NetBlueprints/nexmap/releases/latest), and some are skipped. Sorry about that. If enough people use the Store version and [ask for it](https://github.com/NetBlueprints/nexmap/issues), this may become automatic. If you want every version as soon as it is out, [change to the installer](#the-store-and-the-installer).
+
+Once the Store has a new version, there is nothing to do. It installs it while NexMap is closed, unless you have turned that off in the Store's settings. To look at once, choose **Check for updates** in NexMap, then **Open the Microsoft Store**, and **Get updates** or **Check for updates** there.
 
 ### On Windows, with the installer
 
@@ -72,13 +74,13 @@ To read it again, open **Help** and choose **What's new**. The newest version is
 
 On Windows there are two ways to get the same app. Both use the same projects in your Documents, and the same list of projects, tasks, tags, versions, settings and unsaved work.
 
-**To change from the installer to the Store**, get NexMap from the Store and open it once. It brings everything along. If the other NexMap is open, it says so: close that, then choose **Retry**. After that, better remove the other one: with two, the Start menu and **Open with** show two entries that look the same.
+**To change from the installer to the Store**, first look at **Help**, **About** for the version you have, and at the version in the Store, which counts one higher in front. If the one in the Store is older, stay with the installer for now: an older NexMap may not be able to read your list of projects. Otherwise get NexMap from the Store and open it once. It brings everything along. If the other NexMap is open, it says so: close that, then choose **Retry**. After that, better remove the other one: with two, the Start menu and **Open with** show two entries that look the same.
 
 **To change back**, install it from the download page and open it. Everything is there.
 
 You can have both, and even have both open. A project can be changed in one window at a time, whichever NexMap it belongs to. Three things to know:
 
-- Keep both up to date. When one of them has changed the form of the list, an older one cannot read it any more and asks you to update.
+- Keep both up to date. The one from the Store can be behind, and then it is better to use only the one from the installer. When one of them has changed the form of the list, an older one cannot read it any more and asks you to update.
 - A NexMap from the installer that is older than the one in the Store may know only its own list. What you do there is added to the common list the next time you open the newer one. Nothing goes the other way until you update it.
 - If you deleted a task or a tag in one and it was still in the old list, it may come back once.
 

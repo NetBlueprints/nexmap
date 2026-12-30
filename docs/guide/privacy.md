@@ -17,7 +17,7 @@ As with any website, GitHub sees your network address and that the request comes
 
 The **Flatpak** has no permission to use the network at all.
 
-NexMap **from the Microsoft Store** connects to nothing. The Store brings new versions. It knows which apps you have from it, as Microsoft's [privacy statement](https://privacy.microsoft.com/privacystatement) says. NexMap's authors see from the Store only how many people got the app and how it ran, without names, and only as far as you let Windows send such figures.
+NexMap **from the Microsoft Store** connects to nothing. The Store brings new versions, often later than the download page. It knows which apps you have from it, as Microsoft's [privacy statement](https://privacy.microsoft.com/privacystatement) says. NexMap's authors see from the Store only how many people got the app and how it ran, without names, and only as far as you let Windows send such figures.
 
 ## When NexMap opens your browser
 
