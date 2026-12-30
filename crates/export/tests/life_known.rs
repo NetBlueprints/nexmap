@@ -123,6 +123,11 @@ struct World {
     planned: bool,
 }
 
+/// Whether a cloud that hangs on a device of ours, and not on the line, has the internet by
+/// itself. Then an office with one beside its firewall would not be without internet when its
+/// only line fails.
+const CLOUDS_BESIDE_COUNT: bool = false;
+
 const NEVER: f64 = f64::INFINITY;
 const LONG: f64 = 1e9;
 
@@ -132,11 +137,25 @@ fn is_ups(d: &Dev) -> bool {
 
 fn passes(d: &Dev) -> bool {
     use DeviceType::*;
-    matches!(d.kind, Switch | Router | Firewall | AccessPoint | Isp)
+    matches!(d.kind, Switch | Router | Firewall | AccessPoint | Isp | Cloud)
+}
+
+/// The internet: a line, or a cloud in a design that draws no line.
+fn is_line(p: &Plan, d: usize) -> bool {
+    match p.devs[d].kind {
+        DeviceType::Isp => true,
+        DeviceType::Cloud => !p.devs.iter().any(|o| o.kind == DeviceType::Isp),
+        _ => false,
+    }
+}
+
+/// What is counted as a device: no power, no line, and nothing that is somebody else's.
+fn is_ours(p: &Plan, d: usize) -> bool {
+    !matches!(p.devs[d].kind, DeviceType::Ups | DeviceType::Isp | DeviceType::Cloud)
 }
 
 fn own_power(d: &Dev) -> bool {
-    matches!(d.kind, DeviceType::Laptop | DeviceType::Mobile | DeviceType::Isp)
+    matches!(d.kind, DeviceType::Laptop | DeviceType::Mobile | DeviceType::Isp | DeviceType::Cloud)
 }
 
 struct Calc<'a> {
@@ -149,6 +168,9 @@ struct Calc<'a> {
     /// At rest: what runs, and what is joined.
     calm: Vec<bool>,
     calm_g: Vec<usize>,
+    /// What has the internet by itself: the lines, and the clouds that hang on one of them, or on
+    /// such a cloud.
+    outside: Vec<bool>,
 }
 
 /// A place in the network: a device, the internet, or nobody has said.
@@ -218,15 +240,33 @@ fn sources(p: &Plan, d: usize) -> Vec<Option<usize>> {
 
 impl<'a> Calc<'a> {
     fn new(p: &'a Plan, b: &'a Broken, w: World) -> Self {
-        let lines = (0..p.devs.len())
-            .filter(|i| p.devs[*i].kind == DeviceType::Isp && Self::counts(w, p.devs[*i].status))
-            .collect();
+        let lines =
+            (0..p.devs.len()).filter(|i| is_line(p, *i) && Self::counts(w, p.devs[*i].status)).collect();
         let ways = p.links.iter().filter(|l| w.kind || !is_doubtful(p, l)).map(|l| (l.0, l.1)).collect();
-        let mut own = Self { p, w, b, lines, ways, calm: vec![], calm_g: vec![] };
+        let mut own = Self { p, w, b, lines, ways, calm: vec![], calm_g: vec![], outside: vec![] };
         let none = vec![false; p.devs.len()];
         own.calm = own.power(&Broken::default(), &none);
         own.calm_g = own.groups(&own.calm);
+        let is_cloud = |d: usize| own.calm[d] && p.devs[d].kind == DeviceType::Cloud;
+        let mut outside: Vec<bool> = (0..p.devs.len())
+            .map(|d| own.lines.contains(&d) && own.calm[d] || CLOUDS_BESIDE_COUNT && is_cloud(d))
+            .collect();
+        for _ in 0..p.devs.len() {
+            for (a, b) in &own.ways {
+                for (from, to) in [(*a, *b), (*b, *a)] {
+                    outside[to] |= outside[from] && is_cloud(to);
+                }
+            }
+        }
+        own.outside = outside;
         own
+    }
+
+    /// Whether something still reaches the internet, over a line or a cloud that has it by itself.
+    /// Where the internet itself is gone, no cloud has it.
+    fn is_online(&self, d: usize, up: &[bool], g: &[usize]) -> bool {
+        (0..up.len())
+            .any(|o| self.outside[o] && up[o] && g[o] == g[d] && (!self.b.net || self.lines.contains(&o)))
     }
 
     fn counts(w: World, s: Status) -> bool {
@@ -242,9 +282,7 @@ impl<'a> Calc<'a> {
         let p = self.p;
         let mut up: Vec<bool> = (0..p.devs.len())
             .map(|i| {
-                !b.dev.contains(&i)
-                    && Self::counts(self.w, p.devs[i].status)
-                    && !(b.net && p.devs[i].kind == DeviceType::Isp)
+                !b.dev.contains(&i) && Self::counts(self.w, p.devs[i].status) && !(b.net && is_line(p, i))
             })
             .collect();
         loop {
@@ -306,12 +344,18 @@ impl<'a> Calc<'a> {
             // Which cable they use is written nowhere, and makes nothing doubtful. A machine with
             // nobody left to talk to is out of their reach too.
             (Place::Somewhere, Place::Net) | (Place::Net, Place::Somewhere) => line(),
-            (Place::Somewhere, Place::Dev(d)) | (Place::Dev(d), Place::Somewhere) => !self.is_alone(d, up, g),
+            (Place::Somewhere, Place::Dev(d)) | (Place::Dev(d), Place::Somewhere) => {
+                // Somebody else's cloud is reached over the internet from anywhere.
+                let is_cloud = self.p.devs[d].kind == DeviceType::Cloud && !is_line(self.p, d);
+                !self.is_alone(d, up, g) && (!is_cloud || line())
+            }
             (Place::Somewhere, _) | (_, Place::Somewhere) => true,
-            (Place::Dev(a), Place::Dev(b)) => g[a] == g[b] || self.calm_g[a] != self.calm_g[b] && maybe(true),
+            (Place::Dev(a), Place::Dev(b)) => {
+                let is_drawn = self.is_reached(a, b, up, g) && self.is_reached(b, a, up, g);
+                g[a] == g[b] && is_drawn || self.calm_g[a] != self.calm_g[b] && maybe(true)
+            }
             (Place::Dev(d), Place::Net) | (Place::Net, Place::Dev(d)) => {
-                let drawn = self.lines.iter().any(|l| self.calm[*l] && self.calm_g[*l] == self.calm_g[d]);
-                let now = self.lines.iter().any(|l| up[*l] && g[*l] == g[d]);
+                let (drawn, now) = (self.had_line(d), self.has_internet(d, up, g));
                 now && !self.b.net || !drawn && maybe(line())
             }
             (_, Place::Net) | (Place::Net, _) => maybe(line()),
@@ -325,6 +369,24 @@ impl<'a> Calc<'a> {
             (0..up.len()).any(|o| o != d && up[o] && g[o] == g[d] && self.p.devs[o].kind != DeviceType::Ups)
         };
         others(&self.calm, &self.calm_g) && !others(up, g)
+    }
+
+    /// Whether it is joined to a line at rest.
+    fn had_line(&self, d: usize) -> bool {
+        self.lines.iter().any(|l| self.calm[*l] && self.calm_g[*l] == self.calm_g[d])
+    }
+
+    /// Whether what runs on this device can use the internet now. A cloud is on it itself.
+    fn has_internet(&self, d: usize, up: &[bool], g: &[usize]) -> bool {
+        let is_cloud = up[d] && self.p.devs[d].kind == DeviceType::Cloud && !is_line(self.p, d);
+        is_cloud && !self.b.net || self.is_online(d, up, g)
+    }
+
+    /// The way to a cloud that is drawn beside the line leads over the line all the same, for
+    /// everything that has one. A way through such a cloud to something else is as it is drawn.
+    fn is_reached(&self, cloud: usize, from: usize, up: &[bool], g: &[usize]) -> bool {
+        let beside = self.p.devs[cloud].kind == DeviceType::Cloud && !self.outside[cloud];
+        !beside || cloud == from || !self.had_line(from) || self.has_internet(from, up, g)
     }
 
     /// Everything that a service can do its work at. Largest set that holds together.
@@ -426,27 +488,72 @@ impl<'a> Calc<'a> {
             };
             !from.is_empty() && w.needs.iter().all(open)
         });
-        // A way out that there was, and is not there now.
+        // Whether it had a way out.
         let out = |up: &[bool], g: &[usize], d: usize| self.lines.iter().any(|l| up[*l] && g[*l] == g[d]);
         // Where no line was in reach, it is cut off when it had others to talk to and has none.
         let cut = (0..up.len())
             .map(|d| match out(&self.calm, &self.calm_g, d) {
-                true => up[d] && !out(&up, &g, d),
+                // Somebody else's machine is not cut off when we are.
+                _ if p.devs[d].kind == DeviceType::Cloud => false,
+                true => up[d] && !self.is_online(d, &up, &g),
                 false => up[d] && self.is_alone(d, &up, &g),
             })
             .collect();
         let who: Vec<bool> = who.collect();
         let cut: Vec<bool> = cut;
-        // Whoever says nothing of what they need notices when every device of theirs is gone or
-        // cut off.
-        let quiet = |w: &Who| w.needs.is_empty() && !w.at.is_empty();
+        // "Without internet" is what still has the greater part of the others: at least half of
+        // all that still runs of what was joined, and at least one other.
+        let still = |d: usize, own: &[usize]| {
+            (0..up.len()).filter(|o| up[*o] && self.calm[*o] && is_ours(p, *o) && own[*o] == own[d]).count()
+        };
+        let offline = (0..up.len())
+            .map(|d| {
+                let with = (0..up.len()).filter(|o| up[*o] && is_ours(p, *o) && g[*o] == g[d]).count();
+                cut[d] && with > 1 && 2 * with >= still(d, &self.calm_g)
+            })
+            .collect();
+        // Whoever says nothing of what they must have notices when every device of theirs is gone
+        // or cut off.
+        let says_nothing = |w: &Who| w.needs.iter().all(|n| n.optional || n.any.is_empty());
+        let quiet = |w: &Who| says_nothing(w) && !w.at.is_empty();
         let calm = p
             .who
             .iter()
             .zip(&who)
             .map(|(w, ok)| *ok && !(quiet(w) && w.at.iter().all(|d| !up[*d] || cut[*d])));
-        Now { calm: calm.collect(), who, svc: at.iter().map(|a| !a.is_empty()).collect(), dev: up, cut }
+        Now {
+            calm: calm.collect(),
+            who,
+            svc: at.iter().map(|a| !a.is_empty()).collect(),
+            parts: self.parts(&up, &g),
+            dev: up,
+            cut,
+            offline,
+        }
     }
+
+    /// Every network that has fallen into parts. A part is two or more devices of ours that still
+    /// run. Networks that were apart before are nothing new.
+    fn parts(&self, up: &[bool], g: &[usize]) -> Vec<Fallen> {
+        let n = up.len();
+        let is_in =
+            |d: usize, was: usize| self.calm_g[d] == was && self.calm[d] && up[d] && is_ours(self.p, d);
+        let split = |was: usize| {
+            let own = |now: usize| (0..n).filter(|d| is_in(*d, was) && g[*d] == now).collect::<Vec<_>>();
+            let parts: Vec<Vec<usize>> = (0..n).map(own).filter(|part| part.len() > 1).collect();
+            let online = parts.iter().filter(|part| self.is_online(part[0], up, g)).count();
+            (parts.len() > 1).then_some(Fallen { parts, online: online > 1 })
+        };
+        (0..n).filter_map(split).collect()
+    }
+}
+
+/// One network that is in parts at some moment.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Fallen {
+    parts: Vec<Vec<usize>>,
+    /// Two or more of them still have internet, so they may reach each other over that.
+    online: bool,
 }
 
 struct Now {
@@ -456,6 +563,49 @@ struct Now {
     svc: Vec<bool>,
     who: Vec<bool>,
     cut: Vec<bool>,
+    /// Those of them that still have the greater part of the others.
+    offline: Vec<bool>,
+    parts: Vec<Fallen>,
+}
+
+/// What is told of one network that falls into parts.
+#[derive(Clone, Debug, PartialEq)]
+struct Split {
+    when: Moment,
+    /// Which devices are in which part. `None` where it does fall into some for certain, and into
+    /// which hangs on what is not written down.
+    parts: Option<Vec<Vec<usize>>>,
+    /// Whether two or more of them still have internet. `None` where that is open.
+    online: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Moment {
+    AtOnce,
+    /// When a battery is empty, and after how many minutes if that can be known.
+    Later(Option<f64>),
+    /// Whether at all.
+    NotKnown,
+}
+
+/// What is told of all of them.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Parts {
+    /// Those that fall first, each network for itself, and those of which it is not known.
+    first: Vec<Split>,
+    /// Whether there are more parts later. `None` where that is open.
+    more: Option<bool>,
+    /// Which comes first cannot be known, or whether it is at once. Nothing says how to tell that.
+    is_open: bool,
+}
+
+/// How everything goes in one world.
+struct Course {
+    ends: [Vec<Option<f64>>; 5],
+    /// Who is cut off at once, and has only lost the internet.
+    offline: Vec<bool>,
+    /// What is in parts at each moment, the first being at once.
+    parts: Vec<(f64, Vec<Fallen>)>,
 }
 
 struct Ends {
@@ -465,10 +615,13 @@ struct Ends {
     /// When people notice, also those who can go on and sit at something that is cut off.
     notice: Vec<End>,
     cut: Vec<End>,
+    /// Of what is cut off at once: "without internet", or "cut off". `None` for the others.
+    offline: Vec<Option<bool>>,
+    parts: Parts,
 }
 
 /// When everything stops, in one world. `None` for what did not run before.
-fn when(p: &Plan, b: &Broken, w: World) -> [Vec<Option<f64>>; 5] {
+fn when(p: &Plan, b: &Broken, w: World) -> Course {
     let c = Calc::new(p, b, w);
     let n = p.devs.len();
     let none = Broken::default();
@@ -479,6 +632,7 @@ fn when(p: &Plan, b: &Broken, w: World) -> [Vec<Option<f64>>; 5] {
     let mut ends: [Vec<Option<f64>>; 5] = [&rest.dev, &rest.svc, &rest.who, &rest.dev, &rest.who]
         .map(|r| r.iter().map(|up| up.then_some(NEVER)).collect());
     let mut clock = 0.;
+    let (mut offline, mut parts) = (None, Vec::new());
     loop {
         // What cannot carry what it gets now gives out, all of those at once, and again.
         let (now, loads, used) = loop {
@@ -516,12 +670,16 @@ fn when(p: &Plan, b: &Broken, w: World) -> [Vec<Option<f64>>; 5] {
                 *end = Some(clock);
             }
         }
+        parts.push((clock, now.parts));
+        let offline = offline.get_or_insert(now.offline);
         let lasts = |u: usize| match (p.devs[u].wh, loads[u].1) {
             (Some(_), false) => left[u] / loads[u].0 * 60.,
             _ if w.lasts => (LONG - clock).max(0.),
             _ => 0.,
         };
-        let Some(next) = used.iter().map(|u| lasts(*u)).reduce(f64::min) else { return ends };
+        let Some(next) = used.iter().map(|u| lasts(*u)).reduce(f64::min) else {
+            return Course { ends, offline: offline.clone(), parts };
+        };
         let times: Vec<f64> = used.iter().map(|u| lasts(*u)).collect();
         clock += next;
         for (u, time) in used.into_iter().zip(times) {
@@ -551,9 +709,80 @@ impl Calc<'_> {
     }
 }
 
+/// What is certain of the parts, from what comes of it in each world.
+fn all_parts(p: &Plan, b: &Broken, worlds: &[Course]) -> Parts {
+    // One network is what is joined where every link counts.
+    let nets = Calc::new(p, b, World { kind: true, lasts: true, planned: false }).calm_g;
+    let mut all: Vec<(Split, Option<bool>)> = Vec::new();
+    let mut is_open = false;
+    for net in 0..p.devs.len() {
+        // In each world: when it first is in parts, into which, and whether there are more later.
+        let course = |w: &Course| -> Option<(usize, f64, Fallen, bool)> {
+            let own = |all: &[Fallen]| {
+                let mut out = Fallen::default();
+                for one in all.iter().filter(|f| nets[f.parts[0][0]] == net) {
+                    out.parts.extend(one.parts.iter().cloned());
+                    out.online |= one.online;
+                }
+                out.parts.sort();
+                out
+            };
+            let mut moments = w.parts.iter().enumerate().map(|(n, (t, all))| (n, *t, own(all)));
+            let (n, t, first) = moments.find(|m| !m.2.parts.is_empty())?;
+            let more = moments.any(|m| m.2.parts.len() > first.parts.len());
+            Some((n, t, first, more))
+        };
+        let found: Vec<_> = worlds.iter().map(course).collect();
+        if found.iter().all(Option::is_none) {
+            continue;
+        }
+        let Some(found) = found.into_iter().collect::<Option<Vec<_>>>() else {
+            all.push((Split { when: Moment::NotKnown, parts: None, online: None }, None));
+            continue;
+        };
+        let (n, t, first, more) = &found[0];
+        is_open |= found.iter().any(|f| (f.0 == 0) != (*n == 0));
+        let when = match n {
+            0 => Moment::AtOnce,
+            _ => {
+                let same = found.iter().all(|f| (f.1 - t).abs() < 1e-6) && *t < LONG;
+                Moment::Later(same.then_some(*t))
+            }
+        };
+        let is_same = found.iter().all(|f| f.2.parts == first.parts);
+        let online = found.iter().all(|f| f.2.online == first.online).then_some(first.online);
+        let more = found.iter().all(|f| f.3 == *more).then_some(*more);
+        all.push((Split { when, parts: is_same.then(|| first.parts.clone()), online }, more));
+    }
+    // The first moment is told, and that there is more. What may fall apart or not is told too.
+    let times: Vec<Moment> = all.iter().map(|s| s.0.when).filter(|w| *w != Moment::NotKnown).collect();
+    let first = match times.as_slice() {
+        [] => Moment::NotKnown,
+        all if all.contains(&Moment::AtOnce) => Moment::AtOnce,
+        [one] => *one,
+        all => {
+            let known = all.iter().map(|w| if let Moment::Later(t) = w { *t } else { None });
+            let least = known.collect::<Option<Vec<f64>>>().and_then(|t| t.into_iter().reduce(f64::min));
+            is_open |= least.is_none();
+            Moment::Later(least)
+        }
+    };
+    let is_first = |s: &Split| match (s.when, first) {
+        (Moment::Later(Some(a)), Moment::Later(Some(b))) => (a - b).abs() < 1e-6,
+        (when, first) => when == first || when == Moment::NotKnown,
+    };
+    let (told, later): (Vec<_>, Vec<_>) = all.into_iter().partition(|s| is_first(&s.0));
+    let more = match told.iter().all(|s| s.1 == Some(false)) {
+        _ if !later.is_empty() || told.iter().any(|s| s.1 == Some(true)) => Some(true),
+        true => Some(false),
+        false => None,
+    };
+    Parts { first: told.into_iter().map(|s| s.0).collect(), more, is_open }
+}
+
 fn truth(p: &Plan, b: &Broken) -> Ends {
     // Planned things are asked about in a world where they are there, all others in one without.
-    let worlds = |planned: bool| -> Vec<[Vec<Option<f64>>; 5]> {
+    let worlds = |planned: bool| -> Vec<Course> {
         [(true, true), (true, false), (false, true), (false, false)]
             .map(|(kind, lasts)| when(p, b, World { kind, lasts, planned }))
             .into()
@@ -561,7 +790,7 @@ fn truth(p: &Plan, b: &Broken) -> Ends {
     let (used, planned) = (worlds(false), worlds(true));
     let join = |which: usize, i: usize, status: Status| {
         let all = if status == Status::Planned { &planned } else { &used };
-        let ends: Vec<Option<f64>> = all.iter().map(|w| w[which][i]).collect();
+        let ends: Vec<Option<f64>> = all.iter().map(|w| w.ends[which][i]).collect();
         // Whether it ran before is not known either: that is said of the design as it is.
         let Some(ends) = ends.into_iter().collect::<Option<Vec<f64>>>() else { return End::Off };
         if ends.iter().all(|e| *e == NEVER) {
@@ -574,7 +803,15 @@ fn truth(p: &Plan, b: &Broken) -> Ends {
             End::Later
         }
     };
+    let word = |i: usize| {
+        let is_now = |w: &Course| w.ends[3][i] == Some(0.);
+        // Where only the word is open, it is "without internet", which is true either way.
+        let is_offline = used.iter().any(|w| w.offline[i]);
+        (used.iter().all(is_now) && p.devs[i].status == Status::Used).then_some(is_offline)
+    };
     Ends {
+        offline: (0..p.devs.len()).map(word).collect(),
+        parts: all_parts(p, b, &used),
         dev: (0..p.devs.len()).map(|i| join(0, i, p.devs[i].status)).collect(),
         svc: (0..p.svcs.len()).map(|i| join(1, i, p.svcs[i].status)).collect(),
         who: (0..p.who.len()).map(|i| join(2, i, Status::Used)).collect(),
@@ -731,6 +968,11 @@ fn keys(b: &Broken) -> Vec<Key> {
     out
 }
 
+/// The parts as the app gives them. The one place to change when it does.
+fn said_parts(_ask: &Ask, _design: &Design) -> Parts {
+    Parts { more: Some(false), ..Parts::default() }
+}
+
 /// What the app says. This is the one place to change when it has a third answer.
 fn app(p: &Plan, design: &Design, b: &Broken) -> Option<Ends> {
     let ask = Ask::whole(design, &keys(b))?;
@@ -753,11 +995,20 @@ fn app(p: &Plan, design: &Design, b: &Broken) -> Option<Ends> {
     };
     let notice = |i: usize| match design.at(&Key::Person(id('p', i))) {
         Some(at) if design.is_off(at) => End::Off,
+        Some(at) if ask.cut_people.contains(&at) => End::Stops(0.),
+        Some(at) if ask.end(at).is_finite() => end(Key::Person(id('p', i))),
         Some(at) if ask.notices(at) => End::Stops(0.),
         Some(at) if is_open(at) => End::NotKnown,
         _ => End::GoesOn,
     };
+    let word = |i: usize| match design.at(&Key::Device(id('d', i))) {
+        Some(at) if ask.offline.contains(&at) => Some(true),
+        Some(at) if ask.cut.contains(&at) => Some(false),
+        _ => None,
+    };
     Some(Ends {
+        offline: (0..p.devs.len()).map(word).collect(),
+        parts: said_parts(&ask, design),
         dev: (0..p.devs.len()).map(|i| end(Key::Device(id('d', i)))).collect(),
         svc: (0..p.svcs.len()).map(|i| end(Key::Service(id('s', i)))).collect(),
         who: (0..p.who.len()).map(|i| end(Key::Person(id('p', i)))).collect(),
@@ -784,6 +1035,10 @@ struct Has {
     anywhere: bool,
     /// Power in a rack, by the feeds alone.
     racks: bool,
+    /// Somebody else's machines, or the internet drawn as one.
+    clouds: bool,
+    /// One to three networks, long enough to fall into parts, and again when a battery is empty.
+    long: bool,
     /// Everything has its place and its cable.
     placed: bool,
 }
@@ -826,10 +1081,59 @@ fn wants(dice: &mut Dice, all: &[To], has: Has) -> Vec<Want> {
         .collect()
 }
 
-fn random(dice: &mut Dice, has: Has) -> Plan {
+/// Laptops in rows with a switch between them here and there, some on a battery.
+fn long(dice: &mut Dice, has: Has) -> Plan {
     use DeviceType::*;
     let mut p = Plan::default();
-    let kinds = [
+    for _ in 0..1 + dice.roll(3) {
+        let start = p.devs.len();
+        for n in 0..5 + dice.roll(6) {
+            let at = p.devs.len();
+            let kind = if n % 3 == 2 { Switch } else { dice.pick(&[Laptop, Laptop, Laptop, Server, Isp]) };
+            let is_open = has.unknown_watts && dice.one_in(6);
+            p.devs.push(Dev {
+                watts: (!is_open).then(|| dice.pick(&[10., 50., 200.])),
+                status: if has.status && dice.one_in(10) { Status::Planned } else { Status::Used },
+                ..own(kind.clone())
+            });
+            if kind == Isp {
+                p.devs[at].watts = Some(0.);
+            }
+            // Mostly in a row, now and then with a branch or a second way.
+            if at > start {
+                let to = if dice.one_in(4) { start + dice.roll(at - start) } else { at - 1 };
+                let how = |dice: &mut Dice| match dice.roll(3) {
+                    0 if has.cables => How::Cable,
+                    _ => How::Link,
+                };
+                p.links.push((to, at, false, how(dice)));
+                let other = start + dice.roll(at - start);
+                if other != to && dice.one_in(8) {
+                    p.links.push((other, at, false, how(dice)));
+                }
+            }
+        }
+        for d in (start..p.devs.len()).filter(|d| p.devs[*d].kind == Switch).collect::<Vec<_>>() {
+            if dice.one_in(2) {
+                let ups = p.devs.len();
+                let known = !(has.unknown_battery && dice.one_in(3));
+                p.devs.push(Dev { wh: known.then(|| dice.pick(&[40., 100., 333.])), ..own(Ups) });
+                p.plugs.push((d, Some(ups)));
+            }
+        }
+    }
+    let seats: Vec<usize> = (0..p.devs.len()).filter(|d| is_ours(&p, *d)).collect();
+    p.who = (0..dice.roll(3)).map(|_| Who { at: vec![dice.pick(&seats)], needs: vec![] }).collect();
+    p
+}
+
+fn random(dice: &mut Dice, has: Has) -> Plan {
+    use DeviceType::*;
+    if has.long {
+        return long(dice, has);
+    }
+    let mut p = Plan::default();
+    let mut kinds = vec![
         Server,
         Server,
         Switch,
@@ -845,6 +1149,9 @@ fn random(dice: &mut Dice, has: Has) -> Plan {
         Ups,
         Firewall,
     ];
+    if has.clouds {
+        kinds.extend([Cloud, Cloud]);
+    }
     let status = |dice: &mut Dice| match dice.roll(7) {
         0 if has.status => Status::Planned,
         1 if has.status => Status::Out,
@@ -868,7 +1175,7 @@ fn random(dice: &mut Dice, has: Has) -> Plan {
             strip,
             transfer,
             wh: (power && !strip && known).then(|| dice.pick(&[40., 100., 333.])),
-            watts: if power || kind == Isp { Some(0.) } else { watts },
+            watts: if power || matches!(kind, Isp | Cloud) { Some(0.) } else { watts },
             rated: (power && has.ratings && !dice.one_in(3)).then(|| dice.pick(&[40., 150., 1000.])),
             status: status(dice),
             kind,
@@ -899,7 +1206,7 @@ fn random(dice: &mut Dice, has: Has) -> Plan {
         }
     }
     if has.placed {
-        if !p.devs.iter().any(|d| d.kind == Isp) {
+        if !(0..p.devs.len()).any(|d| is_line(&p, d)) {
             p.devs.push(Dev {
                 rack: None,
                 kind: Isp,
@@ -919,7 +1226,7 @@ fn random(dice: &mut Dice, has: Has) -> Plan {
     }
     let n = p.devs.len();
     for d in 1..n {
-        if p.devs[d].kind == Isp
+        if matches!(p.devs[d].kind, Isp | Cloud)
             || p.devs[d].rack.is_some() && (p.devs[d].kind == Ups || !dice.one_in(6))
             || dice.one_in(3) && !p.devs[d].transfer
         {
@@ -1168,6 +1475,29 @@ fn is_same(a: End, b: End) -> bool {
     }
 }
 
+/// The app may say that it does not know when, and never a time that is not known.
+fn is_fine(said: End, own: End) -> bool {
+    is_same(said, own) || said == End::Later && matches!(own, End::Stops(t) if t > 0.05)
+}
+
+/// The same with the parts. In which order the networks are told does not matter.
+fn is_fine_parts(said: &Parts, own: &Parts) -> bool {
+    let is_fine = |a: &Split, t: &Split| {
+        let when = match (a.when, t.when) {
+            (Moment::Later(None), Moment::Later(_)) => true,
+            (Moment::Later(Some(a)), Moment::Later(Some(t))) => is_same(End::Stops(a), End::Stops(t)),
+            (a, t) => a == t,
+        };
+        when && a.parts == t.parts && (t.online.is_none() || t.parts.is_none() || a.online == t.online)
+    };
+    let mut left: Vec<&Split> = own.first.iter().collect();
+    let all = said.first.iter().all(|a| {
+        let at = left.iter().position(|t| is_fine(a, t));
+        at.map(|at| left.remove(at)).is_some()
+    });
+    own.is_open || all && left.is_empty() && (own.more.is_none() || said.more == own.more)
+}
+
 /// All that differs: who, what the app says, and what is true.
 fn differ(p: &Plan, b: &Broken) -> Vec<(String, End, End)> {
     let design = Design::new(&document(p));
@@ -1181,30 +1511,44 @@ fn differ(p: &Plan, b: &Broken) -> Vec<(String, End, End)> {
 fn against(p: &Plan, b: &Broken, said: &Ends, own: &Ends) -> Vec<(String, End, End)> {
     let mut out = Vec::new();
     let mut row = |what: &str, a: &[End], t: &[End], skip: &dyn Fn(usize) -> bool| {
-        for i in (0..a.len()).filter(|i| !skip(*i) && !is_same(a[*i], t[*i])) {
+        for i in (0..a.len()).filter(|i| !skip(*i) && !is_fine(a[*i], t[*i])) {
             out.push((format!("{what}{i}"), a[i], t[i]));
         }
     };
-    let skip_d = |i: usize| b.dev.contains(&i) || b.net && p.devs[i].kind == DeviceType::Isp;
+    let skip_d = |i: usize| b.dev.contains(&i) || b.net && is_line(p, i);
     row("d", &said.dev, &own.dev, &skip_d);
     row("s", &said.svc, &own.svc, &|i| {
         b.svc.contains(&i) || b.net && p.svcs[i].hosts.first() == Some(&To::Net)
     });
     row("p", &said.who, &own.who, &|_| false);
-    // Whether they notice, not when.
+    // Whether they notice, and when.
+    row("notices p", &said.notice, &own.notice, &|_| false);
     let gone = |e: End| matches!(e, End::Stops(_) | End::Later);
-    for i in 0..said.notice.len() {
-        let (a, t) = (said.notice[i], own.notice[i]);
-        if gone(a) != gone(t) || (word(a) == word(End::NotKnown)) != (word(t) == word(End::NotKnown)) {
-            out.push((format!("notices p{i}"), a, t));
+    // The two words for what is cut off at once.
+    for i in (0..said.cut.len()).filter(|i| !skip_d(*i)) {
+        if let (Some(a), Some(t)) = (said.offline[i], own.offline[i])
+            && a != t
+        {
+            let end = |is_offline| if is_offline { End::GoesOn } else { End::Stops(0.) };
+            out.push((format!("word d{i}"), end(a), end(t)));
         }
+    }
+    if !is_fine_parts(&said.parts, &own.parts) {
+        let end = |parts: &Parts| match parts.first.iter().find(|s| s.when != Moment::NotKnown) {
+            None if parts.first.is_empty() => End::GoesOn,
+            None => End::NotKnown,
+            Some(Split { when: Moment::AtOnce, .. }) => End::Stops(0.),
+            Some(Split { when: Moment::Later(Some(t)), .. }) => End::Stops(*t),
+            Some(_) => End::Later,
+        };
+        out.push((format!("x parts {:?} / {:?}", said.parts, own.parts), end(&said.parts), end(&own.parts)));
     }
     // Cut off when a battery is empty, for what does not stop itself.
     let later = |e: End| gone(e) && !matches!(e, End::Stops(t) if t < 0.05);
     for i in (0..said.cut.len()).filter(|i| !skip_d(*i) && own.dev[*i] == End::GoesOn) {
         let (a, t) = (said.cut[i], own.cut[i]);
         let open = matches!(t, End::NotKnown | End::Off);
-        if p.devs[i].kind != DeviceType::Ups && !open && (later(a) || later(t)) && !is_same(a, t) {
+        if p.devs[i].kind != DeviceType::Ups && !open && (later(a) || later(t)) && !is_fine(a, t) {
             out.push((format!("later d{i}"), a, t));
         }
     }
@@ -1244,7 +1588,7 @@ fn is_placed(p: &Plan) -> bool {
     let c = Calc::new(p, &none, w);
     let g = c.groups(&vec![true; p.devs.len()]);
     let net: Vec<usize> = (0..p.devs.len()).filter(|d| p.devs[*d].kind != DeviceType::Ups).collect();
-    net.iter().any(|d| p.devs[*d].kind == DeviceType::Isp)
+    net.iter().any(|d| is_line(p, *d))
         && net.iter().all(|d| g[*d] == g[net[0]])
         && p.svcs.iter().all(|s| !s.hosts.is_empty())
 }
@@ -1258,6 +1602,8 @@ fn compare(has: Has, rounds: usize, seed: u64) -> (usize, usize, usize, Kinds) {
             w if w.starts_with("cut") => "cut",
             w if w.starts_with("open") => "cut off or not",
             w if w.starts_with("later") => "cut later",
+            w if w.starts_with("word") => "without internet (goes on) or cut off (stops)",
+            w if w.starts_with("x parts") => "parts",
             w if w.starts_with("unsure") => "needlessly not sure what is cut off",
             w if w.starts_with("notices") => "notices",
             w if w.starts_with('d') => "device",
@@ -1358,6 +1704,8 @@ const PLAIN: Has = Has {
     guesses: false,
     anywhere: false,
     racks: false,
+    clouds: false,
+    long: false,
     placed: true,
 };
 
@@ -1368,7 +1716,7 @@ fn three_answers() {
 
 /// The same, and whether people without needs notice, and what is cut off later or perhaps.
 #[test]
-#[ignore = "fails for three known reasons, each with a test of its own further down"]
+#[ignore = "fails for the reasons that have a test of their own further down, and until the parts are told"]
 fn who_notices_and_what_is_cut_off_later() {
     in_every_group(true);
 }
@@ -1408,6 +1756,44 @@ fn in_every_group(all: bool) {
                 guesses: true,
                 anywhere: true,
                 racks: false,
+                clouds: false,
+                long: false,
+                placed: false,
+            },
+        ),
+        ("long networks", Has { long: true, placed: false, ..PLAIN }),
+        (
+            "long networks, much open",
+            Has {
+                long: true,
+                placed: false,
+                cables: true,
+                unknown_watts: true,
+                unknown_battery: true,
+                status: true,
+                ..PLAIN
+            },
+        ),
+        ("clouds", Has { clouds: true, ..PLAIN }),
+        ("clouds, loose ends", Has { clouds: true, sites: true, placed: false, ..PLAIN }),
+        (
+            "everything, racks and clouds",
+            Has {
+                cables: true,
+                transfer: true,
+                sites: true,
+                ratings: true,
+                unknown_watts: true,
+                unknown_battery: true,
+                status: true,
+                through: true,
+                data: true,
+                gaps: true,
+                guesses: true,
+                anywhere: true,
+                racks: true,
+                clouds: true,
+                long: false,
                 placed: false,
             },
         ),
@@ -1415,12 +1801,16 @@ fn in_every_group(all: bool) {
     let only = std::env::var("ONLY").ok();
     let mut bad = 0;
     for (name, has) in kinds {
-        if only.as_deref().is_some_and(|o| o != name) {
+        // The engine still tells a cloud as cut off, which has a test of its own.
+        if only.as_deref().is_some_and(|o| o != name) || has.clouds && !all {
             continue;
         }
         let (asked, answers, _, mut found) = compare(has, rounds(400), seed());
-        let is_later =
-            |what: &str| ["notices", "cut later", "cut off or not"].iter().any(|k| what.starts_with(k));
+        let is_later = |what: &str| {
+            ["notices", "cut later", "cut off or not", "parts", "without internet"]
+                .iter()
+                .any(|k| what.starts_with(k))
+        };
         found.retain(|what, _| all || !is_later(what));
         let wrong: usize = found.values().map(|f| f.0).sum();
         bad += wrong;
@@ -1679,6 +2069,224 @@ fn the_calculation_follows_the_decisions() {
     p.who = vec![Who { at: vec![0, 3], needs: vec![] }];
     let ends = truth(&p, &gone(0));
     assert_eq!((ends.dev[3], ends.who[0]), (End::GoesOn, End::GoesOn));
+}
+
+fn p_who(any: &[To]) -> Who {
+    Who { at: vec![], needs: vec![Want { any: any.to_vec(), least: 1, optional: false }] }
+}
+
+/// "Cut off" or "without internet", clouds, and the parts a network falls into.
+#[test]
+fn the_calculation_knows_the_parts() {
+    use DeviceType::*;
+    let gone = |d: usize| Broken { dev: vec![d], ..Broken::default() };
+    let mains = Broken { mains: true, ..Broken::default() };
+    let plan = |kinds: &[DeviceType], links: &[(usize, usize)]| Plan {
+        devs: kinds.iter().cloned().map(own).collect(),
+        links: links.iter().map(|(a, b)| link(*a, *b)).collect(),
+        ..Plan::default()
+    };
+    let split = |when: Moment, parts: &[&[usize]], online: bool| Split {
+        when,
+        parts: Some(parts.iter().map(|part| part.to_vec()).collect()),
+        online: Some(online),
+    };
+    let told = |first: Vec<Split>, more: bool| Parts { first, more: Some(more), is_open: false };
+    let now = |parts: &[&[usize]]| told(vec![split(Moment::AtOnce, parts, false)], false);
+    let whole = || told(vec![], false);
+
+    // A line, a router, a switch with three behind it, and one with two.
+    let kinds = [Isp, Router, Switch, Server, Server, Server, Switch, Nas, Nas];
+    let ways = [(0, 1), (1, 2), (2, 3), (2, 4), (2, 5), (2, 6), (6, 7), (6, 8)];
+    let mut p = plan(&kinds, &ways);
+    let ends = truth(&p, &gone(0));
+    assert_eq!((ends.parts, ends.offline[8]), (whole(), Some(true)));
+    // The three that are left together are less than half of the seven that still run.
+    let ends = truth(&p, &gone(2));
+    assert_eq!(ends.parts, whole());
+    assert_eq!((ends.offline[1], ends.offline[3], ends.offline[7]), (None, Some(false), Some(false)));
+    // One device is no part, and nor is a line with one device.
+    p.links.push(link(3, 4));
+    let ends = truth(&p, &gone(2));
+    assert_eq!(
+        (ends.parts, ends.offline[3], ends.offline[7]),
+        (now(&[&[3, 4], &[6, 7, 8]]), Some(false), Some(false))
+    );
+    p.devs[5].status = Status::Out;
+    assert_eq!(truth(&p, &gone(2)).offline[7], Some(true));
+    // What is planned, out of use, or somebody else's makes no part and is not counted.
+    p.devs[8].status = Status::Planned;
+    assert_eq!(truth(&p, &gone(2)).parts, now(&[&[3, 4], &[6, 7]]));
+    p.devs[7].kind = Cloud;
+    assert_eq!(truth(&p, &gone(2)).parts, whole());
+    // Nor is it a part of its own what hangs together over a cloud.
+    p.devs[8].status = Status::Used;
+    p.links.push(link(7, 4));
+    assert_eq!(truth(&p, &gone(2)).parts, whole());
+
+    // Two lots that were apart before are nothing new, and the one that stays whole is not told.
+    let ways = [(0, 1), (1, 2), (2, 3), (3, 4), (5, 6)];
+    let mut p = plan(&[Server, Server, Switch, Server, Server, Server, Server], &ways);
+    assert_eq!(truth(&p, &gone(2)).parts, now(&[&[0, 1], &[3, 4]]));
+    assert_eq!(truth(&p, &gone(6)).parts, whole());
+    // A line that is lost with it does not hide the parts.
+    p.devs[2].kind = Isp;
+    assert_eq!(truth(&p, &gone(2)).parts, now(&[&[0, 1], &[3, 4]]));
+    p.devs[2].kind = Switch;
+
+    let unknown = Split { when: Moment::NotKnown, parts: None, online: None };
+    // A way around that has no cable, where both of its ends have one: nobody knows.
+    p.links = vec![link(0, 1), link(3, 4), (1, 2, false, How::Cable), (2, 3, false, How::Cable), link(1, 3)];
+    assert_eq!(truth(&p, &gone(2)).parts, Parts { first: vec![unknown.clone()], more: None, is_open: false });
+    p.links[4].3 = How::Cable;
+    assert_eq!(truth(&p, &gone(2)).parts, whole());
+
+    // The switch between two pairs of laptops hangs on a battery.
+    let mut p = plan(&[Laptop, Laptop, Switch, Laptop, Laptop, Ups], &ways[..4]);
+    p.plugs = vec![(2, Some(5))];
+    p.devs[5].wh = Some(100.);
+    assert_eq!(
+        truth(&p, &mains).parts,
+        told(vec![split(Moment::Later(Some(120.)), &[&[0, 1], &[3, 4]], false)], false)
+    );
+    p.devs[5].wh = None;
+    assert_eq!(
+        truth(&p, &mains).parts,
+        told(vec![split(Moment::Later(None), &[&[0, 1], &[3, 4]], false)], false)
+    );
+
+    // A cloud goes on in a power cut and is never cut off. What lies behind it is out of reach.
+    let mut p = plan(&[Isp, Router, Server, Cloud, Server], &[(0, 1), (1, 2), (0, 3), (3, 4)]);
+    p.svcs = vec![Svc { hosts: vec![To::Dev(4)], ..Svc::default() }];
+    p.svcs.push(Svc {
+        hosts: vec![To::Dev(2)],
+        needs: vec![Want { any: vec![To::Svc(0)], least: 1, optional: false }],
+        ..Svc::default()
+    });
+    let ends = truth(&p, &gone(0));
+    assert_eq!((ends.dev[3], ends.cut[3]), (End::GoesOn, End::GoesOn));
+    assert_eq!((ends.svc[0], ends.svc[1]), (End::GoesOn, End::Stops(0.)));
+    assert_eq!(truth(&p, &mains).dev[3], End::GoesOn);
+    // The line fails, and Mail is drawn as a cloud beside the firewall. It runs, and nobody in the
+    // office reaches it.
+    let need = |any: &[To]| Want { any: any.to_vec(), least: 1, optional: false };
+    let on = |d: usize| Svc { hosts: vec![To::Dev(d)], ..Svc::default() };
+    let mut p = plan(&[Isp, Firewall, Switch, EndUser, Cloud], &[(0, 1), (1, 2), (2, 3), (1, 4)]);
+    p.svcs = vec![Svc { needs: vec![need(&[To::Net])], ..on(4) }];
+    p.who = vec![
+        Who { at: vec![3], needs: vec![need(&[To::Svc(0)])] },
+        Who { at: vec![], ..p_who(&[To::Svc(0)]) },
+    ];
+    let ends = truth(&p, &gone(0));
+    assert_eq!((ends.svc[0], ends.offline[3]), (End::GoesOn, Some(true)));
+    assert_eq!(ends.who, [End::Stops(0.); 2]);
+    // With a second line it is reached, and with none drawn at all the drawing counts.
+    p.devs.push(own(Isp));
+    p.links.push(link(5, 2));
+    assert_eq!(truth(&p, &gone(0)).who, [End::GoesOn; 2]);
+    p.links.retain(|l| l.0 != 0 && l.0 != 5);
+    assert_eq!(truth(&p, &gone(0)).who[0], End::GoesOn);
+
+    // A cloud between two sites, with the line at the main router: the branch stays joined, and is
+    // without internet as the office is. What runs on the server there goes on for the office.
+    let kinds = [Isp, Router, EndUser, Cloud, Router, Server, EndUser];
+    let mut p = plan(&kinds, &[(0, 1), (1, 2), (1, 3), (3, 4), (4, 5), (4, 6)]);
+    p.svcs = vec![on(5), Svc { needs: vec![need(&[To::Svc(0)])], ..on(2) }];
+    p.who = vec![p_who(&[To::Svc(0)]), p_who(&[To::Svc(1)]), p_who(&[To::Net])];
+    (p.who[0].at, p.who[1].at, p.who[2].at) = (vec![2], vec![6], vec![6]);
+    let ends = truth(&p, &gone(0));
+    assert_eq!((ends.svc, ends.parts), (vec![End::GoesOn; 2], whole()));
+    assert_eq!(ends.who, [End::GoesOn, End::GoesOn, End::Stops(0.)]);
+    assert_eq!([1, 2, 4, 5, 6].map(|d| ends.offline[d]), [Some(true); 5]);
+    // What the drawing cannot tell apart from this: a rented server behind a cloud beside the
+    // firewall looks like a branch and stays reachable, and what runs on the cloud between the
+    // sites looks like Mail and is out of reach.
+    let mut rented = plan(&[Isp, Firewall, EndUser, Cloud, Server], &[(0, 1), (1, 2), (1, 3), (3, 4)]);
+    rented.svcs = vec![on(4)];
+    rented.who = vec![Who { at: vec![2], ..p_who(&[To::Svc(0)]) }];
+    assert_eq!(truth(&rented, &gone(0)).who, [End::GoesOn]);
+    let mut shared = p.clone();
+    shared.svcs[0] = on(3);
+    assert_eq!(truth(&shared, &gone(0)).who[0], End::Stops(0.));
+    // The cloud itself fails: two parts.
+    let ends = truth(&p, &gone(3));
+    assert_eq!((ends.parts, ends.who[0]), (now(&[&[1, 2], &[4, 5, 6]]), End::Stops(0.)));
+    // The line at the cloud instead: the branch still has the internet.
+    p.links[0] = link(0, 3);
+    assert_eq!(truth(&p, &gone(0)).who, [End::GoesOn; 3]);
+
+    // Where no line is drawn, the cloud is the line.
+    let p = plan(&[Cloud, Router, Server], &[(0, 1), (1, 2)]);
+    let ends = truth(&p, &Broken { net: true, ..Broken::default() });
+    assert_eq!((ends.offline[1], ends.offline[2]), (Some(true), Some(true)));
+
+    // Needs that are all optional or missing say nothing.
+    let mut p = plan(&[Isp, Switch, Laptop], &[(0, 1), (1, 2)]);
+    let want = |any: &[To], optional| Want { any: any.to_vec(), least: 1, optional };
+    p.who = vec![
+        Who { at: vec![2], needs: vec![want(&[To::Net], true), want(&[], false)] },
+        Who { at: vec![2], needs: vec![want(&[To::Net], true), want(&[To::Dev(2)], false)] },
+    ];
+    assert_eq!(truth(&p, &gone(1)).notice, [End::Stops(0.), End::GoesOn]);
+
+    // Two parts with a line each, and with a line for one of them.
+    let ways = [(0, 1), (1, 2), (2, 3), (3, 4), (5, 0), (6, 4)];
+    let mut p = plan(&[Server, Server, Switch, Server, Server, Isp, Isp], &ways);
+    let parts: &[&[usize]] = &[&[0, 1], &[3, 4]];
+    assert_eq!(truth(&p, &gone(2)).parts, told(vec![split(Moment::AtOnce, parts, true)], false));
+    let both = Broken { dev: vec![2, 5], ..Broken::default() };
+    assert_eq!(truth(&p, &both).parts, told(vec![split(Moment::AtOnce, parts, false)], false));
+    // One of them falls apart again when its battery is empty.
+    p.devs.truncate(5);
+    p.devs.extend([own(Laptop), own(Switch), own(Laptop), own(Laptop), own(Ups)]);
+    p.devs[9].wh = Some(100.);
+    p.devs[3].kind = Laptop;
+    p.devs[4].kind = Laptop;
+    p.links = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 6), (6, 7), (7, 8)].map(|(a, b)| link(a, b)).into();
+    p.plugs = vec![(6, Some(9))];
+    p.devs[0].kind = Laptop;
+    p.devs[1].kind = Laptop;
+    let first = split(Moment::AtOnce, &[&[0, 1], &[3, 4, 6, 7, 8]], false);
+    assert_eq!(truth(&p, &mains).parts, told(vec![first.clone()], true));
+    assert_eq!(truth(&p, &gone(2)).parts, told(vec![first], false));
+    // Two networks fall apart at the same moment, and are told apart.
+    let kinds = [Laptop, Laptop, Switch, Laptop, Laptop, Laptop, Laptop, Switch, Laptop, Laptop];
+    let ways = [(0, 1), (1, 2), (2, 3), (3, 4), (5, 6), (6, 7), (7, 8), (8, 9)];
+    let two = plan(&kinds, &ways);
+    let own_split = |parts: &[&[usize]]| split(Moment::AtOnce, parts, false);
+    let both = vec![own_split(&[&[0, 1], &[3, 4]]), own_split(&[&[5, 6], &[8, 9]])];
+    assert_eq!(truth(&two, &mains).parts, told(both.clone(), false));
+    let turned = told(both.into_iter().rev().collect(), false);
+    assert!(is_fine_parts(&turned, &truth(&two, &mains).parts));
+    // It falls apart either way, and an uncabled link decides who is with whom.
+    let mut p = plan(&[Server, Server, Switch, Server, Server, Server], &[(0, 1), (3, 4)]);
+    p.links.extend([
+        (1, 2, false, How::Cable),
+        (2, 3, false, How::Cable),
+        (5, 2, false, How::Cable),
+        link(5, 1),
+    ]);
+    let open = Split { when: Moment::AtOnce, parts: None, online: Some(false) };
+    assert_eq!(truth(&p, &gone(2)).parts, told(vec![open], false));
+
+    // An answer that leaves something out, says too much, or is not sure is found.
+    let right = now(&[&[0, 1], &[3, 4]]);
+    let not_sure = Parts { first: vec![unknown], more: None, is_open: false };
+    let is_wrong = |said: &Parts| !is_fine_parts(said, &right);
+    assert!(is_wrong(&whole()) && is_wrong(&not_sure) && !is_wrong(&right));
+    assert!(is_wrong(&now(&[&[0, 1], &[3, 4, 5]])) && is_wrong(&Parts { more: Some(true), ..right.clone() }));
+
+    // Our own line fails: a branch behind a cloud still has the internet, and is a part. An office
+    // with a cloud beside its firewall has lost it.
+    let kinds = [Isp, Router, Server, Cloud, Router, Server, Cloud];
+    let p = plan(&kinds, &[(0, 1), (1, 2), (0, 3), (3, 4), (4, 5), (1, 6)]);
+    let ends = truth(&p, &gone(0));
+    assert_eq!((ends.offline[1], ends.offline[2]), (Some(true), Some(true)));
+    assert_eq!((ends.cut[4], ends.cut[5]), (End::GoesOn, End::GoesOn));
+    assert_eq!(ends.parts, now(&[&[1, 2], &[4, 5]]));
+    // With the internet itself gone, the branch is without it as well.
+    let ends = truth(&p, &Broken { net: true, ..Broken::default() });
+    assert_eq!((ends.offline[2], ends.offline[5]), (Some(true), Some(true)));
 }
 
 fn own(kind: DeviceType) -> Dev {
