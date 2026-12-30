@@ -9,6 +9,7 @@ use super::{
     view::{Floors, Tool},
 };
 use crate::{
+    editor::Kind,
     frames::Shot,
     shell::{Shell, Side},
 };
@@ -94,6 +95,21 @@ fn office() -> Document {
 fn undrawn() -> Document {
     let mut doc = samples::office();
     doc.remove_floor_plan(&"plan".into());
+    doc
+}
+
+/// An empty floor and devices of a list, with the rooms that it names.
+fn listed() -> Document {
+    let mut doc = undrawn();
+    let _ = nexmap_ground::plans::begin(&mut doc, (20., 12.));
+    doc.locations.retain(|l| l.kind != nexmap_model::LocationKind::Room);
+    let names = ["Open office", "Copy room", "Meeting", "Open office", "Reception"];
+    let all: Vec<_> = doc.devices.ids().cloned().collect();
+    for (i, id) in all.into_iter().enumerate() {
+        doc.devices.update(id.as_str(), |d| {
+            (d.location_id, d.location) = (None, Some(names[i % names.len()].into()));
+        });
+    }
     doc
 }
 
@@ -302,6 +318,17 @@ pub fn shots() -> Vec<Shot> {
         }),
         ("48-several-racks", office, WIDE, |f, _, cx| several(f, &["rack-1", "rack-2", "printer"], cx)),
         ("49-names", drawn, WIDE, |f, _, cx| several(f, &["ap"], cx)),
+        ("50-kinds", office, WIDE, |f, w, cx| f.begin_device(Some(Place { x: 1000., y: 700. }), w, cx)),
+        ("50-kinds-small", office, SMALL, |f, w, cx| f.begin_device(None, w, cx)),
+        ("51-new", office, WIDE, |f, w, cx| {
+            f.begin_kind(Kind::from_key("camera"), Some(Place { x: 1000., y: 700. }), w, cx);
+        }),
+        ("52-new-in-hand", office, WIDE, |f, w, cx| f.begin_kind(Kind::from_key("printer"), None, w, cx)),
+        ("53-listed", listed, WIDE, |f, w, cx| {
+            f.use_tool(Tool::Room, cx);
+            let corners = [(100., 100.), (900., 100.), (900., 620.), (100., 620.)];
+            f.ask_name(corners.map(|(x, y)| Place { x, y }).to_vec(), w, cx);
+        }),
         ("guide-whole", whole, GUIDE, |f, _, cx| choose(f, "camera", cx)),
         ("guide-scale", traced, GUIDE, |f, w, cx| {
             f.use_tool(Tool::Scale, cx);

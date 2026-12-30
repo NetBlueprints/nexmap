@@ -269,6 +269,14 @@ impl Kind {
         Self { device_type, look }
     }
 
+    /// The key it is read from.
+    pub fn key(&self) -> String {
+        match self.look {
+            Some(look) => format!("{}/{look}", self.device_type.as_str()),
+            None => self.device_type.as_str().to_owned(),
+        }
+    }
+
     /// Settles on the look last chosen for this type, unless it has one already.
     pub fn as_last_time(self, cx: &App) -> Self {
         let last =
@@ -314,7 +322,7 @@ pub fn choices() -> Vec<Choice> {
     };
     let kinds = GROUPS.iter().flat_map(|(group, kinds)| kinds.iter().map(|k| choice(group, k)));
     let looks = device_looks().map(|(kind, icon, title, also)| Choice {
-        key: format!("{}/{}", kind.device_type.as_str(), kind.look.unwrap_or_default()).into(),
+        key: kind.key().into(),
         icon: Some(icon),
         title: title.into(),
         detail: "".into(),

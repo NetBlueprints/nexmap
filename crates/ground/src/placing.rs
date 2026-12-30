@@ -9,7 +9,10 @@ use nexmap_plan::{
     text::{natural_cmp, type_label},
 };
 
-use crate::{Refusal, plans, sane, shape};
+use crate::{
+    Refusal, plans, sane, shape,
+    written::{self, Homes},
+};
 
 /// What a room on the plan says about where a thing belongs. Nothing of it is done unasked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +25,8 @@ pub enum Offer {
     Narrow { from: Id, to: Id },
     /// It is said to be somewhere else.
     Change { from: Id, to: Id },
+    /// Words say that it is somewhere else, in what is no place of the design.
+    Said { words: String, to: Id },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -44,26 +49,17 @@ pub fn name(doc: &Document, what: &SpotThing) -> String {
     }
 }
 
-/// The place that is written down for a thing, when it still exists.
-fn place<'a>(doc: &'a Document, what: &SpotThing) -> Option<&'a Id> {
-    let id = match what.kind {
-        SpotKind::Device => doc.devices.get(what.id.as_str())?.location_id.as_ref(),
-        SpotKind::Rack => doc.racks.get(what.id.as_str())?.location_id.as_ref(),
-        SpotKind::Other(_) => None,
-    }?;
-    doc.locations.contains(id.as_str()).then_some(id)
-}
-
 /// Whether a thing is written down to be in a place, or in something that is in it.
 pub fn belongs(doc: &Document, what: &SpotThing, room: &Id) -> bool {
-    place(doc, what).is_some_and(|at| location_chain(doc, at).iter().any(|l| l.id == *room))
+    Homes::new(doc).belongs(what, room)
 }
 
 /// The devices of a room, with those in its racks.
 pub fn devices_in(doc: &Document, room: &Id) -> Vec<Id> {
+    let homes = Homes::new(doc);
     let here = |d: &&Device| {
-        belongs(doc, &SpotThing::device(d.id.clone()), room)
-            || doc.rack_of(d).is_some_and(|rack| belongs(doc, &SpotThing::rack(rack.id.clone()), room))
+        homes.belongs(&SpotThing::device(d.id.clone()), room)
+            || doc.rack_of(d).is_some_and(|rack| homes.belongs(&SpotThing::rack(rack.id.clone()), room))
     };
     doc.devices.iter().filter(here).map(|d| d.id.clone()).collect()
 }
@@ -72,7 +68,20 @@ pub fn devices_in(doc: &Document, room: &Id) -> Vec<Id> {
 pub fn offer(doc: &Document, what: &SpotThing, plan: &Id, at: Point) -> Offer {
     let room = doc.outline_at(plan, at).and_then(|o| o.location_id.as_ref());
     let Some(to) = room.filter(|id| doc.locations.contains(id.as_str())) else { return Offer::Nothing };
-    let Some(from) = place(doc, what) else { return Offer::Set(to.clone()) };
+    let named;
+    let from = match (written::given(doc, what), written::words(doc, what)) {
+        (Some(from), _) => from,
+        (None, None) => return Offer::Set(to.clone()),
+        // Two rooms may have one name, and then it is the one that it stands in.
+        (None, Some(words)) if places::is_named(doc, to, words) => return Offer::Nothing,
+        (None, Some(words)) => {
+            named = places::Names::of(doc);
+            match named.find(words) {
+                Some(from) => from,
+                None => return Offer::Said { words: words.to_owned(), to: to.clone() },
+            }
+        }
+    };
     let within = |inner: &Id, outer: &Id| location_chain(doc, inner).iter().any(|l| l.id == *outer);
     if within(from, to) {
         Offer::Nothing
@@ -133,7 +142,54 @@ pub fn put(doc: &mut Document, plan: &Id, what: &SpotThing, at: Point) -> Result
     };
     let id = spot.id.clone();
     doc.spots.insert(spot);
-    Ok(Placed { spot: id, offer: offer(doc, what, plan, at) })
+    let offer = offer(doc, what, plan, at);
+    // Words that name the room it stands in now mean that very room.
+    let room = doc.outline_at(plan, at).and_then(|o| o.location_id.clone());
+    if let Some(room) = room.filter(|_| offer == Offer::Nothing)
+        && written::words(doc, what).is_some()
+    {
+        accept(doc, what, &room)?;
+    }
+    Ok(Placed { spot: id, offer })
+}
+
+/// What came of [`settle`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Settled {
+    /// How many of those that stand in the room belong there now.
+    pub here: usize,
+    /// Those that are said to be in another room. Nobody has asked about them yet.
+    pub elsewhere: Vec<SpotThing>,
+}
+
+/// Writes down the room of an outline for what stands in it, if no other is written there, and
+/// for all whose words mean that room.
+pub fn settle(doc: &mut Document, outline: &Id) -> Settled {
+    let mut done = Settled::default();
+    let Some(drawn) = doc.room_outlines.get(outline.as_str()) else { return done };
+    let (plan, room) = (drawn.floor_plan_id.clone(), drawn.location_id.clone());
+    let Some(room) = room.filter(|id| doc.locations.contains(id.as_str())) else { return done };
+    written::take_up(doc, &room);
+    let inside = |s: &&Spot| {
+        s.floor_plan_id == plan
+            && doc.is_standing(s)
+            && doc.outline_at(&plan, s.at()).is_some_and(|o| o.id == *outline)
+    };
+    let here: Vec<Spot> = doc.spots.iter().filter(inside).cloned().collect();
+    for spot in here {
+        let missing = match offer(doc, &spot.what, &plan, spot.at()) {
+            Offer::Nothing => written::words(doc, &spot.what).is_some(),
+            Offer::Set(_) | Offer::Narrow { .. } => true,
+            Offer::Change { .. } | Offer::Said { .. } => {
+                done.elsewhere.push(spot.what);
+                continue;
+            }
+        };
+        if !missing || accept(doc, &spot.what, &room).is_ok() {
+            done.here += 1;
+        }
+    }
+    done
 }
 
 /// Moves what was chosen together, and stops where the first of them reaches the edge, so
@@ -237,8 +293,13 @@ pub fn not_placed(doc: &Document, plan: Option<&Id>, room: Option<&Id>) -> Vec<W
     let building = floor.and_then(|f| places::parent(doc, f));
     // How near a place is, and why, each worked out once.
     let mut near: HashMap<Id, (u8, String, String)> = HashMap::new();
-    let mut nearness = |at: Option<&Id>| match at.filter(|id| doc.locations.contains(id.as_str())) {
-        None => (3, "No place yet".to_owned(), String::new()),
+    let homes = Homes::new(doc);
+    let mut nearness = |what: &SpotThing| match homes.of(what) {
+        None => match written::words(doc, what) {
+            // Its room is known by name, and only has to be drawn.
+            Some(words) => (3, format!("In {words}"), String::new()),
+            None => (3, "No place yet".to_owned(), String::new()),
+        },
         Some(id) => near
             .entry(id.clone())
             .or_insert_with(|| {
@@ -257,8 +318,8 @@ pub fn not_placed(doc: &Document, plan: Option<&Id>, room: Option<&Id>) -> Vec<W
     };
     let mut all: Vec<(u8, Waiting)> = Vec::new();
     for rack in doc.racks.iter().filter(|r| !placed.contains(&(&SpotKind::Rack, &r.id))) {
-        let (rank, reason, path) = nearness(rack.location_id.as_ref());
         let what = SpotThing::rack(rack.id.clone());
+        let (rank, reason, path) = nearness(&what);
         all.push((
             rank,
             Waiting { name: name(doc, &what), what, kind: "Rack".into(), reason, path, nowhere: false },
@@ -266,10 +327,10 @@ pub fn not_placed(doc: &Document, plan: Option<&Id>, room: Option<&Id>) -> Vec<W
     }
     let free = |d: &&Device| !placed.contains(&(&SpotKind::Device, &d.id)) && doc.rack_of(d).is_none();
     for device in doc.devices.iter().filter(free) {
-        let (rank, reason, path) = nearness(device.location_id.as_ref());
+        let what = SpotThing::device(device.id.clone());
+        let (rank, reason, path) = nearness(&what);
         let nowhere = has_no_body(&device.device_type);
         let rank = if nowhere { 5 } else { rank };
-        let what = SpotThing::device(device.id.clone());
         let kind = type_label(&device.device_type).to_owned();
         all.push((rank, Waiting { name: name(doc, &what), what, kind, reason, path, nowhere }));
     }
@@ -311,7 +372,8 @@ pub fn put_all(
         return Err(Refusal::NoOutline);
     }
     outlines.sort_by(|a, b| b.area().total_cmp(&a.area()));
-    let belongs = |w: &Waiting| !w.nowhere && belongs(doc, &w.what, room);
+    let homes = Homes::new(doc);
+    let belongs = |w: &Waiting| !w.nowhere && homes.belongs(&w.what, room);
     let mut waiting: Vec<Waiting> =
         not_placed(doc, Some(plan), Some(room)).into_iter().filter(belongs).collect();
     // Racks first, then all of one kind beside each other.
@@ -351,6 +413,8 @@ pub fn put_all(
     for ((what, _), at) in sized.into_iter().zip(best) {
         match at {
             Some(at) => {
+                // In a damaged design it may still be said to stand on a floor that is gone.
+                doc.spots.retain(|s| !s.what.is(&what));
                 let spot = Spot::new(plan.clone(), what, at);
                 filled.spots.push(spot.id.clone());
                 doc.spots.insert(spot);

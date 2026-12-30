@@ -33,13 +33,14 @@ use super::{
     adding::{Adding, Choosing, Paper},
     below::Below,
     finding::Flight,
+    making::{New, Picking},
     naming::Naming,
     paint::Kept,
     stage::{Drag, Eye, On},
 };
 use crate::{
     audio::{self, Sound},
-    editor::{Analysis, Event, Inspector, InspectorEvent, Outcome, Session, sprites::Sprites},
+    editor::{Analysis, Event, Inspector, InspectorEvent, Kind, Outcome, Session, sprites::Sprites},
     settings,
     ui::Tone,
 };
@@ -100,6 +101,17 @@ pub(super) struct Said {
     pub tone: Tone,
     /// The design as this left it. Undo is offered while that is how it is.
     pub undo: Option<u64>,
+    /// What mostly follows on it.
+    pub then: Option<Then>,
+}
+
+/// What can be done next, at a button beside what was said.
+#[derive(Clone)]
+pub(super) enum Then {
+    /// One more device of the same kind.
+    Another(Kind),
+    /// The rest of what belongs to the chosen room goes into it.
+    PutAll,
 }
 
 /// Something from the list on its way to its place.
@@ -107,6 +119,8 @@ pub(super) struct Hand {
     pub what: SpotThing,
     /// Where it would go now. Under the pointer once that has been over the drawing.
     pub at: Place,
+    /// It is not in the design yet.
+    pub new: Option<New>,
 }
 
 pub struct Floors {
@@ -155,6 +169,11 @@ pub struct Floors {
     pub(super) snapped: Option<Snapped>,
     pub(super) naming: Option<Naming>,
     pub(super) hand: Option<Hand>,
+    /// The kinds a new device can be, while they are shown.
+    pub(super) picking: Option<Picking>,
+    pub(super) made_last: Option<Kind>,
+    /// Where the menu was opened.
+    pub(super) asked_at: Option<Place>,
     /// Things that stand in another room than is written down.
     pub(super) offers: Vec<SpotThing>,
     /// The two ends of what was measured last, and the points of a task.
@@ -317,6 +336,9 @@ impl Floors {
             snapped: None,
             naming: None,
             hand: None,
+            picking: None,
+            made_last: None,
+            asked_at: None,
             offers: Vec::new(),
             measured: Vec::new(),
             popup: None,
@@ -377,7 +399,7 @@ impl Floors {
         self.kept.borrow_mut().stale();
         self.hover = None;
         self.waiting = Rc::new(placing::not_placed(&doc, self.plan.as_ref(), None));
-        if self.hand.as_ref().is_some_and(|h| !doc.has_thing(&h.what)) {
+        if self.hand.as_ref().is_some_and(|h| h.new.is_none() && !doc.has_thing(&h.what)) {
             self.hand = None;
         }
         self.offers.retain(|what| offer_of(&doc, what).is_some());
@@ -444,7 +466,7 @@ impl Floors {
         (self.draft, self.snapped, self.naming, self.cross) = (Draft::default(), None, None, None);
         self.measured.clear();
         self.picked.clear();
-        self.strong = None;
+        (self.strong, self.picking) = (None, None);
         if self.tool.is_task() {
             self.tool = Tool::Select;
         }
@@ -613,7 +635,7 @@ impl Floors {
     // ---- saying -------------------------------------------------------------------
 
     pub(super) fn say(&mut self, text: impl Into<SharedString>, tone: Tone, cx: &mut Context<Self>) {
-        self.said = Some(Said { text: text.into(), tone, undo: None });
+        self.said = Some(Said { text: text.into(), tone, undo: None, then: None });
         self.said_over = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(6)).await;
             let _ = this.update(cx, |this, cx| {
@@ -737,7 +759,7 @@ impl Floors {
         self.tool = Tool::Select;
         (self.draft, self.naming) = (Draft::default(), None);
         let at = self.good_place(&what);
-        self.hand = Some(Hand { what, at });
+        self.hand = Some(Hand { what, at, new: None });
         self.focus.focus(window, cx);
         audio::play(Sound::Select, cx);
         cx.notify();
@@ -798,6 +820,9 @@ impl Floors {
     /// Puts down what is in the hand, and takes the next one of the list.
     pub(super) fn put_down(&mut self, at: Place, cx: &mut Context<Self>) {
         let Some(hand) = self.hand.take() else { return };
+        if let Some(new) = hand.new {
+            return self.put_down_new(new, at, cx);
+        }
         let list: Vec<SpotThing> =
             self.shown.iter().filter_map(|i| self.waiting.get(*i)).map(|w| w.what.clone()).collect();
         let next = list.iter().position(|w| w.is(&hand.what)).and_then(|i| list.get(i + 1)).cloned();
@@ -805,7 +830,7 @@ impl Floors {
             && let Some(what) = next
         {
             let at = self.good_place(&what);
-            self.hand = Some(Hand { what, at });
+            self.hand = Some(Hand { what, at, new: None });
         }
     }
 
@@ -882,13 +907,36 @@ impl Floors {
                         format!("Set room to {to}"),
                     )
                 }
+                Offer::Said { words, to } => {
+                    let to = self.place_name(&to);
+                    (
+                        format!("{name} stands in {to}, and \u{201c}{words}\u{201d} is written down for it."),
+                        format!("Set room to {to}"),
+                    )
+                }
                 Offer::Nothing => return None,
             });
         }
-        let n = self.offers.len();
-        (n > 0).then(|| {
-            (format!("{n} things stand in another room than is written down."), "Set their rooms".into())
-        })
+        // A thing with no room written down is not in a wrong one.
+        let blank = |what: &&SpotThing| {
+            matches!(offer_of(&self.doc, what), Some(Offer::Set(_) | Offer::Narrow { .. }))
+        };
+        let (n, blank) = (self.offers.len(), self.offers.iter().filter(blank).count());
+        let words = match blank {
+            _ if n == 0 => return None,
+            0 => format!("{n} things stand in another room than is written down."),
+            b if b == n => format!("The rooms of {n} things are not written down yet."),
+            b => {
+                let others = match n - b {
+                    1 => "1 stands".to_owned(),
+                    n => format!("{n} stand"),
+                };
+                let rooms =
+                    if b == 1 { "The room of 1 thing is" } else { &format!("The rooms of {b} things are") };
+                format!("{rooms} not written down yet, and {others} in another than is written down.")
+            }
+        };
+        Some((words, "Set their rooms".into()))
     }
 
     pub fn take_offer(&mut self, cx: &mut Context<Self>) {
@@ -896,9 +944,10 @@ impl Floors {
             .offers
             .iter()
             .filter_map(|what| match offer_of(&self.doc, what)? {
-                Offer::Set(to) | Offer::Narrow { to, .. } | Offer::Change { to, .. } => {
-                    Some((what.clone(), to))
-                }
+                Offer::Set(to)
+                | Offer::Narrow { to, .. }
+                | Offer::Change { to, .. }
+                | Offer::Said { to, .. } => Some((what.clone(), to)),
                 Offer::Nothing => None,
             })
             .collect();
@@ -1124,7 +1173,7 @@ impl Floors {
 
     /// Whether anything is under way that Esc would leave.
     pub(super) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.popup.take().is_some() || self.stop_adding(cx) {
+        if self.picking.take().is_some() || self.popup.take().is_some() || self.stop_adding(cx) {
             self.focus.focus(window, cx);
             return cx.notify();
         }
@@ -1192,6 +1241,7 @@ impl Floors {
             || self.hand.is_some()
             || self.naming.is_some()
             || self.adding.is_some()
+            || self.picking.is_some()
             || self.tool.is_task()
             || !self.draft.is_empty()
     }
@@ -1223,6 +1273,16 @@ impl Floors {
 
     pub fn floor(&self) -> Option<&Id> {
         self.plan.as_ref()
+    }
+
+    /// What is asked about rooms.
+    pub fn offer_words(&self) -> Option<String> {
+        self.offered().map(|(words, _)| words)
+    }
+
+    /// The name of what is in the hand.
+    pub fn in_hand(&self) -> Option<String> {
+        self.hand.as_ref().map(|_| self.held_name())
     }
 
     pub fn picked(&self) -> &[Id] {

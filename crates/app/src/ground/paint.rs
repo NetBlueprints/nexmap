@@ -7,7 +7,7 @@ use gpui_kit::{component::ActiveTheme as _, *};
 use nexmap_art::{Look, Seen};
 use nexmap_ground::{
     lay::{self, Drawn, Front, Laid, Words},
-    placing, plans,
+    plans,
     sheet::{Sheet, To},
     units,
 };
@@ -192,6 +192,10 @@ impl Floors {
     }
 
     fn look(&self, what: &SpotThing) -> Option<Look> {
+        if let Some(new) = self.hand.as_ref().and_then(|h| h.new.as_ref()).filter(|n| n.device.id == what.id)
+        {
+            return Some(editor::look(&new.device));
+        }
         self.doc.devices.get(what.id.as_str()).filter(|_| what.kind == SpotKind::Device).map(editor::look)
     }
 
@@ -649,7 +653,7 @@ impl Floors {
             self.thing(&hand.what, None, drawn, at, (true, false), sprites, pen);
             // The pointer says it already.
             if self.pointer.is_none() {
-                let name = placing::name(&self.doc, &hand.what);
+                let name = self.held_name();
                 let below = px(drawn.size().1 as f32 / 2. + 16.);
                 pen.plate(&name, at + point(px(0.), below), Words::Thing, spark);
             }

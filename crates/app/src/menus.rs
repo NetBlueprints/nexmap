@@ -146,6 +146,8 @@ pub fn menus(scope: Scope, alone: bool, offered: Offered) -> Vec<Menu> {
             known("Redo", Box::new(g::Redo), OsAction::Redo),
             rule(),
             item("Add a Floor Plan\u{2026}", Box::new(g::AddPlan)),
+            item("Add a Device\u{2026}", Box::new(g::AddDevice)),
+            rule(),
             item("Add an Empty Floor", Box::new(g::AddFloor)),
             item("Set the Scale", Box::new(g::SetScale)),
             rule(),

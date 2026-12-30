@@ -20,7 +20,7 @@ use nexmap_plan::text::plural;
 use super::{
     self as act,
     adding::Goal,
-    view::{Floors, FloorsEvent, Tool},
+    view::{Floors, FloorsEvent, Then, Tool},
 };
 use crate::{
     assets::icon,
@@ -292,6 +292,24 @@ impl Floors {
                             .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
                     )
                 })
+                .children(said.then.clone().filter(|_| undo).map(|then| {
+                    let words = match then {
+                        Then::Another(_) => "Another",
+                        Then::PutAll => "Put them there",
+                    };
+                    Button::new("floor-said-then")
+                        .debug_selector(|| "floor-said-then".into())
+                        .outline()
+                        .xsmall()
+                        .label(words)
+                        .on_click(cx.listener(move |this, _, window, cx| match &then {
+                            Then::Another(kind) => this.begin_another(kind.clone(), window, cx),
+                            Then::PutAll => {
+                                this.focus.focus(window, cx);
+                                this.put_all(cx);
+                            }
+                        }))
+                }))
                 .when(refused && !undo, |el| {
                     el.child(
                         Button::new("floor-said-allow").outline().xsmall().label("Do it anyway").on_click(
@@ -466,6 +484,7 @@ impl Floors {
             return;
         }
         let focus = self.focus.clone();
+        self.asked_at = Some(self.place_at(at));
         let (spots, room) = (self.picked.len(), self.room.is_some());
         let rack =
             self.picked.last().and_then(|id| self.spot(id)).is_some_and(|s| s.what.kind == SpotKind::Rack);
@@ -478,6 +497,7 @@ impl Floors {
                         icon(Icon::Location),
                         Box::new(act::PutAllHere),
                     )
+                    .menu_with_icon("Add a device here", icon(Icon::Plus), Box::new(act::AddDeviceHere))
                     .menu_with_icon("Say which room it is", icon(Icon::Edit), Box::new(act::SayRoom))
                     .separator()
                     .menu_with_icon("Delete the drawn walls", icon(Icon::Trash), Box::new(act::Delete));
@@ -500,7 +520,8 @@ impl Floors {
                 };
                 return menu.menu_with_icon("Take off the plan", icon(Icon::Unpin), Box::new(act::Delete));
             }
-            menu.menu_with_icon("Draw a room", icon(Icon::Shape), Box::new(act::RoomTool))
+            menu.menu_with_icon("Add a device here", icon(Icon::Plus), Box::new(act::AddDeviceHere))
+                .menu_with_icon("Draw a room", icon(Icon::Shape), Box::new(act::RoomTool))
                 .menu_with_icon("Measure", icon(Icon::Measure), Box::new(act::MeasureTool))
                 .separator()
                 .menu_with_icon("Show all of it", icon(Icon::Fit), Box::new(act::Fit))
@@ -508,7 +529,7 @@ impl Floors {
         let gone = cx.subscribe_in(&menu, window, |this, _, _: &DismissEvent, window, cx| {
             this.popup = None;
             // The choice may have opened something that now has the keyboard.
-            if this.naming.is_none() {
+            if this.naming.is_none() && this.picking.is_none() {
                 this.focus.focus(window, cx);
             }
             cx.notify();
@@ -640,6 +661,11 @@ impl Floors {
             SelectTool => |this, window, cx| this.use_tool(Tool::Select, cx);
             RoomTool => |this, window, cx| this.use_tool(Tool::Room, cx);
             MeasureTool => |this, window, cx| this.use_tool(Tool::Measure, cx);
+            AddDevice => |this, window, cx| this.begin_device(None, window, cx);
+            AddDeviceHere => |this, window, cx| {
+                let at = this.asked_at.take();
+                this.begin_device(at, window, cx);
+            };
             AddFloor => |this, window, cx| this.begin_floor(cx);
             AddPlan => |this, window, cx| this.choose_plan(Goal::New, window, cx);
             AddPage => |this, window, cx| this.another_page(window, cx);

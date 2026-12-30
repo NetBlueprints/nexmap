@@ -49,10 +49,16 @@ impl Floors {
         let words = match (self.waiting.len(), lines) {
             (_, 0) if finding => Some("Nothing is called that, on any floor or in the list."),
             (_, 1..) if finding => None,
-            (0, _) if self.doc.spots.is_empty() => Some("There are no devices or racks in this project yet."),
+            (0, _) if self.doc.spots.is_empty() => Some(
+                "There are no devices or racks in this project yet. Add the first one here, or double-click on the plan where it stands.",
+            ),
             (0, _) => Some("Everything is placed."),
             _ => None,
         };
+        let first = self.waiting.is_empty() && self.doc.spots.is_empty();
+        let add = (has_floor && !finding).then(|| self.add_button(first, cx));
+        // Under its words where there is nothing else, and else always in sight under the list.
+        let (add_first, add) = if first { (add, None) } else { (None, add) };
         div()
             .w(px(WIDE))
             .flex_none()
@@ -173,8 +179,10 @@ impl Floors {
                     .pl_1p5()
                     .child(mark("tour-waiting"))
                     .when(lines > 0, |el| el.child(scrolls(list, &self.list_scroll)))
-                    .children(words.map(|words| quiet(words, cx).px_2())),
+                    .children(words.map(|words| quiet(words, cx).px_2()))
+                    .children(add_first.map(|add| div().pt_3().px_2().child(add))),
             )
+            .children(add.map(|add| div().flex_none().px_2().py_1p5().child(add)))
             .when(lines > 0 && has_floor, |el| {
                 let words = if finding {
                     "Enter goes there. The arrow keys choose another."

@@ -14,7 +14,7 @@ In an open project, choose **Whereabouts** in the bar at the very top. The comma
 
 There are two ways to begin:
 
-- **Add a floor plan** takes the drawing of a floor that you have: see [Add a floor plan](#add-a-floor-plan).
+- **Add a floor plan** takes the drawing of a floor that you have: see [Add a floor plan](floor-plans.md).
 - **Start with an empty floor** gives you an empty sheet.
 
 An empty floor gets a size to begin with, which you change at the right under **Width** and **Depth**. Type lengths as you say them: `18 m`, `350 cm` or `60 ft 6 in`. The plus above the list of floors begins the next one, with a plan or with **Add an empty floor**.
@@ -25,62 +25,32 @@ If your project has [places](places.md), the lowest floor without a plan is take
 
 You have no project yet? Choose **Start from a floor plan** under **New project**, or the command **New project from a floor plan**. The first time you open NexMap, choose **A floor plan** when it asks what you would like to make. **Open a file** with a plan, or a plan dropped on your library, offers **Start a project with it** too. With a photo you can choose **Read devices from it** instead, if it shows a drawing of your network.
 
-## Add a floor plan
-
-1. Choose **Add a floor plan**, or drop the file on the drawing. NexMap takes PDF, PNG, JPG, WebP, GIF and SVG. If you have a DWG or another drawing file, save it as a PDF in the program it was drawn with.
-2. If a PDF has several pages, choose the one with the floor. The others are there later: choose **Add another page of the same file**, or the plus above the list.
-3. Say how large it is. Click the two ends of something whose length you know, such as a wall, and type how long it is. Something long is more exact than a door.
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/whereaboutsscale-dark.webp"><img src="images/whereaboutsscale-light.webp" alt="Setting the scale: a line between the two ends of a wall on a floor plan, and a field for how long it is"></picture>
-
-If the page itself says what scale it has, such as 1:50, NexMap offers that, and says how large the sheet would be. It is only taken when you choose it, as pages are often printed at another size.
-
-You can also choose **Skip for now**. You can draw, place and find everything without a scale, but nothing has a length. **Set the scale of the floor** is there whenever you know it, also to correct one. Nothing on the floor moves.
-
-If you drop a file while a floor is open, NexMap asks whether it is a floor of its own or the picture under this one. Reading a large plan takes a few seconds, and you can cancel it.
-
-A plan you add is kept in your project. The file it came from is not changed, and not needed any more.
-
-### Get it to lie right
-
-These are at the right under **Picture**, when nothing on the floor is chosen. Each is one step to undo.
-
-| You want to | Choose |
-| --- | --- |
-| See the picture less or more | **Strength** |
-| Turn it by a quarter | **Turn** |
-| Make a crooked scan straight | **Straighten**, then click the two ends of a wall that should be level or upright |
-| Leave out the title, or a second floor on the same page | **Crop**, then drag round what is this floor |
-| Have the rest of the page back | **Show the whole page** |
-| Keep only what is shown, for good | **Throw the rest away** |
-| Make a floor of another part of the page | **Another floor on this page** |
-
-The commands for these are **Turn the floor**, **Straighten the floor** and **Show only a part of the page**. **Turn** and **Straighten** turn the rooms and things as well, so that all of it still fits. In dark mode, a white plan is shown dark, with its colours kept.
-
-> **Crop** leaves the rest out of sight. The whole page is still in the project, and goes along when you pass the project file on. **Throw the rest away** takes it out: NexMap asks first, and it is one step to undo. A [safe copy](passwords.md#save-a-safe-copy) never has more than the part that is shown.
-
-### With the keyboard
-
-Wherever you click points, for a scale, a room, a crop or a distance, the arrow keys move a cross instead, and with <kbd>Shift</kbd> further. <kbd>Enter</kbd> sets a point there. For a room, <kbd>Enter</kbd> once more on the last corner ends it. <kbd>+</kbd> comes closer for a more exact one.
-
-### When the plan is drawn anew
-
-Choose **Replace** and the new file. The rooms, devices and racks stay where they are, and the new picture lies where the old one was. If it has another shape, NexMap asks you to line it up: click a corner in the picture and then where that corner belongs, and the same with a second corner far from the first. **Line up with the rooms**, or the command **Line up the picture with the rooms**, does this at any time.
-
-If the picture is missing or cannot be read, the floor goes on without it, with all that is on it.
+A plan can be a PDF or a picture. How to give it its size, straighten it, keep a part of it, or replace it is under [Floor plans](floor-plans.md).
 
 ## Draw the rooms
 
 1. Choose **Room** at the top, or run **Draw a room** (<kbd>R</kbd>).
 2. Drag from one corner to the other. For other shapes, click corner by corner. With a floor plan below, draw over its walls. The length of each wall is beside it, and corners keep to those of other rooms and to right angles.
 3. Click the first corner again, or press <kbd>Enter</kbd>. <kbd>Backspace</kbd> takes the last corner back, and <kbd>Esc</kbd> leaves it.
-4. Say which room it is. All rooms of your project are in the list, and the one that fits best is on top. Type a name that is not there, and it is a new room.
+4. Say which room it is. All rooms of your project are in the list, also those that only a list you imported names, and the one that fits best is on top. Type a name that is not there, and it is a new room.
+
+What stands within the walls already is written into the room in the same step. If something of it is said to be in another room, NexMap asks once, for all of that.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/whereaboutsroom-dark.webp"><img src="images/whereaboutsroom-light.webp" alt="Drawing a room: three walls with their lengths beside them, and the fourth on its way to the pointer"></picture>
 
-To change a room, choose it. Drag a corner or a wall, click a wall twice for one more corner, and press <kbd>Backspace</kbd> with the pointer on a corner to take that away. **Say which room it is** (<kbd>F2</kbd>) opens the list again. **Delete the drawn walls** leaves the room and all that is in it in your project.
+To change a room, choose it. Drag a corner or a wall, click a wall twice for one more corner, and press <kbd>Backspace</kbd> with the pointer on a corner to take that away. **Say which room it is** (<kbd>F2</kbd>), or a double-click on its name, opens the list again. **Delete the drawn walls** leaves the room and all that is in it in your project.
 
 A room may be drawn in two parts, also on two floors. They belong together.
+
+> If your devices came from a list with a column for the room, such as "Open office", these names are your rooms. Draw the room and choose the name, and all that the list has there belongs to it. **Put them there** then places the rest of them. Capitals and spaces make no difference.
+
+## Add a device
+
+**Add a device to the floor** (<kbd>A</kbd>) is the button **Add a device** at the left. Choose what it is: access points, cameras, printers and what else mostly stands on a floor are on top, and typing finds every other kind. Then click where it stands. The next one of the same kind is in your hand at once, until you press <kbd>Esc</kbd>. With the keyboard, the arrow keys move it and <kbd>Enter</kbd> puts it down.
+
+Or double-click on the plan where it stands, or choose **Add a device here** in the menu of a right click. That adds one, and **Another** beside the message goes on with the same kind.
+
+It gets a name, which you change at the right, and belongs to the room it stands in. It is a device like any other, so it is on the diagram too.
 
 ## Place devices and racks
 
@@ -91,7 +61,7 @@ At the left, under **Not placed yet**, is everything that is on no floor. What b
 - Or with the keyboard: <kbd>Enter</kbd> on one in the list, the arrow keys to move it, and <kbd>Enter</kbd> to put it down.
 - Or choose a room and **Put all of this room here** (<kbd>P</kbd>). Everything that is said to be in it is put there in rows, and you drag it to where it really is.
 
-If you put something in a room that is not written down as its room, NexMap offers to set that. It never does so by itself.
+If you put something in a room that is not written down as its room, NexMap offers to set that. It never moves something to another room by itself.
 
 The Internet line, cloud services and virtual machines are at the end of the list, under **Not on a floor**. They are not counted as missing, and can be placed all the same.
 
@@ -165,3 +135,7 @@ Racks are as large as they really are. Devices keep a size you can read, become 
 **Measure between two points** (<kbd>M</kbd>) says how far two points are apart.
 
 **Show or hide the floors** and **Show or hide the details** make room for the drawing. In a small window there is one of them at a time.
+
+### With the keyboard
+
+Wherever you click points, for a scale, a room, a crop or a distance, the arrow keys move a cross instead, and with <kbd>Shift</kbd> further. <kbd>Enter</kbd> sets a point there. For a room, <kbd>Enter</kbd> once more on the last corner ends it. <kbd>+</kbd> comes closer for a more exact one.

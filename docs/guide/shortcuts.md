@@ -303,6 +303,7 @@ These work on the floors, where you say where everything stands.
 | --- | --- | --- |
 | Undo | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | <kbd>Cmd</kbd>+<kbd>Z</kbd> |
 | Redo | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Cmd</kbd>+<kbd>Y</kbd> |
+| Add a device to the floor | <kbd>A</kbd> | <kbd>A</kbd> |
 | Add a floor plan | - | - |
 | Add another page of the same file | - | - |
 | Add an empty floor | - | - |

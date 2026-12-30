@@ -234,33 +234,67 @@ impl FromWords {
     }
 }
 
+/// Words as they are compared, whatever their capitals and spaces.
+pub fn plainly(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// What a place answers to: its name, its short code, and its path.
+fn answers_to(doc: &Document, place: &Location) -> impl Iterator<Item = String> {
+    [Some(plainly(&place.name)), place.code.as_deref().map(plainly), Some(plainly(&path(doc, &place.id)))]
+        .into_iter()
+        .flatten()
+        .filter(|name| !name.is_empty())
+}
+
+/// Whether words name this place.
+pub fn is_named(doc: &Document, id: &Id, words: &str) -> bool {
+    let words = plainly(words);
+    doc.locations.get(id.as_str()).is_some_and(|place| answers_to(doc, place).any(|name| name == words))
+}
+
+/// The places of a design by what they are called.
+#[derive(Clone, Debug, Default)]
+pub struct Names(HashMap<String, Option<Id>>);
+
+impl Names {
+    pub fn of(doc: &Document) -> Self {
+        // `None` where several places are called the same, so none can be meant.
+        let mut known: HashMap<String, Option<Id>> = HashMap::new();
+        for place in doc.locations.iter() {
+            for name in answers_to(doc, place).collect::<HashSet<_>>() {
+                known.entry(name).and_modify(|id| *id = None).or_insert(Some(place.id.clone()));
+            }
+        }
+        Self(known)
+    }
+
+    /// The place that is meant by words. `None` if there is none, or more than one.
+    pub fn find(&self, words: &str) -> Option<&Id> {
+        self.0.get(&plainly(words))?.as_ref()
+    }
+
+    /// Whether any place is called that, or several are.
+    pub fn knows(&self, words: &str) -> bool {
+        self.0.contains_key(&plainly(words))
+    }
+}
+
 /// Finds racks and devices whose location is only words. Those that say the same,
 /// whatever their capitals, share a place, and words that name one place there is
 /// use that. Nothing that has a place is moved, and a device takes the place of its
 /// rack rather than a second one of its own.
 pub fn from_words(doc: &Document) -> FromWords {
-    let token = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-    // `None` where several places are called the same, so none can be meant.
-    let mut known: HashMap<String, Option<Id>> = HashMap::new();
-    for l in doc.locations.iter() {
-        let names: HashSet<String> = [Some(l.name.as_str()), l.code.as_deref(), Some(&path(doc, &l.id))]
-            .into_iter()
-            .flatten()
-            .map(token)
-            .collect();
-        for name in names.into_iter().filter(|n| !n.is_empty()) {
-            known.entry(name).and_modify(|id| *id = None).or_insert(Some(l.id.clone()));
-        }
-    }
+    let mut known = Names::of(doc);
     let mut plan = FromWords::default();
     let mut place = |words: &Option<String>, new: &mut Vec<Location>| -> Option<Id> {
         let words = words.as_deref().map(str::trim).filter(|w| !w.is_empty())?;
-        if let Some(Some(id)) = known.get(&token(words)) {
+        if let Some(id) = known.find(words) {
             return Some(id.clone());
         }
         let site = Location::new(words, LocationKind::Site);
         let id = site.id.clone();
-        known.insert(token(words), Some(id.clone()));
+        known.0.insert(plainly(words), Some(id.clone()));
         new.push(site);
         Some(id)
     };

@@ -1101,3 +1101,126 @@ fn a_plan_is_there_from_the_first_moment_it_is_presented(cx: &mut TestAppContext
         });
     });
 }
+
+/// Things on an empty floor, with rooms that a list only names.
+fn listed() -> Document {
+    let mut doc = Document::new("Office");
+    let plan = plans::begin(&mut doc, (20., 12.)).unwrap();
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    for (i, (id, words)) in
+        [("Desk 1", "Open office"), ("Desk 2", "Open office"), ("Copier", "Copy room"), ("Phone", "")]
+            .into_iter()
+            .enumerate()
+    {
+        let x = i as f64 * 120.;
+        let mut device = nexmap_model::Device::new(nexmap_model::DeviceType::EndUser, x, 0., layer.clone());
+        (device.id, device.name) = (id.into(), id.into());
+        device.location = (!words.is_empty()).then(|| words.into());
+        doc.devices.insert(device);
+        if id != "Desk 2" {
+            let at = nexmap_model::Point { x: 200. + 200. * i as f64, y: 300. };
+            nexmap_ground::placing::put(&mut doc, &plan, &device_of(id), at).unwrap();
+        }
+    }
+    doc
+}
+
+fn device_of(id: &str) -> SpotThing {
+    SpotThing::device(id.into())
+}
+
+#[gpui_kit::test]
+fn a_drawn_room_is_the_one_that_the_list_names(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, listed());
+    let floors = bench.floors(cx);
+    assert_eq!(floors.read_with(cx, |f, _| f.offer_words()), None);
+    press(cx, "r");
+    let (from, to) = (bench.at(cx, 100., 100.), bench.at(cx, 900., 600.));
+    drag(cx, from, to);
+    // The rooms of the list are there to choose, with that of the most things here on top.
+    assert!(bounds(cx, "room-choice-1").is_some());
+    press(cx, "enter");
+    let doc = bench.document(cx);
+    let room = doc.locations.iter().find(|l| l.name == "Copy room" || l.name == "Open office").unwrap();
+    assert_eq!(room.name, "Open office", "one thing of each stands here, and more belong to this one");
+    let home = |id: &str| doc.devices.get(id).unwrap().location_id.clone();
+    assert_eq!((home("Desk 1"), home("Desk 2")), (Some(room.id.clone()), Some(room.id.clone())));
+    assert_eq!(home("Phone"), Some(room.id.clone()), "nothing was said about it");
+    assert_eq!(home("Copier"), None);
+    let asked = floors.read_with(cx, |f, _| f.offer_words()).unwrap();
+    assert!(asked.contains("Copier stands in Open office") && asked.contains("Copy room"), "{asked}");
+    // What else belongs there is one press away, and the room with all that was written is one step.
+    click(cx, "floor-said-then");
+    assert_eq!(bench.document(cx).spots.len(), 4);
+    bench.undo(cx);
+    bench.undo(cx);
+    let doc = bench.document(cx);
+    assert_eq!(
+        (doc.room_outlines.len(), doc.locations.iter().filter(|l| l.name == "Open office").count()),
+        (0, 0)
+    );
+    assert!(doc.devices.iter().all(|d| d.location_id.is_none()));
+}
+
+#[gpui_kit::test]
+fn a_device_is_added_where_it_stands(cx: &mut TestAppContext) {
+    let mut design = Document::new("School");
+    plans::begin(&mut design, (20., 12.)).unwrap();
+    let (bench, cx) = open(cx, design);
+    let floors = bench.floors(cx);
+    // The first of all is a button in the empty list.
+    click(cx, "floor-device");
+    assert!(bounds(cx, "floor-kinds").is_some());
+    press(cx, "enter");
+    let held = floors.read_with(cx, |f, _| f.in_hand().unwrap());
+    assert_eq!(bench.document(cx).devices.len(), 0, "it is only in the hand");
+    bench.click_at(cx, 300., 300.);
+    bench.click_at(cx, 700., 300.);
+    press(cx, "escape");
+    bench.click_at(cx, 1100., 300.);
+    let doc = bench.document(cx);
+    assert_eq!((doc.devices.len(), doc.spots.len()), (2, 2));
+    let first = doc.devices.at(0).unwrap();
+    assert_eq!((&first.name, &first.device_type), (&held, &nexmap_model::DeviceType::AccessPoint));
+    assert_ne!(first.name, doc.devices.at(1).unwrap().name);
+    assert!(!first.bounds().intersects(&doc.devices.at(1).unwrap().bounds()), "each has its place there too");
+    bench.undo(cx);
+    assert_eq!(bench.document(cx).devices.len(), 1, "one step for each");
+    // Twice on the plan: right there, and only one.
+    let at = bench.at(cx, 1000., 700.);
+    cx.simulate_event(gpui_kit::MouseDownEvent {
+        position: at,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui_kit::MouseUpEvent {
+        position: at,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+    });
+    settle(cx);
+    type_in(cx, "printer");
+    press(cx, "enter");
+    let doc = bench.document(cx);
+    let printer = doc.devices.iter().find(|d| d.device_type == nexmap_model::DeviceType::Printer).unwrap();
+    let spot = doc.spot_of(&SpotThing::device(printer.id.clone())).unwrap();
+    assert!((spot.x - 1000.).abs() < 5. && (spot.y - 700.).abs() < 5., "{spot:?}");
+    assert_eq!(floors.read_with(cx, |f, _| f.in_hand()), None);
+    click(cx, "floor-said-then");
+    assert!(floors.read_with(cx, |f, _| f.in_hand()).is_some(), "and another");
+    // With the keyboard alone.
+    press(cx, "escape");
+    press(cx, "a");
+    type_in(cx, "camera");
+    press(cx, "enter");
+    press(cx, "right");
+    press(cx, "enter");
+    press(cx, "enter");
+    press(cx, "escape");
+    let cameras =
+        |d: &Document| d.devices.iter().filter(|d| d.device_type == nexmap_model::DeviceType::Camera).count();
+    assert_eq!(cameras(&bench.document(cx)), 2);
+}

@@ -12,6 +12,7 @@ mod cross;
 mod finding;
 mod joined;
 mod lying;
+mod making;
 mod naming;
 mod paint;
 mod panel;
@@ -54,6 +55,8 @@ actions!(
         SelectTool,
         RoomTool,
         MeasureTool,
+        AddDevice,
+        AddDeviceHere,
         AddFloor,
         AddPlan,
         AddPage,
@@ -113,6 +116,7 @@ pub fn init(cx: &mut App) {
             ("+", Box::new(ZoomIn)),
             ("=", Box::new(ZoomIn)),
             ("-", Box::new(ZoomOut)),
+            ("a", Box::new(AddDevice)),
             ("v", Box::new(SelectTool)),
             ("r", Box::new(RoomTool)),
             ("m", Box::new(MeasureTool)),

@@ -414,6 +414,7 @@ commands! {
     Floors "Floors" {
         "Undo" Undo Nothing "back" => g::Undo;
         "Redo" Redo Nothing "again" => g::Redo;
+        "Add a device to the floor" Plus Nothing "new insert place access point camera printer phone computer" => g::AddDevice;
         "Add a floor plan" Image Nothing "new pdf picture drawing scan storey level import" => g::AddPlan;
         "Add another page of the same file" Docs Nothing "pdf floor plan next" => g::AddPage;
         "Add an empty floor" Plus Nothing "new floor plan storey level building" => g::AddFloor;

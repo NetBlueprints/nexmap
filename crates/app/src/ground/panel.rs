@@ -16,6 +16,7 @@ use nexmap_ground::{
     lay,
     order::{Edge, Way},
     placing, plans, units,
+    written::Homes,
 };
 use nexmap_model::{Id, Rack, RoomOutline, Spot, SpotKind, SpotThing};
 use nexmap_plan::text::plural;
@@ -310,12 +311,10 @@ impl Floors {
         let own = sheet.as_ref().and_then(|s| s.rooms.iter().position(|r| r.outline.id == room.id));
         let here = own.map_or_else(String::new, |own| self.held(Some(own)));
         let place = room.location_id.clone().filter(|id| self.doc.locations.contains(id.as_str()));
-        let waits = place.as_ref().map_or(0, |id| {
-            let all = placing::not_placed(&self.doc, self.plan.as_ref(), Some(id));
-            all.iter().filter(|w| !w.nowhere && placing::belongs(&self.doc, &w.what, id)).count()
-        });
+        let waits = self.waiting_for(&room.id);
+        let homes = Homes::new(&self.doc);
         let racks = place.as_ref().is_some_and(|id| {
-            self.doc.racks.iter().any(|r| placing::belongs(&self.doc, &SpotThing::rack(r.id.clone()), id))
+            self.doc.racks.iter().any(|r| homes.belongs(&SpotThing::rack(r.id.clone()), id))
         });
         let lifelines = settings::with(cx, |s| s.services) || !self.doc.services.is_empty();
         let devices =

@@ -1,13 +1,14 @@
 //! Drawing rooms by their corners, and changing them.
 
-use nexmap_model::{Document, Id, Location, LocationKind, Point, RoomOutline};
-use nexmap_plan::{colour::location_chain, places};
+use std::collections::{HashMap, HashSet};
+
+use nexmap_model::{Document, Id, Location, LocationKind, Point, RoomOutline, SpotThing};
+use nexmap_plan::{colour::location_chain, places, text::plural};
 
 use crate::{
-    MOST_OUTLINES, Refusal, away,
-    plans::Choice,
-    sane,
+    MOST_OUTLINES, Refusal, away, sane,
     shape::{Fault, fault, fault_of_draft},
+    written::{self, Homes},
 };
 
 /// A room that is being drawn, corner by corner.
@@ -99,28 +100,84 @@ pub fn set_room(doc: &mut Document, outline: &Id, room: Option<&Id>) -> Result<(
     doc.room_outlines.update(outline.as_str(), |o| o.location_id = room.cloned()).ok_or(Refusal::NoOutline)
 }
 
-/// Every room an outline on this plan may be of: first those of this floor that are not drawn
-/// yet, and all the others after them.
-pub fn rooms_to_choose(doc: &Document, plan: &Id) -> Vec<Choice> {
+/// A room that an outline may be of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomChoice {
+    /// None for one that so far is only written down for things, as in a list of equipment.
+    pub id: Option<Id>,
+    pub name: String,
+    pub reason: String,
+}
+
+/// Every room an outline with these corners may be of: first those that are not drawn yet, of
+/// this floor or of a list, and all the others after them. What stands there already and how
+/// much belongs to a room say which is the likeliest.
+pub fn rooms_to_choose(doc: &Document, plan: &Id, corners: &[Point]) -> Vec<RoomChoice> {
     let floor = doc.floor_plans.get(plan.as_str()).and_then(|p| p.location_id.as_ref());
-    let mut all: Vec<(u8, Choice)> = Vec::new();
+    let homes = Homes::new(doc);
+    let drawn = RoomOutline::new(plan.clone(), None, corners.to_vec());
+    let here: HashSet<&Id> = doc
+        .spots
+        .iter()
+        .filter(|s| s.floor_plan_id == *plan && doc.is_standing(s) && drawn.contains(s.at()))
+        .map(|s| &s.what.id)
+        .collect();
+    // How many belong to each room, and how many of those stand in these walls.
+    let mut held: HashMap<&Id, (usize, usize)> = HashMap::new();
+    let loose = doc.devices.iter().filter(|d| doc.rack_of(d).is_none());
+    let things: Vec<SpotThing> = doc
+        .racks
+        .iter()
+        .map(|r| SpotThing::rack(r.id.clone()))
+        .chain(loose.map(|d| SpotThing::device(d.id.clone())))
+        .collect();
+    for what in &things {
+        if let Some(room) = homes.of(what) {
+            let held = held.entry(room).or_default();
+            held.0 += 1;
+            held.1 += usize::from(here.contains(&what.id));
+        }
+    }
+    let mut all: Vec<(u8, (usize, usize), RoomChoice)> = Vec::new();
+    let mut add = |rank: u8, held: (usize, usize), id: Option<Id>, name: String, about: &str| {
+        let (belong, stand) = held;
+        // Whatever stands there says more than where the room is said to be.
+        let rank = if stand > 0 && rank < 2 { 0 } else { rank };
+        let reason = match (stand, belong) {
+            (0, 0) => about.to_owned(),
+            (0, n) => format!("{about} \u{b7} {}", plural(n, "thing")),
+            (1, _) => format!("{about} \u{b7} 1 thing here belongs to it"),
+            (n, _) => format!("{about} \u{b7} {n} things here belong to it"),
+        };
+        all.push((rank, held, RoomChoice { id, name, reason }));
+    };
+    for unknown in written::unknown_rooms(doc, &homes) {
+        let stand = unknown.things.iter().filter(|w| here.contains(&w.id)).count();
+        add(0, (unknown.things.len(), stand), None, unknown.name, "In your list, not drawn yet");
+    }
+    let outlines: HashMap<&Id, &RoomOutline> =
+        doc.room_outlines.iter().rev().filter_map(|o| Some((o.location_id.as_ref()?, o))).collect();
     for (id, name) in places::paths(doc) {
         let Some(place) = doc.locations.get(id.as_str()).filter(|l| l.kind == LocationKind::Room) else {
             continue;
         };
         let here = floor.is_some_and(|f| location_chain(doc, &id).iter().any(|l| l.id == *f));
-        let drawn = doc.room_outlines.iter().find(|o| o.location_id.as_ref() == Some(&id));
-        let (rank, reason) = match (drawn.map(|o| o.floor_plan_id == *plan), here) {
+        let (rank, about) = match (outlines.get(&id).map(|o| o.floor_plan_id == *plan), here) {
             (None, true) => (0, "On this floor, not drawn yet"),
             (None, false) if place.parent_id.is_none() => (1, "On no floor yet"),
             (Some(true), _) => (2, "Drawn on this plan already"),
             (None, false) => (3, "On another floor"),
             (Some(false), _) => (4, "Drawn on another plan"),
         };
-        all.push((rank, Choice { id, name, reason: reason.into() }));
+        add(rank, held.get(&id).copied().unwrap_or_default(), Some(id), name, about);
     }
-    all.sort_by_key(|(rank, _)| *rank);
-    all.into_iter().map(|(_, choice)| choice).collect()
+    // Among those that wait to be drawn, the fullest are the likeliest. The rest is easier to
+    // find by name.
+    all.sort_by_key(|(rank, (belong, stand), _)| {
+        let full = if *rank < 2 { (*stand, *belong) } else { (0, 0) };
+        (*rank, std::cmp::Reverse(full))
+    });
+    all.into_iter().map(|(_, _, choice)| choice).collect()
 }
 
 /// Deletes an outline. The room and what is in it stay.

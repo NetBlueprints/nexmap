@@ -15,6 +15,10 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **Floor plans come from a PDF or a picture**: choose the page, and click two points to say how large it is, or take the
   scale the page names. Straighten a crooked scan, keep only a part of the page, and choose how strongly it shows. When
   the plan is drawn anew, replace it, and everything on it stays where it is.
+- **Add devices right on the plan**: double-click where one stands, or press A, and choose what it is. Access points,
+  cameras, printers and phones are on top, and several of a kind go down one after the other. Each is on the diagram too.
+- **The rooms of your list are the rooms you draw.** If you imported devices with their rooms, choose the name of a room as
+  you draw it, and all that belongs there does. What stood there before is written into the room in the same step.
 - **Search all floors at once** for a device, a rack, a room or somebody, by name, address or serial number. Enter goes
   there. What is not placed yet is found too, and a chosen device says what it is joined to, such as "Switch 1 port 7".
 - **Show in Whereabouts** leads from a device, a rack, a room or Lifelines to where it stands, and **Back to** returns

@@ -15,6 +15,7 @@
 //! * [`lay`]: how it is shown at a size, with a free place for every name
 //! * [`find`]: where something is
 //! * [`ready`]: the floor of an example that one can begin with
+//! * [`written`]: rooms that are only words yet, as from a list
 //! * [`units`]: lengths as people write them
 
 pub mod find;
@@ -31,6 +32,7 @@ pub mod samples;
 pub mod shape;
 pub mod sheet;
 pub mod units;
+pub mod written;
 
 use nexmap_model::{Point, TooManyPictures};
 

@@ -565,16 +565,37 @@ impl Floors {
                     self.change("Add a corner", cx, |doc| outlines::add_corner(doc, &room, i, at));
                 }
                 Some(On::Room(id) | On::Corner(id, _) | On::Wall(id, ..)) => {
+                    // The name of a room is for changing it, and the floor for what stands there.
+                    if clicks > 1 && !self.on_name(&id, at) {
+                        return self.begin_device(Some(at), window, cx);
+                    }
                     self.choose_room(Some(id), cx);
                     audio::play(Sound::Select, cx);
                     if clicks > 1 {
                         self.rename_room(window, cx);
                     }
                 }
+                None if clicks > 1 && self.on_sheet(at) => self.begin_device(Some(at), window, cx),
                 None if !extend => self.choose(Vec::new(), cx),
                 None => {}
             },
         }
+    }
+
+    /// Whether a point is on the name of a room, or on how large it is.
+    fn on_name(&self, room: &Id, at: Place) -> bool {
+        let (Some(sheet), laid) = (self.sheet(), self.laid()) else { return false };
+        let (x, y) = (at.x * self.eye.scale, at.y * self.eye.scale);
+        laid.rooms.iter().any(|name| {
+            let [left, top, wide, high] = name.area;
+            sheet.rooms.get(name.of).is_some_and(|r| r.outline.id == *room)
+                && (left - 2. ..=left + wide + 2.).contains(&x)
+                && (top - 2. ..=top + high + 2.).contains(&y)
+        })
+    }
+
+    fn on_sheet(&self, at: Place) -> bool {
+        self.open_plan().is_some_and(|p| plans::bounds(&self.doc, p).contains(at))
     }
 
     /// What to come closer to for a number: its room, or all that it stands for.
@@ -630,7 +651,7 @@ impl Floors {
     pub(super) fn spoken(&self, cx: &App) -> SharedString {
         let Some(plan) = self.open_plan() else { return "No floor yet".into() };
         if let Some(hand) = &self.hand {
-            let name = placing::name(&self.doc, &hand.what);
+            let name = self.held_name();
             let room = self.doc.outline_at(&plan.id, hand.at).map(|o| self.room_name(o));
             let room = room.map_or_else(|| "in no room".into(), |r| format!("in {r}"));
             return format!("Placing {name}, {room}. The arrow keys move it, Enter puts it down.").into();
@@ -768,6 +789,7 @@ impl Floors {
             .children(self.first_card(cx))
             .children(self.adding_card(cx))
             .when(self.popup.is_some(), |el| el.children(self.render_popup()))
+            .children(self.picker())
             .drag_over::<Carried>({
                 let spark = Signal::of(cx).spark;
                 move |style, _, _, _| style.bg(spark.opacity(0.04))
@@ -822,14 +844,21 @@ impl Floors {
     /// What is said beside the pointer.
     fn hint(&self) -> Option<(Point<Pixels>, String)> {
         let at = self.pointer?;
-        if self.popup.is_some() || self.naming.is_some() {
+        if self.popup.is_some() || self.naming.is_some() || self.picking.is_some() {
             return None;
         }
         let plan = self.open_plan()?;
         if let Some(hand) = &self.hand {
             let room = self.doc.outline_at(&plan.id, hand.at).map(|o| self.room_name(o));
-            let name = placing::name(&self.doc, &hand.what);
-            return Some((at, room.map_or_else(|| name.clone(), |r| format!("{name} in {r}"))));
+            let name = self.held_name();
+            let words = room.map_or_else(|| name.clone(), |r| format!("{name} in {r}"));
+            // Whoever puts down one mostly has more of them, and has to know how it ends.
+            let words = if hand.new.is_some() {
+                format!("{words}. Click to put it down, Esc to stop.")
+            } else {
+                words
+            };
+            return Some((at, words));
         }
         if self.tool == Tool::Room && self.draft.is_empty() && self.drag.is_none() {
             let words = if self.cross.is_some() {
