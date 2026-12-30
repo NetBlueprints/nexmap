@@ -116,9 +116,6 @@ struct World {
 
 const NEVER: f64 = f64::INFINITY;
 const LONG: f64 = 1e9;
-/// Proposed, not decided: people at no device also notice when the machine of what they use is
-/// up but has nobody left to talk to, as when the only switch fails.
-const ALONE_IS_NOTICED: bool = false;
 
 fn is_ups(d: &Dev) -> bool {
     d.kind == DeviceType::Ups && !d.strip
@@ -270,11 +267,10 @@ impl<'a> Calc<'a> {
         let line = || !self.b.net && (self.lines.is_empty() || self.lines.iter().any(|l| up[*l]));
         match (a, b) {
             (Place::Net, Place::Net) => true,
-            // Which cable they use is nowhere, and makes nothing doubtful.
+            // Which cable they use is written nowhere, and makes nothing doubtful. A machine with
+            // nobody left to talk to is out of their reach too.
             (Place::Somewhere, Place::Net) | (Place::Net, Place::Somewhere) => line(),
-            (Place::Somewhere, Place::Dev(d)) | (Place::Dev(d), Place::Somewhere) => {
-                !(ALONE_IS_NOTICED && self.is_alone(d, up, g))
-            }
+            (Place::Somewhere, Place::Dev(d)) | (Place::Dev(d), Place::Somewhere) => !self.is_alone(d, up, g),
             (Place::Somewhere, _) | (_, Place::Somewhere) => true,
             (Place::Dev(a), Place::Dev(b)) => g[a] == g[b] || self.calm_g[a] != self.calm_g[b] && maybe(true),
             (Place::Dev(d), Place::Net) | (Place::Net, Place::Dev(d)) => {
@@ -1375,6 +1371,20 @@ fn the_calculation_follows_the_decisions() {
     assert_eq!(truth(&p, &gone(3)).who[0], End::Stops(0.));
     p.svcs[0].hosts = vec![To::Net];
     assert_eq!(truth(&p, &gone(0)).who[0], End::Stops(0.));
+    // A NAS behind a switch that fails is up, and nobody in the house can reach it. With another
+    // switch beside it, somebody may.
+    let mut home = Plan {
+        devs: vec![dev(Isp), dev(Router), dev(Switch), dev(Nas), dev(Switch)],
+        links: vec![link(0, 1), link(1, 2), link(2, 3)],
+        svcs: vec![on(3)],
+        who: vec![Who { at: vec![], needs: vec![need(&[To::Svc(0)])] }],
+        ..Plan::default()
+    };
+    let ends = truth(&home, &gone(2));
+    assert_eq!((ends.svc[0], ends.who[0]), (End::GoesOn, End::Stops(0.)));
+    assert_eq!(truth(&home, &gone(0)).who[0], End::GoesOn);
+    home.links.push(link(3, 4));
+    assert_eq!(truth(&home, &gone(2)).who[0], End::GoesOn);
     // Nor does a need that was only proposed.
     p.svcs[0] = Svc { guesses: vec![To::Dev(1)], ..on(3) };
     assert_eq!(truth(&p, &gone(1)).svc[0], End::GoesOn);
