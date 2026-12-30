@@ -34,8 +34,20 @@ fn word(text: &str) -> String {
 
 impl Nameless {
     pub fn of(doc: &Document) -> Self {
+        Self::made(doc, RedactOptions::default())
+    }
+
+    /// With the plans of its floors and the pictures under them, for a drawing of a floor. What is
+    /// written on such a picture stays.
+    pub fn with_floors(doc: &Document) -> Self {
+        let floors =
+            RedactOptions { keep_floor_plans: true, keep_floor_pictures: true, ..Default::default() };
+        Self::made(doc, floors)
+    }
+
+    fn made(doc: &Document, options: RedactOptions) -> Self {
         let mut ids = Ids::numbered();
-        let mut document = copy(doc, RedactOptions::default(), &mut ids, Clone::clone).document;
+        let mut document = copy(doc, options, &mut ids, Clone::clone).document;
         document.project.name = String::new();
         // In the order that people see them in.
         let mut names = (0..).map(|i| format!("Place {}", letters(i)));

@@ -19,7 +19,7 @@ use nexmap_ground::{
     units,
 };
 use nexmap_model::{Device, Document, FloorPlan, Id, Point, Rect, SpotKind, SpotThing};
-use nexmap_plan::text::type_label;
+use nexmap_plan::{nameless::Nameless, text::type_label};
 
 use crate::{
     Export, ExportError, Stamp,
@@ -418,9 +418,13 @@ enum Room {
     Within(f64, f64),
 }
 
-/// Names that say nothing of whose it is.
-fn nameless(document: &Document) -> Document {
-    let mut out = document.clone();
+/// The copy without names that every other drawing is made from, and the floor that is wanted in it.
+/// "Switch 3" would look like the real name of a thing, so here each has none and says its kind.
+fn nameless(document: &Document, options: &FloorOptions) -> (Document, FloorOptions) {
+    let bare = Nameless::with_floors(document);
+    let floor = options.floor.as_ref().and_then(|id| bare.id(id));
+    let options = FloorOptions { floor, author: String::new(), ..options.clone() };
+    let mut out = bare.document;
     let ids: Vec<Id> = out.devices.ids().cloned().collect();
     for id in &ids {
         out.devices.update(id.as_str(), |d| d.name.clear());
@@ -433,7 +437,7 @@ fn nameless(document: &Document) -> Document {
     for id in &ids {
         out.locations.update(id.as_str(), |l| l.name.clear());
     }
-    out
+    (out, options)
 }
 
 /// How high the foot is at least, for the bar and what is under it.
@@ -552,9 +556,13 @@ fn best(
     last
 }
 
-/// The design as these options show it.
-fn seen<'a>(document: &'a Document, options: &FloorOptions) -> Cow<'a, Document> {
-    if options.names { Cow::Borrowed(document) } else { Cow::Owned(nameless(document)) }
+/// The design as these options show it, and the options for that.
+fn seen<'a>(document: &'a Document, options: &'a FloorOptions) -> (Cow<'a, Document>, Cow<'a, FloorOptions>) {
+    if options.names {
+        return (Cow::Borrowed(document), Cow::Borrowed(options));
+    }
+    let (document, options) = nameless(document, options);
+    (Cow::Owned(document), Cow::Owned(options))
 }
 
 /// The floors that are in the file, for `paper` or as one picture.
@@ -623,7 +631,8 @@ fn say_lost(floor: &str, lost: Lost, paper: Option<Paper>) -> Option<String> {
 
 /// One floor as a picture: its name over it, and what explains it under it.
 fn picture(document: &Document, options: &FloorOptions) -> Option<(Drawing, Vec<String>)> {
-    let own = seen(document, options);
+    let (own, options) = seen(document, options);
+    let options = &*options;
     let plan = *wanted(&own, options, false).first()?;
     let made = best(&own, plan, options, SIDES.map(Room::Side))?;
     let name = title(&own, plan, options);
@@ -689,7 +698,8 @@ fn stamp(options: &FloorOptions) -> Stamp {
 }
 
 fn pages(document: &Document, options: &FloorOptions) -> (Vec<Drawing>, Vec<String>) {
-    let own = seen(document, options);
+    let (own, options) = seen(document, options);
+    let options = &*options;
     let head = head_of(document, options);
     let mut notes: Vec<String> =
         say_left_out(&left_out(&own, options, true)).filter(|_| options.names).into_iter().collect();
@@ -765,7 +775,8 @@ pub fn preview(
     at: usize,
     pixels: f64,
 ) -> Result<Preview, ExportError> {
-    let own = seen(document, options);
+    let (own, options) = seen(document, options);
+    let options = &*options;
     let head = head_of(document, options);
     let floors = wanted(&own, options, true);
     let at = at.min(floors.len().saturating_sub(1));

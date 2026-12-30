@@ -906,7 +906,7 @@ fn draw(device: &Device, side: Side, detail: Detail, guess: bool) -> Faceplate {
     let whole = Rect { x: 0., y: 0., width, height };
     if side == Side::Rear
         && matches!(style, Style::Patch | Style::Angled | Style::Cassettes)
-        && let Some(face) = behind(device, detail)
+        && let Some(face) = behind(device, detail, guess)
     {
         return face;
     }
@@ -956,7 +956,7 @@ fn draw(device: &Device, side: Side, detail: Detail, guess: bool) -> Faceplate {
 /// A panel from behind: the front the other way round, with the port at the back of each jack,
 /// or its bare end where it is not wired through. `None` where the back has something of its
 /// own.
-fn behind(device: &Device, detail: Detail) -> Option<Faceplate> {
+fn behind(device: &Device, detail: Detail, guess: bool) -> Option<Faceplate> {
     let at_back = |p: &&Interface| parts::own_side(device, p) == Side::Rear;
     let front = face(device, Side::Front, detail);
     let turned = |r: Rect| Rect { x: front.width - r.x - r.width, ..r };
@@ -986,7 +986,9 @@ fn behind(device: &Device, detail: Detail) -> Option<Faceplate> {
     } else if device.interfaces.iter().filter(at_back).count() != ports.len() {
         return None;
     }
-    if device.parts.iter().any(|p| Side::of(p.side.as_ref()) == Side::Rear) {
+    // Whoever puts it together takes hold of its blocks where they are.
+    let block = |p: &nexmap_model::DevicePart| guess && p.kind == PartKind::Ports;
+    if device.parts.iter().any(|p| Side::of(p.side.as_ref()) == Side::Rear && !block(p)) {
         return None;
     }
     let leds = Vec::new();
@@ -1064,6 +1066,10 @@ fn composed<'a>(
             } else {
                 p.marking(&mut Area(inner.0), inner.0.width * 5.);
             }
+        } else if passes_through(&p.device.device_type) {
+            // No fans in a panel.
+            let rows = p.ports.len().div_ceil(24).max(1);
+            p.all_ports(inner.0, Grid { rows, bank: 0, along: true });
         } else if gap.width > 40. || loose {
             rear_middle(p, inner);
         } else {
@@ -2103,6 +2109,13 @@ mod tests {
             let (a, b) = (jack.centre(), behind.centre());
             assert!((a.x + b.x - front.width).abs() < 0.01 && (a.y - b.y).abs() < 0.01);
         }
+        // Made of blocks it looks the same, and in the editor each block is where it was put.
+        let mut built = d.clone();
+        parts::adopt(&mut built);
+        let same = |(a, b): (&Port, &Port)| a.id == b.id && (a.rect.x - b.rect.x).abs() < 0.1;
+        assert!(face(&built, Side::Rear, Detail::Full).ports.iter().zip(&back.ports).all(same));
+        let fans = |f: Faceplate| f.parts.iter().filter(|p| p.material == Material::Fan).count();
+        assert_eq!(fans(face_as_built(&built, Side::Rear)), 0, "a panel has no fans");
         // A port at the back that belongs to no jack: they are set out as they are.
         d.interfaces.push(Interface { side: Some(nexmap_model::Face::Rear), ..Interface::new("X") });
         assert_eq!(face(&d, Side::Rear, Detail::Full).ports.len(), 25);

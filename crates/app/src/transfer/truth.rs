@@ -230,6 +230,9 @@ fn words(bytes: &[u8]) -> String {
     if bytes.starts_with(b"%PDF") {
         return pdf_words(bytes);
     }
+    if let Some(chunks) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") {
+        return png_words(chunks);
+    }
     out += &String::from_utf8_lossy(bytes);
     // Pictures inside, which may be drawings with words.
     for part in out.clone().split("base64,").skip(1) {
@@ -237,6 +240,19 @@ fn words(bytes: &[u8]) -> String {
             part.find(|c: char| !(c.is_ascii_alphanumeric() || "+/=".contains(c))).unwrap_or(part.len());
         let inner = base64::engine::general_purpose::STANDARD.decode(&part[..end]).unwrap_or_default();
         out += &String::from_utf8_lossy(&inner);
+    }
+    out
+}
+
+/// What a PNG says beside its dots, as packed dots can spell a short word by chance.
+fn png_words(mut chunks: &[u8]) -> String {
+    let mut out = String::new();
+    while let Some((long, rest)) = chunks.split_first_chunk::<4>() {
+        let (own, next) = rest.split_at(4 + u32::from_be_bytes(*long) as usize);
+        if !own.starts_with(b"IDAT") {
+            out += &format!("{}\n", String::from_utf8_lossy(own));
+        }
+        chunks = &next[4..];
     }
     out
 }
@@ -399,6 +415,8 @@ enum Switch {
     FloorPicture,
     OneFloor,
     LeaveKinds,
+    /// Everything but one kind, as the floor's "Only cameras" does it.
+    OnlyKind,
     FloorRacks,
     Hardware,
     Floors,
@@ -439,7 +457,7 @@ fn decided(kind: Kind, switch: Switch) -> Result<(), &'static str> {
         Switch::Logo => {
             &[Diagram, RackDrawing, Pdf, Viewer, Documentation, InstallPacket, Plan, Floor, Sheet, Labels]
         }
-        Switch::FloorPicture | Switch::OneFloor | Switch::FloorRacks => &[Floor],
+        Switch::FloorPicture | Switch::OneFloor | Switch::OnlyKind | Switch::FloorRacks => &[Floor],
         Switch::LeaveKinds => &[SafeCopy, Floor],
         Switch::Hardware | Switch::Floors | Switch::FloorPictures => &[SafeCopy],
         Switch::Configs => &[Package],
@@ -471,7 +489,7 @@ fn decided(kind: Kind, switch: Switch) -> Result<(), &'static str> {
     })
 }
 
-const SWITCHES: [Switch; 18] = [
+const SWITCHES: [Switch; 19] = [
     Switch::Names,
     Switch::Addresses,
     Switch::Risks,
@@ -484,6 +502,7 @@ const SWITCHES: [Switch; 18] = [
     Switch::FloorPicture,
     Switch::OneFloor,
     Switch::LeaveKinds,
+    Switch::OnlyKind,
     Switch::FloorRacks,
     Switch::Hardware,
     Switch::Floors,
@@ -664,6 +683,18 @@ fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
             gone.extend(words(&["\"camera\""]));
             gone
         }
+        Switch::OnlyKind => {
+            let is = |x: &Device| nexmap_rack::kinds::kind_of(x) == nexmap_rack::kinds::cameras();
+            let rest =
+                d.devices.iter().filter(|x| !is(x)).map(|x| nexmap_rack::kinds::kind_of(x).to_string());
+            c.left_out_mut().extend(rest);
+            c.floor_racks = false;
+            let mut gone = full.devices(|x| !is(x));
+            gone.extend(
+                d.racks.iter().flat_map(|r| full.of(&r.name)).chain(words(&["rack", "access point"])),
+            );
+            gone
+        }
         Switch::FloorRacks => {
             c.floor_racks = false;
             d.racks.iter().flat_map(|r| full.of(&r.name)).chain(words(&["rack"])).collect()
@@ -730,7 +761,11 @@ fn files(kind: Kind) -> Vec<Choices> {
             let all = [Pages::One, Pages::Sheets, Pages::Areas, site, Pages::Views];
             all.into_iter().map(|pages| with(&|c| c.pages = pages)).collect()
         }
-        Kind::RackDrawing | Kind::Plan | Kind::Floor | Kind::Sheet => {
+        Kind::Floor => [RackPicture::Svg, RackPicture::Pdf, RackPicture::Png]
+            .into_iter()
+            .map(|picture| with(&|c| c.rack_picture = picture))
+            .collect(),
+        Kind::RackDrawing | Kind::Plan | Kind::Sheet => {
             vec![base.clone(), with(&|c| c.rack_picture = RackPicture::Pdf)]
         }
         Kind::Documentation => vec![base.clone(), with(&|c| c.markdown = true)],
@@ -804,6 +839,50 @@ fn wrong_in(full: &Full, kind: Kind) -> Vec<String> {
     let blind = SWITCHES.into_iter().filter(|s| decided(kind, *s).is_ok() && !seen.contains(s));
     wrong.extend(blind.map(|switch| format!("{kind:?} never had what {switch:?} leaves out")));
     wrong
+}
+
+/// No text can be looked for in the dots of a PNG, so it is compared: a floor without something is
+/// the same file as one that never had it.
+#[test]
+fn a_floor_without_something_is_the_same_as_one_that_never_had_it() {
+    let full = &full();
+    let cameras = nexmap_rack::kinds::cameras();
+    let is = |x: &Device| nexmap_rack::kinds::kind_of(x) == cameras;
+    let mut renamed = full.design.clone();
+    renamed.project.name = "Another".into();
+    let ids = |d: &Document| d.devices.ids().cloned().collect::<Vec<Id>>();
+    for id in ids(&renamed) {
+        renamed.devices.update(id.as_str(), |x| (x.name, x.notes) = ("Another".into(), None));
+    }
+    for id in renamed.racks.ids().cloned().collect::<Vec<Id>>() {
+        renamed.racks.update(id.as_str(), |x| x.name = "Another".into());
+    }
+    for id in renamed.locations.ids().cloned().collect::<Vec<Id>>() {
+        renamed.locations.update(id.as_str(), |x| x.name = "Another".into());
+    }
+    let stays = |keep: &dyn Fn(&Spot) -> bool| {
+        let mut out = full.design.clone();
+        out.spots.retain(|s| keep(s));
+        out
+    };
+    let camera = |s: &Spot| full.design.devices.get(s.what.id.as_str()).is_some_and(is);
+    let rack = |s: &Spot| s.what.kind == SpotKind::Rack;
+    let each = [
+        (Switch::Names, renamed),
+        (Switch::LeaveKinds, stays(&|s| !camera(s))),
+        (Switch::OnlyKind, stays(&camera)),
+        (Switch::FloorRacks, stays(&|s| !rack(s))),
+    ];
+    for on in files(Kind::Floor) {
+        for (switch, never) in &each {
+            let mut off = on.clone();
+            turn(full, *switch, &mut off);
+            let (one, other) = (make(&full.design, &off).unwrap(), make(never, &off).unwrap());
+            assert!(one.bytes == other.bytes, "{:?} {switch:?}", on.rack_picture);
+            assert_eq!(one.file_name, other.file_name);
+            assert!(one.bytes != make(&full.design, &on).unwrap().bytes, "{:?} {switch:?}", on.rack_picture);
+        }
+    }
 }
 
 /// Each thing that a label can say, left off.
