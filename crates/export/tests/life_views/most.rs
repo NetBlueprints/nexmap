@@ -24,7 +24,11 @@ fn right(p: &Plan, b: &Broken) -> (Line, Ends) {
     let others = || (0..p.devs.len()).filter(|i| !b.dev.contains(i) && !(b.net && is_line(p, *i)));
     let power = |i: usize| p.devs[i].kind == DeviceType::Ups || is_line(p, i);
     let dark = others().filter(|i| !power(*i) && is_there(p.devs[*i].status) && gone(t.dev[*i])).count();
-    let lost = others().filter(|i| t.offline[*i].is_some()).count();
+    let strays = strays::strays(p, b, strays::Rule::AsHealth);
+    // A way out that is left alone is cut off, and is not counted as lost: it is still there.
+    let exits = strays::exits(p);
+    let is_cut = |i: usize| t.offline[i].is_some_and(|is_only_offline| is_only_offline || !exits[i]);
+    let lost = others().filter(|i| is_cut(*i) || strays[*i]).count();
     let offline = others().filter(|i| t.offline[*i] == Some(true)).count();
     let people = t.notice.iter().filter(|e| gone(**e)).count();
     ((services, dark, lost, offline, people), t)
@@ -72,16 +76,13 @@ fn differs(p: &Plan) -> (usize, Vec<(String, String)>) {
             }
         }
     }
-    // The order goes by what Health counts as lost, which one_number_for_one_device holds against
-    // Health itself. That is more than what is cut off where no line is in reach.
-    let counted = |at: usize| weights.all.iter().find(|w| w.thing == at).map_or(0, |w| w.apart());
-    list.sort_by_key(|(at, (services, dark, _, _, people))| {
-        (std::cmp::Reverse((*services, *dark.max(&counted(*at)), *people)), *at)
+    list.sort_by_key(|(at, (services, dark, lost, _, people))| {
+        (std::cmp::Reverse((*services, *dark.max(lost), *people)), *at)
     });
     let mut said: Vec<(usize, Line)> = weights
         .all
         .iter()
-        .map(|w| (w.thing, (w.services, w.dark, w.cut, w.offline, w.people as usize)))
+        .map(|w| (w.thing, (w.services, w.dark, w.lost, w.offline, w.people as usize)))
         .collect();
     let name = |at: usize| &design.things[at].name;
     for (at, line) in &list {
@@ -98,7 +99,7 @@ fn differs(p: &Plan) -> (usize, Vec<(String, String)>) {
         }
     }
     // Not "No machine yet", where a battery that nothing fills is empty whatever is asked.
-    said.retain(|s| design.things[s.0].key != Key::Nowhere && s.1 != Line::default());
+    said.retain(|s| design.things[s.0].key != Key::Nowhere);
     for (at, line) in said.iter().filter(|s| !list.iter().any(|l| l.0 == s.0)) {
         out.push(("listed for nothing".into(), format!("{}: {line:?}", name(*at))));
     }

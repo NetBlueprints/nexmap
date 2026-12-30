@@ -16,6 +16,8 @@ mod most;
 mod paper;
 #[path = "life_views/rooms.rs"]
 mod rooms;
+#[path = "life_views/strays.rs"]
+mod strays;
 #[path = "life_views/mod.rs"]
 mod views;
 #[path = "life_views/random.rs"]
@@ -152,7 +154,8 @@ fn is_ups(d: &Dev) -> bool {
 fn passes(d: &Dev) -> bool {
     use DeviceType::*;
     let kinds = [Vpc, CloudSubnet, InternetGateway, NatGateway, RouteTable, SecurityGroup];
-    matches!(d.kind, Switch | Router | Firewall | AccessPoint | Isp | Cloud) || kinds.contains(&d.kind)
+    matches!(d.kind, Switch | Router | Firewall | AccessPoint | LoadBalancer | Isp | Cloud)
+        || kinds.contains(&d.kind)
 }
 
 /// What only ever stands for something at a provider. All of them follow the rules for a cloud. What
@@ -626,7 +629,7 @@ enum Open {
     Link,
     /// What something draws.
     Load,
-    /// What a battery holds.
+    /// How long a battery lasts.
     Battery,
 }
 
@@ -799,8 +802,9 @@ fn all_parts(p: &Plan, b: &Broken, worlds: &[Course]) -> Parts {
             let counts = |i: usize| (0..32).any(|n| all[n] != all[n ^ (1 << i)]);
             let reasons = [
                 (Open::Link, counts(0)),
+                // How long a battery lasts is not known either where a load on it is not.
                 (Open::Load, counts(1) || counts(3) || counts(4)),
-                (Open::Battery, counts(2) || counts(4)),
+                (Open::Battery, counts(2) || counts(3) || counts(4)),
             ];
             reasons.into_iter().filter(|r| r.1).map(|r| r.0).collect()
         };
@@ -1054,11 +1058,6 @@ fn said_parts(ask: &Ask, design: &Design) -> Parts {
         own.sort_unstable();
         own
     };
-    let why = |w: nexmap_running::falls::Open| match w {
-        nexmap_running::falls::Open::Link => Open::Link,
-        nexmap_running::falls::Open::Load => Open::Load,
-        nexmap_running::falls::Open::Battery => Open::Battery,
-    };
     let split = |s: &nexmap_running::falls::Split| Split {
         when: match s.when {
             When::AtOnce => Moment::AtOnce,
@@ -1071,7 +1070,15 @@ fn said_parts(ask: &Ask, design: &Design) -> Parts {
             all
         }),
         online: s.online,
-        why: s.why.iter().map(|w| why(*w)).collect(),
+        why: s
+            .why
+            .into_iter()
+            .map(|w| match w {
+                nexmap_running::falls::Open::Link => Open::Link,
+                nexmap_running::falls::Open::Load => Open::Load,
+                nexmap_running::falls::Open::Battery => Open::Battery,
+            })
+            .collect(),
     };
     let falls = &ask.falls;
     Parts {
@@ -1153,6 +1160,8 @@ struct Has {
     providers: bool,
     /// One to three networks, long enough to fall into parts, and again when a battery is empty.
     long: bool,
+    /// No line to the internet is drawn, but maybe another way out, or none.
+    lineless: bool,
     /// Everything has its place and its cable.
     placed: bool,
 }
@@ -1206,6 +1215,7 @@ fn long(dice: &mut Dice, has: Has) -> Plan {
             let kind = match n % 3 {
                 2 => Switch,
                 1 if has.providers && dice.one_in(3) => dice.pick(&AT_A_PROVIDER),
+                1 if has.clouds && dice.one_in(3) => Cloud,
                 _ => dice.pick(&[Laptop, Laptop, Laptop, Server, Isp]),
             };
             let is_open = has.unknown_watts && dice.one_in(6);
@@ -1235,7 +1245,8 @@ fn long(dice: &mut Dice, has: Has) -> Plan {
             if dice.one_in(2) {
                 let ups = p.devs.len();
                 let known = !(has.unknown_battery && dice.one_in(3));
-                p.devs.push(Dev { wh: known.then(|| dice.pick(&[40., 100., 333.])), ..own(Ups) });
+                let rated = (has.ratings && dice.one_in(2)).then(|| dice.pick(&[60., 150., 250.]));
+                p.devs.push(Dev { wh: known.then(|| dice.pick(&[40., 100., 333.])), rated, ..own(Ups) });
                 p.plugs.push((d, Some(ups)));
             }
         }
@@ -1272,6 +1283,13 @@ fn random(dice: &mut Dice, has: Has) -> Plan {
     }
     if has.providers {
         kinds.extend(AT_A_PROVIDER);
+    }
+    if has.lineless {
+        kinds.retain(|k| !matches!(k, Isp | Router | Firewall));
+        // Half of them have a router or something like it.
+        if dice.one_in(2) {
+            kinds.extend([Router, Firewall, LoadBalancer]);
+        }
     }
     let status = |dice: &mut Dice| match dice.roll(7) {
         0 if has.status => Status::Planned,
@@ -1630,6 +1648,21 @@ fn is_fine_parts(said: &Parts, own: &Parts) -> bool {
     own.is_open || all && left.is_empty() && (own.more.is_none() || said.more == own.more)
 }
 
+/// What is wrong with the parts: they themselves, or only why something of them is not known.
+fn wrong_parts(said: &Parts, own: &Parts) -> Option<&'static str> {
+    // As if any reason was right, and one was given.
+    let bare = |parts: &Parts| {
+        let any = vec![Open::Link, Open::Load];
+        let first = parts.first.iter().map(|s| Split { why: any.clone(), ..s.clone() });
+        Parts { first: first.collect(), ..parts.clone() }
+    };
+    match is_fine_parts(said, own) {
+        true => None,
+        false if is_fine_parts(&bare(said), &bare(own)) => Some("reason"),
+        false => Some("parts"),
+    }
+}
+
 /// All that differs: who, what the app says, and what is true.
 fn differ(p: &Plan, b: &Broken) -> Vec<(String, End, End)> {
     let design = Design::new(&document(p));
@@ -1665,7 +1698,7 @@ fn against(p: &Plan, b: &Broken, said: &Ends, own: &Ends) -> Vec<(String, End, E
             out.push((format!("word d{i}"), end(a), end(t)));
         }
     }
-    if !is_fine_parts(&said.parts, &own.parts) {
+    if let Some(what) = wrong_parts(&said.parts, &own.parts) {
         let end = |parts: &Parts| match parts.first.iter().find(|s| s.when != Moment::NotKnown) {
             None if parts.first.is_empty() => End::GoesOn,
             None => End::NotKnown,
@@ -1673,7 +1706,7 @@ fn against(p: &Plan, b: &Broken, said: &Ends, own: &Ends) -> Vec<(String, End, E
             Some(Split { when: Moment::Later(Some(t)), .. }) => End::Stops(*t),
             Some(_) => End::Later,
         };
-        out.push((format!("x parts {:?} / {:?}", said.parts, own.parts), end(&said.parts), end(&own.parts)));
+        out.push((format!("x {what} {:?} / {:?}", said.parts, own.parts), end(&said.parts), end(&own.parts)));
     }
     // Cut off when a battery is empty, for what does not stop itself.
     let later = |e: End| gone(e) && !matches!(e, End::Stops(t) if t < 0.05);
@@ -1736,6 +1769,7 @@ fn compare(has: Has, rounds: usize, seed: u64) -> (usize, usize, usize, Kinds) {
             w if w.starts_with("later") => "cut later",
             w if w.starts_with("word") => "without internet (goes on) or cut off (stops)",
             w if w.starts_with("x parts") => "parts",
+            w if w.starts_with("x reason") => "reason why parts are open",
             w if w.starts_with("unsure") => "needlessly not sure what is cut off",
             w if w.starts_with("notices") => "notices",
             w if w.starts_with('d') => "device",
@@ -1839,6 +1873,7 @@ const PLAIN: Has = Has {
     clouds: false,
     providers: false,
     long: false,
+    lineless: false,
     placed: true,
 };
 
@@ -1847,17 +1882,16 @@ fn three_answers() {
     in_every_group(false, false);
 }
 
+/// The same, and why something of the parts is not known.
+#[test]
+fn why_the_parts_are_open() {
+    in_every_group(false, true);
+}
+
 /// The same with everything that stands for something at a provider.
 #[test]
 #[ignore = "until a VPC, a cloud subnet, an internet gateway and the like follow the rules for a cloud"]
 fn at_a_provider() {
-    in_every_group(true, false);
-}
-
-/// The same, and the parts a network falls into.
-#[test]
-#[ignore = "until a VPC, a cloud subnet, an internet gateway and the like follow the rules for a cloud"]
-fn and_the_parts() {
     in_every_group(true, true);
 }
 
@@ -1899,6 +1933,7 @@ fn groups() -> Vec<(&'static str, Has)> {
                 clouds: false,
                 providers: false,
                 long: false,
+                lineless: false,
                 placed: false,
             },
         ),
@@ -1907,10 +1942,25 @@ fn groups() -> Vec<(&'static str, Has)> {
             "long networks, much open",
             Has {
                 long: true,
+                lineless: false,
                 placed: false,
                 cables: true,
                 unknown_watts: true,
                 unknown_battery: true,
+                status: true,
+                ..PLAIN
+            },
+        ),
+        (
+            "long networks, all open, and clouds",
+            Has {
+                long: true,
+                placed: false,
+                cables: true,
+                unknown_watts: true,
+                unknown_battery: true,
+                ratings: true,
+                clouds: true,
                 status: true,
                 ..PLAIN
             },
@@ -1936,7 +1986,23 @@ fn groups() -> Vec<(&'static str, Has)> {
                 clouds: true,
                 providers: false,
                 long: false,
+                lineless: false,
                 placed: false,
+            },
+        ),
+        ("no line drawn", Has { lineless: true, sites: true, placed: false, ..PLAIN }),
+        (
+            "no line drawn, much open",
+            Has {
+                lineless: true,
+                placed: false,
+                cables: true,
+                unknown_watts: true,
+                unknown_battery: true,
+                ratings: true,
+                status: true,
+                racks: true,
+                ..PLAIN
             },
         ),
         ("at a provider", Has { clouds: true, providers: true, ..PLAIN }),
@@ -1963,18 +2029,19 @@ fn groups() -> Vec<(&'static str, Has)> {
     ]
 }
 
-/// Compares in every group of designs. `all` with what the app does not do yet.
-fn in_every_group(all: bool, parts: bool) {
-    let kinds = groups().into_iter().filter(|(_, has)| all || !has.providers);
+/// Compares in every group of designs, those with everything at a provider by themselves.
+fn in_every_group(providers: bool, reasons: bool) {
+    let kinds = groups().into_iter().filter(|(_, has)| has.providers == providers);
     let only = std::env::var("ONLY").ok();
     let mut bad = 0;
     for (name, has) in kinds {
         if only.as_deref().is_some_and(|o| o != name) {
             continue;
         }
-        let (asked, answers, _, mut found) = compare(has, rounds(400), seed());
-        let is_later = |what: &str| what.starts_with("parts");
-        found.retain(|what, _| parts || !is_later(what));
+        // Without the optimiser it takes many times as long.
+        let usual = if cfg!(debug_assertions) { 60 } else { 400 };
+        let (asked, answers, _, mut found) = compare(has, rounds(usual), seed());
+        found.retain(|what, _| reasons || !what.starts_with("reason"));
         let wrong: usize = found.values().map(|f| f.0).sum();
         bad += wrong;
         println!("== {name}: {asked} questions, {answers} answers, {wrong} differ");
@@ -2462,13 +2529,14 @@ fn the_calculation_knows_the_parts() {
     };
     assert_eq!(why(&p), [(true, vec![Open::Battery])]);
     (p.devs[9].wh, p.devs[5].watts) = (Some(100.), None);
-    assert_eq!(why(&p), [(true, vec![Open::Load])]);
-    // With neither known, either may be named, and with one of them only that one.
-    let mut said = truth(&p, &mains).parts;
-    said.first[0].why = vec![Open::Battery];
-    assert!(!is_fine_parts(&said, &truth(&p, &mains).parts));
-    p.devs[9].wh = None;
     assert_eq!(why(&p), [(true, vec![Open::Load, Open::Battery])]);
+    // Either may be named then, and with only one of them that one.
+    let mut said = truth(&p, &mains).parts;
+    said.first[0].why = vec![Open::Load];
+    assert!(is_fine_parts(&said, &truth(&p, &mains).parts));
+    (p.devs[9].wh, p.devs[5].watts) = (None, Some(50.));
+    assert!(!is_fine_parts(&said, &truth(&p, &mains).parts));
+    said.first[0].why = vec![Open::Battery];
     assert!(is_fine_parts(&said, &truth(&p, &mains).parts));
     said.first[0].why.clear();
     assert!(!is_fine_parts(&said, &truth(&p, &mains).parts));
@@ -2631,4 +2699,31 @@ fn the_internet_is_no_device_that_stops() {
     let design = Design::new(&document(&p));
     let ask = Ask::new(&design, &keys(&Broken { svc: vec![0], ..Broken::default() })).unwrap();
     assert_eq!(ask.sentence(&design), "Nothing else stops.");
+}
+
+/// Two devices that are joined to nothing: when one fails, the other has lost nothing.
+#[test]
+fn a_device_without_a_link_loses_no_network() {
+    let p = Plan { devs: vec![own(DeviceType::Nas), own(DeviceType::Switch)], ..Plan::default() };
+    let design = Design::new(&document(&p));
+    let ask = Ask::new(&design, &keys(&Broken { dev: vec![0], ..Broken::default() })).unwrap();
+    assert_eq!(ask.sentence(&design), "Nothing else stops.");
+}
+
+/// A battery that lasts nobody knows how long, and two links without a cable: with them drawn or
+/// not decides whether there are parts, whenever the battery is empty.
+#[test]
+fn a_battery_is_not_blamed_for_a_missing_cable() {
+    use DeviceType::*;
+    let cable = |a, b| (a, b, false, How::Cable);
+    let p = Plan {
+        devs: [Laptop, Laptop, Switch, Laptop, Laptop, Ups].map(own).to_vec(),
+        links: vec![link(0, 1), cable(0, 2), link(2, 3), cable(3, 4)],
+        plugs: vec![(2, Some(5))],
+        ..Plan::default()
+    };
+    let design = Design::new(&document(&p));
+    let ask = Ask::new(&design, &keys(&Broken { mains: true, ..Broken::default() })).unwrap();
+    let said = ask.sentence(&design);
+    assert!(said.contains("a link has no cable") && !said.contains("battery"), "{said}");
 }

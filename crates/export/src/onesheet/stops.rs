@@ -101,7 +101,7 @@ impl Tolls {
             off: design.without_power(),
             most: (
                 known.values().map(|w| w.0.services).max().unwrap_or(0),
-                known.values().map(|w| w.0.dark.max(w.0.apart())).max().unwrap_or(0),
+                known.values().map(|w| w.0.dark.max(w.0.lost).max(w.1.len())).max().unwrap_or(0),
             ),
             ..Self::default()
         };
@@ -111,7 +111,7 @@ impl Tolls {
             let (how, mut gone) = known.get(&thing).cloned().unwrap_or_default();
             gone.sort_unstable();
             // What takes one thing with it says little. One of three is much, though.
-            let many = how.services > 1 || how.apart() > 1 || how.dark > 1;
+            let many = how.services > 1 || how.lost.max(gone.len()) > 1 || how.dark > 1;
             // Whatever a strip takes goes with the UPS that it is plugged into.
             let same = |up: &usize| {
                 known.get(up).is_some_and(|w| w.0.services >= how.services && w.0.dark >= how.dark)
@@ -156,7 +156,7 @@ impl Tolls {
         if how.services > 0 {
             part(how.services, self.services)
         } else {
-            part(how.dark.max(how.apart()), self.devices)
+            part(how.dark.max(how.lost), self.devices)
         }
     }
 

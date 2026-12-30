@@ -541,7 +541,6 @@ impl Ask {
             services: now + later,
             dark: self.dark(design),
             lost: self.lost,
-            cut: self.cut.len() + self.offline.len(),
             strays: self.strays.len(),
             is_way_out: self.is_way_out,
             offline: self.offline.len(),
@@ -708,8 +707,6 @@ pub struct Carries {
     pub dark: usize,
     /// Devices that lose their way out or each other, counted as Health does.
     pub lost: usize,
-    /// How many are told as cut off or without internet.
-    pub cut: usize,
     /// Those of [`Self::lost`] that are not cut off, and have lost the greater part of the network.
     pub strays: usize,
     /// What those have lost is the way out.
@@ -722,18 +719,12 @@ pub struct Carries {
 
 impl Carries {
     pub fn is_none(&self) -> bool {
-        self.services + self.dark + self.apart() == 0 && self.people == 0
-    }
-
-    /// Devices that run on, and have lost something or somebody. A way out that is left alone is not
-    /// lost for Health, and is told where nothing else is.
-    pub fn apart(&self) -> usize {
-        self.lost.max(self.cut)
+        self.services + self.dark + self.lost == 0 && self.people == 0
     }
 
     /// What stops the most comes first: services, then devices, then who notices.
     pub fn rank(&self) -> impl Ord + use<> {
-        std::cmp::Reverse((self.services, self.dark.max(self.apart()), self.people))
+        std::cmp::Reverse((self.services, self.dark.max(self.lost), self.people))
     }
 
     /// "7 stop, 8 cut off". Where no service stops, the devices that do are counted, and where
@@ -748,7 +739,7 @@ impl Carries {
             _ if self.is_way_out => "lose the way out",
             _ => "lose the network",
         };
-        match (stop, self.apart()) {
+        match (stop, self.lost) {
             (0, 0) if self.people > 0 => format!("{} notice", self.people),
             (n, 0) => format!("{n} stop"),
             (0, n) => format!("{n} {lost}"),
