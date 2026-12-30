@@ -257,6 +257,26 @@ impl Scene<'_> {
         }
     }
 
+    /// What is to say of something that goes on all the same, in a word or two.
+    fn note(&self, thing: usize) -> Option<&'static str> {
+        let ask = self.ask.filter(|a| !a.is_broken(thing) && !a.end(thing).is_finite())?;
+        if self.design.is_off(thing) {
+            None
+        } else if ask.unknown.iter().any(|u| u.0 == thing) {
+            Some("not known")
+        } else if ask.cut.contains(&thing) {
+            Some("cut off")
+        } else if ask.offline.contains(&thing) {
+            Some("no internet")
+        } else if ask.away.contains(&thing) {
+            Some("out of reach")
+        } else if ask.moved.iter().any(|m| m.0 == thing) {
+            Some("moves")
+        } else {
+            None
+        }
+    }
+
     /// How far a thing stands out: all of them, unless one is chosen.
     fn shows(&self, thing: usize) -> f32 {
         match (self.chosen, self.ties) {
@@ -529,6 +549,9 @@ fn row(scene: &Scene, spot: &Spot, pen: &mut Pen) {
         // One dot says it, however many there are.
         State::Off => ("".into(), pen.signal.bad),
         State::Broken => ("off".into(), pen.signal.bad),
+        State::On if scene.note(spot.thing).is_some() => {
+            (scene.note(spot.thing).unwrap_or_default().into(), pen.signal.warning)
+        }
         State::On if host => {
             // The address of what it is on goes without saying.
             let same = own.on.is_some_and(|on| scene.design.things[on].address == own.address);
@@ -605,12 +628,14 @@ fn machine(scene: &Scene, spot: &Spot, sprites: &mut Sprites, pen: &mut Pen) {
         State::Later(end) => minutes(end),
         State::Off if scene.design.is_dark(spot.thing) => "no power".into(),
         State::Off | State::Broken => "stopped".into(),
+        State::On if scene.note(spot.thing).is_some() => scene.note(spot.thing).unwrap_or_default().into(),
         State::On if own.slug.is_empty() => "".into(),
         State::On => kind_name(own.slug).into(),
     };
     let tone = match state {
         State::Later(_) => pen.signal.warning,
         State::Off | State::Broken => pen.signal.bad,
+        State::On if scene.note(spot.thing).is_some() => pen.signal.warning,
         State::On => pen.muted.opacity(show),
     };
     // From afar a name stays as large as one can read.
@@ -697,7 +722,9 @@ fn people(scene: &Scene, spot: &Spot, pen: &mut Pen) {
     let state = scene.state(spot.thing);
     let show = scene.shows(spot.thing);
     let (name, _, _) = inks(scene, spot.thing, pen);
-    let off = matches!(state, State::Off | State::Broken);
+    // Whoever only sits at what is cut off notices too.
+    let notices = scene.ask.is_some_and(|a| a.cut_people.contains(&spot.thing));
+    let off = matches!(state, State::Off | State::Broken) || notices;
     let tone = match state {
         State::Later(_) => pen.signal.warning,
         _ if off => pen.signal.bad,

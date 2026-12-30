@@ -420,6 +420,14 @@ fn inside(document: &Document) -> Option<Section> {
     Some(Section { table: Table::new(&titles, rows), ..Section::new("System and hardware") })
 }
 
+/// A table without the last column where it says nothing.
+fn with_all(titles: &[&str], mut rows: Vec<Vec<String>>) -> Option<Table> {
+    let has_last = rows.iter().any(|r| r.last().is_some_and(|c| !c.is_empty()));
+    let count = titles.len() - usize::from(!has_last);
+    rows.iter_mut().for_each(|r| r.truncate(count));
+    Table::new(&titles[..count], rows)
+}
+
 /// What runs on the machines, how to look after it, and what stops the most.
 fn running(document: &Document) -> Option<Section> {
     if document.services.is_empty() {
@@ -447,23 +455,49 @@ fn running(document: &Document) -> Option<Section> {
     let people = services::people(document);
     if !people.is_empty() {
         section.sections.push(Section {
-            table: Table::new(&["Who", "How many", "Uses"], people),
+            table: with_all(&["Who", "How many", "Uses", "Needs, and is not here"], people),
             ..Section::new("Who uses it")
         });
     }
-    let back = services::after_a_power_cut(document);
-    if back.len() > 1 {
+    let moves = services::moves(document);
+    if !moves.is_empty() {
         section.sections.push(Section {
-            intro: "Start these in this order. What others wait for comes first, and nothing before what it needs.".into(),
+            intro:
+                "These go on in another place when the first one is gone, as long as what they need is there."
+                    .into(),
+            table: Table::new(&["Service", "Runs on", "Can move to"], moves),
+            ..Section::new("What can move")
+        });
+    }
+    let (back, circle) = services::after_a_power_cut(document);
+    if back.len() > 1 {
+        let intro =
+            "Start these in this order. What others wait for comes first, and nothing before what it needs.";
+        section.sections.push(Section {
+            intro: circle.map_or_else(|| intro.to_owned(), |circle| format!("{intro} {circle}")),
             table: Table::new(&["Order", "Start", "On"], back),
             ..Section::new("After a power cut")
         });
     }
-    let heavy = services::heaviest(document, 10);
+    let (heavy, more) = services::heaviest(document, 10);
     if !heavy.is_empty() {
+        let intro =
+            "What takes the most others with it when it stops, by services, then devices, then people.";
+        let intro = match more {
+            0 => intro.to_owned(),
+            1 => format!("{intro} One more takes others with it."),
+            n => format!("{intro} {n} more take others with them."),
+        };
+        let titles = [
+            "If this stops",
+            "Services that stop too",
+            "People who notice",
+            "Devices that stop",
+            "Cut off or without internet",
+        ];
         section.sections.push(Section {
-            intro: "Machines and services that take the most others with them when they stop.".into(),
-            table: Table::new(&["If this stops", "Services that stop too", "People who notice"], heavy),
+            intro,
+            table: Table::new(&titles, heavy),
             ..Section::new("What stops the most")
         });
     }

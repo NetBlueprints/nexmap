@@ -144,6 +144,7 @@ impl Rooms {
         });
         let now = Instant::now();
         let net = Net::new(&Document::new(""));
+        let ways = Ways::new(&Document::new(""), &net);
         let mut this = Self {
             session,
             stale: true,
@@ -154,7 +155,7 @@ impl Rooms {
             tale: Rc::new(Tale::calm(&net)),
             scene: Rc::new(Scene::new(&Document::new(""), &net, &Room::default(), Default::default(), false)),
             net: Rc::new(net),
-            ways: Rc::new(Ways::new(&Document::new(""))),
+            ways: Rc::new(ways),
             fine: None,
             outlines: RefCell::default(),
             since: now,
@@ -240,7 +241,7 @@ impl Rooms {
         let setting =
             self.blocks.get(self.at).map(|b| set_out(&self.design, b, &self.room)).unwrap_or_default();
         self.scene = Rc::new(Scene::new(document, &self.net, &self.room, setting, false));
-        self.ways = Rc::new(Ways::new(document));
+        self.ways = Rc::new(Ways::new(document, &self.net));
         self.tale = Rc::new(Tale::calm(&self.net));
         (self.fine, self.hover, self.tried) = (None, None, None);
         self.kept.borrow_mut().clear();
@@ -448,7 +449,8 @@ impl Rooms {
             }
         }
         if next.is_none()
-            && self.tale.batteries.iter().any(|b| {
+            // Of one of which nobody knows the time, no minute can be told.
+            && self.tale.batteries.iter().filter(|b| b.1.is_finite()).any(|b| {
                 // Every fifth minute, and each of the last three.
                 let left = |t: f32| self.tale.left(b.0, t).map_or(0, |m| m.ceil() as u32);
                 let (before, now) = (left(self.heard), left(clock));
@@ -1130,7 +1132,11 @@ impl Rooms {
                             if on {
                                 who.content.clone()
                             } else if is_cut {
-                                " cannot reach the rest".into()
+                                if self.tale.cut.is_empty() {
+                                    " has no internet".into()
+                                } else {
+                                    " cannot reach the rest".into()
+                                }
                             } else {
                                 lost(i)
                             }

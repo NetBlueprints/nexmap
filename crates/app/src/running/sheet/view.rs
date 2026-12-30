@@ -888,7 +888,9 @@ impl SheetView {
                     State::Broken => ", asked about",
                     State::Off => ", stops",
                     State::Later(_) => ", stops later",
+                    State::Cut if stops.ask.offline.contains(&thing) => ", without internet",
                     State::Cut => ", cut off",
+                    State::Unknown => ", not known",
                     State::Before => ", was off before",
                     State::On => ", goes on",
                 };
@@ -1145,8 +1147,12 @@ impl SheetView {
                 let needs: Vec<String> = own
                     .needs
                     .iter()
-                    .filter(|n| !n.any.is_empty())
-                    .map(|n| n.any.iter().map(name).collect::<Vec<_>>().join(" or "))
+                    .filter(|n| !n.any.is_empty() && !n.suggested)
+                    .map(|n| {
+                        let all: Vec<String> = n.any.iter().map(name).collect();
+                        let words = nexmap_running::plan::need_words(&all, n.least);
+                        if n.optional { format!("{words} (goes on without)") } else { words }
+                    })
                     .collect();
                 let users: Vec<String> = design.users(thing).iter().map(name).collect();
                 let device = own.key.device().cloned();
@@ -1162,7 +1168,8 @@ impl SheetView {
                     })
                     .children(lines.into_iter().filter(|l| !l.is_empty()).map(quiet))
                     .when(!needs.is_empty(), |el| {
-                        el.child(div().pt_1().child(eyebrow("Needs", cx))).child(quiet(needs.join(", ")))
+                        el.child(div().pt_1().child(eyebrow("Needs", cx)))
+                            .child(quiet(nexmap_running::plan::need_list(&needs)))
                     })
                     .when(!users.is_empty(), |el| {
                         el.child(div().pt_1().child(eyebrow("Needed by", cx))).child(quiet(shortened(&users)))

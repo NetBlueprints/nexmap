@@ -115,6 +115,7 @@ impl Colours {
             (State::Later(_), Part::Name) => (self.warning, false, 1.),
             (State::Before, Part::Name) => (mix(self.page, self.ink, 0.45), false, 1.),
             (State::Cut, Part::Name) => (mix(self.bad, self.ink, 0.25), false, 1.),
+            (State::Unknown, Part::Name) => (mix(self.warning, self.ink, 0.25), false, 1.),
             _ => plain,
         }
     }

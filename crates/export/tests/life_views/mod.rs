@@ -17,7 +17,8 @@ pub fn views(
     page: Option<&str>,
 ) -> usize {
     use nexmap_running::plan::{Is, Weights};
-    let (design, net, ways, facts) = (Design::new(doc), Net::new(doc), Ways::new(doc), Facts::read(doc));
+    let (design, net, facts) = (Design::new(doc), Net::new(doc), Facts::read(doc));
+    let ways = Ways::new(doc, &net);
     let calm = Tale::calm(&net);
     let weights = Weights::new(&design, &Default::default()).unwrap();
     let mut note = |what: &'static str, words: String| {
@@ -46,7 +47,7 @@ pub fn views(
         let noticing: u32 = (0..design.things.len()).filter(|i| ask.notices(*i)).map(|i| who(&i)).sum();
         let (now, later, _) = ask.count(&design);
         let name = &thing.name;
-        let row = weights.all.iter().find(|w| w.0 == at).map_or((0, 0), |w| (w.1, w.2));
+        let row = weights.all.iter().find(|w| w.thing == at).map_or((0, 0), |w| (w.services, w.people));
         if row != (now + later, noticing) {
             note(
                 "weights against the plan (services, who notices)",

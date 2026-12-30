@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use nexmap_engine::ip::parse_host;
 use nexmap_model::{Reach, Service};
-use nexmap_running::plan::{Is, Key, kind_name};
+use nexmap_running::plan::{Is, Key, kind_name, need_list, need_words};
 use nexmap_services::{Group, find};
 
 use super::{
@@ -287,10 +287,10 @@ impl Lay<'_> {
             let words: Vec<String> = need.any.iter().map(name).collect();
             // What nearly everything needs says least, so it comes last.
             let shared = need.any.iter().map(|i| design.users(*i).len()).max().unwrap_or(0);
-            all.push((shared, words.join(" or ")));
+            all.push((shared, need_words(&words, need.least)));
         }
         all.sort_by_key(|n| n.0);
-        all.into_iter().map(|n| n.1).collect::<Vec<_>>().join(", ")
+        need_list(&all.into_iter().map(|n| n.1).collect::<Vec<_>>())
     }
 
     /// What is known of a service besides its name.

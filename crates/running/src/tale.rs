@@ -1,9 +1,12 @@
 //! The course of a mishap in time, and what is said about it.
 
-use nexmap_model::{DeviceType, Id};
+use nexmap_model::DeviceType;
 
 use crate::cut::Ways;
-use crate::net::{Kind, Net, Node, State, Upset, card_terminal};
+use crate::{
+    lasts::Lasts,
+    net::{Kind, Net, Node, State, Upset, World, card_terminal},
+};
 
 /// Seconds between two steps of something going out, and between two things of one step.
 const STEP: f32 = 0.55;
@@ -39,8 +42,15 @@ pub struct Tale {
     pub state: State,
     /// When each node changes, and from what level. Seconds from the start.
     turns: Vec<Turn>,
-    /// Batteries in use: which, how many minutes they hold, and when they started.
+    /// Batteries in use: which, how many minutes they hold, and when they started. One of which
+    /// nobody knows that holds without end here.
     pub batteries: Vec<(usize, f32, f32)>,
+    /// Batteries that are empty sooner than that, as more is on them than is written down.
+    at_most: Vec<usize>,
+    /// By battery that has been in use, the part of it that is left.
+    charge: Vec<(usize, f32)>,
+    /// What goes on only as far as is written down: it may have stopped as well.
+    pub open: Vec<usize>,
     /// It goes on from an earlier part, so whoever did it has been there for a while.
     pub again: bool,
     /// Everything has come back, and this is that.
@@ -50,6 +60,8 @@ pub struct Tale {
     /// Devices that run on and are cut off, and people who notice only that. See
     /// [`Self::and_cut`].
     pub cut: Vec<usize>,
+    /// Devices that have only lost the internet, and still reach the rest.
+    pub offline: Vec<usize>,
     pub cut_people: Vec<usize>,
 }
 
@@ -79,28 +91,26 @@ impl Tale {
             state: net.rest.clone(),
             turns: net.rest.up.iter().map(|up| Turn::still(f32::from(u8::from(*up)))).collect(),
             batteries: Vec::new(),
+            at_most: Vec::new(),
+            charge: Vec::new(),
+            open: Vec::new(),
             again: false,
             waking: false,
             mended: Vec::new(),
             cut: Vec::new(),
+            offline: Vec::new(),
             cut_people: Vec::new(),
         }
     }
 
     /// The same, with what is cut off by it, as everywhere else.
     pub fn and_cut(mut self, net: &Net, ways: &Ways) -> Self {
-        let down = net.nodes.iter().zip(&self.state.up).filter(|(_, up)| !**up);
-        let leads = self.upset.pulled.iter().filter_map(|l| net.leads.get(*l)).filter(|l| !l.power);
-        let links = leads.filter_map(|l| l.id.clone()).collect();
-        let cut = ways.without(down.filter_map(|(n, _)| n.device.as_ref()), &links);
-        let was = ways.dark(net);
-        let is_cut = |n: &Node| {
-            let is = |d| cut.devices.contains(d) && !was.devices.contains(d);
-            n.device.as_ref().is_some_and(is)
-        };
-        self.cut = (0..net.nodes.len()).filter(|i| is_cut(&net.nodes[*i])).collect();
-        let is_new = |p: &Id| cut.people.contains(p) && !was.people.contains(p);
-        let people = net.people.iter().filter(|p| is_new(&p.id)).map(|p| p.node);
+        let down = |n: usize| !self.state.up[n];
+        let cut = ways.without(net, &down, &self.upset.pulled);
+        let rest = net.main_part(&down, &self.upset.pulled);
+        let all = (0..net.nodes.len()).filter(|i| cut.devices.contains(i));
+        (self.offline, self.cut) = all.partition(|i| rest.contains(i));
+        let people = net.people.iter().map(|p| p.node).filter(|n| cut.people.contains(n));
         self.cut_people = people.filter(|n| self.state.up[*n]).collect();
         self
     }
@@ -134,7 +144,9 @@ impl Tale {
             }
         }
         let wait = if matches!(mishap, Mishap::Pulled(_) | Mishap::Outage) { 0.35 } else { ARRIVES };
-        Self::from(net, Some(mishap), upset, before, clock, wait)
+        // It goes on from there only when more is pulled. Otherwise all batteries are full again.
+        let charge = if upset.pulled.len() > 1 { before.charge_at(clock) } else { Vec::new() };
+        Self::from(net, Some(mishap), upset, before, charge, clock, wait)
     }
 
     /// Plugs some cables in again while others stay out. `None` where none does, which is
@@ -143,11 +155,32 @@ impl Tale {
         let mut upset = self.upset.clone();
         upset.pulled.retain(|l| !leads.contains(l));
         let last = upset.pulled.iter().copied().max()?;
-        Some(Self::from(net, Some(Mishap::Pulled(last)), upset, self, clock, 0.1))
+        Some(Self::from(net, Some(Mishap::Pulled(last)), upset, self, self.charge_at(clock), clock, 0.1))
     }
 
-    fn from(net: &Net, mishap: Option<Mishap>, upset: Upset, before: &Self, clock: f32, wait: f32) -> Self {
-        let state = net.solve(&upset);
+    /// What is left in each battery that has been in use, as a part of the whole.
+    fn charge_at(&self, clock: f32) -> Vec<(usize, f32)> {
+        let mut out = self.charge.clone();
+        for (ups, whole, _) in self.batteries.iter().filter(|b| b.1.is_finite()) {
+            let left = self.left(*ups, clock).unwrap_or(0.) / whole.max(f32::EPSILON);
+            match out.iter_mut().find(|c| c.0 == *ups) {
+                Some(own) => own.1 *= left,
+                None => out.push((*ups, left)),
+            }
+        }
+        out
+    }
+
+    fn from(
+        net: &Net,
+        mishap: Option<Mishap>,
+        mut upset: Upset,
+        before: &Self,
+        charge: Vec<(usize, f32)>,
+        clock: f32,
+        wait: f32,
+    ) -> Self {
+        let (state, loads) = net.course(&mut upset);
         let mut turns: Vec<Turn> = Vec::with_capacity(net.nodes.len());
         let mut seen = vec![0usize; net.nodes.len() + 2];
         for i in 0..net.nodes.len() {
@@ -158,22 +191,40 @@ impl Tale {
             let at = wait + step.saturating_sub(1) as f32 * STEP + place as f32 * APART;
             turns.push(Turn { at, from, to });
         }
-        let loads = net.loads(&upset, &state);
-        let batteries = net
-            .on_battery(&upset, &state)
-            .into_iter()
-            .filter_map(|ups| Some((ups, net.minutes_of(ups, loads[ups])?, wait)))
-            .collect();
+        let (mut batteries, mut at_most) = (Vec::new(), Vec::new());
+        for ups in net.on_battery(&upset, &state) {
+            let left = charge.iter().find(|c| c.0 == ups).map_or(1., |c| c.1);
+            match net.minutes_of(ups, loads[ups]) {
+                Some(Lasts::For(minutes)) => batteries.push((ups, minutes * left, wait)),
+                Some(Lasts::AtMost(minutes)) => {
+                    batteries.push((ups, minutes * left, wait));
+                    at_most.push(ups);
+                }
+                Some(Lasts::Unknown { .. }) => batteries.push((ups, f32::INFINITY, wait)),
+                None => {}
+            }
+        }
+        // What is not written down is taken for the worst, and what stops only then may stop.
+        let mut open = Vec::new();
+        if net.is_open {
+            let world = World { worst: true, ..upset.world };
+            let (worst, _) = net.course(&mut Upset { world, ..upset.clone() });
+            open.extend((0..net.nodes.len()).filter(|i| state.up[*i] && !worst.up[*i]));
+        }
         Self {
             mishap,
             upset,
             state,
             turns,
             batteries,
+            at_most,
+            charge,
+            open,
             again: false,
             waking: false,
             mended: Vec::new(),
             cut: Vec::new(),
+            offline: Vec::new(),
             cut_people: Vec::new(),
         }
     }
@@ -209,7 +260,8 @@ impl Tale {
         }
         let mut upset = self.upset.clone();
         upset.empty.extend(gone);
-        Some(Self { again: true, ..Self::from(net, self.mishap, upset, self, clock, 0.1) })
+        let charge = self.charge_at(clock);
+        Some(Self { again: true, ..Self::from(net, self.mishap, upset, self, charge, clock, 0.1) })
     }
 
     /// Minutes left on a battery that is in use.
@@ -330,28 +382,41 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
         Mishap::Storm => "Lightning struck at the end of the street.".into(),
     };
     let stopped = tale.stopped(net, clock);
-    let gear: Vec<String> = stopped
-        .iter()
-        .filter(|(_, n)| matches!(n.kind, Kind::Gear { .. } | Kind::Ups { .. }))
-        .map(|(i, _)| lower(*i))
-        .collect();
+    let of = |ups: bool| -> Vec<String> {
+        let is = |n: &Node| {
+            if ups { matches!(n.kind, Kind::Ups { .. }) } else { matches!(n.kind, Kind::Gear { .. }) }
+        };
+        stopped.iter().filter(|(_, n)| is(n)).map(|(i, _)| lower(*i)).collect()
+    };
+    // What gives power is no device that anybody counts, and is named where it is all there is.
+    let gear = Some(of(false)).filter(|all| !all.is_empty()).unwrap_or_else(|| of(true));
     let services = stopped.iter().filter(|(i, _)| net.counts_as_service(*i)).count();
     let people = stopped.iter().filter(|(_, n)| matches!(n.kind, Kind::Person(_))).count();
     let mut then = Vec::new();
+    for ups in &tale.upset.tripped {
+        then.push(format!(
+            "{} gives out, because more hangs on it than it can carry.",
+            capital(&lower(*ups))
+        ));
+    }
     for (ups, _, _) in &tale.batteries {
         let minutes = tale.left(*ups, clock).unwrap_or(0.);
-        let minutes = crate::lasts::whole(minutes);
-        then.push(format!(
-            "{} holds for {} more {}.",
-            capital(&lower(*ups)),
-            if minutes == 0 { "no".into() } else { minutes.to_string() },
-            if minutes == 1 { "minute" } else { "minutes" }
-        ));
+        let name = capital(&lower(*ups));
+        then.push(if minutes.is_infinite() {
+            format!("{name} holds for a while. How long is not written down.")
+        } else {
+            let most = if tale.at_most.contains(ups) { "at most " } else { "" };
+            // Of a battery that is all but empty at the start, there is no whole minute to say.
+            match crate::lasts::whole(minutes) {
+                _ if minutes < 1. => format!("{name} holds for less than a minute."),
+                1 => format!("{name} holds for {most}one more minute."),
+                n => format!("{name} holds for {most}{n} more minutes."),
+            }
+        });
     }
     let with = |n: usize| format!("{} {}", count(n), if n == 1 { "service" } else { "services" });
     // Where nobody is written down, the things say who would notice.
-    let offline = || offline_words(net, tale).filter(|_| people == 0 && clock >= ARRIVES);
-    let offline = cut_words(net, tale).filter(|_| clock >= ARRIVES).or_else(offline);
+    let offline = cut_words(net, tale).filter(|_| clock >= ARRIVES);
     let hosts: Vec<String> = stopped
         .iter()
         .filter(|(i, n)| matches!(n.kind, Kind::Service(_)) && !net.counts_as_service(*i))
@@ -366,7 +431,8 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
             capital(&list(&hosts)),
             if hosts.len() == 1 { "stops" } else { "stop" }
         )),
-        (0, 0) if tale.batteries.is_empty() && offline.is_some() => {}
+        // The worst that is true is said, and somebody who is cut off has lost something.
+        (0, 0) if offline.is_some() => {}
         (0, 0) if other_supplies(net, tale) > 0 && is_strip(net, tale) => {
             then.push("It goes on from its other input.".into())
         }
@@ -395,7 +461,27 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
         (n, s) => then.push(format!("{} devices go dark, and {} with them.", capital(&count(n)), with(s))),
     }
     then.extend(offline);
+    if clock >= ARRIVES {
+        then.extend(open_words(net, tale));
+    }
     Words { what, then: then.join(" ") }
+}
+
+/// What may have stopped as well, for all that is written down.
+fn open_words(net: &Net, tale: &Tale) -> Option<String> {
+    let services = tale.open.iter().filter(|i| net.counts_as_service(**i));
+    let names: Vec<String> = services.map(|i| named(&net.nodes[*i].name)).collect();
+    match names.as_slice() {
+        [] => None,
+        [one] => Some(format!("Whether {one} goes on is not known: something about it is not written down.")),
+        [a, b] => {
+            Some(format!("Whether {a} and {b} go on is not known: something about them is not written down."))
+        }
+        more => Some(format!(
+            "Whether {} more services go on is not known: something about them is not written down.",
+            count(more.len())
+        )),
+    }
 }
 
 /// "Two plugs of the server are out.", when more than one is.
@@ -437,22 +523,26 @@ fn is_strip(net: &Net, tale: &Tale) -> bool {
     net.leads.get(lead).is_some_and(|l| net.nodes[l.to].kind == Kind::Strip)
 }
 
-/// "The till and the camera are cut off." When the line itself is gone, all of it is, and that
-/// says nothing.
+/// "The till and the camera are cut off.", and what has only lost the internet apart from it.
 fn cut_words(net: &Net, tale: &Tale) -> Option<String> {
-    if tale.upset.broken.iter().any(|n| net.nodes.get(*n).is_some_and(|n| n.kind == Kind::Line)) {
-        return None;
-    }
-    let names: Vec<String> = tale.cut.iter().map(|i| named(&net.nodes[*i].name)).collect();
-    Some(match names.len() {
-        0 => return None,
-        1 => format!("{} is cut off.", capital(&names[0])),
-        2..=4 => format!("{} are cut off.", capital(&list(&names))),
-        n => {
-            let more = [names[..3].to_vec(), vec![format!("{} more", count(n - 3))]].concat();
-            format!("{} devices are cut off: {}.", capital(&count(n)), list(&more))
-        }
-    })
+    let said = |of: &[usize], what: &str| {
+        let names: Vec<String> = of.iter().map(|i| named(&net.nodes[*i].name)).collect();
+        Some(match names.len() {
+            0 => return None,
+            1 => format!("{} is {what}.", capital(&names[0])),
+            2..=4 => format!("{} are {what}.", capital(&list(&names))),
+            n => {
+                let more = [names[..3].to_vec(), vec![format!("{} more", count(n - 3))]].concat();
+                format!("{} devices are {what}: {}.", capital(&count(n)), list(&more))
+            }
+        })
+    };
+    let is_line = |n: &usize| net.nodes.get(*n).is_some_and(|n| n.kind == Kind::Line);
+    // With the line itself all of it is gone, and what they are says more than their names.
+    let kinds = tale.upset.broken.iter().any(is_line).then(|| offline_words(net, tale)).flatten();
+    let offline = kinds.or_else(|| said(&tale.offline, "without internet"));
+    let all: Vec<String> = [said(&tale.cut, "cut off"), offline].into_iter().flatten().collect();
+    (!all.is_empty()).then(|| all.join(" "))
 }
 
 /// "The till, two computers and the camera are offline."
@@ -606,7 +696,8 @@ pub fn advice(net: &Net, tale: &Tale) -> Option<Advice> {
     // Only worth saying when it would have gone on.
     let tried = net.moved(device, ups);
     // Without a word about what it draws, nobody can say how long.
-    let minutes = tried.minutes(ups, &tale.upset).filter(|m| *m >= 1.).map(crate::lasts::whole);
+    let lasts = tried.minutes_of(ups, tried.load(ups, &tale.upset));
+    let minutes = lasts.and_then(Lasts::minutes).filter(|m| *m >= 1.).map(crate::lasts::whole);
     let lasts = match minutes {
         Some(1) => ", for one minute without power".to_owned(),
         Some(minutes) => format!(", for {minutes} minutes without power"),

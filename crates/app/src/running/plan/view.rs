@@ -511,7 +511,7 @@ impl Plan {
             self.weights = Rc::new(Weights::new(&self.design, &Arc::default()).unwrap_or_default());
         }
         match self.weights.all.first() {
-            Some((thing, ..)) => self.ask(*thing, cx),
+            Some(own) => self.ask(own.thing, cx),
             None => {
                 self.say("Nothing here hangs on anything yet. Say what runs where first.", Tone::Info, cx)
             }

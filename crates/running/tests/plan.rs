@@ -169,7 +169,7 @@ fn asked_what_stops_it_says_when_and_who_misses_what() {
 fn what_carries_the_most_is_known_in_both_directions() {
     let design = Design::new(&examples::office());
     let weights = Weights::new(&design, &Arc::new(AtomicBool::new(false))).unwrap();
-    assert_eq!(&*design.things[weights.all[0].0].name, "Wall sockets");
+    assert_eq!(&*design.things[weights.all[0].thing].name, "Wall sockets");
     let (cloud, base, host) = (at(&design, "Nextcloud"), at(&design, "PostgreSQL"), at(&design, "Host 2"));
     assert!(weights.up(base).unwrap().contains(&cloud));
     assert!([base, host].iter().all(|i| weights.down(cloud).unwrap().contains(i)));
@@ -529,7 +529,7 @@ fn what_a_switch_cuts_off_is_the_same_wherever_it_is_said() {
     let net = Net::new(&document);
     let node = net.named("dist-1").unwrap();
     let calm = Tale::calm(&net);
-    let tale = Tale::happen(&net, Mishap::Coffee(node), 0., &calm).and_cut(&net, &Ways::new(&document));
+    let tale = Tale::happen(&net, Mishap::Coffee(node), 0., &calm).and_cut(&net, &Ways::new(&document, &net));
     let said = words(&net, &tale, 60.);
     assert!(said.then.contains("he till, the printer") && !said.then.contains("Nothing"), "{}", said.then);
     assert!(!tale.goes_on(net.people[0].node, 60.));
@@ -537,7 +537,8 @@ fn what_a_switch_cuts_off_is_the_same_wherever_it_is_said() {
     let mut some = 0;
     for (name, make) in nexmap_running::sizes::ALL.iter().filter(|s| !s.0.starts_with('8')) {
         let document = make();
-        let (design, net, ways) = (Design::new(&document), Net::new(&document), Ways::new(&document));
+        let (design, net) = (Design::new(&document), Net::new(&document));
+        let ways = Ways::new(&document, &net);
         let calm = Tale::calm(&net);
         for (node, own) in net.nodes.iter().enumerate().take(120) {
             let Some(id) = own.device.clone() else { continue };
@@ -549,8 +550,10 @@ fn what_a_switch_cuts_off_is_the_same_wherever_it_is_said() {
                 all.sort();
                 all
             };
-            let plan = ids(ask.cut.iter().map(|i| design.things[*i].key.device().cloned()).collect());
-            let rooms = ids(tale.cut.iter().map(|i| net.nodes[*i].device.clone()).collect());
+            let lost = ask.cut.iter().chain(&ask.offline);
+            let plan = ids(lost.map(|i| design.things[*i].key.device().cloned()).collect());
+            let lost = tale.cut.iter().chain(&tale.offline);
+            let rooms = ids(lost.map(|i| net.nodes[*i].device.clone()).collect());
             // What stands in the plan and in no room, such as a patch panel, is left out there.
             assert!(
                 rooms.iter().all(|r| plan.contains(r) || design.at(&Key::Device(r.clone())).is_none()),
@@ -589,7 +592,9 @@ fn a_design_has_as_many_services_wherever_they_are_counted() {
         );
         let ask = Ask::new(&design, &[Key::Mains]).unwrap();
         let (now, later, on) = ask.count(&design);
-        assert_eq!(now + later + on, tally.services, "{name}");
+        let planned = (0..design.things.len()).filter(|i| design.is_planned(*i) && !design.is_off(*i));
+        let planned = planned.filter(|i| design.things[*i].is == Is::Service).count();
+        assert_eq!(now + later + on + ask.unsure(&design) + planned, tally.services, "{name}");
     }
     assert!(folded > 1, "{folded}");
 }

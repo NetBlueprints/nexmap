@@ -463,7 +463,8 @@ fn how_long_it_takes() {
             println!("   {what}: {:.0?}", t.elapsed())
         };
         timed("net", &mut || drop(Net::new(&doc)));
-        timed("ways", &mut || drop(Ways::new(&doc)));
+        let net = Net::new(&doc);
+        timed("ways", &mut || drop(Ways::new(&doc, &net)));
         timed("plan", &mut || drop(Design::new(&doc)));
         timed("facts", &mut || drop(Facts::read(&doc)));
         let design = Design::new(&doc);
@@ -557,7 +558,7 @@ fn odd_numbers_do_no_harm() {
                 let _ = s.words(&facts);
             }
             let calm = Tale::calm(&net);
-            let tale = Tale::happen(&net, Mishap::Outage, 0., &calm).and_cut(&net, &Ways::new(&doc));
+            let tale = Tale::happen(&net, Mishap::Outage, 0., &calm).and_cut(&net, &Ways::new(&doc, &net));
             let _ = tale::words(&net, &tale, 60.);
             let _ = nexmap_export::viewer::html(&doc, &Default::default());
         }

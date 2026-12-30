@@ -714,13 +714,16 @@ fn keys(b: &Broken) -> Vec<Key> {
 /// What the app says. This is the one place to change when it has a third answer.
 fn app(p: &Plan, design: &Design, b: &Broken) -> Option<Ends> {
     let ask = Ask::whole(design, &keys(b))?;
+    let is_open = |i: usize| ask.unknown.iter().any(|u| u.0 == i);
     let end = |key: Key| match design.at(&key) {
         Some(i) if design.is_off(i) => End::Off,
+        Some(i) if is_open(i) => End::NotKnown,
+        Some(i) if ask.end(i) == nexmap_running::lasts::SOMETIME => End::Later,
         Some(i) if ask.end(i).is_finite() => End::Stops(f64::from(ask.end(i))),
         _ => End::GoesOn,
     };
     let cut = |i: usize| match design.at(&Key::Device(id('d', i))) {
-        Some(at) if ask.cut.contains(&at) => End::Stops(0.),
+        Some(at) if ask.cut.contains(&at) || ask.offline.contains(&at) => End::Stops(0.),
         _ => End::GoesOn,
     };
     Some(Ends {
@@ -1288,7 +1291,6 @@ const PLAIN: Has = Has {
 };
 
 #[test]
-#[ignore = "the app has no third answer yet"]
 fn three_answers() {
     let kinds = [
         ("all recorded", PLAIN),

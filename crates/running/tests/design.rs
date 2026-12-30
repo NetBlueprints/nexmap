@@ -192,8 +192,8 @@ fn two_supplies_on_two_feeds_outlive_either() {
     // Each strip carries half of it, and the one that is left all of it.
     let rest = Upset::default();
     let at = |name: &str| net.named(name).unwrap();
-    assert!((net.load(at("Left"), &rest) - 150.).abs() < 0.1);
-    assert!((net.load(at("Right"), &broken(&net, &["Left"])) - 100.).abs() < 0.1);
+    assert!((net.load(at("Left"), &rest).watts - 150.).abs() < 0.1);
+    assert!((net.load(at("Right"), &broken(&net, &["Left"])).watts - 100.).abs() < 0.1);
 }
 
 #[test]
@@ -221,6 +221,10 @@ fn a_rack_with_two_feeds_is_read_as_it_is_drawn() {
     add(9, "pdu-1u", "PDU B", PowerFeed::B, 0.);
     add(12, "server-1u", "Host", PowerFeed::Both, 200.);
     add(14, "sw-48", "Switch", PowerFeed::A, 80.);
+    for ups in ["UPS A", "UPS B"] {
+        let id = doc.devices.iter().find(|d| d.name == ups).unwrap().id.clone();
+        doc.devices.update(id.as_str(), |d| d.battery_wh = Some(900.));
+    }
     let net = Net::new(&doc);
     assert_eq!(stops(&net, &["PDU A"]), ["Switch"]);
     assert_eq!(stops(&net, &["PDU B"]), Vec::<String>::new());
@@ -281,7 +285,7 @@ fn a_battery_that_takes_over_lasts_less_than_it_would_have() {
     // 50 W from each for an hour, and then 100 W from the 50 Wh that are left.
     let minutes: Vec<f32> = outcome.batteries.iter().map(|b| b.1.round()).collect();
     assert_eq!(minutes, [60., 90.]);
-    assert_eq!(outcome.words(&net), "1 device stops after 60 minutes, and 2 devices after 90 minutes.");
+    assert_eq!(outcome.words(&net), "1 device stops after 90 minutes.");
 }
 
 #[test]

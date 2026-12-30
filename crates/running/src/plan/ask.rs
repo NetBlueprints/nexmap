@@ -10,8 +10,9 @@ use std::{
 
 use super::design::{Design, Is, Key};
 use crate::{
-    cut::Ways,
-    net::Upset,
+    cut::{Cut, Ways},
+    lasts::{SOMETIME, after},
+    net::{Doubt, Root, Status, Upset},
     what_if::{Fate, Outcome, what_if},
 };
 
@@ -30,10 +31,36 @@ pub struct Ask {
     /// Batteries that are used, and how many minutes each lasts.
     pub batteries: Vec<(usize, f32)>,
     pub minute: f32,
-    /// What runs on at once and has lost its way out or to the rest. See [`Self::and_cut`].
+    /// What runs on at once and has lost its way out and to the rest. See [`Self::and_cut`].
     pub cut: Vec<usize>,
+    /// What has only lost the internet at once, and still reaches the rest.
+    pub offline: Vec<usize>,
+    /// Devices that lose either of these later, when a battery is empty, and when.
+    pub cut_later: Vec<(f32, usize)>,
     /// People who notice only that.
     pub cut_people: Vec<usize>,
+    /// Services out on the internet that go on, and that nobody here reaches any more.
+    pub away: Vec<usize>,
+    /// What may stop, or not, with what is not written down about it.
+    pub unknown: Vec<(usize, Doubt)>,
+    /// What stops when a battery is empty of which nobody knows the time does so within that many
+    /// minutes.
+    pub at_most: Option<f32>,
+    /// What gives out because more hangs on it than it can carry.
+    pub tripped: Vec<usize>,
+    /// Services that go on in another place than usual, and what that is.
+    pub moved: Vec<(usize, usize)>,
+}
+
+/// Something that is not written down, in words, and where to write it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsaid {
+    pub words: String,
+    pub doubt: Doubt,
+    /// The thing to fill it in at.
+    pub at: Option<usize>,
+    /// What hangs on it.
+    pub which: Vec<usize>,
 }
 
 /// A moment at which something stops.
@@ -50,9 +77,15 @@ fn nodes(design: &Design, things: &[usize]) -> HashSet<usize> {
         // The internet is gone when every line is, and what runs out there is out of reach.
         let lines = design.things.iter().enumerate().filter(|(_, t)| t.is == Is::Line);
         out.extend(lines.filter_map(|(i, _)| design.node(i)));
-        out.extend(design.children(*thing).iter().filter_map(|i| design.node(*i)));
+        // What stands for the internet has no node of its own.
+        out.extend(design.node(*thing));
     }
     out
+}
+
+fn upset(design: &Design, things: &[usize]) -> Upset {
+    let is_out = |i: &usize| design.things.get(*i).is_some_and(|t| t.key == Key::Internet);
+    Upset { broken: nodes(design, things), no_internet: things.iter().any(is_out), ..Upset::default() }
 }
 
 fn ends_of(design: &Design, outcome: &Outcome) -> Vec<f32> {
@@ -78,8 +111,7 @@ impl Ask {
         if at.is_empty() {
             return None;
         }
-        let upset = Upset { broken: nodes(design, &at), ..Upset::default() };
-        let outcome = what_if(&design.net, &upset);
+        let outcome = what_if(&design.net, &upset(design, &at));
         let mut ends = ends_of(design, &outcome);
         at.iter().for_each(|i| ends[*i] = 0.);
         let is_less = |i: &usize| design.node(*i).and_then(|n| outcome.fates.get(n)) == Some(&Fate::Less);
@@ -96,31 +128,80 @@ impl Ask {
                 .iter()
                 .filter_map(|(node, minutes)| Some((design.thing_of(*node)?, *minutes)))
                 .collect(),
+            unknown: (0..design.things.len())
+                .filter(|i| !at.contains(i))
+                .filter_map(|i| match outcome.fates.get(design.node(i)?)? {
+                    Fate::NotKnown(doubt) => Some((i, *doubt)),
+                    _ => None,
+                })
+                .collect(),
+            at_most: outcome.at_most,
+            tripped: outcome.tripped.iter().filter_map(|n| design.thing_of(*n)).collect(),
+            moved: outcome
+                .moved
+                .iter()
+                .filter_map(|(n, to)| {
+                    let to = match to {
+                        Root::Device(machine) => design.thing_of(*machine)?,
+                        Root::Outside => design.at(&Key::Internet)?,
+                        _ => return None,
+                    };
+                    Some((design.thing_of(*n)?, to))
+                })
+                .filter(|(own, _)| ends[*own] > 0.)
+                .collect(),
             ends,
             at,
             minute: 0.,
             cut: Vec::new(),
+            offline: Vec::new(),
+            cut_later: Vec::new(),
             cut_people: Vec::new(),
+            away: Vec::new(),
         })
     }
 
-    /// The same, with what is cut off by it.
+    /// The same, with what is cut off by it, at once and as the batteries run out.
     pub fn and_cut(mut self, design: &Design, ways: &Ways) -> Self {
-        // What stops with it passes nothing on either.
-        let down = design.things.iter().enumerate().filter(|(i, _)| self.end(*i) <= 0. || design.is_off(*i));
-        let mut cut = ways.without(down.filter_map(|(_, t)| t.key.device()), &HashSet::new());
-        let before = ways.dark(&design.net);
-        cut.devices.retain(|id| !before.devices.contains(id));
-        cut.people.retain(|id| !before.people.contains(id));
-        let at = |key: Key| design.at(&key).filter(|i| self.end(*i) > 0. && !design.is_off(*i));
-        let mut devices: Vec<usize> = cut.devices.into_iter().filter_map(|id| at(Key::Device(id))).collect();
-        let people = cut.people.into_iter().filter_map(|id| at(Key::Person(id)));
-        let mut people: Vec<usize> = people.filter(|i| !self.end(*i).is_finite()).collect();
-        for all in [&mut devices, &mut people] {
-            all.sort_unstable();
-            all.dedup();
+        let ends = self.ends.clone();
+        let end = |i: usize| ends.get(i).copied().unwrap_or(f32::INFINITY);
+        let mut times: Vec<f32> = self.ends.iter().copied().filter(|e| e.is_finite() && *e > 0.).collect();
+        times.push(0.);
+        times.sort_by(f32::total_cmp);
+        times.dedup();
+        let mut known: HashSet<usize> = HashSet::new();
+        for time in times {
+            // What stops with it passes nothing on either.
+            let is_down = |i: usize| end(i) <= time || design.is_off(i);
+            let down = |n: usize| design.thing_of(n).is_some_and(is_down);
+            let Cut { devices, people } = ways.without(&design.net, &down, &HashSet::new());
+            let at = |n: usize| design.thing_of(n).filter(|i| !is_down(*i));
+            let mut devices: Vec<usize> = devices.into_iter().filter_map(at).collect();
+            devices.sort_unstable();
+            devices.dedup();
+            devices.retain(|i| known.insert(*i));
+            if time <= 0. {
+                let people = people.into_iter().filter_map(at);
+                self.cut_people = people.filter(|i| !end(*i).is_finite()).collect();
+                self.cut_people.sort_unstable();
+                self.cut_people.dedup();
+                let rest = design.net.main_part(&down, &HashSet::new());
+                let stays = |i: &usize| design.node(*i).is_some_and(|n| rest.contains(&n));
+                (self.offline, self.cut) = devices.into_iter().partition(stays);
+                if design.net.is_shut(&down) {
+                    let out = |i: &usize| {
+                        let thing = &design.things[*i];
+                        thing.is == Is::Service && design.things[design.machine(*i)].key == Key::Internet
+                    };
+                    let goes_on = |i: &usize| !is_down(*i) && !end(*i).is_finite();
+                    self.away = (0..design.things.len()).filter(|i| out(i) && goes_on(i)).collect();
+                }
+            } else {
+                // Those that stop later all the same are told as that.
+                let stay = devices.into_iter().filter(|i| !end(*i).is_finite());
+                self.cut_later.extend(stay.map(|i| (time, i)));
+            }
         }
-        (self.cut, self.cut_people) = (devices, people);
         self
     }
 
@@ -128,7 +209,7 @@ impl Ask {
     pub fn whole(design: &Design, broken: &[Key]) -> Option<Self> {
         let ask = Self::new(design, broken)?;
         Some(match &design.document {
-            Some(document) => ask.and_cut(design, &Ways::new(document)),
+            Some(document) => ask.and_cut(design, &Ways::new(document, &design.net)),
             None => ask,
         })
     }
@@ -144,39 +225,230 @@ impl Ask {
         all.filter(|(i, t)| matches!(t.is, Is::Machine(_)) && self.end(*i).is_finite()).count()
     }
 
-    /// "5 services and one device stop with it, and 3 devices are cut off." Whoever says it in a
-    /// sentence takes it from here.
+    /// Everybody who notices, by how many they are.
+    pub fn noticing(&self, design: &Design) -> u32 {
+        let all = design.things.iter().enumerate().filter(|(i, _)| !self.is_broken(*i) && self.notices(*i));
+        all.map(|(_, t)| if let Is::People(n) = t.is { n } else { 0 }).fold(0, u32::saturating_add)
+    }
+
+    /// Services that may stop or not.
+    pub fn unsure(&self, design: &Design) -> usize {
+        self.unknown.iter().filter(|(i, _)| design.things[*i].is == Is::Service).count()
+    }
+
+    /// The answer, wherever it is given: the worst that is true, and then what is not known.
+    /// "5 services and one device stop with it, and 3 devices are cut off."
     pub fn sentence(&self, design: &Design) -> String {
+        if let Some(why) = self.off_already(design) {
+            return why;
+        }
+        let mut said = self.certain(design);
+        let missing = design.missing();
+        if let Some(open) = self.open_words(design) {
+            said = format!("{said} {open}");
+        }
+        missing.map_or(said.clone(), |why| format!("{said} {why}"))
+    }
+
+    fn certain(&self, design: &Design) -> String {
         let (now, later, _) = self.count(design);
         let (services, dark, cut) = (now + later, self.dark(design), self.cut.len());
+        let cut_later = self.cut_later.len();
         let some = |n: usize, one: &str| match n {
             0 => None,
             1 => Some(format!("one {one}")),
             n => Some(format!("{n} {one}s")),
         };
-        let missing = design.missing();
-        if let Some(why) = self.off_already(design) {
-            return why;
-        }
+        let is = |n: usize| if n == 1 { "is" } else { "are" };
+        let missing = design.missing().is_some();
         let what: Vec<String> =
             [some(services, "service"), some(dark, "device")].into_iter().flatten().collect();
-        let mut said = String::new();
+        let mut parts: Vec<String> = Vec::new();
         if !what.is_empty() {
-            let least = if missing.is_some() { "at least " } else { "" };
+            let least = if missing { "at least " } else { "" };
             let verb = if services + dark == 1 { "stops" } else { "stop" };
             let with = if self.at.len() == 1 { "it" } else { "them" };
-            said = format!("{least}{} {verb} with {with}", what.join(" and "));
-            said[..1].make_ascii_uppercase();
+            parts.push(format!("{least}{} {verb} with {with}", what.join(" and ")));
         }
-        let is = if cut == 1 { "is" } else { "are" };
-        said = match (said.is_empty(), some(cut, "device")) {
-            (true, None) if missing.is_some() => "Nothing else stops, as far as is written down.".into(),
-            (true, None) => "Nothing else stops.".into(),
-            (true, Some(cut)) => format!("Nothing stops, but {cut} {is} cut off."),
-            (false, None) => format!("{said}."),
-            (false, Some(cut)) => format!("{said}, and {cut} {is} cut off."),
+        let mut lost: Vec<String> = Vec::new();
+        lost.extend(some(cut, "device").map(|n| format!("{n} {} cut off", is(cut))));
+        let offline = self.offline.len();
+        lost.extend(some(offline, "device").map(|n| {
+            let n =
+                if cut > 0 { n.replace(" devices", " more").replace("one device", "one more") } else { n };
+            format!("{n} {} without internet", is(offline))
+        }));
+        let nothing_yet = parts.is_empty() && lost.is_empty();
+        lost.extend(some(cut_later, "device").map(|n| {
+            let n = if nothing_yet {
+                n
+            } else {
+                n.replace(" devices", " more").replace("one device", "one more")
+            };
+            format!("{n} {} cut off later", is(cut_later))
+        }));
+        if parts.is_empty() && !lost.is_empty() {
+            lost[0] = format!("nothing stops, but {}", lost[0]);
+        }
+        parts.extend(lost);
+        let people = self.noticing(design);
+        if parts.is_empty() {
+            return match (people, self.unknown.is_empty(), missing) {
+                (0, true, false) => "Nothing else stops.".into(),
+                // Not that nothing stops: that is not known.
+                (0, false, _) => "Nothing is sure to stop.".into(),
+                (0, true, true) => "Nothing else stops, as far as is written down.".into(),
+                (1, ..) => "Nothing else stops, but one person notices.".into(),
+                (n, ..) => format!("Nothing else stops, but {n} people notice."),
+            };
+        }
+        let last = parts.pop().unwrap_or_default();
+        let mut said = match parts.len() {
+            0 => format!("{last}."),
+            _ => format!("{}, and {last}.", parts.join(", ")),
         };
-        missing.map_or(said.clone(), |why| format!("{said} {why}"))
+        said[..1].make_ascii_uppercase();
+        said
+    }
+
+    /// "Of 2 services it is not known." with why, where that is one thing.
+    pub fn open_words(&self, design: &Design) -> Option<String> {
+        if self.unknown.is_empty() {
+            return None;
+        }
+        let all = || self.unknown.iter().map(|u| u.0);
+        let mut own: Vec<usize> = all().filter(|i| design.things[*i].is == Is::Service).collect();
+        if own.is_empty() {
+            own = all().collect();
+        }
+        let what = match own.as_slice() {
+            [one] => design.things[*one].name.to_string(),
+            [a, b] => format!("{} and {}", design.things[*a].name, design.things[*b].name),
+            more if design.things[more[0]].is == Is::Service => format!("{} more services", more.len()),
+            more => format!("{} more", more.len()),
+        };
+        let goes = if own.len() == 1 { "goes" } else { "go" };
+        let why = self.unsaid(design);
+        let why = match why.as_slice() {
+            [one] => one.words.clone(),
+            all => format!("{} things about that are not written down.", all.len()),
+        };
+        Some(format!("Whether {what} {goes} on is not known: {}", lower_first(&why)))
+    }
+
+    /// What is not written down and leaves part of the answer open, what the most hangs on first.
+    pub fn unsaid(&self, design: &Design) -> Vec<Unsaid> {
+        let mut out: Vec<Unsaid> = Vec::new();
+        for (thing, doubt) in &self.unknown {
+            match out.iter_mut().find(|u| u.doubt == *doubt) {
+                Some(own) => own.which.push(*thing),
+                None => out.push(design.unsaid(*doubt, *thing)),
+            }
+        }
+        out.sort_by_key(|u| std::cmp::Reverse(u.which.len()));
+        out
+    }
+
+    /// What else there is to say, a sentence each: what moves, what nobody here reaches, what
+    /// gives out, and what is only planned.
+    pub fn notes(&self, design: &Design) -> Vec<String> {
+        let name = |i: usize| design.things[i].name.to_string();
+        let mut out = Vec::new();
+        for ups in &self.tripped {
+            out.push(format!("{} gives out: more hangs on it then than it can carry.", name(*ups)));
+        }
+        let mut to: Vec<(usize, Vec<String>)> = Vec::new();
+        for (own, machine) in self.moved.iter().filter(|(i, _)| design.things[*i].is == Is::Service) {
+            match to.iter_mut().find(|t| t.0 == *machine) {
+                Some(all) => all.1.push(name(*own)),
+                None => to.push((*machine, vec![name(*own)])),
+            }
+        }
+        for (machine, all) in to {
+            let verb = if all.len() == 1 { "moves" } else { "move" };
+            out.push(format!("{} {verb} to {}.", listed(&all, 3), name(machine)));
+        }
+        if !self.away.is_empty() {
+            let all: Vec<String> = self.away.iter().map(|i| name(*i)).collect();
+            let (verb, them) = if all.len() == 1 { ("runs", "it") } else { ("run", "them") };
+            out.push(format!("{} {verb}, but nobody here reaches {them}.", listed(&all, 3)));
+        }
+        if let Some(most) = self.at_most.filter(|_| self.ends.contains(&SOMETIME)) {
+            out.push(format!("The battery is empty {} at most.", after(most)));
+        }
+        let planned = |i: &usize| {
+            let node = design.node(*i);
+            !self.is_broken(*i)
+                && design.things[*i].is == Is::Service
+                && self.end(*i).is_finite()
+                && node.is_some_and(|n| design.net.status[n] == Status::Planned)
+        };
+        match (0..design.things.len()).filter(planned).count() {
+            0 => {}
+            1 => out.push("One service that is only planned would stop too.".into()),
+            n => out.push(format!("{n} services that are only planned would stop too.")),
+        }
+        // Whatever they need, nobody has said, so they are among those that go on.
+        let is_bare = |i: &usize| {
+            let own = &design.things[*i];
+            own.is == Is::Service
+                && design.says_nothing(*i)
+                && !self.end(*i).is_finite()
+                && !design.is_off(*i)
+        };
+        let unknown = |i: &usize| self.unknown.iter().any(|u| u.0 == *i);
+        let (now, later, on) = self.count(design);
+        if now + later > 0 && on > 0 {
+            let all =
+                (0..design.things.len()).filter(|i| is_bare(i) && !unknown(i) && !design.is_planned(*i));
+            out.extend(match all.count() {
+                0 => None,
+                1 => Some("Of what goes on, one has nothing written down about what it needs.".to_owned()),
+                n => Some(format!("Of what goes on, {n} have nothing written down about what they need.")),
+            });
+        }
+        out
+    }
+
+    /// When the services stop, where that is not all at once: "3 of them stop at once, and 2 when
+    /// the battery is empty."
+    pub fn timing(&self, design: &Design) -> Option<String> {
+        let mut when: Vec<(f32, usize)> =
+            self.moments(design).iter().filter(|m| m.services > 0).map(|m| (m.minute, m.services)).collect();
+        let last = when.pop()?;
+        let Some(first) = when.first().copied() else {
+            let one = last.1 == 1;
+            let whose = if one { "The service stops" } else { "The services stop" };
+            return (last.0 > 0.).then(|| format!("{whose} {}.", after(last.0)));
+        };
+        let between: usize = when.iter().skip(1).map(|w| w.1).sum();
+        let and = if between > 0 { format!(", {between} after that") } else { String::new() };
+        let first = format!("{} of the services stop {}", first.1, after(first.0));
+        Some(format!("{first}{and}, and {} {}.", last.1, after(last.0)))
+    }
+
+    /// Whether it takes nothing with it, touches nobody, and nothing about that is open.
+    pub fn is_nothing(&self, design: &Design) -> bool {
+        self.unknown.is_empty()
+            && self.cut.is_empty()
+            && self.offline.is_empty()
+            && self.cut_later.is_empty()
+            && self.cut_people.is_empty()
+            && self.away.is_empty()
+            && !(0..design.things.len()).any(|i| !self.is_broken(i) && self.end(i).is_finite())
+    }
+
+    /// How much hangs on what is asked about.
+    pub fn carries(&self, design: &Design) -> Carries {
+        let (now, later, _) = self.count(design);
+        Carries {
+            thing: self.at.first().copied().unwrap_or_default(),
+            services: now + later,
+            dark: self.dark(design),
+            lost: self.cut.len() + self.offline.len(),
+            offline: self.offline.len(),
+            people: self.noticing(design),
+        }
     }
 
     /// What to say of a question about what is off already.
@@ -221,10 +493,15 @@ impl Ask {
     }
 
     /// Services that stop by the minute that is shown, that stop later, and that go on. Those that
-    /// are off already are none of these.
+    /// are off already are none of these, and neither are those that are only planned and those of
+    /// which it is not known: see [`Self::unsure`].
     pub fn count(&self, design: &Design) -> (usize, usize, usize) {
         let asked = |i: usize| self.is_broken(i) || design.is_off(i);
-        let ends = design.things.iter().enumerate().filter(|(i, t)| t.is == Is::Service && !asked(*i));
+        let planned = |i: usize| design.is_planned(i);
+        let unknown: HashSet<usize> = self.unknown.iter().map(|u| u.0).collect();
+        let ends = design.things.iter().enumerate();
+        let ends =
+            ends.filter(|(i, t)| t.is == Is::Service && !asked(*i) && !planned(*i) && !unknown.contains(i));
         ends.fold((0, 0, 0), |(now, later, on), (i, _)| match self.end(i) {
             e if e <= self.minute => (now + 1, later, on),
             e if e.is_finite() => (now, later + 1, on),
@@ -256,15 +533,20 @@ impl Ask {
     pub fn back(&self, design: &Design) -> Vec<usize> {
         let depth = design.net.depth();
         let turn = |i: usize| design.node(i).and_then(|n| depth.get(n)).copied().unwrap_or(0);
-        let mut all: Vec<usize> = (0..design.things.len())
+        let mut all = self.gone(design);
+        let waited = self.waited_for(design, &all);
+        all.sort_by_key(|i| (!waited.contains(i), turn(*i), *i));
+        all
+    }
+
+    /// What has stopped and has to be started again.
+    fn gone(&self, design: &Design) -> Vec<usize> {
+        (0..design.things.len())
             .filter(|i| self.end(*i).is_finite() && !design.is_off(*i))
             .filter(|i| matches!(design.things[*i].is, Is::Service | Is::Host | Is::Machine(_)))
             .filter(|i| design.things[*i].folded.is_none())
             .filter(|i| !matches!(design.things[*i].key, Key::Internet | Key::Nowhere))
-            .collect();
-        let waited = self.waited_for(design, &all);
-        all.sort_by_key(|i| (!waited.contains(i), turn(*i), *i));
-        all
+            .collect()
     }
 
     /// The first of [`Self::back`]: those that others wait for. The rest comes back by itself,
@@ -283,6 +565,7 @@ impl Ask {
             let before = design.node(*own).map(|n| design.net.before(n)).unwrap_or_default();
             out.extend(before.into_iter().filter_map(|n| design.thing_of(n)));
         }
+        out.extend(all.iter().filter(|i| design.node(**i).is_some_and(|n| design.net.is_waited_for(n))));
         out.retain(|i| all.contains(i));
         // Whoever is waited for waits for others in turn, and they are in it by the same rule.
         out
@@ -316,11 +599,94 @@ impl Ask {
     }
 }
 
+/// How much hangs on one thing, in the one measure for all that lists what carries the most.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Carries {
+    pub thing: usize,
+    /// Services that stop with it, sooner or later.
+    pub services: usize,
+    /// Devices that stop with it.
+    pub dark: usize,
+    /// Devices that lose their way out or each other.
+    pub lost: usize,
+    /// Those of them that have only lost the internet.
+    pub offline: usize,
+    /// How many people notice.
+    pub people: u32,
+}
+
+impl Carries {
+    pub fn is_none(&self) -> bool {
+        self.services + self.dark + self.lost == 0 && self.people == 0
+    }
+
+    /// What stops the most comes first: services, then devices, then who notices.
+    pub fn rank(&self) -> impl Ord + use<> {
+        std::cmp::Reverse((self.services, self.dark.max(self.lost), self.people))
+    }
+
+    /// "7 stop, 8 cut off". Where no service stops, the devices that do are counted, and where
+    /// nothing does, the people.
+    pub fn words(&self) -> String {
+        let stop = if self.services > 0 { self.services } else { self.dark };
+        // Those that are cut off have no internet either.
+        let lost = if self.offline > 0 { "without internet" } else { "cut off" };
+        match (stop, self.lost) {
+            (0, 0) if self.people > 0 => format!("{} notice", self.people),
+            (n, 0) => format!("{n} stop"),
+            (0, n) => format!("{n} {lost}"),
+            (n, lose) => format!("{n} stop, {lose} {lost}"),
+        }
+    }
+}
+
+/// What something needs from among these, however many have to be there: "a or b", "a and b", and
+/// "two of a, b, c".
+pub fn need_words(names: &[String], least: u32) -> String {
+    const WORDS: [&str; 7] = ["none", "one", "two", "three", "four", "five", "six"];
+    let least = (least.max(1) as usize).min(names.len().max(1));
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [all @ .., last] if least == names.len() => format!("{} and {last}", all.join(", ")),
+        all if least == 1 => all.join(" or "),
+        all => {
+            let count = WORDS.get(least).map_or_else(|| least.to_string(), |w| (*w).to_owned());
+            format!("{count} of {}", all.join(", "))
+        }
+    }
+}
+
+/// Several needs in a row. Where one of them is a list itself, a stronger mark stands between.
+pub fn need_list(all: &[String]) -> String {
+    all.join(if all.iter().any(|n| n.contains(", ")) { "; " } else { ", " })
+}
+
+/// "A, B and C", or "A, B and 7 more"
+fn listed(names: &[String], most: usize) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [all @ .., last] if names.len() <= most => format!("{} and {last}", all.join(", ")),
+        all => format!("{} and {} more", all[..most - 1].join(", "), all.len() + 1 - most),
+    }
+}
+
+fn lower_first(text: &str) -> String {
+    // A name keeps its capital, and "No cable" is none.
+    let is_word = text.starts_with("No ") || text.starts_with("What ") || text.starts_with("Nobody ");
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) if is_word => first.to_lowercase().chain(chars).collect(),
+        _ => text.to_owned(),
+    }
+}
+
 /// How much each thing carries, worked out aside because it asks about every one of them.
 #[derive(Clone, Debug, Default)]
 pub struct Weights {
-    /// Each with the services that stop with it, and how many people notice, the most first.
-    pub all: Vec<(usize, usize, u32)>,
+    /// What anything hangs on, or anybody, the most first.
+    pub all: Vec<Carries>,
     /// By thing, those without which it stops.
     down: Vec<HashSet<usize>>,
     up: Vec<HashSet<usize>>,
@@ -333,6 +699,7 @@ impl Weights {
         let mut out =
             Self { all: Vec::with_capacity(count), down: vec![HashSet::new(); count], up: Vec::new() };
         out.up = vec![HashSet::new(); count];
+        let ways = design.document.as_ref().map(|d| Ways::new(d, &design.net));
         for at in 0..count {
             if stop.load(Ordering::Relaxed) {
                 return None;
@@ -342,23 +709,20 @@ impl Weights {
                 continue;
             }
             let Some(ask) = Ask::new(design, &[design.things[at].key.clone()]) else { continue };
-            let (mut services, mut people) = (0, 0u32);
-            for (i, thing) in design.things.iter().enumerate().filter(|(i, _)| *i != at) {
-                if ask.end(i).is_finite() {
-                    out.up[at].insert(i);
-                    out.down[i].insert(at);
-                    match thing.is {
-                        Is::Service => services += 1,
-                        Is::People(n) => people = people.saturating_add(n),
-                        _ => {}
-                    }
-                }
+            let ask = match &ways {
+                Some(ways) => ask.and_cut(design, ways),
+                None => ask,
+            };
+            for i in (0..count).filter(|i| *i != at && ask.end(*i).is_finite()) {
+                out.up[at].insert(i);
+                out.down[i].insert(at);
             }
-            if services > 0 || people > 0 {
-                out.all.push((at, services, people));
+            let own = Carries { thing: at, ..ask.carries(design) };
+            if !own.is_none() {
+                out.all.push(own);
             }
         }
-        out.all.sort_by_key(|(i, services, people)| (std::cmp::Reverse((*people, *services)), *i));
+        out.all.sort_by_key(|own| (own.rank(), own.thing));
         Some(out)
     }
 

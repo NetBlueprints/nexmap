@@ -367,8 +367,8 @@ fn agree(document: &Document, what: &str) {
         let both = facts.feeds.len() == 2;
         assert_eq!(well, both && goes == 0 && open.is_empty() && dark.is_empty(), "{what}: {}", said.fine);
         // Either it is said of the feed, or of the one thing that it is.
-        let told = tolls.all.iter().any(|t| said.things.contains(&t.thing) && t.dark >= goes);
-        let told = told || tolls.wide.iter().any(|w| w.name == said.name && w.dark == goes);
+        let told = tolls.all.iter().any(|t| said.things.contains(&t.thing) && t.how.dark >= goes);
+        let told = told || tolls.wide.iter().any(|w| w.name == said.name && w.how.dark == goes);
         assert!(told || goes == 0 || tolls.all.len() > 4, "{what}: {goes} go dark with feed {feed}");
     }
     assert!(tolls.wide.iter().all(|w| !w.words.is_empty()));
@@ -389,7 +389,12 @@ fn agree(document: &Document, what: &str) {
     for thing in design.things.iter().filter(|t| !matches!(t.is, Is::Service | Is::People(_))) {
         let Some(ask) = Ask::whole(&design, std::slice::from_ref(&thing.key)) else { continue };
         let (now, later, on) = ask.count(&design);
-        assert_eq!(now + later + on + quiet, services, "{what}: without {}", thing.name);
+        assert_eq!(
+            now + later + on + ask.unsure(&design) + quiet,
+            services,
+            "{what}: without {}",
+            thing.name
+        );
         let named = ask.back(&design).into_iter().chain(ask.cut.clone()).chain(ask.cut_people.clone());
         assert!(named.into_iter().all(|i| !off.contains(&i)), "{what}: without {}", thing.name);
         assert!(off.iter().all(|i| ask.is_broken(*i) || !ask.notices(*i)), "{what}: without {}", thing.name);
@@ -405,7 +410,7 @@ fn agree(document: &Document, what: &str) {
         assert!(!is_mains || ask.dark(&design) + off.len() >= dark.len(), "{what}");
     }
     let weights = Weights::new(&design, &Default::default()).unwrap();
-    assert!(weights.all.iter().all(|w| !off.contains(&w.0)), "{what}: {:?}", weights.all);
+    assert!(weights.all.iter().all(|w| !off.contains(&w.thing)), "{what}: {:?}", weights.all);
     assert!(powered > 0 || dark.is_empty() && open.is_empty(), "{what}");
 }
 

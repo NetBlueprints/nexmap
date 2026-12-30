@@ -99,7 +99,7 @@ fn say(doc: &Document, names: &[&str]) {
         } else {
             Mishap::Coffee(*one)
         };
-        let tale = Tale::happen(&net, mishap, 0., &calm).and_cut(&net, &Ways::new(doc));
+        let tale = Tale::happen(&net, mishap, 0., &calm).and_cut(&net, &Ways::new(doc, &net));
         println!("   rooms: {:?}", words(&net, &tale, 60.).then);
     }
 }
@@ -564,7 +564,6 @@ mod faults {
     }
 
     #[test]
-    #[ignore = "a load without watts is taken for none, and the battery for one without an end"]
     fn a_battery_with_an_unknown_load_is_not_said_to_hold() {
         let d = typed("core: switch\n  a: server\n    Shop: service\nUPS\n  a\n  core");
         let design = Design::new(&d);
@@ -573,7 +572,6 @@ mod faults {
     }
 
     #[test]
-    #[ignore = "the page answers nothing for the line itself"]
     fn the_page_does_not_say_that_nothing_stops_without_the_line() {
         let doc = nexmap_running::examples::office();
         let line = doc.devices.iter().position(|d| d.device_type == DeviceType::Isp).unwrap();
@@ -586,7 +584,6 @@ mod faults {
     }
 
     #[test]
-    #[ignore = "a way that starts nowhere counts as there"]
     fn somebody_without_a_device_misses_the_internet() {
         let mut d = typed("Internet > Router");
         person(&mut d, "Family", &[], &[Target::internet()]);
@@ -594,7 +591,6 @@ mod faults {
     }
 
     #[test]
-    #[ignore = "the internet is taken for reached where no cable is drawn"]
     fn what_needs_the_internet_misses_it_without_a_cable_drawn() {
         let mut d = typed("Internet > Router\nbox: server\n  Sync: service");
         let sync = svc(&d, "Sync");
@@ -603,7 +599,6 @@ mod faults {
     }
 
     #[test]
-    #[ignore = "the second of two counts for nothing when the way to it is not drawn"]
     fn the_second_name_server_counts_also_without_a_cable_drawn() {
         let d = typed(
             "core: switch\n  a: server\n    dns-1: service\n  c: server\n    Web: service, needs dns-1 or dns-2\nb: server\n  dns-2: service",
@@ -612,7 +607,6 @@ mod faults {
     }
 
     #[test]
-    #[ignore = "what is cut off is worked out from the links of the diagram alone"]
     fn a_switch_that_is_cabled_in_the_rack_cuts_off_what_hangs_on_it() {
         let mut d = Document::new("Rack");
         let sw = in_rack(&mut d, 14, "sw-48", "Switch", None, |_| {});
@@ -625,7 +619,6 @@ mod faults {
     }
 
     #[test]
-    #[ignore = "half of a load is counted that is whole in a power cut"]
     fn the_time_of_a_battery_is_that_of_a_power_cut() {
         let mut d = typed("Router\nbox: server\n  Web: service\nups: UPS\n  box");
         set(&mut d, "box", |x| x.watts = Some(200.));
@@ -639,7 +632,6 @@ mod faults {
     }
 
     #[test]
-    #[ignore = "the second battery begins again when the first is empty"]
     fn a_battery_in_the_rooms_is_not_filled_by_another_one_that_ends() {
         let mut d = typed("a: server\nb: server\nups 1: UPS\n  a\nups 2: UPS\n  b");
         set(&mut d, "ups 1", |x| x.battery_wh = Some(50.));
@@ -656,7 +648,6 @@ mod faults {
     }
 
     #[test]
-    #[ignore = "only needs between services count for the order"]
     fn the_storage_starts_before_what_needs_it() {
         let mut d = typed(
             "core: switch\n  one: server\n    db: service\n  two: server\n    api: service, needs db\n  vault: NAS",
@@ -677,7 +668,6 @@ mod faults {
     }
 
     #[test]
-    #[ignore = "a service that moves is lost when its first host goes a step later than the switch"]
     fn a_service_moves_whatever_goes_first() {
         let mut d = typed(
             "Internet > gate\ngate: router\n  core: switch\n    a: server\n  b: server\nups: UPS\n  gate\n  b",
@@ -698,7 +688,6 @@ mod faults {
     }
 
     #[test]
-    #[ignore = "a rack without a free outlet wins over what was plugged in by hand"]
     fn a_machine_that_is_plugged_in_by_hand_has_power() {
         let mut d = Document::new("Rack");
         in_rack(&mut d, 8, "pdu-1u", "PDU B", Some(PowerFeed::B), |_| {});
@@ -713,7 +702,6 @@ mod faults {
     }
 
     #[test]
-    #[ignore = "a UPS never gives up for what it cannot carry"]
     fn a_ups_that_cannot_carry_both_halves_stops() {
         let mut d = Document::new("Rack");
         for (n, feed) in [("A", PowerFeed::A), ("B", PowerFeed::B)] {

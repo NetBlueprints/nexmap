@@ -1,55 +1,43 @@
-//! What still runs when something fails, and has lost its way out or to the rest. The Sheet,
-//! the Plan, Rooms and the page to send all ask here, so they all say the same.
+//! What still runs when something fails, and has lost its way out or everybody it could talk to.
+//! The Sheet, the Plan, Rooms and the page to send all ask here, so they all say the same.
 
 use std::collections::HashSet;
 
-use nexmap_model::{Document, Id};
-use nexmap_plan::blast::{StressTest, Target};
+use nexmap_model::{Document, Person};
 
 use crate::net::Net;
 
-/// The ways through a design. Keep one for as long as the design stays the same.
+/// Who sits where in a design. Keep one for as long as the design stays the same.
 pub struct Ways {
-    test: StressTest,
     /// People who say nothing of what they need, with the devices they are at: they notice when
     /// all of these are cut off.
-    seats: Vec<(Id, Vec<Id>)>,
+    seats: Vec<(usize, Vec<usize>)>,
 }
 
-/// What is cut off. None of it has failed itself.
+/// The nodes that are cut off. None of them has failed itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cut {
-    pub devices: HashSet<Id>,
-    pub people: HashSet<Id>,
+    pub devices: HashSet<usize>,
+    pub people: HashSet<usize>,
 }
 
 impl Ways {
-    pub fn new(document: &Document) -> Self {
-        let seats = document.people.iter().filter(|p| p.needs.is_empty() && !p.devices.is_empty());
-        Self {
-            test: StressTest::new(document),
-            seats: seats.map(|p| (p.id.clone(), p.devices.clone())).collect(),
-        }
+    /// For a design that is read into `net`.
+    pub fn new(document: &Document, net: &Net) -> Self {
+        let has_needs = |p: &Person| p.needs.iter().any(|n| n.suggested != Some(true));
+        let says_nothing = |id| document.people.get(id).is_some_and(|p| !has_needs(p));
+        let quiet = net.people.iter().filter(|p| says_nothing(p.id.as_str()));
+        let seats = quiet.map(|p| (p.node, net.seats_of(p.node).to_vec()));
+        Self { seats: seats.filter(|(_, at)| !at.is_empty()).collect() }
     }
 
-    /// What is cut off before anything happens, because its way leads through gear without power.
-    pub fn dark(&self, net: &Net) -> Cut {
-        let off = net.nodes.iter().zip(&net.rest.up).filter(|(_, up)| !**up);
-        self.without(off.filter_map(|(n, _)| n.device.as_ref()), &HashSet::new())
-    }
-
-    /// What is cut off while these devices are down and these links are out.
-    pub fn without<'a>(&self, down: impl IntoIterator<Item = &'a Id>, links: &HashSet<Id>) -> Cut {
-        let down: HashSet<&Id> = down.into_iter().collect();
-        if down.is_empty() && links.is_empty() {
-            return Cut::default();
-        }
-        let devices = self.test.without(down.iter().copied(), links, &Target::default()).isolated;
-        let is_cut = |at: &Vec<Id>| {
-            at.iter().any(|d| devices.contains(d))
-                && at.iter().all(|d| devices.contains(d) || down.contains(d))
+    /// What is newly cut off while these nodes are down and these leads are out.
+    pub fn without(&self, net: &Net, down: &dyn Fn(usize) -> bool, pulled: &HashSet<usize>) -> Cut {
+        let devices = net.cut_off(down, pulled);
+        let is_cut = |at: &[usize]| {
+            at.iter().any(|d| devices.contains(d)) && at.iter().all(|d| devices.contains(d) || down(*d))
         };
-        let people = self.seats.iter().filter(|(_, at)| is_cut(at)).map(|(id, _)| id.clone()).collect();
+        let people = self.seats.iter().filter(|(_, at)| is_cut(at)).map(|(node, _)| *node).collect();
         Cut { devices, people }
     }
 }

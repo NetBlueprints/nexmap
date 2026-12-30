@@ -587,7 +587,8 @@ pub fn paint(view: &View, kept: &mut Kept, bounds: Bounds<Pixels>, window: &mut 
         // What a UPS says on its own display is drawn with it.
         if let What::Still(solid) = &item.what {
             for (node, _, _) in &view.tale.batteries {
-                let Some(minutes) = view.tale.left(*node, view.clock).filter(|_| view.clock > 0.4) else {
+                let left = view.tale.left(*node, view.clock).filter(|m| view.clock > 0.4 && m.is_finite());
+                let Some(minutes) = left else {
                     continue;
                 };
                 let mut display = Vec::new();

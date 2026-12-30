@@ -96,6 +96,8 @@ pub enum Field {
     RackNotes,
     /// What a battery holds, of a UPS.
     Battery,
+    /// What a device draws.
+    Watts,
     ServiceName,
     ServiceAddress,
     ServicePublicName,
@@ -223,6 +225,7 @@ impl Field {
             Self::SubnetGateway => "Gateway",
             Self::VlanNumber => "Number",
             Self::Battery => "Battery, in watt-hours",
+            Self::Watts => "Watts it draws",
             Self::ServiceName | Self::PersonName => "Name",
             Self::ServiceAddress => "Address",
             Self::ServiceNetwork => "Network",
@@ -254,7 +257,7 @@ impl Field {
             Self::PlaceCode => "HQ",
             Self::PortMedia(_) => "RJ45, SFP+, LC",
             Self::ProjectName => "Untitled",
-            Self::Battery => "Worked out from its size",
+            Self::Battery | Self::Watts => "Not written down",
             Self::SpeedDown => "1G",
             Self::SpeedUp => "500M",
             Self::Hostname => "vault.lan",
@@ -325,6 +328,7 @@ impl Field {
                 | Self::VlanNumber
                 | Self::PlaceCode
                 | Self::Battery
+                | Self::Watts
                 | Self::ServiceAddress
                 | Self::ServicePort(_)
                 | Self::ServiceVersion
@@ -365,6 +369,10 @@ impl Field {
             Self::PersonRole => some(&person()?.role),
             Self::PersonContact => some(&person()?.contact),
             Self::PersonNotes => some(&person()?.notes),
+            Self::Watts => {
+                let drawn = document.devices.get(id)?.watts;
+                drawn.map(|w| w.to_string()).unwrap_or_default()
+            }
             Self::Battery => {
                 let held = document.devices.get(id)?.battery_wh;
                 held.map(|wh| wh.to_string()).unwrap_or_default()
@@ -483,6 +491,12 @@ impl Field {
             }
         }
         match self {
+            Self::Watts => {
+                let drawn = text.trim().parse::<f64>().ok().filter(|w| *w >= 0. && *w <= 1e6);
+                if drawn.is_some() || text.trim().is_empty() {
+                    device(document, id, |d| d.watts = drawn);
+                }
+            }
             Self::Battery => {
                 let held = text.trim().parse::<f64>().ok().filter(|wh| *wh > 0. && *wh <= 1e7);
                 if held.is_some() || text.trim().is_empty() {
@@ -664,6 +678,10 @@ impl Field {
             Self::PersonSize => {
                 let good = text.parse::<u32>().is_ok_and(|n| (1..=1_000_000).contains(&n));
                 (!good).then(|| "Write how many they are, such as 8.".into())
+            }
+            Self::Watts => {
+                let good = text.parse::<f64>().is_ok_and(|w| (0. ..=1e6).contains(&w));
+                (!good).then(|| "Write a number of watts, such as 45. It is on its label or its data sheet.".into())
             }
             Self::Battery => {
                 let good = text.parse::<f64>().is_ok_and(|wh| wh > 0. && wh <= 1e7);

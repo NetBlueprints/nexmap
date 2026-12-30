@@ -410,7 +410,7 @@ fn the_sheet_draws_itself_follows_the_design_and_says_what_stops(cx: &mut TestAp
         stops.words(facts)
     });
     assert_eq!(stopped.0, "Without ups");
-    assert!(stopped.1.contains("services stop"), "{stopped:?}");
+    assert!(stopped.1.contains("25 services and 2 devices stop"), "{stopped:?}");
     press(cx, "escape");
     assert!(cx.update(|_, cx| sheet.read(cx).asked().is_none()));
     // The keyboard goes from one thing to the next, and finds one by its name.

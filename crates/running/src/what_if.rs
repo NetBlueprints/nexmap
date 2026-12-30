@@ -3,7 +3,10 @@
 
 use std::collections::HashSet;
 
-use crate::net::{Kind, Net, State, Upset};
+use crate::{
+    lasts::SOMETIME,
+    net::{Doubt, Kind, Net, Root, State, Status, Upset, World},
+};
 
 /// What becomes of one thing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14,13 +17,16 @@ pub enum Fate {
     /// It goes on without something that it does better with, or with none to spare.
     Less,
     Stops {
-        /// Minutes until then, for what a battery carries for a while. 0 is at once.
+        /// Minutes until then, for what a battery carries for a while. 0 is at once, and
+        /// [`SOMETIME`] when it is certain to stop and nobody knows when.
         after: f32,
         /// Its place in the order in which things stop at that moment, from 1.
         step: usize,
         /// The nearest thing that it had to have.
         because: Option<usize>,
     },
+    /// It may stop, or not. What it hangs on is not written down.
+    NotKnown(Doubt),
 }
 
 /// How it all ends.
@@ -30,62 +36,186 @@ pub struct Outcome {
     pub fates: Vec<Fate>,
     /// Batteries that were used, and how many minutes each one lasts.
     pub batteries: Vec<(usize, f32)>,
+    /// What stops at a time that nobody knows does so within so many minutes.
+    pub at_most: Option<f32>,
+    /// What gave out because too much was on it.
+    pub tripped: Vec<usize>,
+    /// Services that go on in another place than usual, and where.
+    pub moved: Vec<(usize, Root)>,
     /// What was asked about.
     pub asked: HashSet<usize>,
 }
 
-/// Lets trouble run its course, also after the batteries are empty.
-pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
+/// How it goes in one world.
+struct Run {
+    /// When each node stops. `None` for what did not work before.
+    ends: Vec<Option<f32>>,
+    step: Vec<usize>,
+    because: Vec<Option<usize>>,
+    doubt: Vec<Option<Doubt>>,
+    batteries: Vec<(usize, f32)>,
+    /// For each battery of which nobody knows how long it lasts, how long it does at most.
+    bounds: Vec<Option<f32>>,
+    tripped: Vec<(usize, bool)>,
+    moved: Vec<(usize, Root)>,
+    less: Vec<usize>,
+}
+
+fn run(net: &Net, upset: &Upset) -> Run {
     let count = net.nodes.len();
+    let before = net.before_it(upset.world);
     let mut upset = upset.clone();
-    let mut fates: Vec<Fate> =
-        net.rest.up.iter().map(|up| if *up { Fate::GoesOn } else { Fate::Off }).collect();
-    let mut held: Vec<f32> = net
-        .nodes
-        .iter()
-        .map(|n| if let Kind::Ups { watt_hours } = n.kind { watt_hours } else { 0. })
-        .collect();
-    let mut batteries: Vec<(usize, f32)> = Vec::new();
+    let mut out = Run {
+        ends: before.iter().map(|up| up.then_some(f32::INFINITY)).collect(),
+        step: vec![0; count],
+        because: vec![None; count],
+        doubt: vec![None; count],
+        batteries: Vec::new(),
+        bounds: Vec::new(),
+        tripped: Vec::new(),
+        moved: Vec::new(),
+        less: Vec::new(),
+    };
+    let held = |n: usize| if let Kind::Ups { watt_hours } = net.nodes[n].kind { watt_hours } else { None };
+    let mut left: Vec<f32> = (0..count).map(|n| held(n).unwrap_or(0.)).collect();
+    let mut guessed: HashSet<usize> = HashSet::new();
     let mut now = 0.;
     // Each round empties a battery, so there are at most as many as those.
     for _ in 0..=count {
-        let state = net.solve(&upset);
-        note(&mut fates, &state, now);
-        let loads = net.loads(&upset, &state);
-        let used: Vec<(usize, f32)> = net
-            .on_battery(&upset, &state)
-            .into_iter()
-            .filter_map(|ups| Some((ups, *loads.get(ups)?)))
-            .filter(|(_, load)| *load > 0.)
-            .collect();
-        let left = |(ups, load): &(usize, f32)| held[*ups] / load * 60.;
-        let Some(next) = used.iter().map(left).reduce(f32::min) else {
-            for node in net.reduced(&upset, &state) {
-                fates[node] = Fate::Less;
+        let (state, loads) = loop {
+            let state = net.solve_in(&upset);
+            let loads = net.loads(&upset, &state);
+            // What cannot carry what it gets now gives out, all of those at once, and again.
+            let more = net.too_much(&upset, &state, &loads);
+            if more.is_empty() {
+                break (state, loads);
             }
+            upset.tripped.extend(more.iter().map(|m| m.0));
+            out.tripped.extend(more);
+        };
+        out.note(net, &state, now);
+        let used: Vec<usize> =
+            net.on_battery(&upset, &state).into_iter().filter(|ups| !loads[*ups].is_none()).collect();
+        let lasts = |ups: usize| match held(ups) {
+            Some(_) if !loads[ups].open => left[ups] / loads[ups].watts * 60.,
+            _ if upset.world.short => 0.,
+            _ => (SOMETIME - now).max(0.),
+        };
+        for ups in used.iter().filter(|u| held(**u).is_none() || loads[**u].open) {
+            if guessed.insert(*ups) {
+                let load = loads[*ups].watts;
+                out.bounds.push(held(*ups).filter(|_| load > 0.).map(|_| now + left[*ups] / load * 60.));
+            }
+        }
+        let times: Vec<f32> = used.iter().map(|ups| lasts(*ups)).collect();
+        let Some(next) = times.iter().copied().reduce(f32::min) else {
+            out.less = net.reduced(&upset, &state);
             break;
         };
         now += next;
-        for (ups, load) in used {
-            let rest = held[ups] - load * next / 60.;
+        for (ups, time) in used.into_iter().zip(times) {
+            left[ups] = (left[ups] - loads[ups].watts * next / 60.).max(0.);
             // Those that run out within a few seconds of each other do so together.
-            if rest / load * 60. < 0.1 {
-                held[ups] = 0.;
+            if time - next < 0.1 {
                 upset.empty.insert(ups);
-                batteries.push((ups, now));
-            } else {
-                held[ups] = rest;
+                out.batteries.push((ups, now));
             }
         }
     }
-    Outcome { fates, batteries, asked: upset.broken }
+    out
 }
 
-fn note(fates: &mut [Fate], state: &State, now: f32) {
-    for (i, fate) in fates.iter_mut().enumerate() {
-        if !state.up[i] && !matches!(fate, Fate::Stops { .. } | Fate::Off) {
-            *fate = Fate::Stops { after: now, step: state.step[i], because: state.because[i] };
+impl Run {
+    fn note(&mut self, net: &Net, state: &State, now: f32) {
+        for (i, end) in self.ends.iter_mut().enumerate() {
+            if !state.up[i] && *end == Some(f32::INFINITY) {
+                *end = Some(now);
+                (self.step[i], self.because[i], self.doubt[i]) =
+                    (state.step[i], state.because[i], state.doubt[i]);
+            }
         }
+        for service in &net.services {
+            let (node, at) = (service.node, state.places[service.node].first());
+            if let Some(at) = at.filter(|at| state.up[node] && net.usual_place(node) != Some(**at)) {
+                self.moved.retain(|m| m.0 != node);
+                self.moved.push((node, *at));
+            }
+        }
+    }
+
+    /// What nobody has written down and this hangs on.
+    fn doubt(&self, node: usize) -> Option<Doubt> {
+        let mut at = node;
+        for _ in 0..self.ends.len() {
+            if let Some(doubt) = self.doubt[at] {
+                return Some(doubt);
+            }
+            if self.tripped.contains(&(at, true)) {
+                return Some(Doubt::Load(at));
+            }
+            at = self.because[at]?;
+        }
+        None
+    }
+}
+
+/// Lets trouble run its course, also after the batteries are empty. What is not written down is
+/// tried both ways, and where that gives two answers it is not known.
+pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
+    let runs = |planned: bool| -> Vec<Run> {
+        let mut out = Vec::new();
+        for worst in [false, true] {
+            if worst && !net.is_open {
+                break;
+            }
+            let world = World { worst, planned, short: false };
+            let long = run(net, &Upset { world, ..upset.clone() });
+            // Only where there is a battery of which nobody knows the time.
+            let is_guess = !long.bounds.is_empty();
+            out.push(long);
+            if is_guess {
+                out.push(run(net, &Upset { world: World { short: true, ..world }, ..upset.clone() }));
+            }
+        }
+        out
+    };
+    let mut in_use = runs(false);
+    let planned = if net.status.contains(&Status::Planned) { runs(true) } else { Vec::new() };
+    let mut fates: Vec<Fate> = Vec::with_capacity(net.nodes.len());
+    for node in 0..net.nodes.len() {
+        let all = if net.status[node] == Status::Planned { &planned } else { &in_use };
+        let ends: Option<Vec<f32>> = all.iter().map(|run| run.ends[node]).collect();
+        // Whether it worked before is not known either, and that is said of the design as it is.
+        let Some(ends) = ends else {
+            fates.push(Fate::Off);
+            continue;
+        };
+        let usual = &all[0];
+        let first = ends[0];
+        fates.push(if ends.iter().all(|e| !e.is_finite()) {
+            if usual.less.contains(&node) { Fate::Less } else { Fate::GoesOn }
+        } else if ends.iter().any(|e| !e.is_finite()) {
+            let worst = all.iter().zip(&ends).filter(|(_, e)| e.is_finite());
+            let doubt = worst.map(|(run, _)| run.doubt(node)).find(Option::is_some).flatten();
+            Fate::NotKnown(doubt.unwrap_or(Doubt::Cable(node)))
+        } else {
+            let same = ends.iter().all(|e| (e - first).abs() < 1e-3);
+            Fate::Stops {
+                after: if same { first } else { SOMETIME },
+                step: usual.step[node],
+                because: usual.because[node],
+            }
+        });
+    }
+    let usual = in_use.swap_remove(0);
+    let bounds: Option<Vec<f32>> = usual.bounds.iter().copied().collect();
+    Outcome {
+        fates,
+        at_most: bounds.and_then(|all| all.into_iter().reduce(f32::max)),
+        batteries: usual.batteries,
+        tripped: usual.tripped.into_iter().map(|t| t.0).collect(),
+        moved: usual.moved,
+        asked: upset.broken.clone(),
     }
 }
 
@@ -141,8 +271,8 @@ impl Outcome {
             if let Some((_, gear, services)) = moments.last_mut() {
                 match net.nodes[node].kind {
                     Kind::Service(_) => *services += usize::from(net.counts_as_service(node)),
-                    Kind::Person(_) => {}
-                    _ => *gear += 1,
+                    Kind::Gear { .. } => *gear += 1,
+                    _ => {}
                 }
             }
         }
@@ -163,6 +293,8 @@ impl Outcome {
             };
             let when = if *after == 0. {
                 "at once".to_owned()
+            } else if *after >= SOMETIME {
+                crate::lasts::after(*after)
             } else if *after < 1.5 {
                 "after a minute".to_owned()
             } else {
