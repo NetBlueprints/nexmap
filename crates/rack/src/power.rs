@@ -1410,7 +1410,9 @@ impl RackPower {
         if let Some(strip) = self.strips.iter().find(|s| s.strip == *device) {
             let failover = strip.load.failover;
             if strip.load.feed == failed && !self.is_kept(device) {
-                return hold("goes down with it".into());
+                // A strip has the one feed. A transfer switch is there to stay on.
+                let loses_power = self.inputs.contains_key(device);
+                return Some(Fate { text: "goes down with it".into(), loses_power });
             }
             if !overloaded.is_empty() {
                 return fail(format!("goes down: {}", overloads(&overloaded)));
@@ -1991,6 +1993,11 @@ mod tests {
         // One cord, or both in the same place, is one input.
         assert_eq!(feeds(&gear, &["ats s", "pa ats"]), ([true, false], [true, false], true));
         assert_eq!(feeds(&gear, &["ats s", "pb ats"]), ([false, true], [false, true], true));
+        // It is there to stay on, and a strip is not.
+        let power = judged(&cabled(&gear, &["pa ats"]));
+        let of = |id: &str| power.fate(&id.into(), &FeedFailure::new(Feed::A, [&power])).unwrap();
+        assert_eq!((of("ats").loses_power, of("pa").loses_power), (true, false));
+        assert_eq!(of("ats").text, "goes down with it");
         assert_eq!(feeds(&gear, &["ats s", "pa ats", "pa ats"]), ([true, false], [true, false], true));
         let one = [strip("pa", A), ats(12), server("s", 3, 100., A)];
         assert_eq!(feeds(&one, &["ats s"]), ([true, false], [true, false], true));

@@ -522,6 +522,11 @@ fn next_cords(document: &Document, supply: &PortRef, outlet: &PortRef) -> Option
     let plan = rack.map(|rack| RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads));
     let mut used = used_ports(document);
     used.insert(outlet.clone());
+    // Where the plan has the cords of other gear is only taken when nothing else is left.
+    let plugs =
+        plan.iter().flat_map(|p| &p.cords).filter(|c| c.device != unit.id).filter_map(|c| c.plug.as_ref());
+    let meant: HashSet<PortRef> =
+        plugs.map(|p| PortRef { device_id: p.strip.clone(), iface_id: p.port.clone() }).collect();
     let mut out = Vec::new();
     // Those after it, and then those before.
     for i in (first + 1..inlets.len()).chain(0..first) {
@@ -539,8 +544,8 @@ fn next_cords(document: &Document, supply: &PortRef, outlet: &PortRef) -> Option
             let at = PortRef { device_id: plug.strip.clone(), iface_id: plug.port.clone() };
             (!used.contains(&at) && takes.is_some_and(|takes| fits(port, takes))).then_some(at)
         });
-        let free = || sources.iter().find_map(|s| first_free(s, &used, takes));
-        let Some(to) = planned.or_else(free) else { break };
+        let free = |used: &HashSet<PortRef>| sources.iter().find_map(|s| first_free(s, used, takes));
+        let Some(to) = planned.or_else(|| free(&(&used | &meant))).or_else(|| free(&used)) else { break };
         used.insert(to.clone());
         out.push((from, to));
     }

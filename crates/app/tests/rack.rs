@@ -1146,6 +1146,34 @@ fn a_cable_to_gear_without_ports_gives_it_the_usual_ones_in_one_step(cx: &mut Te
 }
 
 /// The details said that a supply counts in one outlet, and the cable tool took another.
+/// It offered the outlet that the lists have the first server in, which then went elsewhere.
+#[test]
+fn the_next_cord_leaves_the_outlets_where_other_gear_is_planned() {
+    use nexmap_model::PowerFeed;
+    use nexmap_rack::{cabling::following, schedules::Scope};
+    let mut document = design();
+    for (id, key, ru, feed) in [
+        ("pa", "pdu-1u", 11, PowerFeed::A),
+        ("pb", "pdu-1u", 1, PowerFeed::B),
+        ("ats", "transfer", 8, PowerFeed::Both),
+    ] {
+        device(&mut document, id, key, "r1", ru);
+        document.devices.update(id, |d| d.power_feed = Some(feed));
+    }
+    document.devices.update("srv", |d| d.power_feed = Some(PowerFeed::Both));
+    let rows = nexmap_rack::schedules::power_cord_rows(&document, Scope::All);
+    let planned: Vec<_> = rows.iter().filter(|r| r.device == "srv").map(|r| (&r.strip, &r.outlet)).collect();
+    let ats = document.devices.get("ats").unwrap();
+    let inlet = ats.interfaces.iter().find(|p| !nexmap_rack::power::is_outlet(ats, p)).unwrap();
+    let from = PortRef { device_id: ats.id.clone(), iface_id: inlet.id.clone() };
+    let next = following(&document, &from, &port("pa", 7));
+    let [(_, to)] = next.as_slice() else { panic!("{next:?}") };
+    let strip = document.devices.get(to.device_id.as_str()).unwrap();
+    let outlet = &strip.interface(to.iface_id.as_str()).unwrap().name;
+    assert_eq!(strip.id.as_str(), "pb");
+    assert!(!planned.contains(&(&strip.name, outlet)), "{outlet} {planned:?}");
+}
+
 #[gpui_kit::test]
 fn the_cable_tool_takes_the_outlet_that_the_details_name(cx: &mut TestAppContext) {
     use nexmap_model::PowerFeed;
