@@ -446,6 +446,8 @@ pub fn maximal(name: &str) -> Document {
         color: "#22d3ee".to_owned(),
         label: text("A-001"),
         length_ft: Some(6.5),
+        estimated_ft: Some(6.5),
+        given_ft: Some(6.5),
         kind: Some(kind.clone()),
         as_is: Some(true),
         other: unknown("cable"),

@@ -541,7 +541,7 @@ impl RackDesigner {
                 self.edit("Edit cable", cx, |d| {
                     d.rack_cables.update(id.as_str(), |c| match field {
                         Field::Label => c.label = words(value),
-                        _ => c.length_ft = number,
+                        _ => c.give_length(number),
                     });
                 });
             }

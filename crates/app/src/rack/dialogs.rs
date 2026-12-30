@@ -34,6 +34,7 @@ use super::{
     paint,
     room_list::{HomeForm, RoomList},
     rooms::{ChooseForm, DeleteForm, NameForm},
+    stage::NOTICE,
     view::{RackDesigner, fit_out, is_bare_gear},
 };
 use crate::{
@@ -432,7 +433,10 @@ impl RackDesigner {
     }
 
     pub(super) fn render_dialog(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        notes::on_screen(self.dialog.is_some() && self.notice.is_some(), cx);
+        // The window for ports says something after each cable. Its place is kept, so that the button
+        // for the next one stays under the pointer.
+        let keeps_place = matches!(self.dialog, Some(Dialog::Ports(_)));
+        notes::on_screen(keeps_place || self.dialog.is_some() && self.notice.is_some(), cx);
         let size = window.viewport_size();
         let (title, about, width, body, action) = match self.dialog.as_ref()? {
             Dialog::Templates(form) => {
@@ -656,6 +660,7 @@ impl RackDesigner {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .children(
                             self.render_notice(cx)
+                                .or_else(|| keeps_place.then(|| div().h(NOTICE)))
                                 .map(|el| el.relative().child(notes::measured(Whose::Screen))),
                         ),
                 ),

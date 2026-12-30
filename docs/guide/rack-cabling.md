@@ -128,7 +128,7 @@ Cables from older files that do not fit stay as they are. The [suggestions](rack
 
 A patch panel is wired straight through from the start: behind each port in front there is one at the back, where the building's cable ends. A run passes from one to the other. From behind, a panel shows its rear ports, each behind its front one, so port 1 is on the right.
 
-Each port takes one cable in front and one at the back. If the side you choose has its cable, the new one goes to the other side, and NexMap says so. So a phone in a room can go to a port that has its patch to the switch, without turning the rack round.
+Each port takes one cable in front and one at the back. A cable from something outside the racks, such as a phone, goes to the back, whichever side you see. **Put it in front** changes that. Between gear in racks it goes to the side you choose, or to the other when that is taken.
 
 A panel of a project from before NexMap 0.8 may not be wired. It stays as it is, and shows the bare ends of its jacks at the back.
 

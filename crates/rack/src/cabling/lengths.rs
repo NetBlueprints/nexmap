@@ -249,7 +249,7 @@ pub fn fill_lengths(document: &mut Document, unit: LengthUnit) -> usize {
     let found: Vec<(Id, f64)> =
         missing.filter_map(|c| Some((c.id.clone(), lengths.between(&c.a_end, &c.b_end)?))).collect();
     for (id, feet) in &found {
-        document.rack_cables.update(id.as_str(), |c| c.length_ft = Some(*feet));
+        document.rack_cables.update(id.as_str(), |c| c.estimate(Some(*feet)));
     }
     found.len()
 }
@@ -403,5 +403,27 @@ mod tests {
         assert_eq!(move_end(&mut doc, old.as_str(), Plug::B, at("pb", "pb-o4"), Feet), Ok(true));
         assert_eq!(move_end(&mut doc, typed.as_str(), Plug::B, at("pb", "pb-o5"), Feet), Ok(false));
         assert_eq!((length(&doc, &old), length(&doc, &typed)), (Some(2.), Some(11.)));
+    }
+
+    #[test]
+    fn a_length_that_somebody_gave_stays_though_it_is_what_nexmap_would_say() {
+        let gear = ["a", "b", "c"].map(|id| with_ports(racked(id, DeviceType::Server, 10, 1), 2));
+        let mut doc = document([rack("r1", 42)], gear, []);
+        doc.devices.update("c", |d| d.ru = Some(30));
+        let id = connect(&mut doc, at("a", "a-0"), at("b", "b-0"), "#000", Feet).unwrap();
+        let cable = |doc: &Document| doc.rack_cables.get(id.as_str()).unwrap().clone();
+        assert_eq!(cable(&doc).is_estimated(), Some(true));
+        let mut given = doc.clone();
+        given.rack_cables.update(id.as_str(), |c| c.give_length(c.length_ft));
+        assert_eq!(cable(&given).is_estimated(), Some(false));
+        for (doc, again) in [(&mut doc, true), (&mut given, false)] {
+            let before = cable(doc).length_ft;
+            assert_eq!(move_end(doc, id.as_str(), Plug::B, at("c", "c-0"), Feet), Ok(again));
+            assert_eq!(cable(doc).length_ft != before, again);
+        }
+        // An older version typed another length over the estimate, and kept the mark.
+        doc.rack_cables.update(id.as_str(), |c| c.length_ft = Some(77.));
+        assert_eq!(cable(&doc).is_estimated(), None);
+        assert_eq!(move_end(&mut doc, id.as_str(), Plug::B, at("c", "c-1"), Feet), Ok(false));
     }
 }

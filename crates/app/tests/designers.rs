@@ -256,11 +256,20 @@ fn whoever_has_the_floors_off_sees_them_only_where_there_are_some(cx: &mut TestA
     press(cx, "secondary-shift-w");
     assert_eq!(bench.showing(cx), Some(Side::Diagram));
     assert!(!listed_for("go to the floors", cx));
+    // Nor do the shortcuts have a word of it, in the settings or in their own window.
+    let offered = |name: &str, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| Command::offered(cx).any(|c| c.name() == name))
+    };
+    for name in ["app::OpenFloors", "app::ShowOnFloor", "app::NewFloors"] {
+        assert!(!offered(name, cx), "{name}");
+    }
+    assert!(offered("app::OpenServices", cx));
     bench.session(cx).update(cx, |s, cx| {
         s.edit("Add", cx, |d| drop(d.floor_plans.insert(nexmap_model::FloorPlan::new(None, 100., 100.))));
     });
     settle(cx);
     assert!(listed_for("go to the floors", cx));
+    assert!(offered("app::OpenFloors", cx) && !offered("app::NewFloors", cx));
     press(cx, "secondary-shift-w");
     assert_eq!(bench.showing(cx), Some(Side::Floors));
     let floors = bench.session(cx).read_with(cx, |s, _| s.document().floor_plans.len());

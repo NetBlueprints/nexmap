@@ -56,7 +56,7 @@ A project with a password is an envelope around that object, encrypted:
 | 11 | On the project `logo`: `light` and `dark`, each the id of a picture in `assets`, and `organisation`. All may be absent. |
 | 12 | `services`, `people` and `plugs`, and `batteryWh` on a UPS. All may be absent. |
 | 13 | On a device `hostname`, `system`, `hardware`, `pools` and `wifi`. On a port `taggedVlans`. On a link `poe`, `speedDown` and `speedUp`. On a VLAN and a subnet `mayReach`. On a service `publicName`, `reach`, `throughId`, `poolId` and `size`. A subnet whose `cidr` is empty. All may be absent. |
-| 14 | `floorPlans`, `roomOutlines` and `spots`. All may be absent. |
+| 14 | `floorPlans`, `roomOutlines` and `spots`. On a cable `estimatedFt` and `givenFt`: the length that NexMap estimated, or the one that somebody gave. Either counts only while `lengthFt` says the same, as an older version may change that and keep these. With neither, nobody knows which it is. All may be absent, and a file with nothing else of format 14 is written in an older one, which opens with the two and keeps them. |
 
 The id of a picture is `sha256-` and the hash of its bytes in hexadecimal. A picture whose hash is another is not shown. Whatever
 shows a picture refers to its id, and is named in `pictures_shown` in [`pictures.rs`](../crates/model/src/pictures.rs):

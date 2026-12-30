@@ -247,6 +247,7 @@ impl PatchPlan {
         document.rack_cables.extend(self.patches.iter().map(|p| RackCable {
             label: Some(p.label.clone()),
             length_ft: p.length_ft,
+            estimated_ft: p.length_ft,
             ..RackCable::new(p.a.clone(), p.b.clone(), DEFAULT_COLOUR)
         }));
         document.rack_cables.len() - before

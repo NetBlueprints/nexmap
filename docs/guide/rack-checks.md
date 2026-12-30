@@ -12,7 +12,7 @@ Choose a rack and look at **Health**. It is a number from 0 to 100, made of thre
 | --- | --- |
 | **Capacity** | The rack is over its power or weight cap, gear is deeper than the rack, or it is more than 90% full |
 | **Redundancy** | Devices have no power, or go dark if a feed fails, the two feeds carry very different loads, or a strip or UPS could not carry on alone |
-| **Cabling** | There are findings about cables, links of the diagram that no cable carries, or cables without a length |
+| **Cabling** | There are findings about cables, links of the diagram that no cable carries, or cables without a length that NexMap could estimate |
 
 80 and more is good, and below 50 is poor. The line under the number names the largest risk, and gear without power before all others.
 

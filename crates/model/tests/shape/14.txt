@@ -403,6 +403,8 @@ rackCables[].bEnd.deviceId: text
 rackCables[].bEnd.ifaceId: text
 rackCables[].bEnd: object
 rackCables[].color: text
+rackCables[].estimatedFt: number
+rackCables[].givenFt: number
 rackCables[].id: text
 rackCables[].kind: text
 rackCables[].label: text

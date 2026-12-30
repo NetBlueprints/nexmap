@@ -20,7 +20,7 @@ use nexmap_ground::find::Target as Standing;
 use nexmap_model::{Device, Document, Id, Point, PortRef, RackCable, Rect};
 use nexmap_rack::{
     Feed, Side, Width,
-    cabling::{DEFAULT_COLOUR, settle_ends},
+    cabling::{DEFAULT_COLOUR, Plug, settle_ends},
     catalogue::Gear,
     faceplate::Detail,
     gear::{is_cable_manager, is_pdu},
@@ -208,9 +208,16 @@ pub(super) struct Notice {
     /// The state of the design it can take back. After another change its button would undo
     /// something else.
     pub undo: Option<u64>,
+    pub offer: Option<Instead>,
+}
+
+/// What the message about a cable has a button for.
+pub(super) enum Instead {
     /// A panel to wire front to back, how many of its ports are not, and the cable that waits
     /// for it. It stays until something is done.
-    pub wire: Option<(Id, usize, Waiting)>,
+    Wire(Id, usize, Waiting),
+    /// A cable from a room that goes to the front of a panel after all.
+    InFront(Waiting),
 }
 
 /// A cable that could not go where it was meant to.
@@ -218,7 +225,7 @@ pub(super) struct Notice {
 pub(super) enum Waiting {
     Nothing,
     Join(PortRef, PortRef),
-    Move(super::connect::Moving, PortRef),
+    Move(Moving, PortRef),
 }
 
 /// One run, end to end, in words.
@@ -577,7 +584,10 @@ impl RackDesigner {
 
     pub(super) fn edited(&mut self, cx: &mut Context<Self>) {
         let now = self.session.read(cx).editor().revision();
-        self.notice.take_if(|n| n.undo.is_some_and(|said| said != now) || n.wire.is_some());
+        self.notice.take_if(|n| match n.undo {
+            Some(said) => said != now,
+            None => n.offer.is_some(),
+        });
         let before = self.floor.racks.clone();
         let areas: Vec<_> = self.floor.row.areas.iter().map(|a| a.place.clone()).collect();
         self.shown = self.keep_shown(&areas, self.session.read(cx).document());
@@ -722,7 +732,7 @@ impl RackDesigner {
     // ---- saying things ---------------------------------------------------
 
     pub(super) fn say(&mut self, text: impl Into<SharedString>, tone: Tone, cx: &mut Context<Self>) {
-        self.notice = Some(Notice { text: text.into(), tone, undo: None, wire: None });
+        self.notice = Some(Notice { text: text.into(), tone, undo: None, offer: None });
         self.notice_over = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(6)).await;
             let _ = this.update(cx, |this, cx| {
@@ -1428,23 +1438,28 @@ impl RackDesigner {
     pub fn connect(&mut self, a: PortRef, b: PortRef, cx: &mut Context<Self>) -> Option<Id> {
         self.cable_from = None;
         self.moving = None;
-        let ends = match settle_ends(&self.fitted_out([&a, &b]), a.clone(), b.clone()) {
+        let [to_a, to_b] = match settle_ends(&self.fitted_out([&a, &b]), a.clone(), b.clone()) {
             Ok(ends) => ends,
             Err(why) => {
                 self.refuse_cable(why, Waiting::Join(a, b), cx);
                 return None;
             }
         };
-        let turned = [&a, &b].into_iter().zip(&ends).find(|(meant, end)| meant != end);
-        let turned = turned.map(|(meant, end)| self.other_side_words(meant, end));
-        let [a, b] = ends;
-        let made = self.join_pairs(vec![(a, b)], String::new(), None, cx)?;
+        let made = self.join_pairs(vec![(to_a.clone(), to_b.clone())], String::new(), None, cx)?;
         let cable = made.first()?.clone();
         self.choose_cable(cable.clone(), cx);
-        match (turned, &mut self.notice) {
-            (Some(words), Some(notice)) => notice.text = format!("{words} {}", notice.text).into(),
-            (Some(words), None) => self.say_done(words, cx),
-            _ => {}
+        let turned = match (to_a != a, to_b != b) {
+            (true, _) => Some((Plug::A, a, to_a, to_b)),
+            (_, true) => Some((Plug::B, b, to_b, to_a)),
+            _ => None,
+        };
+        if let Some((plug, meant, end, far)) = turned {
+            let words = self.other_side_words(&meant, &end, &far);
+            match &mut self.notice {
+                Some(notice) => notice.text = format!("{words} {}", notice.text).into(),
+                None => self.say_done(words, cx),
+            }
+            self.offer_front(Moving { cable: cable.clone(), plug, origin: end }, meant, &far);
         }
         Some(cable)
     }

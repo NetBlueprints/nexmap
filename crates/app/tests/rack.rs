@@ -801,8 +801,17 @@ fn ports_are_joined_from_lists_with_labels_that_count_up(cx: &mut TestAppContext
     settle(cx);
     cx.simulate_keystrokes("enter");
     settle(cx);
+    // What is said after each cable moves nothing, on a small screen as well.
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    settle(cx);
+    settle(cx);
+    let place = |cx: &mut VisualTestContext| cx.debug_bounds("rack-dialog").unwrap();
+    let still = place(cx);
     button(cx, "rack-ports-join");
     assert_eq!(cables(&session, cx)[1], (port("sw", 1), port("panel", 0)));
+    assert!(view.read_with(cx, |v, _| v.notice_words()).is_some());
+    settle(cx);
+    assert_eq!(place(cx), still);
     // The next pair is ready.
     button(cx, "rack-ports-join");
     assert_eq!(cables(&session, cx)[2], (port("sw", 2), port("panel", 1)));
@@ -1525,7 +1534,7 @@ fn a_phone_goes_to_the_back_of_a_panel_port_that_is_patched(cx: &mut TestAppCont
     // It waits for the answer, and the cable goes in with it.
     cx.executor().advance_clock(std::time::Duration::from_secs(60));
     settle(cx);
-    button(cx, "rack-notice-wire");
+    button(cx, "rack-notice-offer");
     let all = cables(&session, cx);
     assert_eq!((all.len(), &all[1].0), (2, &port("phone", 0)));
     let behind = session.read_with(cx, |s, _| {
@@ -1534,7 +1543,50 @@ fn a_phone_goes_to_the_back_of_a_panel_port_that_is_patched(cx: &mut TestAppCont
         panel.interfaces[0].through_to.clone().unwrap()
     });
     assert_eq!(all[1].1.iface_id, behind);
-    assert!(said(cx).contains("This cable is at the back"), "{}", said(cx));
+    assert!(said(cx).contains("at the back, where cables from the rooms go"), "{}", said(cx));
+}
+
+#[gpui_kit::test]
+fn a_phone_goes_to_the_back_of_a_panel_and_to_the_front_when_somebody_says_so(cx: &mut TestAppContext) {
+    let mut document = design();
+    device(&mut document, "panel", "patch-24", "r1", 12);
+    document.devices.update("panel", |d| {
+        nexmap_rack::trace::wire_panel(d);
+    });
+    for id in ["one", "two"] {
+        let mut phone = nexmap_model::Device::new(nexmap_model::DeviceType::IpPhone, 0., 0., "l".into());
+        (phone.id, phone.name) = (id.into(), format!("Phone {id}"));
+        let lan = format!("{id}-0").as_str().into();
+        phone.interfaces.push(nexmap_model::Interface { id: lan, ..nexmap_model::Interface::new("LAN") });
+        document.devices.insert(phone);
+    }
+    let behind = |i: usize| {
+        let panel = document.devices.get("panel").unwrap();
+        let back = panel.interfaces[i].through_to.clone().unwrap();
+        PortRef { device_id: "panel".into(), iface_id: back }
+    };
+    let backs = [behind(0), behind(1)];
+    let (session, view, _, cx) = open(document, cx);
+    // The front is free, and the back is where it goes, with a way to the front.
+    view.update(cx, |v, cx| v.connect(port("one", 0), port("panel", 0), cx));
+    settle(cx);
+    assert_eq!(cables(&session, cx), [(port("one", 0), backs[0].clone())]);
+    button(cx, "rack-notice-offer");
+    assert_eq!(cables(&session, cx), [(port("one", 0), port("panel", 0))]);
+    session.update(cx, |s, cx| s.undo(cx));
+    settle(cx);
+    // Another phone finds the back taken, and may have the front.
+    view.update(cx, |v, cx| v.connect(port("two", 0), port("panel", 0), cx));
+    settle(cx);
+    let said = view.read_with(cx, |v, _| v.notice_words()).unwrap_or_default();
+    assert!(said.contains("has a cable at the back already, to Phone one LAN."), "{said}");
+    assert_eq!(cables(&session, cx).len(), 1);
+    button(cx, "rack-notice-offer");
+    assert_eq!(cables(&session, cx)[1], (port("two", 0), port("panel", 0)));
+    // The patches go in front, one after the other, whatever is behind.
+    view.update(cx, |v, cx| v.connect(port("sw", 1), port("panel", 1), cx));
+    settle(cx);
+    assert_eq!(cables(&session, cx)[2], (port("sw", 1), port("panel", 1)));
 }
 
 #[gpui_kit::test]

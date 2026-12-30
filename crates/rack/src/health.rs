@@ -77,7 +77,7 @@ pub struct Cables {
     /// Findings about cabling that touch the rack.
     pub findings: usize,
     pub cables: usize,
-    /// Those without a length.
+    /// Those without a length that could be estimated.
     pub unmeasured: usize,
     /// Links of the diagram to gear in the rack, from gear in this one or another.
     pub links: usize,

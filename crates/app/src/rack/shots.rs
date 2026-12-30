@@ -474,6 +474,13 @@ pub fn shots() -> Vec<Shot> {
             this.reveal(&panel, cx);
         });
     }
+    add("panel-to-the-back", 1440., 900., patched::<true>, |this, _, cx| {
+        this.show_single(true, cx);
+        let ends = [port(this.document(), "Phone room 3", 0), port(this.document(), "patch-01", 20)];
+        if let [Some(a), Some(b)] = ends {
+            this.connect(a, b, cx);
+        }
+    });
     add("panel-behind", 1440., 900., with_a_phone, |this, _, cx| {
         this.show_single(true, cx);
         this.show_side(Side::Rear, cx);

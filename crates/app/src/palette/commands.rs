@@ -6,7 +6,9 @@ use std::fmt;
 use gpui_kit::{Action, App};
 use nexmap_art::Icon;
 
-use crate::{editor as e, ground as g, home as h, keys as k, rack, running as p, settings, transfer};
+use crate::{
+    editor as e, ground as g, home as h, keys as k, menus::Offered, rack, running as p, settings, transfer,
+};
 
 /// Where an action works.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -102,8 +104,16 @@ impl Command {
 
     /// The commands there are for somebody with these settings.
     pub fn offered(cx: &App) -> impl Iterator<Item = &'static Self> {
-        let (lifelines, floors) = settings::with(cx, |s| (s.services, s.floors));
-        Self::all().filter(move |c| (lifelines || !c.begins_lifelines()) && (floors || !c.begins_floors()))
+        let (services, floors) = settings::with(cx, |s| (s.services, s.floors));
+        // A project that has some of it shows that side, also while it is off.
+        let here = crate::menus::offered(cx).unwrap_or(Offered { services, floors });
+        Self::all().filter(move |c| match (c.scope, c.name()) {
+            _ if c.begins_lifelines() => services,
+            _ if c.begins_floors() => floors,
+            (Scope::Plan, _) | (_, "app::OpenServices") => services || here.services,
+            (Scope::Floors, _) | (_, "app::OpenFloors" | "app::ShowOnFloor") => floors || here.floors,
+            _ => true,
+        })
     }
 
     /// The other words it is found by, without those for what is off.

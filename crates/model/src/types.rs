@@ -1229,6 +1229,13 @@ pub struct RackCable {
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length_ft: Option<f64>,
+    /// The length that NexMap estimated, or the one that somebody gave. Either counts only while
+    /// `length_ft` still says the same: an older version may change that and leaves these as they
+    /// are. A length with neither is from before, and nobody knows. Since format 14.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_ft: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_ft: Option<f64>,
     /// What it is, when somebody has said so. Otherwise its ends tell. Since format 10.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<CableKind>,
