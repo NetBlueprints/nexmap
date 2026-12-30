@@ -117,10 +117,12 @@ impl Floors {
     }
 
     /// Where a thing stands and which way it looks.
-    fn standing(&self, spot: &Spot, cx: &mut Context<Self>) -> Div {
+    fn standing(&mut self, spot: &Spot, cx: &mut Context<Self>) -> Div {
         let room = self.doc.outline_at(&spot.floor_plan_id, spot.at()).map(|o| self.room_name(o));
         let offer = offer_of(&self.doc, &spot.what).is_some() && self.offers.is_empty();
         let (what, rack) = (spot.what.clone(), spot.what.kind == SpotKind::Rack);
+        let device = self.doc.devices.get(what.id.as_str()).filter(|_| !rack).cloned();
+        let joined = device.map(|device| self.joined_to(&device, cx));
         section()
             .gap_2()
             .child(div().flex().items_center().gap_1().child(eyebrow("On the plan", cx)))
@@ -137,6 +139,7 @@ impl Floors {
                     }),
                 ))
             })
+            .children(joined)
             .child(
                 div()
                     .flex()

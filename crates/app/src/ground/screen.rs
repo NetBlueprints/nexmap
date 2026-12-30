@@ -30,7 +30,7 @@ use crate::{
 };
 
 /// Below this a window has room for one side panel at a time.
-const ROOMY: f32 = 1080.;
+pub(super) const ROOMY: f32 = 1080.;
 
 impl Floors {
     /// Whether the list and the details are shown in a window so wide.
@@ -570,13 +570,13 @@ impl Render for Floors {
             .text_color(cx.theme().foreground);
         self.hears(root, cx)
             // In its field these belong to the list under it.
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let down = match event.keystroke.key.as_str() {
                     "down" => true,
                     "up" => false,
                     _ => return,
                 };
-                if this.naming_step(down, cx) {
+                if this.naming_step(down, cx) || this.finding_step(down, window, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -622,11 +622,7 @@ impl Floors {
             SayRoom => |this, window, cx| this.rename_room(window, cx);
             TurnRight => |this, window, cx| this.turn_picked(45., cx);
             TurnLeft => |this, window, cx| this.turn_picked(-45., cx);
-            Find => |this, window, cx| {
-                this.library_open = Some(true);
-                this.find.update(cx, |input, cx| input.focus(window, cx));
-                cx.notify();
-            };
+            Find => |this, window, cx| this.begin_finding(window, cx);
             ShowDrawn => |this, window, cx| this.show_drawn(cx);
             OpenMenu => |this, window, cx| this.open_menu_here(window, cx);
             ToggleList => |this, window, cx| this.toggle_list(window, cx);

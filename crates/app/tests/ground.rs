@@ -743,3 +743,90 @@ fn a_plan_lies_clear_of_what_a_task_says(cx: &mut TestAppContext) {
         press(cx, "escape");
     }
 }
+
+/// The office with cables, somebody at a desk, and a second floor with one camera.
+fn peopled() -> Document {
+    use nexmap_model::{FloorPlan, Person, PersonKind, Point as Place, Spot};
+    let mut doc = samples::cabled();
+    let robin = Person::new("Robin Deskmoor", PersonKind::Person);
+    doc.people.insert(Person { devices: vec!["desk-3".into()], ..robin });
+    let plan = FloorPlan::new(Some("upper".into()), 2000., 1300.);
+    doc.floor_plans.insert(FloorPlan {
+        id: "above".into(),
+        metres_per_unit: Some(0.01),
+        order: Some(1.),
+        ..plan
+    });
+    let spot = Spot::new("above".into(), device("camera-2"), Place { x: 1800., y: 200. });
+    doc.spots.insert(Spot { id: "spot-camera-2".into(), ..spot });
+    doc.devices.update("camera-2", |d| d.serial = Some("SN-7741".into()));
+    doc
+}
+
+fn search(cx: &mut VisualTestContext, typed: &str) {
+    press(cx, "secondary-f");
+    type_in(cx, typed);
+}
+
+#[gpui_kit::test]
+fn a_search_goes_over_all_floors_and_says_what_is_not_placed(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, peopled());
+    let floors = bench.floors(cx);
+    let floor = |cx: &mut VisualTestContext| floors.read_with(cx, |f, _| f.floor().unwrap().to_string());
+    let picked = |cx: &mut VisualTestContext| floors.read_with(cx, |f, _| f.picked().to_vec());
+    let answers = |cx: &mut VisualTestContext| floors.read_with(cx, |f, _| f.answers());
+    let before = bench.document(cx);
+    assert_eq!(floor(cx), "plan");
+
+    search(cx, "camera");
+    let all = answers(cx);
+    let all: Vec<(&str, bool)> = all.iter().map(|(name, placed)| (name.as_str(), *placed)).collect();
+    assert_eq!(all, [("Camera 1", true), ("Camera 2", true), ("Camera 3", false)]);
+    // The second is on the other floor.
+    press(cx, "down enter");
+    assert_eq!((floor(cx).as_str(), picked(cx)), ("above", vec!["spot-camera-2".into()]));
+    assert!(floors.read_with(cx, |f, _| f.shows(&"spot-camera-2".into())));
+    // The keyboard stays in the field, so that the next one is one step on.
+    press(cx, "up enter");
+    assert_eq!((floor(cx).as_str(), picked(cx)), ("plan", vec!["spot-camera".into()]));
+    press(cx, "down down enter");
+    assert!(floors.read_with(cx, |f, _| f.has_hands_full()), "what is on no floor is taken up");
+
+    // By its serial number, by who sits there, and what is in a rack by the rack.
+    press(cx, "escape");
+    search(cx, "7741");
+    press(cx, "enter");
+    assert_eq!(picked(cx), ["spot-camera-2".into()]);
+    search(cx, "robin");
+    press(cx, "enter");
+    assert_eq!((floor(cx).as_str(), picked(cx)), ("plan", vec!["spot-desk-3".into()]));
+    search(cx, "switch 1");
+    press(cx, "enter");
+    assert_eq!(picked(cx), ["spot-rack-1".into()]);
+    search(cx, "kitchen");
+    press(cx, "enter");
+    assert_eq!(floors.read_with(cx, |f, _| f.chosen_room().cloned()), Some("outline-kitchen".into()));
+    // Nothing of all this has changed the design.
+    assert_eq!(bench.document(cx), before);
+}
+
+#[gpui_kit::test]
+fn a_device_says_what_it_is_joined_to(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, peopled());
+    let floors = bench.floors(cx);
+    let joined = |cx: &mut VisualTestContext| floors.read_with(cx, |f, _| f.is_joined_to());
+    let choose = |cx: &mut VisualTestContext, spot: &str| {
+        floors.update(cx, |f, cx| f.choose(vec![spot.into()], cx));
+        settle(cx);
+    };
+    choose(cx, "spot-desk-1");
+    assert_eq!(joined(cx), ["Switch 1 port 7"]);
+    assert!(bounds(cx, "no-cable").is_none());
+    // It leads to the rack that the switch is in.
+    click(cx, "joined-0");
+    assert_eq!(floors.read_with(cx, |f, _| f.picked().to_vec()), ["spot-rack-1".into()]);
+    choose(cx, "spot-phone");
+    assert!(joined(cx).is_empty() && bounds(cx, "no-cable").is_some());
+    choose(cx, "spot-camera");
+    assert!(bounds(cx, "no-cable").is_some() && bounds(cx, "joined-0").is_some(), "a line is no cable");
+}

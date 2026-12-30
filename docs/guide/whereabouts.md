@@ -74,7 +74,7 @@ A room may be drawn in two parts, also on two floors. They belong together.
 
 ## Place devices and racks
 
-At the left, under **Not placed yet**, is everything that is on no floor. What belongs to this floor comes first. **Search what is not placed** (<kbd>Ctrl</kbd>+<kbd>F</kbd>) finds the rest.
+At the left, under **Not placed yet**, is everything that is on no floor. What belongs to this floor comes first. The field above the list finds the rest: see [Find something](#find-something).
 
 - Drag one onto the plan.
 - Or click it, and click where it stands. The next one is in your hand at once, until you press <kbd>Esc</kbd>.
@@ -86,6 +86,23 @@ If you put something in a room that is not written down as its room, NexMap offe
 The Internet line, cloud services and virtual machines are at the end of the list, under **Not on a floor**. They are not counted as missing, and can be placed all the same.
 
 What is mounted in a rack is not in the list, as it stands where its rack does.
+
+## Find something
+
+**Search all floors** (<kbd>Ctrl</kbd>+<kbd>F</kbd>) looks for devices, racks, rooms, floors and people on every floor. Besides a name, type an address, a serial number, an asset tag, an owner, or several words such as `camera reception`.
+
+What stands on a floor comes first, each with its floor and room. What is not placed yet comes after it. The arrow keys choose one, and <kbd>Enter</kbd> goes there, also to another floor. The field keeps the keyboard, so <kbd>Down</kbd> and <kbd>Enter</kbd> go on to the next. <kbd>Enter</kbd> on something that is not placed puts it in your hand.
+
+- A device in a rack is where its rack is, and NexMap says at which unit.
+- Somebody is found at the devices they use, or in their room.
+
+### What it is joined to
+
+Choose a device, and **Joined to** at the right says where its cables go, such as `Switch 1 port 7`. Cables are followed through patch panels. Click one to go to the device at the other end.
+
+- **Cable** is a cable drawn in the racks. **Ends here** is one that leads to this port, where nobody said how it goes on.
+- **Wi-Fi** and **Line** are lines on the diagram, and **Power** is a power cord.
+- **No cable known yet** means that nobody has drawn one. NexMap does not guess.
 
 ## Move, turn and take away
 

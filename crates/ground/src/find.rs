@@ -17,13 +17,16 @@ pub enum Target {
     /// A room, by its place.
     Room(Id),
     Thing(SpotThing),
+    /// Somebody who is at no device and in no room yet.
+    Person(Id),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub target: Target,
     pub name: String,
-    /// Where it is, or that it is not placed yet, and what matched when it is not the name.
+    /// What matched when it is not the name, then the floor and the room, or that it is not
+    /// placed yet.
     pub about: String,
     /// The plan and the point to go to.
     pub at: Option<(Id, Point)>,
@@ -60,71 +63,85 @@ fn words(device: &Device) -> impl Iterator<Item = (&'static str, &str)> {
     .chain(ports)
 }
 
-/// Finds floors, rooms, racks and devices, placed or not. The best match is first, and of two
-/// that match alike, the one on the plan that is open.
+/// Behind everything that answers as it is typed.
+const BY_WORDS: u8 = 9;
+
+/// Finds floors, rooms, racks, devices and people. What stands on a floor comes first, and what is
+/// not placed yet after it. Of both the best match is first, and of two that match alike, the one
+/// on the plan that is open. Several words also find a device that has each of them somewhere: in
+/// its name, its kind, its address or where it is.
 pub fn find(doc: &Document, typed: &str, open: Option<&Id>) -> Vec<Found> {
     let typed = typed.trim().to_lowercase();
     if typed.is_empty() || typed.len() > 200 {
         return Vec::new();
     }
-    let mut all: Vec<(u8, bool, Found)> = Vec::new();
-    let here = |at: &Option<(Id, Point)>| !at.as_ref().is_some_and(|(plan, _)| Some(plan) == open);
+    // With what is said before the floor and the room.
+    let mut all: Vec<(u8, bool, Vec<String>, Found)> = Vec::new();
+    let elsewhere = |at: &Option<(Id, Point)>| !at.as_ref().is_some_and(|(plan, _)| Some(plan) == open);
+    let mut add = |rank: u8, target: Target, name: String, said: Vec<String>, at: Option<(Id, Point)>| {
+        all.push((rank, elsewhere(&at), said, Found { target, name, about: String::new(), at }));
+    };
 
+    let names: HashMap<&Id, String> =
+        doc.floor_plans.iter().map(|p| (&p.id, plans::told_apart(doc, p))).collect();
     for plan in doc.floor_plans.iter() {
         let name = plans::title(doc, plan);
         let own = plans::floor(doc, plan).map_or(name.as_str(), |l| l.name.as_str());
         if let Some(rank) = rank(own, &typed).or_else(|| rank(&name, &typed).map(|_| 4)) {
             let at = Some((plan.id.clone(), plans::bounds(doc, plan).center()));
-            let found = Found { target: Target::Floor(plan.id.clone()), name, about: "Floor".into(), at };
-            all.push((rank, here(&found.at), found));
+            add(rank, Target::Floor(plan.id.clone()), plans::told_apart(doc, plan), Vec::new(), at);
         }
     }
-    let titles: HashMap<&Id, String> =
-        doc.floor_plans.iter().map(|p| (&p.id, plans::title(doc, p))).collect();
-    let title = |plan: &Id| titles.get(plan).cloned().unwrap_or_default();
     let mut drawn: HashMap<&Id, _> = HashMap::new();
-    for outline in doc.room_outlines.iter().filter(|o| titles.contains_key(&o.floor_plan_id)) {
+    for outline in doc.room_outlines.iter().filter(|o| names.contains_key(&o.floor_plan_id)) {
         if let Some(room) = &outline.location_id {
             drawn.entry(room).or_insert(outline);
         }
     }
+    let middle = |room: &Id| drawn.get(room).map(|o| (o.floor_plan_id.clone(), shape::middle(o)));
     for room in doc.locations.iter().filter(|l| l.kind == LocationKind::Room || drawn.contains_key(&l.id)) {
         let code = room.code.as_deref().and_then(|code| rank(code, &typed));
         let Some(rank) = rank(&room.name, &typed).into_iter().chain(code).min() else { continue };
-        let at = drawn.get(&room.id).map(|o| (o.floor_plan_id.clone(), shape::middle(o)));
-        let about =
-            at.as_ref().map_or_else(|| "Room, not drawn yet".into(), |(p, _)| format!("Room, {}", title(p)));
-        let found = Found { target: Target::Room(room.id.clone()), name: room.name.clone(), about, at };
-        all.push((rank, here(&found.at), found));
+        let at = middle(&room.id);
+        add(rank, Target::Room(room.id.clone()), room.name.clone(), Vec::new(), at);
     }
 
     let spots: HashMap<(&SpotKind, &Id), _> = doc
         .spots
         .iter()
         .rev()
-        .filter(|s| titles.contains_key(&s.floor_plan_id))
+        .filter(|s| names.contains_key(&s.floor_plan_id))
         .map(|s| ((&s.what.kind, &s.what.id), s))
         .collect();
     let spot = |kind: &SpotKind, id: &Id| spots.get(&(kind, id)).map(|s| (s.floor_plan_id.clone(), s.at()));
-    let mut add = |rank: u8, kind: SpotKind, id: &Id, rack: Option<&Rack>, matched: Option<String>| {
-        let what = SpotThing::new(kind, id.clone());
-        let at = match rack {
-            Some(rack) => spot(&SpotKind::Rack, &rack.id),
-            None => spot(&what.kind, id),
-        };
-        let place = at.as_ref().map_or_else(|| "Not placed yet".to_owned(), |(plan, _)| title(plan));
-        let rack = rack.map(|r| format!("In {}", placing::name(doc, &SpotThing::rack(r.id.clone()))));
-        let about = matched.into_iter().chain(rack).chain([place]).collect::<Vec<_>>().join(", ");
-        let found = Found { name: placing::name(doc, &what), target: Target::Thing(what), about, at };
-        all.push((rank, here(&found.at), found));
+    let stands = |device: &Device| match doc.rack_of(device) {
+        Some(rack) => spot(&SpotKind::Rack, &rack.id),
+        None => spot(&SpotKind::Device, &device.id),
     };
+    let in_rack = |rack: &Rack| format!("In {}", placing::name(doc, &SpotThing::rack(rack.id.clone())));
     for rack in doc.racks.iter() {
         if let Some(rank) = rank(&rack.name, &typed) {
-            add(rank, SpotKind::Rack, &rack.id, None, None);
+            let what = SpotThing::rack(rack.id.clone());
+            let at = spot(&SpotKind::Rack, &rack.id);
+            add(rank, Target::Thing(what.clone()), placing::name(doc, &what), Vec::new(), at);
         }
     }
+    let several: Vec<&str> = typed.split_whitespace().collect();
     for device in doc.devices.iter() {
         let kind = type_label(&device.device_type);
+        let by_words = || {
+            let at = if several.len() > 1 { stands(device) } else { return None };
+            let room = at.as_ref().and_then(|(plan, at)| doc.outline_at(plan, *at)?.location_id.clone());
+            let room = room.or_else(|| device.location_id.clone());
+            let room = room.and_then(|id| doc.locations.get(id.as_str()));
+            let mut all = vec![device.name.as_str(), kind];
+            all.extend(words(device).map(|(_, text)| text));
+            all.extend(room.map(|room| room.name.as_str()));
+            all.extend(doc.rack_of(device).map(|rack| rack.name.as_str()));
+            all.extend(at.as_ref().and_then(|(plan, _)| names.get(plan)).map(String::as_str));
+            let all = all.join("\n").to_lowercase();
+            several.iter().all(|word| all.contains(word)).then_some((BY_WORDS, None))
+        };
         let own = rank(&device.name, &typed).map(|rank| (rank, None));
         let other = || {
             let best = words(device).filter_map(|(what, text)| Some((rank(text, &typed)?, what, text)));
@@ -134,11 +151,63 @@ pub fn find(doc: &Document, typed: &str, open: Option<&Id>) -> Vec<Found> {
         };
         let kind =
             || rank(kind, &typed).filter(|rank| *rank < 3).map(|rank| (rank + 4, Some(kind.to_owned())));
-        if let Some((rank, matched)) = own.or_else(other).or_else(kind) {
-            add(rank, SpotKind::Device, &device.id, doc.rack_of(device), matched);
+        if let Some((rank, matched)) = own.or_else(other).or_else(kind).or_else(by_words) {
+            let what = SpotThing::device(device.id.clone());
+            let said = matched.into_iter().chain(doc.rack_of(device).map(in_rack)).collect();
+            add(rank, Target::Thing(what.clone()), placing::name(doc, &what), said, stands(device));
         }
     }
-    all.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then_with(|| natural_cmp(&a.2.name, &b.2.name)));
+    // Somebody is found at each device they use, or else in their room.
+    for person in doc.people.iter() {
+        let role = person.role.as_deref().and_then(|role| Some(rank(role, &typed)? + 4));
+        let Some(rank) = rank(&person.name, &typed).or(role) else { continue };
+        let name = person.name.trim().to_owned();
+        let own: Vec<&Device> =
+            person.devices.iter().filter_map(|id| doc.devices.get(id.as_str())).take(8).collect();
+        for device in &own {
+            let what = SpotThing::device(device.id.clone());
+            let said = vec![format!("At {}", placing::name(doc, &what))];
+            add(rank, Target::Thing(what), name.clone(), said, stands(device));
+        }
+        if own.is_empty() {
+            let room = person.location_id.as_ref().filter(|id| doc.locations.contains(id.as_str()));
+            let at = room.and_then(middle);
+            let target =
+                room.map_or_else(|| Target::Person(person.id.clone()), |id| Target::Room(id.clone()));
+            add(rank, target, name, vec!["Person".into()], at);
+        }
+    }
+
+    all.sort_by(|a, b| {
+        let by = |f: &(u8, bool, Vec<String>, Found)| (f.3.at.is_none(), f.0, f.1);
+        by(a).cmp(&by(b)).then_with(|| natural_cmp(&a.3.name, &b.3.name))
+    });
     all.truncate(MOST_FOUND);
-    all.into_iter().map(|(.., found)| found).collect()
+    all.into_iter()
+        .map(|(_, _, mut said, mut found)| {
+            let floor = found.at.as_ref().and_then(|(plan, _)| names.get(plan)).cloned();
+            let person = said.first().is_some_and(|s| s == "Person");
+            match (&found.target, floor) {
+                (Target::Floor(_), _) => said.push("Floor".into()),
+                (Target::Room(id), floor) if person => {
+                    said.extend(floor);
+                    said.extend(doc.locations.get(id.as_str()).map(|l| l.name.trim().to_owned()));
+                }
+                (Target::Room(_), Some(floor)) => said.extend(["Room".into(), floor]),
+                (Target::Room(_), None) => said.push("Room, not drawn yet".into()),
+                (Target::Thing(_), Some(floor)) => {
+                    said.push(floor);
+                    let at = found.at.as_ref();
+                    let room = at.and_then(|(plan, at)| doc.outline_at(plan, *at)?.location_id.as_ref());
+                    said.extend(
+                        room.and_then(|id| Some(doc.locations.get(id.as_str())?.name.trim().to_owned())),
+                    );
+                }
+                (Target::Thing(_), None) => said.push("Not placed yet".into()),
+                (Target::Person(_), _) => said.push("at no device yet".into()),
+            }
+            found.about = said.join(", ");
+            found
+        })
+        .collect()
 }

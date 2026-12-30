@@ -9,6 +9,8 @@
 mod adding;
 mod below;
 mod cross;
+mod finding;
+mod joined;
 mod lying;
 mod naming;
 mod paint;

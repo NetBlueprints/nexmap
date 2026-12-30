@@ -17,6 +17,7 @@ use gpui_kit::{
 use nexmap_engine::LengthUnit;
 use nexmap_ground::{
     Refusal,
+    find::Found,
     lay::{self, Crowd},
     outlines::{self, Draft},
     placing::{self, Offer, Waiting},
@@ -24,12 +25,13 @@ use nexmap_ground::{
     sheet::{Sheet, Snapped},
     units,
 };
-use nexmap_model::{Document, FloorPlan, Id, Point as Place, RoomOutline, Spot, SpotKind, SpotThing};
+use nexmap_model::{Document, FloorPlan, Id, Point as Place, Rect, RoomOutline, Spot, SpotKind, SpotThing};
 use nexmap_plan::text::plural;
 
 use super::{
     adding::{Adding, Choosing, Paper},
     below::Below,
+    finding::Flight,
     naming::Naming,
     paint::Kept,
     stage::{Drag, Eye, On},
@@ -79,6 +81,12 @@ pub(super) enum Line {
     Thing(usize),
     /// Over those that usually stand nowhere.
     Nowhere,
+    /// Something that answers what is typed, by its place in that list.
+    Found(usize),
+    /// Over the answers that stand on a floor, and how many they are.
+    OnFloors(usize),
+    /// Over those that do not.
+    NotPlaced(usize),
 }
 
 /// Something said at the foot of the drawing.
@@ -101,7 +109,7 @@ pub struct Floors {
     pub(super) inspector: Entity<Inspector>,
     /// The design as it is drawn, with the revision it is of.
     pub(super) doc: Rc<Document>,
-    revision: Option<u64>,
+    pub(super) revision: Option<u64>,
     /// The floor that is shown.
     pub(super) plan: Option<Id>,
     pub(super) crowd: Rc<Crowd>,
@@ -110,7 +118,17 @@ pub struct Floors {
     pub(super) shown: Rc<Vec<usize>>,
     /// The same with the headings between them.
     pub(super) lines: Rc<Vec<Line>>,
+    /// What answers what is typed, over all floors.
+    pub(super) found: Rc<Vec<Found>>,
+    /// The line that Enter takes.
+    pub(super) found_at: usize,
+    /// What was typed last, and the floor that was open then.
+    pub(super) asked: Option<(String, Option<Id>)>,
+    pub(super) joined: Option<super::joined::Known>,
     pub(super) eye: Eye,
+    pub(super) flight: Option<Flight>,
+    /// A part to be shown once it is known how much of it fits.
+    pub(super) seek: Option<Rect>,
     /// All of the floor is shown, also when the window changes.
     pub(super) fits: bool,
     pub(super) size: (f32, f32),
@@ -188,7 +206,7 @@ impl Floors {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Search what is not placed"));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Search all floors"));
         let [wide, deep] = [(); 2].map(|()| cx.new(|cx| InputState::new(window, cx)));
         let long = cx.new(|cx| {
             InputState::new(window, cx).placeholder(match settings::length_unit(cx) {
@@ -207,10 +225,7 @@ impl Floors {
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
-                    if let Some(first) = this.shown.first().and_then(|i| this.waiting.get(*i)) {
-                        let what = first.what.clone();
-                        this.take_up(what, window, cx);
-                    }
+                    this.take_line(window, cx);
                 }
                 _ => {}
             }),
@@ -259,7 +274,13 @@ impl Floors {
             waiting: Rc::default(),
             shown: Rc::default(),
             lines: Rc::default(),
+            found: Rc::default(),
+            found_at: 0,
+            asked: None,
+            joined: None,
             eye: Eye::default(),
+            flight: None,
+            seek: None,
             fits: true,
             size: (0., 0.),
             origin: Point::default(),
@@ -341,23 +362,6 @@ impl Floors {
         self.sift(cx);
     }
 
-    fn sift(&mut self, cx: &App) {
-        let typed = self.find.read(cx).value().trim().to_lowercase();
-        let words: Vec<&str> = typed.split_whitespace().collect();
-        let fits = |w: &Waiting| {
-            let all = format!("{} {} {} {}", w.name, w.kind, w.reason, w.path).to_lowercase();
-            words.iter().all(|word| all.contains(word))
-        };
-        let shown: Vec<usize> =
-            self.waiting.iter().enumerate().filter(|(_, w)| fits(w)).map(|(i, _)| i).collect();
-        let mut lines: Vec<Line> = shown.iter().map(|i| Line::Thing(*i)).collect();
-        if let Some(at) = shown.iter().position(|i| self.waiting[*i].nowhere) {
-            lines.insert(at, Line::Nowhere);
-        }
-        self.lines = Rc::new(lines);
-        self.shown = Rc::new(shown);
-    }
-
     pub(super) fn open_plan(&self) -> Option<&FloorPlan> {
         self.doc.floor_plans.get(self.plan.as_ref()?.as_str())
     }
@@ -405,6 +409,12 @@ impl Floors {
         self.plan = plan;
         (self.fits, self.follow) = (true, false);
         self.forget();
+    }
+
+    /// Lets go of corners and points that are nothing yet.
+    pub(super) fn drop_draft(&mut self) {
+        (self.draft, self.snapped, self.cross, self.drag) = (Draft::default(), None, None, None);
+        self.measured.clear();
     }
 
     /// Puts away whatever was under way on the floor that was open.

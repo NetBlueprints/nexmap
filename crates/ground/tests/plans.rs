@@ -488,7 +488,7 @@ fn everything_is_found_and_the_name_counts_most() {
     assert_eq!(found("camera 3")[0].about, "Not placed yet");
     assert_eq!(found("camera 3")[0].at, None);
     let switch = &found("192.0.2.2")[0];
-    assert_eq!(switch.about, "Address 192.0.2.2, In Rack 1, Harbour/North wing/Ground floor");
+    assert_eq!(switch.about, "Address 192.0.2.2, In Rack 1, Ground floor, Server room");
     assert_eq!(switch.at, Some((plan.clone(), at(1540., 260.))));
     assert_eq!(names("phone"), ["Front desk phone", "Conference phone"], "the one on this plan");
     let kitchen = &found("KITCH")[0];
@@ -500,6 +500,57 @@ fn everything_is_found_and_the_name_counts_most() {
     assert_eq!(found("ground")[0].target, find::Target::Floor(plan.clone()));
     assert!(found("  ").is_empty() && found("no such thing").is_empty() && found("İ\u{0}").is_empty());
     assert_eq!(names("switch 1"), ["Switch 1"]);
+    // Several words may each be somewhere else.
+    assert_eq!(names("camera reception"), ["Camera 1"]);
+    assert_eq!(names("office desk")[..], ["Desk 1", "Desk 2", "Desk 3"]);
+    assert!(names("camera kitchen").is_empty());
+}
+
+#[test]
+fn what_is_placed_is_found_first_and_people_where_they_work() {
+    let mut doc = office();
+    doc.devices.update("spare", |d| d.name = "Desk".into());
+    let person = |name: &str| nexmap_model::Person::new(name, nexmap_model::PersonKind::Person);
+    doc.people
+        .insert(nexmap_model::Person { devices: vec!["desk-3".into(), "tablet".into()], ..person("Robin") });
+    doc.people.insert(nexmap_model::Person { location_id: Some("kitchen".into()), ..person("Kim") });
+    doc.people.insert(person("Sam"));
+    let found = |typed: &str| find::find(&doc, typed, None);
+    // A better name that is not placed comes after all that are.
+    let desks: Vec<(String, bool)> = found("desk").into_iter().map(|f| (f.name, f.at.is_some())).collect();
+    let desks: Vec<(&str, bool)> = desks.iter().map(|(name, placed)| (name.as_str(), *placed)).collect();
+    let on = [("Desk 1", true), ("Desk 2", true), ("Desk 3", true), ("Front desk phone", true)];
+    assert_eq!(desks, [&on[..], &[("Desk", false)]].concat());
+    let robin = found("robin");
+    assert_eq!(robin.len(), 2);
+    assert_eq!(
+        (robin[0].about.as_str(), &robin[0].target),
+        ("At Desk 3, Ground floor, Open office", &find::Target::Thing(dev("desk-3")))
+    );
+    assert_eq!(robin[1].about, "At Room tablet, Not placed yet");
+    assert_eq!(found("kim")[0].about, "Person, Ground floor, Kitchen");
+    assert_eq!(found("sam")[0].about, "Person, at no device yet");
+}
+
+#[test]
+fn a_device_says_what_it_is_joined_to_and_no_more() {
+    use nexmap_ground::joined::{How, joined};
+    let doc = nexmap_ground::samples::cabled();
+    let of = |id: &str| -> Vec<(How, String, Vec<String>)> {
+        let all = joined(&doc, doc.devices.get(id).unwrap());
+        all.into_iter().map(|j| (j.how, j.to, j.over)).collect()
+    };
+    let to = |how, to: &str, over: &[&str]| {
+        (how, to.to_owned(), over.iter().map(|o| (*o).to_owned()).collect::<Vec<_>>())
+    };
+    // Through the panel to the switch, and the line of the diagram says nothing new.
+    assert_eq!(of("desk-1"), [to(How::Cable, "Switch 1 port 7", &["Panel A port 1"])]);
+    assert_eq!(of("printer"), [to(How::Halfway, "Panel A port 2", &[])]);
+    assert_eq!(of("camera"), [to(How::Line, "Switch 1 port 9", &[])]);
+    assert_eq!(of("ap"), [to(How::Air, "Room tablet", &[]), to(How::Line, "Switch 1", &[])]);
+    assert!(of("phone").is_empty());
+    let switch: Vec<String> = of("switch").into_iter().map(|j| j.1).collect();
+    assert_eq!(switch, ["Desk 1, LAN", "AP 1", "Camera 1"]);
 }
 
 #[test]

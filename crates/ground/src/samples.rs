@@ -4,8 +4,8 @@ use std::fmt::Write as _;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use nexmap_model::{
-    Device, DeviceType, Document, FloorPlan, Id, Location, LocationKind, PlanPicture, Point, Rack, Rect,
-    RoomOutline, Spot, SpotThing,
+    Device, DeviceType, Document, FloorPlan, Id, Interface, Link, Location, LocationKind, PlanPicture, Point,
+    PortRef, Rack, RackCable, Rect, RoomOutline, Spot, SpotThing,
 };
 
 use crate::{picture, plans};
@@ -105,6 +105,54 @@ pub fn office() -> Document {
     }
     device(d, "spare", "Camera 3", DeviceType::Camera, None);
     device(d, "line", "Internet", DeviceType::Isp, None);
+    doc
+}
+
+/// The office with some of its cables: one desk through a panel to the switch, a printer to a port of
+/// the panel that leads no further, and two devices that only the diagram joins.
+pub fn cabled() -> Document {
+    let mut doc = office();
+    let d = &mut doc;
+    let ports = |n: usize, named: &str, id: &str| -> Vec<Interface> {
+        (1..=n)
+            .map(|i| Interface { id: format!("{id}-{i}").into(), ..Interface::new(format!("{named}{i}")) })
+            .collect()
+    };
+    d.devices.update("switch", |s| s.interfaces = ports(12, "", "sw"));
+    device(d, "panel", "Panel A", DeviceType::PatchPanel, None);
+    d.devices.update("panel", |p| {
+        (p.rack_id, p.ru, p.ru_span) = (Some("rack-1".into()), Some(22), Some(1));
+        p.interfaces = [ports(4, "", "front"), ports(4, "", "back")].concat();
+        // The second is not wired through.
+        for (a, b) in [("front-1", "back-1"), ("front-3", "back-3")] {
+            for port in &mut p.interfaces {
+                if port.id.as_str() == a {
+                    port.through_to = Some(b.into());
+                } else if port.id.as_str() == b {
+                    port.through_to = Some(a.into());
+                }
+            }
+        }
+    });
+    for id in ["desk-1", "printer", "camera"] {
+        let own = Interface { id: format!("{id}-lan").into(), ..Interface::new("LAN") };
+        d.devices.update(id, |d| d.interfaces = vec![own]);
+    }
+    let end = |device: &str, port: &str| PortRef { device_id: device.into(), iface_id: port.into() };
+    for (a, b) in [
+        (end("desk-1", "desk-1-lan"), end("panel", "back-1")),
+        (end("panel", "front-1"), end("switch", "sw-7")),
+        (end("printer", "printer-lan"), end("panel", "back-2")),
+    ] {
+        d.rack_cables.insert(RackCable::new(a, b, "#3b82f6"));
+    }
+    let layer = d.layers.at(0).map(|l| l.id.clone()).unwrap_or_default();
+    for (id, port) in [("desk-1", None), ("ap", None), ("camera", Some("sw-9"))] {
+        let link = Link::new("switch".into(), id.into(), layer.clone());
+        d.links.insert(Link { source_iface_id: port.map(Into::into), ..link });
+    }
+    let link = Link::new("ap".into(), "tablet".into(), layer);
+    d.links.insert(Link { link_type: Some("Wi-Fi".into()), ..link });
     doc
 }
 

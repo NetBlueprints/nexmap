@@ -3,13 +3,13 @@
 use std::ops::Range;
 
 use gpui_kit::{
-    component::{ActiveTheme as _, Sizable as _, input::Input, menu::DropdownMenu as _},
+    component::{self, ActiveTheme as _, Sizable as _, input::Input, menu::DropdownMenu as _},
     prelude::FluentBuilder as _,
     *,
 };
 use nexmap_art::Icon;
 use nexmap_ground::{placing, plans};
-use nexmap_model::{Id, SpotKind};
+use nexmap_model::Id;
 use nexmap_plan::text::plural;
 
 use super::{
@@ -19,14 +19,13 @@ use super::{
 };
 use crate::{
     assets::icon,
-    editor,
     home::pieces::{icon_button, quiet, scrolls, tip},
     theme::Signal,
     ui::eyebrow,
 };
 
 pub(super) const WIDE: f32 = 236.;
-const ROW: f32 = 42.;
+pub(super) const ROW: f32 = 42.;
 
 impl Floors {
     pub(super) fn shelf(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -35,7 +34,9 @@ impl Floors {
         let floors = self.floor_rows(window, cx);
         let (focus, last) = (self.focus.clone(), self.last_name());
         let lines = self.lines.len();
-        let shown = self.shown.iter().filter(|i| self.waiting.get(**i).is_some_and(|w| !w.nowhere)).count();
+        let finding = self.is_finding(cx);
+        let anything =
+            !self.waiting.is_empty() || !self.doc.spots.is_empty() || !self.doc.locations.is_empty();
         let list = uniform_list(
             "waiting",
             lines,
@@ -45,9 +46,10 @@ impl Floors {
         );
         let has_floor = self.open_plan().is_some();
         let words = match (self.waiting.len(), lines) {
+            (_, 0) if finding => Some("Nothing is called that, on any floor or in the list."),
+            (_, 1..) if finding => None,
             (0, _) if self.doc.spots.is_empty() => Some("There are no devices or racks in this project yet."),
             (0, _) => Some("Everything is placed."),
-            (_, 0) => Some("Nothing here is called that."),
             _ => None,
         };
         div()
@@ -120,33 +122,43 @@ impl Floors {
                     .px_2()
                     .pt_2p5()
                     .pb_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .px_1()
-                            .child(eyebrow("Not placed yet", cx))
-                            .child(div().flex_1())
-                            .child(
-                                div()
-                                    .debug_selector(move || format!("waiting-count-{count}"))
-                                    .text_size(px(10.5))
-                                    .text_color(muted)
-                                    .child(if shown == count {
-                                        count.to_string()
-                                    } else {
-                                        format!("{shown} of {count}")
-                                    }),
-                            ),
-                    )
-                    .when(!self.waiting.is_empty(), |el| {
+                    .when(anything, |el| {
                         el.child(
                             Input::new(&self.find)
                                 .small()
                                 .cleanable(true)
-                                .aria_label("Search what is not placed")
+                                .aria_label("Search all floors")
                                 .prefix(icon(Icon::Search).small().text_color(muted)),
                         )
+                    })
+                    .map(|el| {
+                        // What is found has its own headings.
+                        let answers = self.counted();
+                        match (finding, answers) {
+                            (true, Some(answers)) => el.child(
+                                component::live_region::LiveRegion::new("found-count", answers)
+                                    .px_1()
+                                    .text_xs()
+                                    .text_color(muted),
+                            ),
+                            (true, None) => el,
+                            _ => el.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .px_1()
+                                    .pt_1()
+                                    .child(eyebrow("Not placed yet", cx))
+                                    .child(div().flex_1())
+                                    .child(
+                                        div()
+                                            .debug_selector(move || format!("waiting-count-{count}"))
+                                            .text_size(px(10.5))
+                                            .text_color(muted)
+                                            .child(count.to_string()),
+                                    ),
+                            ),
+                        }
                     }),
             )
             .child(
@@ -158,14 +170,12 @@ impl Floors {
                     .children(words.map(|words| quiet(words, cx).px_2())),
             )
             .when(lines > 0 && has_floor, |el| {
-                el.child(
-                    quiet("Drag one onto the plan, or choose it and click there.", cx)
-                        .flex_none()
-                        .border_t_1()
-                        .border_color(border)
-                        .px_3()
-                        .py_2(),
-                )
+                let words = if finding {
+                    "Enter goes there. The arrow keys choose another."
+                } else {
+                    "Drag one onto the plan, or choose it and click there."
+                };
+                el.child(quiet(words, cx).flex_none().border_t_1().border_color(border).px_3().py_2())
             })
     }
 
@@ -248,38 +258,31 @@ impl Floors {
     fn waiting_line(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         match *self.lines.get(i)? {
             Line::Thing(at) => self.waiting_row(at, window, cx),
-            Line::Nowhere => Some(
-                div()
-                    .debug_selector(|| "waiting-nowhere".into())
-                    .h(px(ROW))
-                    .flex()
-                    .flex_col()
-                    .justify_end()
-                    .px_1p5()
-                    .pb_1p5()
-                    .child(eyebrow(placing::NOWHERE, cx))
-                    .into_any_element(),
-            ),
+            Line::Found(at) => self.found_row(i, at, window, cx),
+            Line::Nowhere => Some(self.heading("waiting-nowhere", placing::NOWHERE.into(), cx)),
+            Line::OnFloors(n) => Some(self.heading("found-placed", format!("On a floor ({n})"), cx)),
+            Line::NotPlaced(n) => Some(self.heading("found-waiting", format!("Not placed yet ({n})"), cx)),
         }
+    }
+
+    fn heading(&self, id: &'static str, words: String, cx: &App) -> AnyElement {
+        div()
+            .debug_selector(move || id.into())
+            .h(px(ROW))
+            .flex()
+            .flex_col()
+            .justify_end()
+            .px_1p5()
+            .pb_1p5()
+            .child(eyebrow(words, cx))
+            .into_any_element()
     }
 
     fn waiting_row(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let waiting = self.waiting.get(at)?.clone();
         let held = self.hand.as_ref().is_some_and(|h| h.what.is(&waiting.what));
-        let picture = match waiting.what.kind {
-            SpotKind::Device => {
-                let look = self.doc.devices.get(waiting.what.id.as_str()).map(editor::look)?;
-                let image = self.sprites.borrow_mut().get(look, 26., window, cx);
-                div().size(px(26.)).flex_none().children(image.map(|i| img(i).size_full()))
-            }
-            _ => div()
-                .size(px(26.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(Icon::Rack).size(px(18.))),
-        };
+        let picture = self.picture_of(&waiting.what, window, cx);
+        let chosen = self.is_finding(cx) && self.lines.get(self.found_at) == Some(&Line::Thing(at));
         let theme = cx.theme();
         let (hover, ring, muted, spark) =
             (theme.accent, theme.ring, theme.muted_foreground, Signal::of(cx).spark);
@@ -306,8 +309,12 @@ impl Floors {
                 .px_1p5()
                 .rounded(px(4.))
                 .border_1()
-                .border_color(if held { spark } else { transparent_black() })
-                .when(held, |el| el.bg(spark.opacity(0.1)))
+                .border_color(match () {
+                    () if held => spark,
+                    () if chosen => spark.opacity(0.6),
+                    () => transparent_black(),
+                })
+                .when(held || chosen, |el| el.bg(spark.opacity(0.1)))
                 .cursor_grab()
                 .hover(move |el| el.bg(hover))
                 .focus_visible(move |el| el.border_color(ring))

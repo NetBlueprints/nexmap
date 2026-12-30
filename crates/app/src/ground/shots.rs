@@ -139,6 +139,22 @@ fn draw(floors: &mut Floors, corners: &[(f64, f64)], to: Option<(f64, f64)>, cx:
     }
 }
 
+/// With somebody at a desk, and one more desk that nobody has placed.
+fn people() -> Document {
+    use nexmap_model::{Person, PersonKind};
+    let mut doc = samples::cabled();
+    let robin = Person::new("Robin Deskmoor", PersonKind::Person);
+    doc.people.insert(Person { devices: vec!["desk-3".into()], ..robin });
+    doc.devices.update("spare", |d| d.name = "Desk 4".into());
+    doc
+}
+
+fn search(floors: &mut Floors, typed: &str, window: &mut Window, cx: &mut Context<Floors>) {
+    floors.begin_finding(window, cx);
+    floors.find.update(cx, |input, cx| input.set_value(typed, window, cx));
+    floors.sift(cx);
+}
+
 type Pictured = (&'static str, fn() -> Document, (f32, f32), Then);
 
 pub fn shots() -> Vec<Shot> {
@@ -240,6 +256,10 @@ pub fn shots() -> Vec<Shot> {
             f.read_plan("Harbour.dwg".as_ref(), Goal::New, w, cx);
         }),
         ("38-traced", traced, WIDE, |_, _, _| {}),
+        ("42-joined", samples::cabled, WIDE, |f, _, cx| choose(f, "ap", cx)),
+        ("43-search", people, WIDE, |f, w, cx| search(f, "desk", w, cx)),
+        ("43-search-small", people, SMALL, |f, w, cx| search(f, "desk", w, cx)),
+        ("44-search-none", office, WIDE, |f, w, cx| search(f, "gate", w, cx)),
         ("21-measured", office, WIDE, |f, _, cx| {
             f.use_tool(Tool::Measure, cx);
             f.measured = vec![Place { x: 640., y: 1000. }, Place { x: 1420., y: 1000. }];

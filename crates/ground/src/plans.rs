@@ -70,6 +70,16 @@ pub fn label(doc: &Document, floor: &Id) -> String {
     }
 }
 
+/// Its floor alone, and with the places round it where another plan is called the same.
+pub fn told_apart(doc: &Document, plan: &FloorPlan) -> String {
+    let own = name(doc, plan);
+    let twin = doc.floor_plans.iter().any(|p| p.id != plan.id && name(doc, p) == own);
+    match floor(doc, plan) {
+        Some(floor) if twin => label(doc, &floor.id),
+        _ => own,
+    }
+}
+
 /// What a plan stands under where several buildings are listed: the building its floor is
 /// in, or whatever that is in.
 pub fn building<'a>(doc: &'a Document, plan: &FloorPlan) -> Option<&'a Location> {

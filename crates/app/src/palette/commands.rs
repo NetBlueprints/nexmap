@@ -431,7 +431,7 @@ commands! {
         "Show where it is drawn" Topology Nothing "diagram rack device open" => g::ShowDrawn;
         "The next floor" ChevronDown Nothing "down page" => g::NextFloor;
         "The floor before" ChevronUp Nothing "up page previous" => g::PreviousFloor;
-        "Search what is not placed" Search Nothing "find device rack" => g::Find;
+        "Search all floors" Search Nothing "find device rack room person address serial number where" => g::Find;
         "Fit to window" Fit Nothing "zoom everything" => g::Fit;
         "Zoom in" ZoomIn Nothing "bigger" => g::ZoomIn;
         "Zoom out" ZoomOut Nothing "smaller" => g::ZoomOut;

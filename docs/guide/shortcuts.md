@@ -320,7 +320,7 @@ These work on the floors, where you say where everything stands.
 | Show where it is drawn | - | - |
 | The next floor | <kbd>Page Down</kbd> | <kbd>Page Down</kbd> |
 | The floor before | <kbd>Page Up</kbd> | <kbd>Page Up</kbd> |
-| Search what is not placed | <kbd>Ctrl</kbd>+<kbd>F</kbd> | <kbd>Cmd</kbd>+<kbd>F</kbd> |
+| Search all floors | <kbd>Ctrl</kbd>+<kbd>F</kbd> | <kbd>Cmd</kbd>+<kbd>F</kbd> |
 | Fit to window | <kbd>F</kbd> or <kbd>Shift</kbd>+<kbd>1</kbd> | <kbd>F</kbd> or <kbd>Shift</kbd>+<kbd>1</kbd> |
 | Zoom in | <kbd>+</kbd> or <kbd>=</kbd> | <kbd>+</kbd> or <kbd>=</kbd> |
 | Zoom out | <kbd>-</kbd> | <kbd>-</kbd> |

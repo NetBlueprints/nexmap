@@ -16,6 +16,7 @@
 //! * [`units`]: lengths as people write them
 
 pub mod find;
+pub mod joined;
 pub mod lay;
 pub mod outlines;
 pub mod part;

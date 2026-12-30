@@ -1,0 +1,133 @@
+//! What a device is joined to, as far as the design knows: the cables that are drawn in the racks,
+//! followed through patch panels, and the lines of the diagram.
+
+use nexmap_model::{Device, Document, Id, Interface, Link, PortRef, SpotThing};
+use nexmap_rack::{
+    gear::is_power_port,
+    trace::{TraceEnd, Via, Wiring},
+};
+
+use crate::placing;
+
+/// How it is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum How {
+    /// Cables all the way.
+    Cable,
+    /// A cable that leads no further than to this, such as to a panel that is not wired through.
+    Halfway,
+    /// A line of the diagram that is said to be Wi-Fi, where nobody looks for a cable.
+    Air,
+    /// A line of the diagram. No cable is known.
+    Line,
+    /// Seen in the network, and not drawn by anybody.
+    Seen,
+    Power,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Joined {
+    pub how: How,
+    /// The port of the device itself.
+    pub own: Option<String>,
+    pub far: Id,
+    /// The far device and its port, such as "Switch 1 port 7".
+    pub to: String,
+    /// The panels on the way, with their ports.
+    pub over: Vec<String>,
+}
+
+/// A device and a port of it, as one says it.
+fn at(device: &str, port: Option<&str>) -> String {
+    match port.map(str::trim).filter(|p| !p.is_empty()) {
+        None => device.to_owned(),
+        Some(port) if port.chars().all(|c| c.is_ascii_digit()) => format!("{device} port {port}"),
+        Some(port) => format!("{device}, {port}"),
+    }
+}
+
+fn is_wireless(link: &Link) -> bool {
+    let said = link.link_type.as_deref().unwrap_or_default().to_lowercase();
+    ["wi-fi", "wifi", "wireless", "wlan", "802.11"].iter().any(|w| said.contains(w))
+}
+
+/// All that a device is joined to: cables first, then what only the diagram says, and power last.
+pub fn joined(doc: &Document, device: &Device) -> Vec<Joined> {
+    let name = |id: &Id| placing::name(doc, &SpotThing::device(id.clone()));
+    let own = |port: &Interface| Some(port.name.trim().to_owned()).filter(|n| !n.is_empty());
+    let named = |port: &PortRef| {
+        let port_name = doc
+            .devices
+            .get(port.device_id.as_str())
+            .and_then(|d| d.interface(port.iface_id.as_str()))
+            .map(|p| p.name.as_str());
+        at(&name(&port.device_id), port_name)
+    };
+    let mut out: Vec<Joined> = Vec::new();
+    // The far port of each cable that is known to its end, by the own port.
+    let mut known: Vec<(Id, Id)> = Vec::new();
+    let has = doc.rack_cables.iter().any(|c| [&c.a_end, &c.b_end].iter().any(|e| e.device_id == device.id));
+    if has {
+        let wiring = Wiring::new(doc);
+        for port in &device.interfaces {
+            let start = PortRef { device_id: device.id.clone(), iface_id: port.id.clone() };
+            let trace = wiring.trace(&start);
+            let [_, .., last] = trace.hops.as_slice() else { continue };
+            // On the way are those that a cable came to and the run went on from.
+            let over = trace.hops[1..trace.hops.len() - 1]
+                .iter()
+                .filter(|h| matches!(h.via, Via::Cable(_)))
+                .map(|h| named(&h.port))
+                .collect();
+            let how = match trace.end {
+                _ if is_power_port(device, port) => How::Power,
+                TraceEnd::Reached => How::Cable,
+                _ => How::Halfway,
+            };
+            known.push((port.id.clone(), last.port.device_id.clone()));
+            let far = last.port.device_id.clone();
+            out.push(Joined { how, own: own(port), far, to: named(&last.port), over });
+        }
+    }
+    for link in doc.links.iter() {
+        let Some(far) = link.far_end(&device.id).filter(|id| doc.devices.contains(id.as_str())) else {
+            continue;
+        };
+        let source = link.source_id == device.id;
+        let pick = |a: &Option<Id>, b: &Option<Id>| if source { a.clone() } else { b.clone() };
+        let (own_id, far_id) = (
+            pick(&link.source_iface_id, &link.target_iface_id),
+            pick(&link.target_iface_id, &link.source_iface_id),
+        );
+        // What a cable says already is not said twice.
+        let said = known.iter().any(|(port, to)| to == far && own_id.as_ref().is_none_or(|own| own == port));
+        if said {
+            continue;
+        }
+        let words = |id: Option<Id>, of: &Id, written: &Option<String>| {
+            let port =
+                id.and_then(|id| Some(doc.devices.get(of.as_str())?.interface(id.as_str())?.name.clone()));
+            port.or_else(|| written.clone()).filter(|n| !n.trim().is_empty())
+        };
+        let (own_word, far_word) = if source {
+            (&link.source_interface, &link.target_interface)
+        } else {
+            (&link.target_interface, &link.source_interface)
+        };
+        let to = at(&name(far), words(far_id, far, far_word).as_deref());
+        let how = match () {
+            () if link.inferred == Some(true) => How::Seen,
+            () if is_wireless(link) => How::Air,
+            () => How::Line,
+        };
+        out.push(Joined {
+            how,
+            own: words(own_id, &device.id, own_word),
+            far: far.clone(),
+            to,
+            over: Vec::new(),
+        });
+    }
+    out.sort_by_key(|j| j.how);
+    out
+}

@@ -747,6 +747,7 @@ impl Floors {
                                     this.update(cx, |this, cx| {
                                         this.origin = bounds.origin;
                                         this.size = (bounds.size.width.into(), bounds.size.height.into());
+                                        this.advance(window, cx);
                                         if this.fits {
                                             let before = this.eye.scale;
                                             this.eye = this.fitted();
