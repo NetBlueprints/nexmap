@@ -63,6 +63,8 @@ struct Svc {
     needs: Vec<Want>,
     data: Vec<To>,
     through: Option<usize>,
+    /// Needs that were proposed and that nobody has accepted. They never count.
+    guesses: Vec<To>,
     status: Status,
 }
 
@@ -114,6 +116,9 @@ struct World {
 
 const NEVER: f64 = f64::INFINITY;
 const LONG: f64 = 1e9;
+/// Proposed, not decided: people at no device also notice when the machine of what they use is
+/// up but has nobody left to talk to, as when the only switch fails.
+const ALONE_IS_NOTICED: bool = false;
 
 fn is_ups(d: &Dev) -> bool {
     d.kind == DeviceType::Ups && !d.strip
@@ -146,6 +151,8 @@ enum Place {
     Dev(usize),
     Net,
     Unknown,
+    /// Where people are who are at no device: anywhere that things can be used from.
+    Somewhere,
 }
 
 fn has_cable(p: &Plan, d: usize) -> bool {
@@ -263,6 +270,12 @@ impl<'a> Calc<'a> {
         let line = || !self.b.net && (self.lines.is_empty() || self.lines.iter().any(|l| up[*l]));
         match (a, b) {
             (Place::Net, Place::Net) => true,
+            // Which cable they use is nowhere, and makes nothing doubtful.
+            (Place::Somewhere, Place::Net) | (Place::Net, Place::Somewhere) => line(),
+            (Place::Somewhere, Place::Dev(d)) | (Place::Dev(d), Place::Somewhere) => {
+                !(ALONE_IS_NOTICED && self.is_alone(d, up, g))
+            }
+            (Place::Somewhere, _) | (_, Place::Somewhere) => true,
             (Place::Dev(a), Place::Dev(b)) => g[a] == g[b] || self.calm_g[a] != self.calm_g[b] && maybe(true),
             (Place::Dev(d), Place::Net) | (Place::Net, Place::Dev(d)) => {
                 let drawn = self.lines.iter().any(|l| self.calm[*l] && self.calm_g[*l] == self.calm_g[d]);
@@ -272,6 +285,14 @@ impl<'a> Calc<'a> {
             (_, Place::Net) | (Place::Net, _) => maybe(line()),
             (Place::Unknown, _) | (_, Place::Unknown) => maybe(true),
         }
+    }
+
+    /// It had others to talk to, and has none now.
+    fn is_alone(&self, d: usize, up: &[bool], g: &[usize]) -> bool {
+        let others = |up: &[bool], g: &[usize]| {
+            (0..up.len()).any(|o| o != d && up[o] && g[o] == g[d] && self.p.devs[o].kind != DeviceType::Ups)
+        };
+        others(&self.calm, &self.calm_g) && !others(up, g)
     }
 
     /// Everything that a service can do its work at. Largest set that holds together.
@@ -356,7 +377,7 @@ impl<'a> Calc<'a> {
         let who = p.who.iter().map(|w| {
             let mut from: Vec<Place> = w.at.iter().filter(|d| up[**d]).map(|d| Place::Dev(*d)).collect();
             if w.at.is_empty() {
-                from.push(Place::Unknown);
+                from.push(Place::Somewhere);
             }
             // What nobody can open is no use to them.
             let open = |n: &Want| {
@@ -602,7 +623,10 @@ fn document(p: &Plan) -> Document {
         doc.services.insert(Service {
             id: id('s', i),
             runs_on: s.hosts.iter().map(|t| target(*t)).collect(),
-            needs: needs(&s.needs),
+            needs: needs(&s.needs)
+                .into_iter()
+                .chain(s.guesses.iter().map(|t| Need { suggested: Some(true), ..Need::new([target(*t)]) }))
+                .collect(),
             data_on: s.data.iter().map(|t| target(*t)).collect(),
             through_id: s.through.map(|t| id('s', t)),
             reach: s.through.map(|_| Reach::Open),
@@ -663,6 +687,9 @@ struct Has {
     through: bool,
     data: bool,
     gaps: bool,
+    guesses: bool,
+    /// People at no device.
+    anywhere: bool,
     /// Everything has its place and its cable.
     placed: bool,
 }
@@ -836,6 +863,10 @@ fn random(dice: &mut Dice, has: Has) -> Plan {
                 }
             }
         }
+        if has.guesses && dice.one_in(2) {
+            s.guesses = vec![dice.pick(&all)];
+            s.guesses.retain(|t| *t != To::Svc(i));
+        }
         if has.through && count > 1 && dice.one_in(3) {
             s.through = Some(dice.roll(count)).filter(|t| *t != i);
         }
@@ -858,6 +889,9 @@ fn random(dice: &mut Dice, has: Has) -> Plan {
             if at.is_empty() {
                 continue;
             }
+        }
+        if has.anywhere && dice.one_in(2) {
+            at.clear();
         }
         p.who.push(Who { at, needs: wants(dice, &all, has) });
     }
@@ -885,6 +919,7 @@ fn smaller(p: &Plan) -> Vec<Plan> {
         };
         for s in &mut p.svcs {
             (s.hosts, s.data) = (list(&s.hosts), list(&s.data));
+            s.guesses = list(&s.guesses);
             mend(&mut s.needs);
             s.through = s.through.and_then(|t| match fix(&To::Svc(t), gone) {
                 Some(To::Svc(t)) => Some(t),
@@ -924,6 +959,9 @@ fn smaller(p: &Plan) -> Vec<Plan> {
         let own = &p.svcs[s];
         if own.status != Status::Used {
             with(&|q| q.svcs[s].status = Status::Used);
+        }
+        if !own.guesses.is_empty() {
+            with(&|q| q.svcs[s].guesses.clear());
         }
         if own.through.is_some() {
             with(&|q| q.svcs[s].through = None);
@@ -1073,7 +1111,6 @@ fn is_placed(p: &Plan) -> bool {
     net.iter().any(|d| p.devs[*d].kind == DeviceType::Isp)
         && net.iter().all(|d| g[*d] == g[net[0]])
         && p.svcs.iter().all(|s| !s.hosts.is_empty())
-        && p.who.iter().all(|w| !w.at.is_empty())
 }
 
 /// Counts the differences by what they are, with the smallest design for each.
@@ -1167,6 +1204,8 @@ const PLAIN: Has = Has {
     through: false,
     data: false,
     gaps: false,
+    guesses: false,
+    anywhere: false,
     placed: true,
 };
 
@@ -1187,6 +1226,8 @@ fn three_answers() {
         ("open through", Has { through: true, ..PLAIN }),
         ("data kept on", Has { data: true, ..PLAIN }),
         ("gaps", Has { gaps: true, ..PLAIN }),
+        ("people at no device", Has { anywhere: true, ..PLAIN }),
+        ("proposed needs", Has { guesses: true, ..PLAIN }),
         (
             "everything",
             Has {
@@ -1200,6 +1241,8 @@ fn three_answers() {
                 through: true,
                 data: true,
                 gaps: true,
+                guesses: true,
+                anywhere: true,
                 placed: false,
             },
         ),
@@ -1323,6 +1366,18 @@ fn the_calculation_follows_the_decisions() {
     assert_eq!(truth(&p, &gone(0)).svc[0], End::Stops(0.));
     p.who.push(Who { at: vec![], needs: vec![need(&[To::Net])] });
     assert_eq!(truth(&p, &gone(0)).who[0], End::Stops(0.));
+
+    // People at no device: no switch makes them doubtful. What they use, and the last line, do.
+    p.svcs[0].needs = vec![];
+    p.who = vec![Who { at: vec![], needs: vec![need(&[To::Svc(0)])] }];
+    assert_eq!(truth(&p, &gone(1)).who[0], End::GoesOn);
+    assert_eq!(truth(&p, &gone(0)).who[0], End::GoesOn);
+    assert_eq!(truth(&p, &gone(3)).who[0], End::Stops(0.));
+    p.svcs[0].hosts = vec![To::Net];
+    assert_eq!(truth(&p, &gone(0)).who[0], End::Stops(0.));
+    // Nor does a need that was only proposed.
+    p.svcs[0] = Svc { guesses: vec![To::Dev(1)], ..on(3) };
+    assert_eq!(truth(&p, &gone(1)).svc[0], End::GoesOn);
 
     // 4. A need of which nothing is left makes nothing uncertain.
     p.svcs[0].needs = vec![need(&[])];
