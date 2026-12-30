@@ -43,7 +43,7 @@ impl Floors {
         let words = match self.doc.floor_plans.iter().find(shares) {
             Some(other) => format!(
                 "This floor keeps only the part that is shown. {} shows a part of the same page, so the whole page stays in the project for that.",
-                plans::name(&self.doc, other)
+                plans::told_apart(&self.doc, other)
             ),
             None => "Only the part that is shown stays in the project. The rest of the page, with all that is written there, goes with the next save. Undo brings it back as long as the project is open, and versions saved before still have it.".to_owned(),
         };

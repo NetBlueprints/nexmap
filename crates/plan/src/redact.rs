@@ -561,6 +561,7 @@ fn floor_plans(doc: &Document, out: &mut Document, ids: &mut Ids, pictures: bool
                 scale: lies.scale,
                 turn: lies.turn,
                 strength: lies.strength,
+                unsure: lies.unsure,
                 ..PlanPicture::new(picture.id)
             }
         });

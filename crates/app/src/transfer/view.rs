@@ -112,7 +112,8 @@ impl ExportWindow {
                 let picture = self.render_picture(&shown, paper, window, cx);
                 // Nothing to explain when the one page there is, is the one shown.
                 let single = self.file().and_then(|f| page_count(f)) == Some(1);
-                let caption = caption.filter(|_| !single);
+                let explains = self.choices.kind == Kind::Floor;
+                let caption = caption.filter(|_| explains || !single);
                 div()
                     .size_full()
                     .flex()

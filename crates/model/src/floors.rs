@@ -24,7 +24,16 @@ impl FloorPlan {
 impl PlanPicture {
     /// As it is, from the corner of the sheet.
     pub fn new(picture_id: Id) -> Self {
-        Self { picture_id, x: 0., y: 0., scale: 1., turn: None, strength: None, other: Other::new() }
+        Self {
+            picture_id,
+            x: 0.,
+            y: 0.,
+            scale: 1.,
+            turn: None,
+            strength: None,
+            unsure: None,
+            other: Other::new(),
+        }
     }
 
     /// Where a point of the picture is on the plan.

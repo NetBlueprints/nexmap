@@ -11,7 +11,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_model::{Id, Location, LocationKind};
+use nexmap_model::{Document, Id, Location, LocationKind};
 use nexmap_plan::places;
 use nexmap_rack::{
     areas::{self, AreaRow, without_racks_elsewhere},
@@ -55,6 +55,29 @@ pub struct Home {
 pub struct HomeForm {
     room: Id,
     pub(super) home: Home,
+}
+
+/// The floor that a room is drawn on.
+fn drawn_on<'a>(document: &'a Document, room: &Id) -> Option<&'a Id> {
+    let outline = document.room_outlines.iter().find(|o| o.location_id.as_ref() == Some(room))?;
+    let floor = document.floor_plans.get(outline.floor_plan_id.as_str())?.location_id.as_ref()?;
+    document.locations.contains(floor.as_str()).then_some(floor)
+}
+
+/// A room that is said to be in nothing is at least on the floor whose plan it is drawn on.
+fn on_its_floor(document: &Document, row: AreaRow) -> AreaRow {
+    let floor = row.place.as_ref().filter(|_| row.within.is_empty()).and_then(|id| drawn_on(document, id));
+    match floor {
+        Some(floor) => {
+            let mut within = areas::within(document, Some(floor));
+            if !within.is_empty() {
+                within.push_str(" / ");
+            }
+            within.push_str(&areas::name(document, Some(floor)));
+            AreaRow { within, ..row }
+        }
+        None => row,
+    }
 }
 
 pub(super) fn is_larger(place: &Location) -> bool {
@@ -330,13 +353,14 @@ impl RackDesigner {
         let has = |r: &AreaRow| {
             text.is_empty() || format!("{} {} {}", r.within, r.name, r.note).to_lowercase().contains(&text)
         };
-        let rows = areas::area_rows(d).into_iter().filter(has).collect();
+        let rows = areas::area_rows(d).into_iter().map(|row| on_its_floor(d, row)).filter(has).collect();
         let drawn = without_racks_elsewhere(d).into_iter().map(|id| AreaRow {
             name: areas::name(d, Some(&id)),
             within: areas::within(d, Some(&id)),
             place: Some(id),
             ..AreaRow::default()
         });
+        let drawn = drawn.map(|row| on_its_floor(d, row));
         (rows, drawn.filter(has).collect())
     }
 
@@ -345,6 +369,13 @@ impl RackDesigner {
         let Some(Dialog::Rooms(list)) = &self.dialog else { return Vec::new() };
         let (rows, drawn) = self.matching(list, cx);
         rows.into_iter().chain(drawn).map(|r| r.name).collect()
+    }
+
+    /// The same with where each of them is. Used by tests.
+    pub fn listed_places(&self, cx: &App) -> Vec<(String, String)> {
+        let Some(Dialog::Rooms(list)) = &self.dialog else { return Vec::new() };
+        let (rows, drawn) = self.matching(list, cx);
+        rows.into_iter().chain(drawn).map(|r| (r.name, r.within)).collect()
     }
 
     pub(super) fn render_rooms(&self, list: &RoomList, wide: f32, cx: &mut Context<Self>) -> Div {
@@ -359,7 +390,10 @@ impl RackDesigner {
         };
         let homes: Vec<(Id, String, usize)> = {
             let d = self.document();
-            let held = |id: &Id| d.locations.iter().filter(|l| l.parent_id.as_ref() == Some(id)).count();
+            let held = |id: &Id| {
+                let on = |l: &&Location| l.parent_id.as_ref().or_else(|| drawn_on(d, &l.id)) == Some(id);
+                d.locations.iter().filter(on).count()
+            };
             let larger = |id: &Id| d.locations.get(id.as_str()).is_some_and(is_larger);
             places::paths(d)
                 .into_iter()
@@ -377,7 +411,11 @@ impl RackDesigner {
                     .items_center()
                     .gap_3()
                     .when(total >= FILTER_FROM, |el| {
-                        el.child(div().w(px(240.)).child(Input::new(&list.filter).small().aria_label("Find a room")))
+                        el.child(
+                            div()
+                                .w(px(240.))
+                                .child(Input::new(&list.filter).small().aria_label("Find a room")),
+                        )
                     })
                     .child(div().flex_1().text_xs().text_color(muted).child(if filtered {
                         format!("{} of {total} rooms", rows.len() + drawn.len())
@@ -393,7 +431,9 @@ impl RackDesigner {
                             .small()
                             .icon(icon(Icon::Plus))
                             .label("New room")
-                            .on_click(cx.listener(|this, _, window, cx| this.open_new_room(None, window, cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_new_room(None, window, cx)),
+                            ),
                     ),
             )
             .when(rows.is_empty() && drawn.is_empty(), |el| {
@@ -444,9 +484,12 @@ impl RackDesigner {
                         .gap_1()
                         .pt_2()
                         .child(eyebrow("Without racks, on the diagram or a floor plan", cx))
-                        .child(div().text_xs().text_color(muted).child(
-                            "Devices stand in these, and no rack. They show in the rack design once they have one.",
-                        ))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child("They have no rack. They show in the rack design once they have one."),
+                        )
                         .children(drawn.iter().map(|row| self.room_line(row, roomy, cx))),
                 )
             })
@@ -458,7 +501,9 @@ impl RackDesigner {
                         .gap_1()
                         .pt_2()
                         .child(eyebrow("Sites, buildings and floors", cx))
-                        .children(homes.into_iter().map(|(id, path, held)| self.home_line(id, path, held, cx))),
+                        .children(
+                            homes.into_iter().map(|(id, path, held)| self.home_line(id, path, held, cx)),
+                        ),
                 )
             })
     }

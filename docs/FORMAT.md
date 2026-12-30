@@ -99,7 +99,8 @@ Of format 14:
 - `picture` says which entry of `assets` lies under it and how: a point of it is made larger by `scale`, turned by `turn`
   about its top left corner, and moved to `x`, `y`. So another picture takes its place while everything stays. What lies beside the
   sheet is not shown, so a part of a page is a smaller sheet, and all of the page is still in the file. `strength`, from 0
-  to 1, says how strongly it shows. Absent, it is up to the program.
+  to 1, says how strongly it shows. Absent, it is up to the program. `unsure` is true while a picture of another shape
+  has taken the place of the one before, and nobody has said yet that it lies right.
 - `locationId` of a plan is the floor, and of an **outline** the room. A room may have several outlines. Absent, or not
   in the design, it means that nobody has said which. A room and its outline go on without each other.
 - A **spot** is where a thing stands: the middle of it. `what` has a `kind`, `device` or `rack`, and an `id`. A thing has one

@@ -153,6 +153,9 @@ pub struct Shape {
     pub services: u32,
     /// Floors with a plan.
     pub floors: u32,
+    /// It is about where things stand: there are floors, and what is drawn elsewhere came from
+    /// there, as nothing is joined or in a rack.
+    pub placed: bool,
 }
 
 impl Shape {
@@ -187,7 +190,9 @@ impl Shape {
             (None, Some(last)) if !self.is_blank() && !self.has(last) => {
                 Side::ALL.iter().copied().find(|side| self.has(*side)).unwrap_or_default()
             }
-            (None, last) => last.unwrap_or_default(),
+            (None, Some(last)) => last,
+            (None, None) if self.placed => Side::Floors,
+            (None, None) => Side::default(),
         }
     }
 }

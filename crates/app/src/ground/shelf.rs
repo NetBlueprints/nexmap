@@ -23,11 +23,11 @@ use super::{
 };
 use crate::{
     assets::icon,
-    home::pieces::{icon_button, quiet, scrolls, tip},
+    home::pieces::{dot, icon_button, quiet, scrolls, tip},
     motion,
     theme::Signal,
     tour::{mark, marked},
-    ui::eyebrow,
+    ui::{Tone, eyebrow},
 };
 
 /// A floor that is getting another name, and the field for it.
@@ -111,6 +111,9 @@ impl Floors {
         let first = self.waiting.is_empty() && self.doc.spots.is_empty();
         let add = (has_floor && !finding).then(|| self.add_button(first, cx));
         // Under its words where there is nothing else, and else always in sight under the list.
+        let import = (!finding).then(|| self.import_button()).flatten();
+        let add = (add.is_some() || import.is_some())
+            .then(|| div().flex().flex_col().gap_1().children(add).children(import));
         let (add_first, add) = if first { (add, None) } else { (None, add) };
         div()
             .w(px(WIDE))
@@ -277,7 +280,13 @@ impl Floors {
                 );
                 continue;
             }
-            let name: SharedString = plans::name(&self.doc, plan).into();
+            let name = if several {
+                plans::beside_others(&self.doc, plan)
+            } else {
+                plans::told_apart(&self.doc, plan)
+            };
+            let name = SharedString::from(name);
+            let unsure = plans::is_unsure(plan);
             let things =
                 self.doc.spots.iter().filter(|s| s.floor_plan_id == id && self.doc.is_standing(s)).count();
             let (to, dropped, selector) = (id.clone(), id.clone(), id.to_string());
@@ -287,7 +296,11 @@ impl Floors {
                     .id(SharedString::from(format!("floor-{id}")))
                     .debug_selector(move || format!("floor-{selector}"))
                     .role(Role::ListItem)
-                    .aria_label(format!("{name}, {}", plural(things, "thing")))
+                    .aria_label(format!(
+                        "{name}, {}{}",
+                        plural(things, "thing"),
+                        if unsure { ", its drawing is not lined up yet" } else { "" }
+                    ))
                     .aria_selected(open)
                     .tab_index(0)
                     .flex()
@@ -305,6 +318,16 @@ impl Floors {
                     .focus_visible(move |el| el.border_color(ring))
                     .child(icon(Icon::Layers).size(px(14.)).text_color(if open { spark } else { muted }))
                     .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .when(unsure, |el| {
+                        el.child(
+                            div()
+                                .id("floor-unsure")
+                                .debug_selector(|| "floor-unsure".into())
+                                .flex_none()
+                                .tooltip(tip("Its drawing is not lined up yet"))
+                                .child(dot(Tone::Warning.colour(cx), 7.)),
+                        )
+                    })
                     .child(div().text_size(px(10.5)).text_color(muted).child(things.to_string()))
                     .on_drag(CarriedFloor(id, name), |carried, grabbed, _, cx| {
                         let name = carried.1.clone();

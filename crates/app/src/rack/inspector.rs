@@ -1322,6 +1322,7 @@ impl RackDesigner {
         };
         let id = id.clone();
         Button::new("rack-plug-outside")
+            .debug_selector(|| "rack-plug-outside".into())
             .outline()
             .small()
             .icon(icon(Icon::Cable))

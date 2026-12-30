@@ -770,6 +770,39 @@ fn a_floor_goes_out_with_only_the_cameras_and_access_points(cx: &mut TestAppCont
     view.read_with(cx, |v, _| assert!(v.choices().floor_leave_out.is_empty() && v.choices().floor_racks));
 }
 
+#[gpui_kit::test]
+fn floors_with_none_of_it_are_passed_over_and_the_choice_is_kept_for_the_next_time(cx: &mut TestAppContext) {
+    let mut design = nexmap_ground::samples::office();
+    let plan = design.floor_plans.at(0).unwrap().clone();
+    let above = nexmap_ground::plans::new_floor(&mut design, Some("Above"));
+    design.floor_plans.insert(nexmap_model::FloorPlan {
+        id: "above".into(),
+        location_id: Some(above),
+        ..plan
+    });
+    let printer = design.devices.iter().find(|d| d.device_type == nexmap_model::DeviceType::Printer).unwrap();
+    let spot = design.spots.iter().find(|s| s.what.id == printer.id).unwrap().id.clone();
+    design.spots.update(spot.as_str(), |s| s.floor_plan_id = "above".into());
+    let (bench, cx) = open(cx, design);
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Floor);
+    view.update(cx, |v, cx| v.set(cx, |c| c.floor = None));
+    settle(cx);
+    assert!(cx.debug_bounds("floors-empty").is_none(), "there is something on both");
+    button(cx, "export-more-kinds");
+    button(cx, "show-Printer");
+    assert!(cx.debug_bounds("floors-empty").is_some(), "the window says what is left out");
+    button(cx, "show-Printer");
+    assert!(cx.debug_bounds("floors-empty").is_none());
+    button(cx, "show-Printer");
+    // The next export begins with the same.
+    press(cx, "escape");
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Floor);
+    let kinds: Vec<String> = view.read_with(cx, |v, _| v.choices().floor_leave_out.iter().cloned().collect());
+    assert_eq!(kinds, ["Printer"]);
+}
+
 /// The smallest picture there is, with these words beside it.
 fn picture_and(words: &str) -> ClipboardItem {
     let mut png = std::io::Cursor::new(Vec::new());

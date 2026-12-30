@@ -1531,13 +1531,8 @@ fn labels(
 
     // The plate under the cabinet.
     let Some(rack) = floor.rack(index) else { return };
-    let middle = place.x + place.width / 2.;
-    let foot = if look.only.is_some() && on_wall(rack) {
-        // Looked at alone, the floor may be far below what shows.
-        pen.at(Point { x: middle, y: place.y + place.height }) + point(px(0.), px(10.))
-    } else {
-        pen.at(Point { x: middle, y: floor.row.height })
-    };
+    let (foot, lower) = foot_of(floor, look.only.is_some(), rack, place);
+    let foot = pen.at(foot) + point(px(0.), px(lower as f32));
     let wide = (place.width * s) as f32;
     let active = look.active == Some(index);
     let name = Style {
@@ -1587,6 +1582,16 @@ fn labels(
     }
     let style = Style { mono: true, weight: FontWeight::MEDIUM, ..style(10.5, colour) };
     pen.text(&score.to_string(), start + point(px(24.), px(-5.)), style);
+}
+
+/// Under what the name of a rack stands: a point of the floor, and how much lower on the screen.
+pub(super) fn foot_of(floor: &Floor, alone: bool, rack: &nexmap_model::Rack, place: Rect) -> (Point, f64) {
+    let x = place.x + place.width / 2.;
+    if alone && on_wall(rack) {
+        // Looked at alone, the floor may be far below what shows.
+        return (Point { x, y: place.y + place.height }, 10.);
+    }
+    (Point { x, y: floor.row.height }, 0.)
 }
 
 pub fn band(band: Band, c: &Palette) -> Hsla {

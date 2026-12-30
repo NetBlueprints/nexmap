@@ -108,6 +108,10 @@ pub struct Plan {
     pub(super) ties: Ties,
     pub(super) ask: Option<Ask>,
     pub(super) adding: Option<Adding>,
+    /// Whether the pointer has been pressed here before.
+    pub(super) pressed_here: bool,
+    /// How many clicks the last press makes, counting only those that were here.
+    pub(super) clicks: usize,
     /// The library begins with the machines.
     pub(super) machines_first: bool,
     pub(super) picking: Option<Picking>,
@@ -225,6 +229,8 @@ impl Plan {
             ties: Ties::default(),
             ask: None,
             adding: None,
+            pressed_here: false,
+            clicks: 1,
             machines_first: false,
             picking: None,
             naming_it: false,

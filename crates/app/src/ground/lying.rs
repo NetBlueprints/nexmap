@@ -29,6 +29,9 @@ use crate::{
     ui::eyebrow,
 };
 
+/// Larger than houses are, in metres. Somebody has most likely left out a point.
+pub(super) const HUGE: f64 = 500.;
+
 /// A scale that the page itself names, and how large the sheet is with it.
 struct Offer {
     metres: f64,
@@ -186,6 +189,21 @@ impl Floors {
         }
     }
 
+    /// Whether the picture of the open floor still has to be lined up.
+    fn is_marked(&self) -> bool {
+        self.open_plan().is_some_and(plans::is_unsure)
+    }
+
+    /// Takes the mark away, as somebody has looked at it.
+    fn lies_right(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.plan.clone() else { return };
+        self.leave_tools(cx);
+        if self.change("The picture lies right", cx, |doc| plans::lies_right(doc, &id)).is_some() {
+            audio::play(Sound::Place, cx);
+            self.say_done("Good. The drawing stays as it lies.", cx);
+        }
+    }
+
     fn take_picture_away(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.plan.clone() else { return };
         if self.change("Take the picture away", cx, |doc| plans::remove_picture(doc, &id)).is_some() {
@@ -299,6 +317,15 @@ impl Floors {
         match units::read(&self.long.read(cx).value(), Self::unit(cx)) {
             Err(why) => self.refuse(why.to_string(), cx),
             Ok(metres) => {
+                let typed = self.long.read(cx).value().trim().to_owned();
+                let large = plans::scale_of(&self.doc, &id, *a, *b, metres);
+                let large = large.is_ok_and(|s| s.width.max(s.height) > HUGE);
+                if large && self.huge.as_ref() != Some(&typed) {
+                    audio::play(Sound::Error, cx);
+                    self.huge = Some(typed);
+                    return cx.notify();
+                }
+                self.huge = None;
                 let done = self.change("Set the scale", cx, |doc| plans::set_scale(doc, &id, *a, *b, metres));
                 if done.is_some() {
                     self.long.update(cx, |input, cx| input.set_value("", window, cx));
@@ -365,6 +392,11 @@ impl Floors {
                 cx,
             )
         });
+        let new = self
+            .replaced
+            .as_ref()
+            .filter(|r| self.tool == Tool::LineUp && self.plan.as_ref() == Some(&r.plan) && self.is_marked());
+        let fresh = new.map(|r| r.before.picture.is_some());
         // Nothing is lost without a scale, so the way past it is always there.
         let skip = if self.tool == Tool::Scale && !self.has_scale() { "Skip for now" } else { "Cancel" };
         let card = afloat(cx)
@@ -397,18 +429,54 @@ impl Floors {
                                     .text_sm(),
                             ),
                     )
-                    .child(
-                        Button::new("task-leave")
-                            .debug_selector(|| "task-leave".into())
-                            .outline()
-                            .small()
-                            .label(skip)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.leave_tools(cx);
-                                this.focus.focus(window, cx);
-                            })),
-                    ),
+                    .when(fresh.is_none(), |el| {
+                        el.child(
+                            Button::new("task-leave")
+                                .debug_selector(|| "task-leave".into())
+                                .outline()
+                                .small()
+                                .label(skip)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.leave_tools(cx);
+                                    this.focus.focus(window, cx);
+                                })),
+                        )
+                    }),
             )
+            // It is not to be left half done by a word that says neither.
+            .children(fresh.map(|old| {
+                let back = if old { "Keep the old drawing" } else { "Take it away again" };
+                let choice = |id: &'static str, words: &'static str| {
+                    Button::new(id).debug_selector(move || id.into()).outline().small().label(words)
+                };
+                let why = if old {
+                    "The new drawing has another shape than the old one."
+                } else {
+                    "It lies under what is drawn already, and may not fit it."
+                };
+                div().flex().flex_col().gap_2().child(quiet(why, cx)).child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(choice("task-old", back).on_click(cx.listener(|this, _, window, cx| {
+                            this.keep_the_old(cx);
+                            this.focus.focus(window, cx);
+                        })))
+                        .child(choice("task-later", "Line it up later").on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.line_up_later(cx);
+                                this.focus.focus(window, cx);
+                            },
+                        )))
+                        .child(choice("task-right", "It lies right").on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.lies_right(cx);
+                                this.focus.focus(window, cx);
+                            },
+                        ))),
+                )
+            }))
             .children(body)
             .children(keys)
             // The drawing keeps clear of it, however much it says at first. Once a point is set it
@@ -445,7 +513,15 @@ impl Floors {
         let tried = self.tried(cx);
         let sound = matches!(tried, Some(Ok(_)));
         let slanted = self.measured.is_empty() && self.is_photo();
+        let asked = self.huge.as_deref() == Some(self.long.read(cx).value().trim());
         let said = match &tried {
+            Some(Ok(sized)) if asked => {
+                let words = format!(
+                    "The whole sheet is {} then. That is larger than most buildings. Is a point missing?",
+                    self.sized(sized, cx)
+                );
+                Some((words, true))
+            }
             Some(Ok(sized)) => Some((format!("The whole sheet is {} then.", self.sized(sized, cx)), false)),
             Some(Err(why)) => Some((why.clone(), true)),
             None if self.measured.len() > 1 => Some(("Drag an end to correct it.".to_owned(), false)),
@@ -472,7 +548,7 @@ impl Floors {
                                 .small()
                                 .when(sound, |b| b.primary())
                                 .when(!sound, |b| b.outline())
-                                .label("Set the scale")
+                                .label(if asked { "It is that large" } else { "Set the scale" })
                                 .on_click(cx.listener(|this, _, window, cx| this.take_length(window, cx))),
                         ),
                 )
@@ -568,6 +644,31 @@ impl Floors {
                         .on_click(cx.listener(|this, _, _, cx| this.take_picture_away(cx))),
                 ),
             )
+            .when(self.is_marked(), |el| {
+                let choice = |id: &'static str, words: &'static str| {
+                    Button::new(id).debug_selector(move || id.into()).small().label(words).flex_1()
+                };
+                el.child(
+                    div()
+                        .debug_selector(|| "picture-unsure".into())
+                        .flex()
+                        .gap_2()
+                        .child(div().pt_1p5().child(crate::home::pieces::dot(crate::ui::Tone::Warning.colour(cx), 7.)))
+                        .child(quiet(
+                            "This drawing is not lined up with the rooms yet, so lengths in it are not true. An export says so too.",
+                            cx,
+                        ).flex_1().min_w_0()),
+                )
+                .child(
+                    row()
+                        .child(task(choice("unsure-line-up", "Line it up").primary(), Tool::LineUp, cx))
+                        .child(
+                            choice("unsure-right", "It lies right")
+                                .outline()
+                                .on_click(cx.listener(|this, _, _, cx| this.lies_right(cx))),
+                        ),
+                )
+            })
             .when(look == Look::Coming, |el| el.child(quiet("It is being drawn.", cx)))
             .children(missing.map(|why| {
                 div().debug_selector(|| "picture-missing".into()).flex().flex_col().gap_1p5().child(quiet(

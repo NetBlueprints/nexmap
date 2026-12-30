@@ -1024,7 +1024,7 @@ impl RackDesigner {
 
     /// Where the field over a name goes on the stage.
     fn naming_place(&self, what: &Named) -> Option<(Point, f64)> {
-        if self.space.on || self.shows_cards() || self.only().is_some() {
+        if self.space.on || self.shows_cards() || (self.only().is_some() && !matches!(what, Named::Rack(_))) {
             return None;
         }
         let camera = self.camera.borrow();
@@ -1040,12 +1040,15 @@ impl RackDesigner {
                     .then_some((Point { x: head.x + 10., y: head.y + 5. }, wide))
             }
             Named::Rack(id) => {
-                let cabinet = self.floor.cabinet(self.floor.place_of(id)?)?;
-                let foot = view.to_screen(Point { x: cabinet.center().x, y: self.floor.row.height });
+                let index = self.floor.place_of(id)?;
+                if self.only().is_some_and(|only| only != index) {
+                    return None;
+                }
+                let (cabinet, foot) = (self.floor.cabinet(index)?, self.name_under(index, view)?);
                 let wide = (cabinet.width * view.scale + 40.).clamp(140., 260.);
                 let left = foot.x - wide / 2.;
-                (left > 0. && left + wide < stage.0 && foot.y + 40. < stage.1)
-                    .then_some((Point { x: left, y: foot.y + 7. }, wide))
+                (left > 0. && left + wide < stage.0 && foot.y + 20. < stage.1)
+                    .then_some((Point { x: left, y: foot.y - 13. }, wide))
             }
             _ => None,
         }

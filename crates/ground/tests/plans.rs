@@ -835,3 +835,24 @@ fn the_scale_of_a_page_is_worked_out_from_its_paper() {
     assert!(plans::from_paper(doc.floor_plans.get(id.as_str()).unwrap(), 0., 100.).is_none());
     assert!(plans::set_metres(&mut doc, &id, 1e9).is_err());
 }
+
+#[test]
+fn a_picture_of_another_shape_is_marked_and_can_be_put_back() {
+    let (mut doc, id) = (office(), Id::from("plan"));
+    let plan = |doc: &Document| doc.floor_plans.get("plan").unwrap().clone();
+    plans::set_picture(&mut doc, &id, &made("a", 2000., 1300.)).unwrap();
+    plans::lies_right(&mut doc, &id).unwrap();
+    // It had been moved a little, so the sheet grows on two sides for the new one.
+    plans::line_up(&mut doc, &id, [at(0., 0.), at(1000., 0.)], [at(-30., -20.), at(970., -20.)]).unwrap();
+    let (before, was) = (doc.clone(), plan(&doc));
+    assert_eq!(plans::set_picture(&mut doc, &id, &made("bb", 2000., 3000.)), Ok(Lies::Check));
+    assert!(plans::is_unsure(&plan(&doc)));
+    // It is written into the file, and gone from it once somebody has looked.
+    let text = nexmap_model::to_json(&doc).unwrap();
+    assert!(text.contains("\"unsure\""));
+    let mut right = doc.clone();
+    plans::lies_right(&mut right, &id).unwrap();
+    assert!(!plans::is_unsure(&plan(&right)) && !nexmap_model::to_json(&right).unwrap().contains("unsure"));
+    plans::put_back(&mut doc, &id, &was).unwrap();
+    assert_eq!((&doc.floor_plans, &doc.spots), (&before.floor_plans, &before.spots));
+}

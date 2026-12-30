@@ -28,6 +28,8 @@ use crate::{
 #[derive(Default)]
 pub struct Kept {
     laid: Laid,
+    /// How many times as large names are as at a desk.
+    large: f64,
     /// The scale it was laid out for. Nothing when the design or the choice has changed.
     scale: Option<f64>,
     index: HashMap<Id, usize>,
@@ -60,7 +62,12 @@ fn font_of(words: Words) -> (f32, Font) {
 }
 
 fn shape(text: &str, words: Words, colour: Hsla, window: &Window) -> ShapedLine {
+    shape_large(text, words, 1., colour, window)
+}
+
+fn shape_large(text: &str, words: Words, large: f32, colour: Hsla, window: &Window) -> ShapedLine {
     let (size, font) = font_of(words);
+    let size = size * large;
     let run = TextRun {
         len: text.len(),
         font,
@@ -83,6 +90,8 @@ struct Pen<'w> {
     muted: Hsla,
     wall: Hsla,
     signal: Signal,
+    /// For the names of what stands on the floor.
+    large: f32,
 }
 
 impl Pen<'_> {
@@ -100,9 +109,20 @@ impl Pen<'_> {
     }
 
     fn write(&mut self, text: &str, at: Point<Pixels>, words: Words, colour: Hsla) -> Pixels {
-        let line = shape(text, words, colour, self.window);
+        self.write_large(text, at, words, 1., colour)
+    }
+
+    fn write_large(
+        &mut self,
+        text: &str,
+        at: Point<Pixels>,
+        words: Words,
+        large: f32,
+        colour: Hsla,
+    ) -> Pixels {
+        let line = shape_large(text, words, large, colour, self.window);
         let wide = line.width;
-        let high = px(words.height() as f32);
+        let high = px(words.height() as f32 * large);
         // A word that cannot be drawn is not worth failing a frame over.
         let _ = line.paint(at, high, TextAlign::Left, None, self.window, self.cx);
         wide
@@ -145,8 +165,12 @@ impl Pen<'_> {
 
     /// Words on ground of their own, with their middle there.
     fn plate(&mut self, text: &str, middle: Point<Pixels>, words: Words, edge: Hsla) {
-        let line = shape(text, words, self.ink, self.window);
-        let high = px(words.height() as f32 + 4.);
+        self.plate_large(text, middle, words, 1., edge);
+    }
+
+    fn plate_large(&mut self, text: &str, middle: Point<Pixels>, words: Words, large: f32, edge: Hsla) {
+        let line = shape_large(text, words, large, self.ink, self.window);
+        let high = px(words.height() as f32 * large + 4.);
         let area = Bounds::centered_at(middle, size(line.width + px(12.), high));
         self.window.paint_quad(quad(area, px(4.), self.paper, px(1.), edge, BorderStyle::Solid));
         let at = area.origin + point(px(6.), px(2.));
@@ -158,10 +182,11 @@ impl Floors {
     /// Works out where everything goes, if the size or the design has changed.
     pub(super) fn lay_out(&self, window: &Window, cx: &App) {
         let kept = &mut *self.kept.borrow_mut();
-        if kept.scale == Some(self.eye.scale) {
+        let large = self.large();
+        if kept.scale == Some(self.eye.scale) && kept.large == large {
             return;
         }
-        kept.scale = Some(self.eye.scale);
+        (kept.scale, kept.large) = (Some(self.eye.scale), large);
         let Some(sheet) = self.sheet() else {
             (kept.laid, kept.index) = (Laid::default(), HashMap::new());
             return;
@@ -180,10 +205,26 @@ impl Floors {
         };
         let extent = |room: &RoomOutline| self.extent(room, cx).unwrap_or_default();
         let chosen = self.chosen_ids();
-        let view = lay::View { scale: self.eye.scale, chosen: &chosen, extent: &extent, measure: &measure };
-        kept.laid = lay::lay(&self.doc, &sheet, &self.crowd, &view);
+        let view = lay::View {
+            scale: self.eye.scale / large,
+            chosen: &chosen,
+            extent: &extent,
+            measure: &measure,
+            paper: false,
+        };
+        kept.laid = lay::lay(&self.doc, &sheet, &self.crowd, &view).times(large);
         kept.index = sheet.spots.iter().enumerate().map(|(i, s)| (s.id.clone(), i)).collect();
         kept.wide = known.into_inner();
+    }
+
+    /// How many times as large names are: those who are shown a floor sit further away from it.
+    fn large(&self) -> f64 {
+        if !self.bare {
+            return 1.;
+        }
+        let (wide, high) = (f64::from(self.size.0), f64::from(self.size.1));
+        // In quarters, so that a window that is made larger does not work it all out each time.
+        ((wide / 960.).min(high / 600.) * 4.).floor().clamp(4., 10.) / 4.
     }
 
     /// How large a room is, in words. Nothing without a scale.
@@ -216,7 +257,18 @@ impl Floors {
             let kept = self.kept.borrow();
             let zero = bounds.origin + point(px(self.eye.at.0 as f32), px(self.eye.at.1 as f32));
             let wall = paper.blend(ink.opacity(if dark { 0.62 } else { 0.74 }));
-            let mut pen = Pen { window, cx, zero, scale: self.eye.scale, paper, ink, muted, wall, signal };
+            let mut pen = Pen {
+                window,
+                cx,
+                zero,
+                scale: self.eye.scale,
+                paper,
+                ink,
+                muted,
+                wall,
+                signal,
+                large: kept.large as f32,
+            };
             let pictured = self.ground(&sheet, bounds, border, &mut pen);
             self.rooms(&sheet, bounds, &mut pen);
             self.things(&sheet, &kept.laid, bounds, sprites, &mut pen);
@@ -413,6 +465,12 @@ impl Floors {
         match drawn {
             Drawn::Counted => {}
             Drawn::Dot => {
+                let device = self.doc.devices.get(what.id.as_str()).filter(|_| what.kind == SpotKind::Device);
+                if let Some((device, turn)) = device.zip(turn)
+                    && let Some(front) = lay::front_of(device, turn, drawn)
+                {
+                    Self::front(Some(front), turn, lay::DOT, at, chosen, pen);
+                }
                 if let Some(colour) = mark {
                     pen.dot(at, 17., colour.opacity(0.3));
                 }
@@ -519,16 +577,20 @@ impl Floors {
                 let ground = pen.paper;
                 pen.window.paint_quad(fill(area.dilate(px(3.)), ground).corner_radii(px(3.)));
             }
-            let wide = pen.write(&name.text, area.origin, Words::Room, pen.ink.opacity(0.88));
+            let (mut wide, large) = (px(0.), pen.large);
+            for (n, line) in name.text.lines().enumerate() {
+                let at = area.origin + point(px(0.), px(lay::LINE as f32 * large * n as f32));
+                wide = wide.max(pen.write_large(line, at, Words::Room, large, pen.ink.opacity(0.88)));
+            }
             if !name.after.is_empty() {
-                let at = area.origin + point(wide + px(7.), px(1.));
-                pen.write(&name.after, at, Words::Extent, pen.muted);
+                let at = area.origin + point(wide + px(7. * large), px(large));
+                pen.write_large(&name.after, at, Words::Extent, large, pen.muted);
             }
         }
         for group in &laid.groups {
             let area = pen.area(group.area);
             if area.intersects(&bounds) {
-                pen.plate(&group.text, area.center(), Words::Count, pen.muted.opacity(0.5));
+                pen.plate_large(&group.text, area.center(), Words::Count, pen.large, pen.muted.opacity(0.5));
             }
         }
         let dragged = self.dragged();
@@ -541,11 +603,19 @@ impl Floors {
             if !area.intersects(&bounds) {
                 continue;
             }
+            if let Some((a, b)) = name.line {
+                let moved = area.origin - pen.area(name.area).origin;
+                let line = [pen.put(a.x, a.y) + moved, pen.put(b.x, b.y) + moved];
+                if pictured {
+                    pen.line(&line, false, 3., pen.paper.opacity(0.8));
+                }
+                pen.line(&line, false, 1., pen.ink.opacity(0.5));
+            }
             if pictured || name.over || (chosen && dragged.is_some()) {
                 pen.window.paint_quad(fill(area.dilate(px(2.)), pen.paper).corner_radii(px(3.)));
             }
             let colour = if chosen { pen.ink } else { pen.ink.opacity(0.78) };
-            pen.write(&name.text, area.origin, Words::Thing, colour);
+            pen.write_large(&name.text, area.origin, Words::Thing, pen.large, colour);
         }
     }
 

@@ -5,18 +5,20 @@ In [Whereabouts](whereabouts.md), a floor can have its plan under it: the drawin
 ## Add one
 
 1. Choose **Add a floor plan**, or drop the file on the drawing. NexMap takes PDF, PNG, JPG, WebP, GIF and SVG. If you have a DWG or another drawing file, save it as a PDF in the program it was drawn with.
-2. If a PDF has several pages, choose the one with the floor. The others are there later: choose **Add another page of the same file**, or the plus above the list.
+2. If a PDF has several pages, choose the one with the floor. The others are there later: choose **Add another page of the same file**, or the plus above the list. A page that is under a floor already names that floor.
 3. Say how large it is. Click the two ends of something whose length you know, such as a wall, and type how long it is. Something long is more exact than a door. An end that is not quite right can be dragged, with **+** to come closer first.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/whereaboutsscale-dark.webp"><img src="images/whereaboutsscale-light.webp" alt="Setting the scale: a line between the two ends of a wall on a floor plan, and a field for how long it is"></picture>
 
-If the page itself says what scale it has, such as 1:50, NexMap offers that, and says how large the sheet would be. It is only taken when you choose it, as pages are often printed at another size. If another page of the same file has a scale already, NexMap offers that first, such as **As Floor 1, 1:100**. It knows of the other page until you close NexMap.
+If the page itself says what scale it has, such as 1:50, NexMap offers that, and says how large the sheet would be. It is only taken when you choose it, as pages are often printed at another size. If another page of the same file has a scale already, NexMap offers that first, such as **As Floor 1, 1:100**. It knows of the other page until you close NexMap. If a length makes the floor larger than most buildings, NexMap asks once, as a point is easily left out.
 
 You can also choose **Skip for now**. You can draw, place and find everything without a scale, but nothing has a length. **Set the scale of the floor** is there whenever you know it, also to correct one. Nothing on the floor moves.
 
 If you drop a file while a floor is open, NexMap asks whether it is a floor of its own or the picture under this one. Reading a large plan takes a few seconds, and you can cancel it.
 
 > A photo shows lengths right only if it was taken straight from the front. Taken at a slant, one side of the sheet is smaller than the other, and lengths are off there. **Straighten** turns the picture, but does not change that. If you can, use a scan or the PDF.
+
+If two floors have the same name, lists add their building, or **plan 1** and **plan 2**.
 
 A plan you add is kept in your project. The file it came from is not changed, and not needed any more.
 
@@ -40,9 +42,15 @@ The commands for these are **Turn the floor**, **Straighten the floor** and **Sh
 
 ## When the plan is drawn anew
 
-Choose **Replace** and the new file. The rooms, devices and racks stay where they are, and the new picture lies where the old one was. If it has another shape, NexMap asks you to line it up: click a corner in the picture and then where that corner belongs, and the same with a second corner far from the first. **Line up with the rooms**, or the command **Line up the picture with the rooms**, does this at any time.
+Choose **Replace** and the new file. The rooms, devices and racks stay where they are, and the new picture lies where the old one was. If it has another shape, NexMap asks you to line it up: click a corner in the picture and then where that corner belongs, and the same with a second corner far from the first. Or choose one of these:
 
-If another floor shows the same file, as two parts of one page do, NexMap says so, and **Replace it there too** gives it the new one as well.
+- **Keep the old drawing** puts everything back as it was.
+- **Line it up later** leaves the new one where it is. Until you do, the floor has a mark in the list, and an exported file says that lengths in the plan are not true.
+- **It lies right** if it does.
+
+**Line up with the rooms**, or the command **Line up the picture with the rooms**, does this at any time.
+
+If another floor shows the same file, as two parts of one page do, NexMap says so until you answer, and **Replace it there too** gives it the new one as well.
 
 If the picture is missing or cannot be read, the floor goes on without it, with all that is on it.
 
@@ -56,6 +64,7 @@ Choose **Export** on a floor. The kind [Floor plan](export.md#floor-plan) is cho
 | **Floor** | All of them, or one. It begins with the one that is open. NexMap says which floors are not in the file, and **Take all floors** changes that. |
 | **What is on it** | Everything, without cameras, only access points and cameras, only one kind, or only racks. It turns the switches under it for you. |
 | **Show** | A switch for each kind of thing, and one for **Racks**. What is on is in the file. If there are many kinds, **More kinds** shows the rest. |
+| **Scale** | As large as it fits, or a round one such as 1:50 or 1:100, if the paper has room for it. Print it at 100 %, not fitted to the page, and a ruler is right on it. |
 | **Names** | Off, each thing says only what kind it is, and rooms and floors have no names |
 | **The plan under it** | The page or drawing under the floor. Only the part that the floor shows is in the file. What is written there can be read, also without **Names**. |
 | **Paper** | A4, A3 or Letter, for a PDF |
@@ -63,6 +72,8 @@ Choose **Export** on a floor. The kind [Floor plan](export.md#floor-plan) is cho
 
 What is off is not in the file, and the legend counts only what is there. Your project keeps everything. A camera that is drawn in the plan itself stays, unless **The plan under it** is off.
 
-Where things stand so close together that their names have no room, NexMap says how many. A larger paper has room for more. A floor without a scale says **Not to scale**.
+A floor that has none of it gets no page, and the window says which floors are left out. The next export begins with the kinds you chose last, as long as NexMap is open.
 
-> Measure with the scale bar. Many plans name a scale such as 1:50, and that holds for the paper they were drawn for. In the exported file the plan has another size, so the bar is what counts, and the file says so under it.
+A name that has no room beside its thing stands a little away, with a line to it. If a name fits nowhere, the window names each thing that has none, and says which paper has room for more. A floor without a scale says **Not to scale** and has no bar.
+
+> Measure with the scale bar. Many plans name a scale such as 1:50, and that holds for the paper they were drawn for. In the exported file the plan has another size, so the bar is what counts, and the file says so under it. If you choose a round scale, it is printed there too.

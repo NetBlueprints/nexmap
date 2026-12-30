@@ -302,6 +302,9 @@ impl ExportWindow {
                 field("Paper", segments("paper", "Paper", &papers, c.paper, cx, choose), cx)
                     .into_any_element(),
             );
+            if kind == Kind::Floor {
+                self.ratio_option(&mut out, cx);
+            }
         }
         if kind == Kind::Pdf {
             let ways = [(true, "Landscape"), (false, "Portrait")];
@@ -667,13 +670,18 @@ impl ExportWindow {
             let now =
                 if paper { c.floor.clone() } else { floors::inside(&self.design, &c.floors(), false).pop() };
             let choose = Self::pick(cx, |c, v| c.floor = v);
-            let left = floors::left_out(&self.design, &c.floors(), paper);
+            let options = c.floors_of(&self.design);
+            let left = floors::left_out(&self.design, &options, paper);
+            let empty = floors::say_skipped(&self.design, &options).filter(|_| paper);
             let own = div()
                 .flex()
                 .flex_col()
                 .items_start()
                 .gap_1p5()
                 .child(menu("floor", "Floor", &now, picks, choose))
+                .when_some(empty, |el, words| {
+                    el.child(div().debug_selector(|| "floors-empty".into()).child(quiet(words, cx)))
+                })
                 .when_some(floors::say_left_out(&left), |el, words| {
                     let all = Self::pick(cx, |c, ()| (c.floor, c.rack_picture) = (None, RackPicture::Pdf));
                     el.child(div().debug_selector(|| "floors-left-out".into()).child(quiet(words, cx))).child(
@@ -744,6 +752,39 @@ impl ExportWindow {
             let words = "A floor without a scale says \u{201c}Not to scale\u{201d} where the others have a scale bar.";
             out.push(quiet(words, cx).into_any_element());
         }
+    }
+
+    /// How large a floor is on its paper: whatever fills it, or a round scale at which people can
+    /// measure with a ruler. Only those are offered that fit.
+    fn ratio_option(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
+        let c = &self.choices;
+        let options = c.floors_of(&self.design);
+        let all = floors::ratios(&self.design, &options);
+        if all.is_empty() && c.floor_ratio.is_none() {
+            return;
+        }
+        let mut picks: Vec<(Option<u32>, SharedString)> = vec![(None, "As large as it fits".into())];
+        for (n, ratio) in all.iter().enumerate() {
+            let words = floors::say_ratio(*ratio, c.unit);
+            let words = if n == 0 { format!("{words}, the largest that fits") } else { words };
+            picks.push((Some(*ratio), words.into()));
+        }
+        if let Some(gone) = c.floor_ratio.filter(|r| !all.contains(r)) {
+            let words = format!("{}, too large for this paper", floors::say_ratio(gone, c.unit));
+            picks.push((Some(gone), words.into()));
+        }
+        let choose = Self::pick(cx, |c, v| c.floor_ratio = v);
+        let own = div()
+            .debug_selector(|| "floor-ratio".into())
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(menu("floor-ratio", "Scale", &c.floor_ratio, picks, choose))
+            .when(c.floor_ratio.is_some(), |el| {
+                let words = "Print it at 100 %, not fitted to the page, and a ruler is right on it.";
+                el.child(quiet(words, cx))
+            });
+        out.push(field("Scale", own, cx).into_any_element());
     }
 
     /// Whether a floor shows this thing, as far as its kind goes.
@@ -829,6 +870,23 @@ impl ExportWindow {
         plans.into_iter().any(|p| p.metres_per_unit.is_none_or(|m| m <= 0.))
     }
 
+    /// What floor plans give away, of the kinds that go along.
+    fn floors_show(&self) -> String {
+        let goes = |kind: nexmap_model::DeviceType| {
+            let mut all = self.design.devices.iter().filter(|d| d.device_type == kind);
+            all.any(|d| !self.choices.leave_out.contains(kinds::kind_of(d)))
+        };
+        let cameras = goes(nexmap_model::DeviceType::Camera);
+        let doors = goes(nexmap_model::DeviceType::DoorController);
+        let too = match (cameras, doors) {
+            (true, true) => " That shows where cameras and doors are, too.",
+            (true, false) => " That shows where cameras are, too.",
+            (false, true) => " That shows where doors are watched, too.",
+            (false, false) => "",
+        };
+        format!("The shape of the rooms, and where things stand.{too}")
+    }
+
     /// Where things stand is left out of a safe copy unless somebody says otherwise.
     fn floor_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
         let c = &self.choices;
@@ -847,7 +905,7 @@ impl ExportWindow {
                 cx,
                 Self::pick(cx, |c, v| c.keep_floors = v),
             ))
-            .child(quiet("The shape of the rooms, and where things stand. That shows where cameras and doors are, too.", cx))
+            .child(quiet(self.floors_show(), cx))
             .when(c.keep_floors && pictures, |el| {
                 let choose = Self::pick(cx, |c, v| c.keep_floor_pictures = v);
                 el.child(div().pl_3().flex().flex_col().gap_1p5()

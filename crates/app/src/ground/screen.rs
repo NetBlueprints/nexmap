@@ -24,10 +24,7 @@ use super::{
 };
 use crate::{
     assets::icon,
-    editor::{
-        fields::{Field, Pick, chooser},
-        spots::Spot,
-    },
+    editor::fields::{Pick, chooser},
     home::pieces::{dot, icon_button, quiet, tip},
     keys, overlay,
     running::plan::afloat,
@@ -64,11 +61,7 @@ impl Floors {
         let (tone, saved) = self.save_state(cx);
         let floors: Vec<Pick> = plans::in_order(&self.doc)
             .into_iter()
-            .map(|p| {
-                let name = p.location_id.as_ref().map(|id| plans::label(&self.doc, id));
-                let name = name.filter(|n| !n.is_empty()).unwrap_or_else(|| plans::name(&self.doc, p));
-                Pick::new(p.id.to_string(), name)
-            })
+            .map(|p| Pick::new(p.id.to_string(), plans::in_full(&self.doc, p)))
             .collect();
         let this = cx.entity().downgrade();
         let open = self.plan.as_ref().map(|id| SharedString::from(id.to_string()));
@@ -182,19 +175,6 @@ impl Floors {
     }
 
     /// Puts the keyboard in the name of the chosen device, among its details.
-    fn rename_picked(&mut self, cx: &mut Context<Self>) {
-        let one = if let [one] = self.picked.as_slice() { self.spot(one) } else { None };
-        match one.map(|s| &s.what.kind) {
-            Some(SpotKind::Device) => {
-                self.panel_open = Some(true);
-                self.inspector.update(cx, |i, cx| i.point_out(Spot::Field(Field::Name), cx));
-                cx.notify();
-            }
-            Some(_) => self.refuse("A rack is renamed on the side of the racks.", cx),
-            None => self.refuse("Choose one device to give it another name.", cx),
-        }
-    }
-
     fn toggle_panel(&mut self, window: &Window, cx: &mut Context<Self>) {
         let width = f32::from(window.viewport_size().width);
         let (_, panel) = self.sides(width);
@@ -320,7 +300,6 @@ impl Floors {
                     let words = match then {
                         Then::Another(_) => "Another",
                         Then::PutAll => "Put into it",
-                        Then::ReplaceToo(..) => "Replace it there too",
                     };
                     Button::new("floor-said-then")
                         .debug_selector(|| "floor-said-then".into())
@@ -332,10 +311,6 @@ impl Floors {
                             Then::PutAll => {
                                 this.focus.focus(window, cx);
                                 this.put_all(cx);
-                            }
-                            Then::ReplaceToo(floors, picture) => {
-                                this.focus.focus(window, cx);
-                                this.replace_too(floors, picture, cx);
                             }
                         }))
                 }))
@@ -377,10 +352,44 @@ impl Floors {
                         .on_click(cx.listener(|this, _, _, cx| this.leave_offer(cx))),
                 )
         });
-        if said.is_none() && offer.is_none() {
+        let others: Vec<String> =
+            self.others_to_replace().into_iter().map(|p| plans::told_apart(&self.doc, p)).collect();
+        let others = (!others.is_empty()).then(|| {
+            let still = if others.len() == 1 { "still shows" } else { "still show" };
+            let words = format!("{} {still} the old drawing.", others.join(" and "));
+            bar()
+                .debug_selector(|| "floor-also".into())
+                .child(icon(Icon::Layers).size(px(14.)))
+                .child(component::live_region::LiveRegion::new("floor-also-said", words).min_w_0())
+                .child(
+                    Button::new("also-take")
+                        .debug_selector(|| "also-take".into())
+                        .primary()
+                        .xsmall()
+                        .label("Replace it there too")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.focus.focus(window, cx);
+                            this.replace_too(cx);
+                        })),
+                )
+                .child(
+                    Button::new("also-leave")
+                        .debug_selector(|| "also-leave".into())
+                        .outline()
+                        .xsmall()
+                        .label("Leave it")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.also = None;
+                            this.focus.focus(window, cx);
+                            cx.notify();
+                        })),
+                )
+        });
+        if said.is_none() && offer.is_none() && others.is_none() {
             return None;
         }
-        let all = div().flex().flex_col().items_center().gap_2().children(said).children(offer);
+        let all =
+            div().flex().flex_col().items_center().gap_2().children(said).children(others).children(offer);
         // In a narrow drawing the zoom stands where this would.
         let up = if narrow { 62. } else { 14. };
         Some(div().absolute().left_0().right_0().bottom(px(up)).flex().justify_center().child(all))
@@ -518,6 +527,7 @@ impl Floors {
         let (spots, room) = (self.picked.len(), self.room.is_some());
         let rack =
             self.picked.last().and_then(|id| self.spot(id)).is_some_and(|s| s.what.kind == SpotKind::Rack);
+        let connect = self.to_connect().is_some();
         let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
             let menu = menu.action_context(focus).min_w(px(230.));
             if room {
@@ -534,6 +544,11 @@ impl Floors {
                     .menu_with_icon("Delete the drawn walls", icon(Icon::Trash), Box::new(act::Delete));
             }
             if spots > 0 {
+                let menu = if spots == 1 {
+                    menu.menu_with_icon("Rename", icon(Icon::Edit), Box::new(act::SayRoom))
+                } else {
+                    menu
+                };
                 let menu = menu
                     .menu_with_icon("Turn to the right", icon(Icon::Rotate), Box::new(act::TurnRight))
                     .menu_with_icon("Turn to the left", icon(Icon::RotateLeft), Box::new(act::TurnLeft))
@@ -546,6 +561,11 @@ impl Floors {
                 };
                 let menu = if spots == 1 {
                     menu.menu_with_icon(show.0, icon(show.1), Box::new(act::ShowDrawn))
+                } else {
+                    menu
+                };
+                let menu = if connect {
+                    menu.menu_with_icon("Connect it to a port", icon(Icon::Cable), Box::new(act::Connect))
                 } else {
                     menu
                 };
@@ -593,7 +613,8 @@ impl Floors {
         let gone = cx.subscribe_in(&menu, window, |this, _, _: &DismissEvent, window, cx| {
             this.popup = None;
             // The choice may have opened something that now has the keyboard.
-            if this.naming.is_none() && this.picking.is_none() && this.floor_naming.is_none() {
+            let typing = this.naming.is_some() || this.calling.is_some() || this.floor_naming.is_some();
+            if !typing && this.picking.is_none() {
                 this.focus.focus(window, cx);
             }
             cx.notify();
@@ -750,10 +771,11 @@ impl Floors {
                 // With nothing chosen it is about the floor, as the details are.
                 match (&this.room, this.picked.is_empty()) {
                     (None, true) => this.rename_floor(None, window, cx),
-                    (None, false) => this.rename_picked(cx),
+                    (None, false) => this.rename_picked(window, cx),
                     _ => this.rename_room(window, cx),
                 }
             };
+            Connect => |this, window, cx| this.connect(cx);
             TurnRight => |this, window, cx| this.turn_picked(45., cx);
             TurnLeft => |this, window, cx| this.turn_picked(-45., cx);
             ChooseAll => |this, window, cx| this.choose_all(cx);

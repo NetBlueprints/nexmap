@@ -14,9 +14,10 @@ Where everything stands: your floor plans, with your devices and racks on them.
   Whoever does not want it switches it off in the settings, and loses nothing.
 - **Floor plans come from a PDF or a picture**: choose the page, and click two points to say how large it is, or take the
   scale the page names, or that of another page of the same file. Straighten a crooked scan, keep only a part of the
-  page, and choose how strongly it shows. When the plan is drawn anew, replace it, and everything on it stays where it is.
-- **Rename floors where their names are**, with a double-click or F2, and put them in order by dragging or with
-  Alt+Up and Alt+Down.
+  page, and choose how strongly it shows. When the plan is drawn anew, replace it, and everything on it stays where it is. If
+  the new one has another shape, line it up, keep the old one, or do it later: the floor is marked until then.
+- **Rename floors, devices and racks where their names are**, with a double-click or F2, and put floors in order by
+  dragging or with Alt+Up and Alt+Down.
 - **Add devices right on the plan**: double-click where one stands, or press A, and choose what it is. Access points,
   cameras, printers and phones are on top, and several of a kind go down one after the other. Each is on the diagram too.
   A rack asks how high it is, and is in Racks as well.
@@ -25,6 +26,7 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **Search all floors at once** for a device, a rack, a room or somebody, by name, address or serial number. Enter goes
   there. What is not placed yet is found too, and a chosen device says what it is joined to, such as "Switch 1 port 7",
   also over a patch panel, and a switch names what is at the other end. A click goes there, and **Back to** returns.
+  If no cable is known yet, **Connect it to a port** leads to the racks.
 - **Show in Whereabouts** leads from a device, a rack, a room or Lifelines to where it stands, and **Back to** returns
   to where you were, after every link from one side to another.
 - **Work on many things at once**: drag a frame round them with Shift held, go from one to the next with Tab and keep
@@ -33,7 +35,10 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **Take a floor with you as a PDF, PNG or SVG**, with a scale bar, the day and a legend that counts what is there. A PDF
   has a page for each floor, and so has the handoff package. **Present** shows the floors too.
 - **A floor for the electrician**: choose **Only access points and cameras**, or any other kinds, and the file, its legend
-  and its counts have only those. **Without cameras** is there too, and each kind and the racks have a switch.
+  and its counts have only those. **Without cameras** is there too, and each kind and the racks have a switch. A floor
+  that has none of it gets no page.
+- **A floor to a round scale**, such as 1:50 or 1:100, if it fits on the paper. Names that have no room beside their thing
+  stand a little away with a line to it, and if one fits nowhere, the window says whose.
 - **A safe copy leaves floor plans out** unless you want them in it, and their pictures unless you want those too. Then
   only the part that a floor shows goes along, cut out and not just hidden. **Throw the rest away** does the same in
   your own project.

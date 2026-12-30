@@ -2,7 +2,11 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{component::ActiveTheme as _, prelude::FluentBuilder as _, *};
+use gpui_kit::{
+    component::{ActiveTheme as _, Sizable as _, button::Button},
+    prelude::FluentBuilder as _,
+    *,
+};
 use nexmap_art::Icon;
 use nexmap_ground::joined::{How, Joined, joined};
 use nexmap_model::{Device, DeviceType, Id};
@@ -89,7 +93,21 @@ impl Floors {
             .child(crate::tour::mark("tour-joined"))
             .child(eyebrow("Joined to", cx))
             .when(!sure && !halfway, |el| {
-                el.child(quiet("No cable known yet", cx).debug_selector(|| "no-cable".into()))
+                el.child(quiet("No cable known yet", cx).debug_selector(|| "no-cable".into())).when(
+                    self.to_connect().is_some_and(|id| id == device.id),
+                    |el| {
+                        el.child(
+                            Button::new("spot-connect")
+                                .debug_selector(|| "spot-connect".into())
+                                .outline()
+                                .small()
+                                .icon(icon(Icon::Cable))
+                                .label("Connect it to a port")
+                                .tooltip("Among the racks, where you choose the port. Back returns here.")
+                                .on_click(cx.listener(|this, _, _, cx| this.connect(cx))),
+                        )
+                    },
+                )
             })
             .child(
                 div()

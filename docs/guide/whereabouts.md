@@ -19,7 +19,7 @@ There are two ways to begin:
 
 An empty floor gets a size to begin with, which you change at the right under **Width** and **Depth**. Type lengths as you say them: `18 m`, `350 cm` or `60 ft 6 in`. The plus above the list of floors begins the next one, with a plan or with **Add an empty floor**.
 
-If your project has [places](places.md), the lowest floor without a plan is taken. At the right, under **Floor**, you can say that it is another one.
+If your project has [places](places.md), the lowest floor without a plan is taken. At the right, **It is another floor** changes that.
 
 > If you never want to see this side, switch off **Whereabouts: where everything stands** in the [settings](settings.md#canvas). Nothing you have made is lost: a project that has a floor plan keeps it, and shows it.
 
@@ -38,7 +38,7 @@ What stands within the walls already is written into the room in the same step. 
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/whereaboutsroom-dark.webp"><img src="images/whereaboutsroom-light.webp" alt="Drawing a room: three walls with their lengths beside them, and the fourth on its way to the pointer"></picture>
 
-To change a room, choose it. Drag a corner or a wall, click a wall twice for one more corner, and press <kbd>Backspace</kbd> with the pointer on a corner to take that away. **Say which room it is** (<kbd>F2</kbd>), or a double-click on its name, opens the list again. **Delete the drawn walls** leaves the room and all that is in it in your project.
+To change a room, choose it. Drag a corner or a wall, click a wall twice for one more corner, and press <kbd>Backspace</kbd> with the pointer on a corner to take that away. **It is another room**, <kbd>F2</kbd> or a double-click on its name opens the list again. **Delete the drawn walls** leaves the room and all that is in it in your project.
 
 A room may be drawn in two parts, also on two floors. They belong together.
 
@@ -52,7 +52,9 @@ Or double-click on the plan where it stands, or choose **Add a device here** in 
 
 For a **Rack**, NexMap asks how high it is, with the usual one on top. It is a real rack, in [Racks](rack-designer.md) as well, in the room where you put it, or else on that floor.
 
-It gets a name, which you change at the right, and belongs to the room it stands in. It is a device like any other, so it is on the diagram too.
+It gets a name, which you change with a double-click, and belongs to the room it stands in. It is a device like any other, so it is on the diagram too.
+
+**Have a list? Import it** takes many at once: see [Bring in what you have](import.md).
 
 ## Place devices and racks
 
@@ -96,7 +98,7 @@ Choose a device, and **Joined to** at the right says where its cables go, such a
 - **On the diagram** is a link of the diagram without a cable yet. Where nobody said the port either, it says **Drawn on the diagram, no port yet**.
 - **Partly drawn** is a line to a port of a patch panel, and a cable from there. It names the device at the far end, and the panel on the way. No cable is recorded for the way to the panel yet.
 - **Wi-Fi** is a wireless link, and **Power** is a power cord.
-- **No cable known yet** means that nobody has drawn one. NexMap does not guess.
+- **No cable known yet** means that nobody has drawn one. NexMap does not guess. **Connect it to a port** leads to the racks, where you choose the port, and **Back to** returns.
 
 ## Move, turn and take away
 
@@ -133,7 +135,7 @@ To show the floors on the whole screen, [present](present.md) them with the butt
 
 Pan and zoom as on the diagram. **Fit to window** (<kbd>F</kbd>) shows all of the floor. **The next floor** and **The floor before** are <kbd>Page Down</kbd> and <kbd>Page Up</kbd>.
 
-Double-click a floor in the list to give it another name, or use **Rename the floor**. With nothing chosen, <kbd>F2</kbd> does it too, and with one device chosen it goes to the name of that. Drag the floors to put them in order, or use **Move the floor up in the list** (<kbd>Alt</kbd>+<kbd>Up</kbd>) and **Move the floor down in the list** (<kbd>Alt</kbd>+<kbd>Down</kbd>). The menu of a right click has all of this, and **Delete the plan of the floor**. That says how many places go with the plan. The devices and racks stay in your project.
+Double-click a floor in the list to give it another name, or use **Rename the floor**. **Rename it, or say which room it is** (<kbd>F2</kbd>) is for the device, the rack or the room that is chosen, as a double-click on it is. Drag the floors to put them in order, or use **Move the floor up in the list** (<kbd>Alt</kbd>+<kbd>Up</kbd>) and **Move the floor down in the list** (<kbd>Alt</kbd>+<kbd>Down</kbd>). The menu of a right click has all of this, and **Delete the plan of the floor**. That says how many places go with the plan. The devices and racks stay in your project.
 
 Racks are as large as they really are. Devices keep a size you can read, become dots where they are close together, and are counted when you are far out. Come closer to see them one by one.
 
@@ -143,6 +145,6 @@ Racks are as large as they really are. Devices keep a size you can read, become 
 
 ### With the keyboard
 
-Wherever you click points, for a scale, a room, a crop or a distance, the arrow keys move a cross instead, and with <kbd>Shift</kbd> further. <kbd>Enter</kbd> sets a point there. For a room, <kbd>Enter</kbd> once more on the last corner ends it. <kbd>+</kbd> comes closer for a more exact one.
+Wherever you click points, for a scale, a room, a crop or a distance, the arrow keys move a cross instead, and with <kbd>Shift</kbd> further. <kbd>Enter</kbd> sets a point there. For a room, <kbd>Enter</kbd> once more on the last corner ends it. <kbd>+</kbd> comes closer, and the steps get smaller.
 
 To choose several, go to the first with <kbd>Tab</kbd> and press <kbd>Enter</kbd> to keep it. <kbd>Tab</kbd> then goes on with a ring, and <kbd>Enter</kbd> adds what is in it, or lets go of it.

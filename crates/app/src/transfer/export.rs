@@ -1,6 +1,12 @@
 //! The export window: what to take away, how, and what it will look like.
 
-use std::{cell::Cell, collections::HashSet, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
 use futures::{FutureExt as _, future::Shared};
 use gpui_kit::{
@@ -78,6 +84,13 @@ enum Made {
     Failed(SharedString),
 }
 
+/// What the floors of a project went out without the last time, while the app is open. The switches
+/// show it.
+#[derive(Default)]
+struct FloorKinds(HashMap<Id, (nexmap_rack::kinds::Kinds, bool)>);
+
+impl Global for FloorKinds {}
+
 /// Where to start.
 #[derive(Clone, Debug, Default)]
 pub struct Start {
@@ -97,6 +110,8 @@ pub struct Start {
 }
 
 pub struct ExportWindow {
+    /// Which one of the library this is.
+    project: Option<Id>,
     pub(super) design: Document,
     pub(super) choices: Choices,
     pub(super) racks: Vec<(Id, SharedString)>,
@@ -199,6 +214,9 @@ impl ExportWindow {
             names_on_click: addresses::names_on_click(cx),
             ..Choices::default()
         };
+        if let Some(own) = project.as_ref().and_then(|p| cx.try_global::<FloorKinds>()?.0.get(p)) {
+            (choices.floor_leave_out, choices.floor_racks) = own.clone();
+        }
         choices.sheet_paper = nexmap_export::onesheet::best_paper(&design);
         if let Some(rack) = start.rack {
             choices.reach = Reach::Rack(rack);
@@ -208,6 +226,7 @@ impl ExportWindow {
             choices.reach = Reach::Selection;
         }
         let mut this = Self {
+            project: project.clone(),
             design,
             choices,
             racks,
@@ -383,7 +402,17 @@ impl ExportWindow {
             self.choices.ground = formats::Ground::White;
         }
         if before != self.choices {
+            self.keep_floor_kinds(cx);
             self.refresh(cx);
+        }
+    }
+
+    /// What a floor goes out without is mostly the same the next time, as the same people get it.
+    fn keep_floor_kinds(&self, cx: &mut App) {
+        let c = &self.choices;
+        if let Some(project) = self.project.clone().filter(|_| c.kind == Kind::Floor) {
+            let own = (c.floor_leave_out.clone(), c.floor_racks);
+            cx.default_global::<FloorKinds>().0.insert(project, own);
         }
     }
 

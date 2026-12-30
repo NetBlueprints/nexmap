@@ -403,6 +403,8 @@ pub struct Choices {
     pub sheet_paper: Paper,
     /// Which floor. `None` is all of them in a PDF, and the first as a picture.
     pub floor: Option<Id>,
+    /// The scale on paper, such as 100 for 1:100. `None` is as large as it fits.
+    pub floor_ratio: Option<u32>,
     /// The page or the drawing that lies under a floor.
     pub floor_picture: bool,
 }
@@ -464,6 +466,7 @@ impl Default for Choices {
             arranged: Arranged::ByMachine,
             sheet_paper: Paper::A3,
             floor: None,
+            floor_ratio: None,
             floor_picture: true,
         }
     }
@@ -576,10 +579,46 @@ impl Choices {
             names: self.labels,
             picture: self.floor_picture,
             paper: self.paper,
+            ratio: self.floor_ratio,
             unit: self.unit,
             date: self.date.clone(),
             author: self.author.clone(),
+            ..FloorOptions::default()
         }
+    }
+
+    /// The same, for a design from which nothing was taken yet: floors on which nothing stands that
+    /// is wanted go without a page.
+    pub fn floors_of(&self, whole: &Document) -> FloorOptions {
+        FloorOptions { skip: self.floors_without(whole), ..self.floors() }
+    }
+
+    fn floors_without(&self, whole: &Document) -> Vec<Id> {
+        if self.floor_racks && self.floor_leave_out.is_empty() {
+            return Vec::new();
+        }
+        let mut wanted: HashSet<&Id> = HashSet::new();
+        let mut had: HashSet<&Id> = HashSet::new();
+        let (mut on, mut off) = (0, 0);
+        for spot in whole.spots.iter() {
+            let is_wanted = match spot.what.kind {
+                SpotKind::Rack => self.floor_racks,
+                _ => whole
+                    .devices
+                    .get(spot.what.id.as_str())
+                    .is_none_or(|d| !self.floor_leave_out.contains(kinds::kind_of(d))),
+            };
+            had.insert(&spot.floor_plan_id);
+            if is_wanted {
+                on += 1;
+                wanted.insert(&spot.floor_plan_id);
+            } else {
+                off += 1;
+            }
+        }
+        // One with nothing on it at all is worth its page where most of the design is.
+        let empty = |id: &Id| !wanted.contains(id) && (had.contains(id) || on < off);
+        whole.floor_plans.iter().map(|p| &p.id).filter(|id| off > 0 && empty(id)).cloned().collect()
     }
 
     fn sheet(&self) -> SheetOptions {
@@ -805,6 +844,7 @@ fn floors_cut(design: &Document, choices: &Choices, floors: &[Id]) -> (Document,
 
 /// Makes the finished file.
 pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
+    let on_floors = choices.floors_of(whole);
     let fewer = choices.without_kinds(whole);
     let whole = fewer.as_ref().unwrap_or(whole);
     let clean = choices.leaves_secrets().then(|| whole.without_secrets(Care::Strict));
@@ -867,7 +907,7 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
             }
         }
         Kind::Floor => {
-            let (options, paper) = (choices.floors(), choices.rack_picture == RackPicture::Pdf);
+            let (options, paper) = (on_floors, choices.rack_picture == RackPicture::Pdf);
             let (own, lost) = floors_cut(design, choices, &floors::inside(design, &options, paper));
             let mut made = match choices.rack_picture {
                 RackPicture::Png => floors::png(&own, &options, scale).map_err(words)?,
@@ -1060,6 +1100,7 @@ fn rack_page(design: &Document, choices: &Choices) -> Result<(Shown, Option<f32>
 
 /// Makes what is shown before the file is saved.
 pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
+    let on_floors = choices.floors_of(whole);
     let fewer = choices.without_kinds(whole);
     let whole = fewer.as_ref().unwrap_or(whole);
     let clean = choices.leaves_secrets().then(|| whole.without_secrets(Care::Strict));
@@ -1137,7 +1178,7 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
             }
         }
         Kind::Floor if choices.rack_picture == RackPicture::Pdf => {
-            let options = choices.floors();
+            let options = on_floors;
             let all = floors::inside(design, &options, true);
             let at = choices.page.min(all.len().saturating_sub(1));
             let (own, lost) = floors_cut(design, choices, all.get(at..=at).unwrap_or_default());
@@ -1159,7 +1200,10 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
             let scale = (PREVIEW / view.width.max(view.height).max(1.)).clamp(0.01, 2.);
             let made = floors::png(&own, &options, scale).map_err(|e| e.to_string())?;
             let shown = Shown::png(made.bytes).ok_or("The preview could not be drawn.")?;
-            View::Picture { shown, paper: None, caption: None, papers: Vec::new() }
+            // Which floors are not in it is said where one is chosen.
+            let lost: Vec<String> = made.notes.into_iter().filter(|n| n.starts_with("On ")).collect();
+            let caption = (!lost.is_empty()).then(|| lost.join(" ").into());
+            View::Picture { shown, paper: None, caption, papers: Vec::new() }
         }
         Kind::Sheet => {
             let paged = choices.rack_picture == RackPicture::Pdf;

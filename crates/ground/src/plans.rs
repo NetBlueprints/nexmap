@@ -70,14 +70,43 @@ pub fn label(doc: &Document, floor: &Id) -> String {
     }
 }
 
-/// Its floor alone, and with the places round it where another plan is called the same.
+/// Its floor alone, and with the places round it where another plan is called the same. If that
+/// does not tell them apart either, they are counted.
 pub fn told_apart(doc: &Document, plan: &FloorPlan) -> String {
     let own = name(doc, plan);
     let twin = doc.floor_plans.iter().any(|p| p.id != plan.id && name(doc, p) == own);
-    match floor(doc, plan) {
-        Some(floor) if twin => label(doc, &floor.id),
-        _ => own,
+    if twin { counted(doc, plan, long(doc, plan)) } else { own }
+}
+
+/// Its floor with the places round it, counted where another plan has the same.
+pub fn in_full(doc: &Document, plan: &FloorPlan) -> String {
+    counted(doc, plan, long(doc, plan))
+}
+
+/// Its floor alone, for a list where the building stands over it.
+pub fn beside_others(doc: &Document, plan: &FloorPlan) -> String {
+    counted(doc, plan, name(doc, plan))
+}
+
+fn long(doc: &Document, plan: &FloorPlan) -> String {
+    floor(doc, plan).map(|f| label(doc, &f.id)).filter(|n| !n.is_empty()).unwrap_or_else(|| name(doc, plan))
+}
+
+/// Other plans that nothing but their place in the list tells from this one.
+pub fn twins<'a>(doc: &'a Document, plan: &FloorPlan) -> Vec<&'a FloorPlan> {
+    let own = long(doc, plan);
+    in_order(doc).into_iter().filter(|p| p.id != plan.id && long(doc, p) == own).collect()
+}
+
+fn counted(doc: &Document, plan: &FloorPlan, words: String) -> String {
+    let twins = twins(doc, plan);
+    if twins.is_empty() {
+        return words;
     }
+    let order = in_order(doc);
+    let at = |id: &Id| order.iter().position(|p| p.id == *id);
+    let before = twins.iter().filter(|p| at(&p.id) < at(&plan.id)).count();
+    format!("{words}, plan {}", before + 1)
 }
 
 /// What a plan stands under where several buildings are listed: the building its floor is
@@ -392,7 +421,8 @@ pub fn set_picture(doc: &mut Document, id: &Id, picture: &Picture) -> Result<Lie
             // at the bottom, where its title is.
             let scale = lies.scale * was_wide / wide;
             let same = (was_high * lies.scale - high * scale).abs() <= was_high * lies.scale * 0.005;
-            let new = PlanPicture { picture_id: picture.id.clone(), scale, ..lies.clone() };
+            let unsure = if same { lies.unsure } else { Some(true) };
+            let new = PlanPicture { picture_id: picture.id.clone(), scale, unsure, ..lies.clone() };
             (new, if same { Lies::Same } else { Lies::Check })
         }
         None => {
@@ -408,6 +438,7 @@ pub fn set_picture(doc: &mut Document, id: &Id, picture: &Picture) -> Result<Lie
                     x: (plan.width - wide * scale) / 2.,
                     y: (plan.height - high * scale) / 2.,
                     scale,
+                    unsure: Some(true),
                     ..PlanPicture::new(picture.id.clone())
                 };
                 (new, Lies::Check)
@@ -421,6 +452,32 @@ pub fn set_picture(doc: &mut Document, id: &Id, picture: &Picture) -> Result<Lie
         let _ = whole_page(doc, id);
     }
     Ok(lies.1)
+}
+
+/// Whether the picture under a floor took the place of another, and nobody has lined it up yet.
+pub fn is_unsure(plan: &FloorPlan) -> bool {
+    plan.picture.as_ref().is_some_and(|lies| lies.unsure == Some(true))
+}
+
+/// Says that the picture lies right as it is.
+pub fn lies_right(doc: &mut Document, id: &Id) -> Result<(), Refusal> {
+    let sure = |p: &mut FloorPlan| p.picture.iter_mut().for_each(|lies| lies.unsure = None);
+    doc.floor_plans.update(id.as_str(), sure).ok_or(Refusal::NoPlan)
+}
+
+/// Puts back the picture that lay there before, and the sheet as large as it was. What has been
+/// drawn or placed since then stays, each thing where it was over that picture.
+pub fn put_back(doc: &mut Document, id: &Id, before: &FloorPlan) -> Result<(), Refusal> {
+    let now = plan(doc, id)?;
+    // All of the new picture is shown, and for that everything may have moved with it.
+    let by = match (&now.picture, &before.picture) {
+        (Some(now), Some(before)) => Point { x: now.x - before.x, y: now.y - before.y },
+        _ => Point { x: 0., y: 0. },
+    };
+    let picture =
+        before.picture.clone().map(|lies| PlanPicture { x: lies.x + by.x, y: lies.y + by.y, ..lies });
+    doc.floor_plans.update(id.as_str(), |p| p.picture = picture);
+    crop(doc, id, Rect { x: by.x, y: by.y, width: before.width, height: before.height })
 }
 
 /// Takes the picture away. All that is drawn over it stays.
@@ -458,6 +515,7 @@ pub fn line_up(doc: &mut Document, id: &Id, from: [Point; 2], to: [Point; 2]) ->
     let (sin, cos) = turn.sin_cos();
     doc.floor_plans.update(id.as_str(), |p| {
         let Some(lies) = &mut p.picture else { return };
+        lies.unsure = None;
         let (x, y) = ((lies.x - from[0].x) * larger, (lies.y - from[0].y) * larger);
         let at = sane(Point { x: to[0].x + x * cos - y * sin, y: to[0].y + x * sin + y * cos });
         (lies.x, lies.y) = (at.x, at.y);
