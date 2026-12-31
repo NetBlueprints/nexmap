@@ -747,6 +747,8 @@ impl RackDesigner {
         let racks = self.floor.racks.len();
         let report = self.work.as_ref().and_then(|w| w.analysis.rack(id.as_str())).cloned();
         let kind = RACK_KINDS.iter().find(|k| Some(k.key) == rack.preset_id.as_deref());
+        // The kinds are named by their height, and somebody may have typed another one.
+        let kind = kind.filter(|k| k.height == rack.ru_height);
         let gear: Vec<(Id, String, String, bool)> = self
             .floor
             .top_down(index)
@@ -830,7 +832,7 @@ impl RackDesigner {
                                 .outline()
                                 .small()
                                 .w_full()
-                                .label(kind.map_or("Choose a kind", |k| k.label))
+                                .label(kind.map_or(mounting::describe(&rack), |k| k.label))
                                 .dropdown_caret(true)
                                 .dropdown_menu(move |menu, _, _| {
                                     // Those that go where the rack is, floor or wall.

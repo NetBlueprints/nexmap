@@ -314,9 +314,20 @@ impl RackDesigner {
     pub(super) fn render_matter(&self, cx: &mut Context<Self>) -> Option<Div> {
         let deciding = self.deciding.as_ref().filter(|_| self.dialog.is_none())?;
         let (title, height, body) = match &deciding.matter {
-            Matter::InUse(own) => ("This port is in use", 290., self.render_in_use(own, cx)),
+            Matter::InUse(own) => ("This port is in use", 240., self.render_in_use(own, cx)),
             Matter::OtherVlan(all) => {
-                ("Another VLAN", 330. + all.len() as f32 * 60., self.render_other_vlan(all, cx))
+                let warned = all.iter().flat_map(Went::warnings).count();
+                let height = 295. + all.len() as f32 * 60. + warned as f32 * 48.;
+                ("Another VLAN", height, self.render_other_vlan(all, cx))
+            }
+        };
+        let ports = match &deciding.matter {
+            Matter::InUse(own) => self.ports_of_move(&own.moving, &own.to),
+            Matter::OtherVlan(all) => {
+                let ends =
+                    all.iter().filter_map(|w| Some((w, self.document().rack_cables.get(w.cable.as_str())?)));
+                let new = all.iter().map(|w| w.to.clone());
+                new.chain(ends.map(|(w, cable)| w.plug.of(cable).1.clone())).collect()
             }
         };
         let body = div()
@@ -333,6 +344,7 @@ impl RackDesigner {
             close: "rack-matter-close",
             title,
             at: deciding.at,
+            ports,
             height,
             focus: &deciding.focus,
             keys: Self::matter_key,

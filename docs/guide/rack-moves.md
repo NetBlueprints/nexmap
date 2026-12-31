@@ -26,7 +26,7 @@ This is for a cable that is there already. A new one goes to a free port.
 
 ## Another VLAN
 
-A VLAN is a network of its own on the switch. Move a phone to a port that is in another one, and it may find no telephone exchange. NexMap says so at once:
+A VLAN is a network of its own on the switch. Move a phone to a port that is in another one, and it may no longer reach the phone system. NexMap says so at once:
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/othervlan-dark.webp"><img src="images/othervlan-light.webp" alt="A card says that Phone 3 is in VLAN 20 Voice and its new port is in VLAN 10 Staff. It offers to take VLAN 20 along, to choose another port, or to say that it is meant to change"></picture>
 
@@ -50,7 +50,7 @@ NexMap knows the VLANs from the [ports of a device](devices.md#ports), or from [
 
 The message or the card also warns you when
 
-- a phone, an access point or a camera gets its power from the port, and the new port gives none. For this, the **Media** of the ports has to say it, such as `RJ45 PoE`, or the model of the switch.
+- a phone, an access point or a camera gets its power from the port, and the new port gives none. For this, the **Media** of the ports has to say it, such as `RJ45 PoE`, or the model of the switch. A new PoE switch from the gear library says it already.
 - the new port is slower than the old one.
 
 If the design does not say, you read **Not known: whether it gives power (PoE)**. Look at the switch then.

@@ -66,7 +66,7 @@ pub(super) fn kinds() -> Document {
     let mut document = Document::new("Harbour House");
     let Some(kind) = rack_kind("std-24u").or_else(|| rack_kind("std-42u")) else { return document };
     let mut rack = kind.rack("Comms 1");
-    (rack.id, rack.ru_height) = ("k1".into(), 20);
+    rack.id = "k1".into();
     document.racks.insert(rack);
     for (key, name, ru) in [
         ("patch-24", "patch-01", 20),

@@ -324,3 +324,13 @@ fn a_thing_that_is_in_the_design_goes_by_its_name() {
     doc.rack_cables.extend([cable("in-wall", ("phone", "phone-0"), ("pp", "ppr3"))]);
     assert_eq!(go(&mut doc, "P-03", 3 + 40).thing, "Front phone");
 }
+
+/// Gear of the library that is sold as giving power says so at each port, so nobody is asked.
+#[test]
+fn a_poe_switch_of_the_library_is_known_to_give_power() {
+    for (key, gives) in [("sw-48-up", 48), ("sw-24-up", 24), ("sw-48", 0)] {
+        let made = crate::catalogue::gear(key).unwrap().device("sw", "l".into());
+        let sure = made.interfaces.iter().filter(|p| gives_power(&made, p) == Some(true)).count();
+        assert_eq!(sure, gives, "{key}");
+    }
+}

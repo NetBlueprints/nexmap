@@ -117,6 +117,8 @@ impl Gear {
             DeviceType::Ups => Some("C13"),
             DeviceType::PatchPanel => self.first_port.0.is_empty().then_some("RJ45"),
             _ => match name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '/') {
+                // Where the switch gives power, its ports say so.
+                "Gi" if self.label.contains("PoE switch") => Some("RJ45 PoE"),
                 "eth" | "nic" | "ge" | "Gi" => Some("RJ45"),
                 "Te" => Some("SFP+"),
                 "Twe" => Some("SFP28"),

@@ -71,10 +71,48 @@ pub(super) struct Card<'a> {
     pub title: &'static str,
     /// Where the pointer let go, in the window.
     pub at: gpui_kit::Point<Pixels>,
+    /// The ports it is about. They stay in sight where there is room, the first above all.
+    pub ports: Vec<PortRef>,
     pub height: f32,
     pub focus: &'a FocusHandle,
     pub keys: fn(&mut RackDesigner, &KeyDownEvent, &mut Window, &mut Context<RackDesigner>),
     pub drop: fn(&mut RackDesigner, &mut Window, &mut Context<RackDesigner>),
+}
+
+/// Where a card of this size goes: as near to the pointer as it can without lying over the ports, or
+/// at least not over the first ones.
+fn beside(
+    (wide, tall): (f32, f32),
+    (width, height): (f32, f32),
+    (x, y): (f32, f32),
+    ports: &[Bounds<f32>],
+) -> (f32, f32) {
+    const GAP: f32 = 14.;
+    let most = |whole: f32, own: f32| (whole - own - 12.).max(12.);
+    let side = if x + 28. + width < wide { x + 28. } else { x - 28. - width };
+    let near = (side.clamp(12., most(wide, width)), (y - height * 0.35).clamp(12., most(tall, height)));
+    let (mut across, mut down) =
+        (vec![near.0, 12., most(wide, width)], vec![near.1, 12., most(tall, height)]);
+    for port in ports {
+        let (right, foot) = (port.origin.x + port.size.width, port.origin.y + port.size.height);
+        across.extend([right + GAP, port.origin.x - GAP - width].map(|x| x.clamp(12., most(wide, width))));
+        down.extend([foot + GAP, port.origin.y - GAP - height].map(|y| y.clamp(12., most(tall, height))));
+    }
+    let hides = |(left, top): (f32, f32)| {
+        ports.iter().fold(0u32, |all, port| {
+            let is_over = left < port.origin.x + port.size.width + 6.
+                && left + width > port.origin.x - 6.
+                && top < port.origin.y + port.size.height + 6.
+                && top + height > port.origin.y - 6.;
+            all * 2 + u32::from(is_over)
+        })
+    };
+    // In a narrow window it keeps to an edge, so that the rest is free on one side of it.
+    let is_adrift = |left: f32| wide < width * 3. && left > 12. && left < most(wide, width);
+    let far = |(left, top): (f32, f32)| (left - near.0).hypot(top - near.1);
+    let places = across.iter().flat_map(|left| down.iter().map(|top| (*left, *top)));
+    let rank = |at: (f32, f32)| (hides(at), is_adrift(at.0));
+    places.min_by(|a, b| rank(*a).cmp(&rank(*b)).then(far(*a).total_cmp(&far(*b)))).unwrap_or(near)
 }
 
 impl RackDesigner {
@@ -528,6 +566,13 @@ impl RackDesigner {
             close: "rack-way-close",
             title: "What goes in between?",
             at: asking.at,
+            ports: match &asking.what {
+                For::Join { pairs, .. } => {
+                    pairs.first().map_or_else(Vec::new, |(a, b)| vec![b.clone(), a.clone()])
+                }
+                For::Move { moving, to } => self.ports_of_move(moving, to),
+                For::Settle(_) => Vec::new(),
+            },
             // About what it takes. It scrolls inside where the window is too low for that.
             height: 226. + ways::answers(&asking.between).len() as f32 * 80.,
             focus: &asking.focus,
@@ -536,6 +581,29 @@ impl RackDesigner {
         };
         let mark = crate::tour::mark("rack-question").into_any_element();
         self.render_card(card, vec![mark, body.into_any_element(), foot.into_any_element()], cx)
+    }
+
+    /// Where a port is in the window, when it is on the stage.
+    fn port_in_window(&self, port: &PortRef) -> Option<Bounds<Pixels>> {
+        let stage = self.camera.borrow().bounds;
+        let area = if self.space.on {
+            Bounds::centered_at(self.port_in_room(port)?, size(px(10.), px(10.)))
+        } else {
+            let rect = super::paint::find_port(&self.floor, self.side, (self.only(), self.focused()), port)?;
+            let far = nexmap_model::Point { x: rect.x + rect.width, y: rect.y + rect.height };
+            Bounds::from_corners(
+                self.window_point(nexmap_model::Point { x: rect.x, y: rect.y }),
+                self.window_point(far),
+            )
+        };
+        stage.contains(&area.center()).then_some(area)
+    }
+
+    /// The ports that the move of one end is about: the new one, the other end, and the old one.
+    pub(super) fn ports_of_move(&self, moving: &Moving, to: &PortRef) -> Vec<PortRef> {
+        let far = self.document().rack_cables.get(moving.cable.as_str());
+        let far = far.map(|cable| moving.plug.of(cable).1.clone());
+        [Some(to.clone()), far, Some(moving.origin.clone())].into_iter().flatten().collect()
     }
 
     /// A card beside the ports it is about, over the racks. A press beside it closes it.
@@ -550,16 +618,23 @@ impl RackDesigner {
         if wide <= 0. {
             return None;
         }
-        let Card { id, close, title, at, height, focus, keys, drop } = card;
+        let Card { id, close, title, at, ports, height, focus, keys, drop } = card;
         let width = 380f32.min(wide - 24.);
         let height = height.min(tall - 24.);
         let from = at - whole.origin;
-        // To the side of the ports where there is more room, so that they stay in sight.
-        let (x, y) = (f32::from(from.x), f32::from(from.y));
-        let left = if x + 28. + width < wide { x + 28. } else { x - 28. - width };
-        let left = left.clamp(12., (wide - width - 12.).max(12.));
-        let top = (y - height * 0.35).clamp(12., (tall - height - 12.).max(12.));
+        let ports: Vec<Bounds<Pixels>> = ports
+            .iter()
+            .filter_map(|port| self.port_in_window(port))
+            .map(|port| Bounds::new(port.origin - whole.origin, port.size))
+            .collect();
+        let (left, top) = beside(
+            (wide, tall),
+            (width, height),
+            (from.x.into(), from.y.into()),
+            &ports.iter().map(|p| p.map(f32::from)).collect::<Vec<_>>(),
+        );
         let theme = cx.theme();
+        let spark = theme.ring;
         Some(
             div()
                 .absolute()
@@ -569,6 +644,18 @@ impl RackDesigner {
                     MouseButton::Left,
                     cx.listener(move |this, _, window, cx| drop(this, window, cx)),
                 )
+                .children(ports.into_iter().map(|port| {
+                    let ring = port.dilate(px(2.));
+                    div()
+                        .absolute()
+                        .left(ring.left())
+                        .top(ring.top())
+                        .w(ring.size.width)
+                        .h(ring.size.height)
+                        .rounded(px(3.))
+                        .border_2()
+                        .border_color(spark)
+                }))
                 .child(
                     div()
                         .id(id)
@@ -899,4 +986,44 @@ fn settle_one(
     let (a, b) = (own.a_end.clone(), own.b_end.clone());
     let way = way_for(document, &a, &b, Some(key), unit).ok_or(ConnectError::NoPort)?;
     settle(document, cable, &way, unit)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{Bounds, point, size};
+
+    use super::beside;
+
+    fn port(x: f32, y: f32) -> Bounds<f32> {
+        Bounds { origin: point(x, y), size: size(8., 8.) }
+    }
+
+    #[test]
+    fn a_card_lies_over_no_port_it_speaks_of_where_there_is_room() {
+        let (window, card) = ((1440., 900.), (380., 240.));
+        let covers = |(left, top): (f32, f32), port: &Bounds<f32>| {
+            left < port.origin.x + 8.
+                && left + card.0 > port.origin.x
+                && top < port.origin.y + 8.
+                && top + card.1 > port.origin.y
+        };
+        for (from, to, far) in [
+            ((500., 250.), (520., 250.), (480., 190.)),
+            ((900., 250.), (520., 250.), (700., 190.)),
+            ((500., 800.), (900., 100.), (700., 400.)),
+            ((20., 20.), (1420., 880.), (700., 400.)),
+        ] {
+            let ports = [to, far, from].map(|(x, y)| port(x, y));
+            let at = beside(window, card, to, &ports);
+            assert!(!ports.iter().any(|p| covers(at, p)), "{to:?} {at:?}");
+            assert!(at.0 >= 12. && at.1 >= 12. && at.0 + 380. <= 1428. && at.1 + 240. <= 888., "{at:?}");
+        }
+        // In a narrow window there is room beside it for the card of a tour.
+        let at = beside((880., 566.), (380., 542.), (0., 0.), &[port(135., 174.), port(327., 233.)]);
+        assert_eq!(at.0, 488.);
+        // Where not all can stay in sight, the port that was let go on does.
+        let ports = [port(200., 150.), port(60., 150.), port(340., 150.)];
+        let at = beside((420., 420.), card, (200., 150.), &ports);
+        assert!(!covers(at, &ports[0]), "{at:?}");
+    }
 }
