@@ -327,7 +327,7 @@ pub struct Seen {
 }
 
 /// A design of the racks or of any kind, written down in one of the ways.
-fn any(dice: &mut Dice, n: usize) -> (String, Plan, Document) {
+pub fn any(dice: &mut Dice, n: usize) -> (String, Plan, Document) {
     if n.is_multiple_of(2) {
         let (mut p, _, few) = feeds::drawn(dice, n / 2);
         for d in p.devs.iter_mut().filter(|d| d.kind != DeviceType::Ups) {

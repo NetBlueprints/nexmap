@@ -233,7 +233,10 @@ impl Net {
         let mut waits: Vec<Feed> = cords(now).iter().filter(|c| c.plug.is_none()).map(|c| c.feed).collect();
         waits.sort_unstable();
         waits.dedup();
-        let is_full = |feed: &Feed| now.coverage(*feed).outlets > 0 && now.free_outlets(*feed) == 0;
+        // What takes the last outlet from something planned may be out of use itself.
+        let is_sure = self.status[node] == Status::InUse || !self.status.contains(&Status::Out);
+        let is_full =
+            |feed: &Feed| is_sure && now.coverage(*feed).outlets > 0 && now.free_outlets(*feed) == 0;
         match waits.as_slice() {
             [] => None,
             // One that is not in use would not help it either, and is still on that feed.

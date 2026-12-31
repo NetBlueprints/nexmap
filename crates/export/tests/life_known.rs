@@ -12,6 +12,8 @@ use nexmap_running::plan::{Ask, Design, Key};
 
 #[path = "life_views/away.rs"]
 mod away;
+#[path = "life_views/dark.rs"]
+mod dark;
 #[path = "life_views/fast.rs"]
 mod fast;
 #[path = "life_views/feeds.rs"]

@@ -716,9 +716,23 @@ impl Design {
     }
 
     /// Whether it is itself without power, and not what runs on something without. What is only
-    /// planned needs none yet.
+    /// planned needs none yet, and what is out of use needs none any more.
     pub fn is_dark(&self, thing: usize) -> bool {
-        self.node(thing).is_some_and(|n| self.net.dark.contains(&n)) && !self.is_planned(thing)
+        self.node(thing).is_some_and(|n| self.is_dark_node(n))
+    }
+
+    fn is_dark_node(&self, node: usize) -> bool {
+        self.net.status[node] == Status::InUse && self.net.dark.contains(&node)
+    }
+
+    /// Where it begins that a thing is off.
+    fn off_from(&self, thing: usize) -> Option<usize> {
+        let mut at = self.node(thing);
+        for _ in 0..self.net.nodes.len() {
+            let Some(next) = at.and_then(|n| self.net.rest.because[n]) else { break };
+            at = Some(next);
+        }
+        at
     }
 
     /// Why a thing is off before anything happens, as a sentence about it.
@@ -733,12 +747,7 @@ impl Design {
             let why = self.node(thing).and_then(|n| self.no_power_words(n, false));
             return Some(format!("It has no power{}.", why.unwrap_or_default()));
         }
-        // Back to where it begins.
-        let mut at = self.node(thing);
-        for _ in 0..self.net.nodes.len() {
-            let Some(next) = at.and_then(|n| self.net.rest.because[n]) else { break };
-            at = Some(next);
-        }
+        let at = self.off_from(thing);
         let on = at.filter(|n| Some(*n) != self.node(thing)).and_then(|n| {
             let state = match self.net.status[n] {
                 Status::Out => "is out of use",
@@ -775,7 +784,11 @@ impl Design {
             format!("{who} no power{}.", why.unwrap_or_default())
         });
         let said = said.collect::<Vec<_>>().join(" ");
-        let off = |i: &usize| self.things[*i].is == Is::Service && self.is_off(*i) && !self.is_planned(*i);
+        // Only those that are off because of these, and not for another reason.
+        let by_these = |i: usize| self.off_from(i).is_some_and(|n| self.is_dark_node(n));
+        let off = |i: &usize| {
+            self.things[*i].is == Is::Service && self.is_off(*i) && !self.is_planned(*i) && by_these(*i)
+        };
         let services = match (0..self.things.len()).filter(off).count() {
             0 => String::new(),
             1 => " One service does not run because of that.".into(),
