@@ -65,7 +65,7 @@ At the left, under **Not placed yet**, is everything that is on no floor. What b
 - Or with the keyboard: <kbd>Enter</kbd> on one in the list, the arrow keys to move it, and <kbd>Enter</kbd> to put it down.
 - Or choose a room and **Put all of this room here** (<kbd>P</kbd>). Everything that is said to be in it is put there in rows, and you drag it to where it really is.
 
-If you put something in a room that is not written down as its room, NexMap offers to set that. It never moves something to another room by itself.
+If you put something in a room that is not written down as its room, NexMap offers to set that. It never moves something to another room by itself. Until you set it, the inventory and the documentation say both, such as "Open office, written down for Copy room".
 
 The Internet line, cloud services and virtual machines are at the end of the list, under **Not on a floor**. They are not counted as missing, and can be placed all the same.
 

@@ -746,8 +746,8 @@ impl Table {
 
     /// Whether that column has something else than the design, so that somebody may wait for it.
     fn says_other_places(&self, column: usize, document: &Document) -> bool {
-        let placed = nexmap_plan::places::placed(document);
-        let place = |id: &Id| placed.get(id).map_or("", String::as_str);
+        let located = nexmap_plan::places::Located::of(document);
+        let place = |id: &Id| located.put(id).unwrap_or_default();
         let known: HashSet<(&str, &str)> =
             document.devices.iter().map(|d| (d.name.trim(), place(&d.id))).collect();
         self.rows.iter().any(|row| {

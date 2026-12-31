@@ -136,10 +136,11 @@ And this is new:
 - **The test of a feed in the racks counts what is planned or out of use as if it were in use**, so it could say that
   nothing loses power because of a strip that is not there yet. It still counts them, and now says how many right beside
   the answer, in 2D, in 3D, in the details of a device, and above the power strips in the install packet. Lifelines leaves them out.
-- **The documentation and the interactive page say where a device is as the inventory does**: the place you set, and the
-  words you typed or imported only where there is none. They always said the words, also after you had set a room.
-  The list of devices has the place in a column of its own at the end, `place`, or the floor a device stands on.
-  `location` still has the words.
+- **The documentation, the interactive page and the inventory all say the same of where a device is**: where it stands on
+  a floor plan, or else the place you set. The words you typed or imported are there only where neither is known. Until
+  now the files always said the words, also after you had set a room. If you moved something and did not set its new
+  room, they say both: "Open office, written down for Copy room". What is in a rack is where its rack is. The list of
+  devices has the place in a column of its own at the end, `place`, and `location` still has the words.
 - **The list of links in a PDF without names says "VLAN A"**, as the legend does.
 - **A new address or name in a safe copy is never one that your project has**, not even by chance. The endings of
   IPv6 addresses are shuffled within each range, and the window says how many things on hidden layers are in the copy.

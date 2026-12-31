@@ -127,7 +127,7 @@ pub fn inventory(document: &Document, scope: &Scope) -> Export {
         // Last, so that whoever counts the columns of this list finds the others where they were.
         "place",
     ];
-    let placed = nexmap_plan::places::placed(document);
+    let located = nexmap_plan::places::Located::of(document);
     let rows = document.devices.iter().filter(|d| covers(scope, &d.id)).map(|d| {
         vec![
             d.name.as_str(),
@@ -145,7 +145,7 @@ pub fn inventory(document: &Document, scope: &Scope) -> Export {
             own(&d.notes),
             // The usual look goes without saying. One from a newer version is kept as it is.
             d.known_look().map_or(d.look_word().unwrap_or_default(), |look| look.label),
-            placed.get(&d.id).map_or("", String::as_str),
+            located.put(&d.id).unwrap_or_default(),
         ]
     });
     file(document, "inventory", table(&titles, rows))
