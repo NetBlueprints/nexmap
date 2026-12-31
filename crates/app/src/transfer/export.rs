@@ -218,7 +218,6 @@ impl ExportWindow {
             by_kind: settings::with(cx, |s| s.cables_by_kind.then(|| s.cable_colours())),
             logo: logo::on_exports(cx),
             addresses: addresses::shown(cx),
-            names_on_click: addresses::names_on_click(cx),
             no_columns: addresses::no_columns(cx),
             ..Choices::default()
         };

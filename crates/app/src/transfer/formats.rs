@@ -394,6 +394,7 @@ pub struct Choices {
     pub colour_by: Option<ColourBy>,
     pub labels: bool,
     /// Without names on the drawing, the interactive page still says them when something is clicked.
+    /// Like `bare_addresses` it is chosen for one file.
     pub names_on_click: bool,
     /// The address of each device, while names are on.
     pub addresses: bool,
@@ -740,9 +741,9 @@ impl Choices {
         }
     }
 
-    /// Switches names on or off, and addresses go with them.
+    /// Switches names on or off, and all that would tell them or an address goes with them.
     pub fn show_names(&mut self, on: bool) {
-        (self.labels, self.bare_addresses) = (on, false);
+        (self.labels, self.names_on_click, self.bare_addresses) = (on, false, false);
     }
 
     /// Whether addresses are in it. Only a page has a place for them without names.

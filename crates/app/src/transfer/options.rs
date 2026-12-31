@@ -702,12 +702,8 @@ impl ExportWindow {
         }
         let on = self.choices.names_on_click;
         let choose = Self::pick(cx, |c, v| c.names_on_click = v);
-        let choose = move |on, window: &mut Window, cx: &mut App| {
-            super::addresses::keep_names_on_click(on, cx);
-            choose(on, window, cx);
-        };
         let words = match on {
-            true => "The file holds the names: in the title, the details, the sheet and the search.",
+            true => "This file holds the names: in the title, the details, the sheet and the search.",
             false => "No name is in the file. A click says \u{201c}Switch 3\u{201d}.",
         };
         let switch = toggle("names-on-click", "Names when clicked", on, cx, choose);

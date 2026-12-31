@@ -149,9 +149,9 @@ And this is new:
 - **What you switch off in the export window is not in the file.** An interactive page without **Addresses** still told them
   when you clicked a device, as the guide said and the window did not. Now none is in the file. Switching **Names and
   labels** off still switches **Addresses** off with it. You can now switch them on again for this one file. If you
-  want a clean picture that tells names to whoever clicks, switch **Names when clicked** on. If you export only a
-  part, links and rules no longer name things outside it. If you sent somebody an interactive page without addresses
-  before, they are in that file.
+  want a clean picture that tells names to whoever clicks, switch **Names when clicked** on. That too is for this one
+  file, and NexMap does not remember it. If you export only a part, links and rules no longer name things outside it.
+  If you sent somebody an interactive page without addresses before, they are in that file.
 - **The Sheet in a handoff package without addresses** could still show one that somebody had written in a role. If you sent
   somebody such a file from an older version, it is in it. **Rack-only gear** leaves such gear off the diagram of a package
   now, as it says.

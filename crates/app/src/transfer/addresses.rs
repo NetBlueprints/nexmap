@@ -1,7 +1,7 @@
 //! What is remembered of the exports, on this computer: whether they show the address of each device,
-//! whether an interactive page says names when something is clicked, and which columns lists go
-//! without. The first time addresses are
-//! as on the screen, and after that as they were chosen last.
+//! and which columns lists go without. The first time addresses are as on the screen, and after that
+//! as they were chosen last. What puts names or addresses into a page without names is chosen for
+//! each file, so it is not here.
 
 use gpui_kit::*;
 use nexmap_export::csv::Group;
@@ -16,7 +16,6 @@ pub(crate) const KEPT: &str = "export";
 #[derive(Clone, Default)]
 struct Chosen {
     addresses: Option<bool>,
-    names_on_click: Option<bool>,
     no_columns: Vec<Group>,
 }
 
@@ -26,8 +25,7 @@ impl Global for Chosen {}
 pub(crate) fn adopt(stored: Option<&Value>, cx: &mut App) {
     let said = |word: &str| stored.and_then(|v| v[word].as_bool());
     let no_columns = Group::ALL.into_iter().filter(|g| said(word_of(*g)) == Some(false)).collect();
-    let names_on_click = said("namesOnClick");
-    cx.set_global(Chosen { addresses: said("addresses"), names_on_click, no_columns });
+    cx.set_global(Chosen { addresses: said("addresses"), no_columns });
 }
 
 fn word_of(group: Group) -> &'static str {
@@ -60,18 +58,9 @@ pub(super) fn shown(cx: &App) -> bool {
     chosen(cx).addresses.unwrap_or_else(|| settings::with(cx, |s| s.show_addresses))
 }
 
-pub(super) fn names_on_click(cx: &App) -> bool {
-    chosen(cx).names_on_click.unwrap_or_default()
-}
-
 pub(super) fn keep(on: bool, cx: &mut App) {
     cx.set_global(Chosen { addresses: Some(on), ..chosen(cx) });
     store("addresses", on, cx);
-}
-
-pub(super) fn keep_names_on_click(on: bool, cx: &mut App) {
-    cx.set_global(Chosen { names_on_click: Some(on), ..chosen(cx) });
-    store("namesOnClick", on, cx);
 }
 
 fn store(word: &'static str, on: bool, cx: &mut App) {

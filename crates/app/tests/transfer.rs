@@ -39,6 +39,15 @@ struct Bench {
 
 /// Opens a window on `design` as a project of its own.
 fn open(cx: &mut TestAppContext, design: Document) -> (Bench, &mut VisualTestContext) {
+    open_with(cx, design, serde_json::json!({}))
+}
+
+/// The same with what an earlier version remembered of its exports.
+fn open_with(
+    cx: &mut TestAppContext,
+    design: Document,
+    exports: serde_json::Value,
+) -> (Bench, &mut VisualTestContext) {
     let folder = tempfile::tempdir().unwrap();
     let places = Places { data: folder.path().join("data"), library: folder.path().join("designs") };
     let (mut library, _) = Library::open(places.clone()).unwrap();
@@ -47,6 +56,7 @@ fn open(cx: &mut TestAppContext, design: Document) -> (Bench, &mut VisualTestCon
     let out = folder.path().join("out");
     fs::create_dir(&out).unwrap();
     library.set_setting("export-folder", &out.to_str().unwrap().into()).unwrap();
+    library.set_setting("export", &exports).unwrap();
     drop(library);
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -1843,6 +1853,39 @@ fn a_page_without_names_has_addresses_only_if_they_are_switched_on_again(cx: &mu
     assert!(!tells(cx, &two));
     settle(cx);
     assert_eq!(kept(), r#"{"addresses":false}"#);
+}
+
+/// What puts all names into a file is chosen for that file. A test version remembered it.
+#[gpui_kit::test]
+fn names_when_clicked_are_only_in_the_file_that_they_are_switched_on_for(cx: &mut TestAppContext) {
+    let stored = serde_json::json!({ "addresses": true, "namesOnClick": true });
+    let (bench, cx) = open_with(cx, office(), stored);
+    let page = |cx: &mut VisualTestContext| {
+        press(cx, "secondary-e");
+        let view = bench.choose(cx, Kind::Viewer);
+        settle(cx);
+        view
+    };
+    let tells = |cx: &mut VisualTestContext, view: &Entity<ExportWindow>| {
+        settle(cx);
+        let file = view.read_with(cx, |v, _| v.file().cloned()).expect("a file");
+        String::from_utf8(file.bytes.clone()).unwrap().contains("SW-1")
+    };
+    let one = page(cx);
+    assert!(tells(cx, &one));
+    button(cx, "names");
+    assert!(!tells(cx, &one), "what was stored does not count");
+    button(cx, "names-on-click");
+    assert!(tells(cx, &one), "somebody asked for them");
+    button(cx, "names");
+    button(cx, "names");
+    assert!(!tells(cx, &one), "off with the names each time");
+    button(cx, "names-on-click");
+    assert!(tells(cx, &one));
+    press(cx, "escape");
+    let two = page(cx);
+    button(cx, "names");
+    assert!(!tells(cx, &two), "off in a new window");
 }
 
 #[gpui_kit::test]
