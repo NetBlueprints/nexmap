@@ -1,0 +1,240 @@
+//! What still runs and has nobody left to talk to, or no way to the internet, who notices that, and
+//! into what the network falls. The Plan, the Sheet, Rooms and the paper all get it from here, so
+//! they all say the same.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use nexmap_engine::{
+    graph::Edge,
+    health::{exits, is_outside},
+};
+use nexmap_model::{Device, Document};
+
+use super::{
+    Doubt, Kind, Net, State, Status, Upset, World,
+    solve::{Calm, Groups, Moment},
+};
+
+/// A network that has fallen into parts, at one moment.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Fallen {
+    /// The network it was, as all drawn links have it.
+    pub net: u32,
+    /// The nodes of each part, sorted.
+    pub parts: Vec<Vec<usize>>,
+    /// More than one of them still has internet, so they may reach each other over that.
+    pub is_online: bool,
+}
+
+/// The network at one moment, beside how it was before.
+pub(crate) struct Reach<'a> {
+    net: &'a Net,
+    state: &'a State,
+    calm: &'a Calm,
+    /// The groups of before with every link that is drawn.
+    whole: &'a Groups,
+    now: &'a Groups,
+    /// Nothing is any different from before.
+    is_calm: bool,
+    /// Something may have come apart.
+    is_split: bool,
+}
+
+impl Net {
+    /// The nodes that others could be cut off without: more than one hangs on it, or one that has
+    /// nothing else.
+    pub fn joins(&self) -> HashSet<usize> {
+        let mut beside: Vec<HashSet<usize>> = vec![HashSet::new(); self.nodes.len()];
+        for lead in self.leads.iter().filter(|l| !l.power) {
+            beside[lead.from].insert(lead.to);
+            beside[lead.to].insert(lead.from);
+        }
+        let hangs = |n: &usize| match beside[*n].len() {
+            0 => false,
+            1 => beside[*n].iter().all(|o| beside[*o].len() == 1),
+            _ => true,
+        };
+        (0..self.nodes.len()).filter(hangs).collect()
+    }
+
+    /// Finds the ways out of the network, as Health has them.
+    pub(super) fn find_exits(&mut self, document: &Document) {
+        let own = |d: &&Device| self.of(&d.id).is_some_and(|n| self.status[n] == Status::InUse);
+        let devices: Vec<&Device> = document.devices.iter().filter(own).collect();
+        let nodes: Vec<usize> = devices.iter().filter_map(|d| self.of(&d.id)).collect();
+        let places: HashMap<usize, usize> = nodes.iter().enumerate().map(|(i, n)| (*n, i)).collect();
+        let mut edges: Vec<Vec<Edge>> = vec![Vec::new(); devices.len()];
+        for (link, lead) in self.leads.iter().enumerate().filter(|(_, l)| !l.power) {
+            if let (Some(a), Some(b)) = (places.get(&lead.from), places.get(&lead.to)) {
+                edges[*a].push(Edge { to: *b, link });
+                edges[*b].push(Edge { to: *a, link });
+            }
+        }
+        self.exits = exits(&devices, &edges).into_iter().map(|i| nodes[i]).collect();
+    }
+
+    /// Whether something is a way out of a network that has no line to the internet.
+    pub fn is_way_out(&self, node: usize) -> bool {
+        self.exits.contains(&node) && !self.calm_of(World::default()).groups.is_out(node)
+    }
+
+    pub(crate) fn reach<'a>(&'a self, state: &'a State, now: &'a Moment, upset: &Upset) -> Reach<'a> {
+        let calm = self.calm_of(upset.world);
+        Reach {
+            net: self,
+            state,
+            calm,
+            whole: &self.calm_of(World { worst: false, ..upset.world }).groups,
+            now: &now.groups,
+            is_split: now.is_split,
+            is_calm: upset.pulled.is_empty() && state.up == calm.up,
+        }
+    }
+
+    /// Whether something is a device in use that is counted as one of the design: no power, no line,
+    /// and nothing that is somebody else's.
+    pub(super) fn is_ours(&self, node: usize) -> bool {
+        let own = &self.nodes[node];
+        self.status[node] == Status::InUse
+            && matches!(own.kind, Kind::Gear { .. })
+            && !own.sort.as_ref().is_some_and(is_outside)
+    }
+
+    /// Whether somebody is at a device and has no need that must be met.
+    fn is_quiet(&self, person: usize) -> bool {
+        !self.hosts[person].is_empty() && self.wants[person].iter().all(|w| w.optional)
+    }
+
+    /// Why nobody can say whether something is cut off: a link beside it that is drawn and not
+    /// cabled, or else one in the same network.
+    pub(crate) fn doubt_of_cut(&self, node: usize) -> Doubt {
+        let groups = &self.calm_of(World::default()).groups;
+        let at: &[usize] =
+            if let Kind::Person(_) = self.nodes[node].kind { &self.hosts[node] } else { &[node] };
+        let mut all: Vec<usize> = self.doubtful.iter().copied().collect();
+        all.sort_unstable();
+        let near = |l: &usize| {
+            let lead = &self.leads[*l];
+            let is_beside = at.contains(&lead.from) || at.contains(&lead.to);
+            (!is_beside, !at.iter().any(|d| groups.of(*d) == groups.of(lead.from)))
+        };
+        let lead = all.into_iter().min_by_key(near).map(|l| &self.leads[l]);
+        lead.map_or(Doubt::Cable(node), |l| Doubt::Drawn(l.from, l.to))
+    }
+}
+
+impl Reach<'_> {
+    /// The devices of the design that run now.
+    fn left(&self) -> impl Iterator<Item = usize> + '_ {
+        self.net.ours.iter().copied().filter(|n| self.state.up[*n])
+    }
+
+    /// Devices that run and are newly cut off, and people who notice only by that, in the world of
+    /// the question. With a line to the internet in reach before, a device is cut off when it has
+    /// none now, nor a cloud behind one. With none, it is when it had others to talk to and has nobody
+    /// now. What is out on the internet itself is as well off as before.
+    pub fn cut_off(&self) -> HashSet<usize> {
+        if self.is_calm {
+            return HashSet::new();
+        }
+        let (net, state, before) = (self.net, self.state, &self.calm.groups);
+        let is_cut = |n: &usize| match before.is_out(*n) {
+            true => !self.now.is_out(*n),
+            false => before.size(*n) > 1 && self.now.size(*n) < 2,
+        };
+        let mut out: HashSet<usize> = self.left().filter(is_cut).collect();
+        // Whoever says nothing of what they need notices when no device of theirs is left that
+        // still has the network. One that is only planned, or out of use, is none.
+        let quiet = net.people.iter().map(|p| p.node).filter(|p| state.up[*p] && net.is_quiet(*p));
+        let quiet: Vec<usize> =
+            quiet.filter(|p| net.hosts[*p].iter().all(|d| !state.up[*d] || out.contains(d))).collect();
+        out.extend(quiet);
+        out
+    }
+
+    /// What is joined to the greater part of what is left: at least half of the devices that were
+    /// joined with it and still run, and at least one other.
+    pub fn main_part(&self) -> HashSet<usize> {
+        // A group has the number of a node, or that and the number of nodes.
+        let count = |groups: &Groups| {
+            let mut out = vec![0usize; self.net.nodes.len() * 2];
+            self.left().for_each(|n| out[groups.of(n) as usize] += 1);
+            out
+        };
+        let (whole, part) = (count(&self.calm.groups), count(self.now));
+        let is_main = |n: &usize| {
+            let own = part[self.now.of(*n) as usize];
+            own > 1 && own * 2 >= whole[self.calm.groups.of(*n) as usize]
+        };
+        self.left().filter(is_main).collect()
+    }
+
+    /// Whether nothing here has a way to the internet any more, where something had one.
+    pub fn is_shut(&self) -> bool {
+        let mut gear = self.net.ours.iter().copied();
+        gear.any(|n| self.calm.up[n] && self.calm.groups.is_out(n))
+            && !self.left().any(|n| self.now.is_out(n))
+    }
+
+    /// Every network that is in parts now. A part is two or more devices that still run and are
+    /// joined. What was apart before is nothing new.
+    pub fn fallen(&self) -> Vec<Fallen> {
+        if self.is_calm || !self.is_split {
+            return Vec::new();
+        }
+        let mut nets: BTreeMap<u32, BTreeMap<u32, Vec<usize>>> = BTreeMap::new();
+        for n in self.left().filter(|n| self.calm.up[*n]) {
+            nets.entry(self.calm.groups.of(n)).or_default().entry(self.now.of(n)).or_default().push(n);
+        }
+        let split = |own: BTreeMap<u32, Vec<usize>>| {
+            let parts: Vec<Vec<usize>> = own.into_values().filter(|part| part.len() > 1).collect();
+            let first = parts.get(1).and_then(|_| parts[0].first()).copied()?;
+            let is_online = parts.iter().filter(|part| self.now.is_out(part[0])).count() > 1;
+            Some(Fallen { net: self.whole.of(first), parts, is_online })
+        };
+        nets.into_values().filter_map(split).collect()
+    }
+
+    /// Devices that Health counts as lost with it where no line to the internet is in reach, and
+    /// whether that is for want of the way out. Where the network has a way out, such as a router,
+    /// they are those that no longer reach one. Where it has none, they are those outside the
+    /// largest piece that is left, or all of them when that is less than half of what still runs.
+    pub fn strays(&self) -> (HashSet<usize>, bool) {
+        let mut out = HashSet::new();
+        let has_exit = !self.net.exits.is_empty();
+        // One that others are not joined over takes nobody with it, unless it is a way out.
+        let is_shut = self.net.exits.iter().any(|e| self.state.up[*e] != self.calm.up[*e]);
+        if self.is_calm || has_exit && !self.is_split && !is_shut {
+            return (out, has_exit);
+        }
+        let before = &self.calm.groups;
+        let goes_out = |groups: &Groups, up: &[bool]| -> HashSet<u32> {
+            self.net.exits.iter().filter(|e| up[**e]).map(|e| groups.of(*e)).collect()
+        };
+        let (had, has) = (goes_out(before, &self.calm.up), goes_out(self.now, &self.state.up));
+        let mut nets: BTreeMap<u32, BTreeMap<u32, Vec<usize>>> = BTreeMap::new();
+        for n in self.left().filter(|n| self.calm.up[*n] && !before.is_out(*n)) {
+            nets.entry(before.of(n)).or_default().entry(self.now.of(n)).or_default().push(n);
+        }
+        for (net, pieces) in nets {
+            // One device alone is no network, and one that nothing has happened to is as it was.
+            let size = before.size[net as usize];
+            let is_same = pieces.len() == 1 && pieces.values().all(|p| self.now.size(p[0]) == size);
+            if size < 2 || is_same && !is_shut {
+                continue;
+            }
+            if has_exit {
+                let lost = pieces.iter().filter(|(now, _)| had.contains(&net) && !has.contains(*now));
+                lost.for_each(|(_, piece)| out.extend(piece));
+                continue;
+            }
+            let all: usize = pieces.values().map(Vec::len).sum();
+            let most = pieces.values().map(Vec::len).max().unwrap_or(0);
+            let is_network = most > 1 || size == 2;
+            let stays = pieces.iter().find(|(_, p)| p.len() == most && is_network && most * 2 >= all);
+            let stays = stays.map(|(now, _)| *now);
+            pieces.iter().filter(|(now, _)| Some(**now) != stays).for_each(|(_, p)| out.extend(p));
+        }
+        (out, has_exit)
+    }
+}

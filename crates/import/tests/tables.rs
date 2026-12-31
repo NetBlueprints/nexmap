@@ -12,7 +12,7 @@ use common::*;
 use nexmap_import::{
     Field, Format, Group, ImportError, Preview, Source, Table, TableKind, limits, read, read_text,
 };
-use nexmap_model::{Device, DeviceType, LinkMode, Subnet, Vlan};
+use nexmap_model::{CableKind, Device, DeviceType, LinkMode, Subnet, Vlan};
 
 fn table(preview: &mut Preview) -> &mut Table {
     match &mut preview.source {
@@ -407,7 +407,7 @@ fn patch_cables_come_in_with_kind_length_and_label() {
     assert_eq!((cables[0].label.as_deref(), cables[0].color.as_str()), (Some("C-001"), "#059669"));
     assert!((cables[0].length_ft.unwrap() * 0.3048 - 3.).abs() < 0.01);
     assert!((cables[1].length_ft.unwrap() * 0.3048 - 0.5).abs() < 0.01);
-    assert_eq!(cables[1].kind, None, "its ends tell that it is a DAC");
+    assert_eq!(cables[1].kind, Some(CableKind::Dac), "said is said, whatever its length becomes");
     assert_eq!((&cables[2].kind, cables[2].length_ft), (&None, None));
     let notes = [&preview.left_out[..], &preview.notes].concat().join("\n");
     for want in [

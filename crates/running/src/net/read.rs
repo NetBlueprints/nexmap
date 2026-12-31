@@ -14,7 +14,7 @@ use nexmap_rack::{
     trace::wired_through,
 };
 
-use super::{Goal, Kind, Lead, Net, Node, State, Upset, Want, back_ways};
+use super::{Goal, Kind, Lead, Net, Node, Root, Want, back_ways};
 
 impl Net {
     pub(super) fn lead(&mut self, lead: Lead) {
@@ -47,7 +47,9 @@ impl Net {
             let gear = fleet.gear_in(rack.id.as_str());
             let power = RackPower::with_leads(rack, gear, &recorded);
             let dark = power.dark_now();
-            let off: Vec<usize> = dark.iter().filter_map(|id| self.of(id)).collect();
+            // What somebody has plugged in by hand has its power from there.
+            let off = dark.iter().filter_map(|id| self.of(id)).filter(|n| !fed.contains(n));
+            let off: Vec<usize> = off.collect();
             self.dark.extend(off);
             let backing = |feed| -> Vec<usize> {
                 let on = |d: &&&Device| {
@@ -145,17 +147,21 @@ impl Net {
                 is_switch(node) || matches!(d.device_type, Switch | Router | Firewall)
             })
         };
-        let mut over_cable = Vec::new();
+        let mut over_cable: Vec<(usize, usize, Option<Id>)> = Vec::new();
         for wire in wires.iter().filter(|w| w.cable) {
             for (a, b) in [(wire.from, wire.to), (wire.to, wire.from)] {
-                let says = wire.id.as_ref().is_some_and(|id| said.contains(id));
+                // A run in the racks carries what the link says that it is.
+                let drawn = wire.id.as_ref().and_then(|id| self.drawn_as.get(id)).into_iter().flatten();
+                let says = wire.id.iter().chain(drawn).any(|id| said.contains(id));
                 let feeds = (takes(b) && is_switch(a)) || (says && gives(a) && !gives(b));
-                if feeds && fed.insert(b) {
+                // Two cables from two switches are two supplies, and any of them will do.
+                if feeds && !fed.contains(&b) && !over_cable.iter().any(|(x, y, _)| (*x, *y) == (a, b)) {
                     over_cable.push((a, b, wire.id.clone()));
                 }
             }
         }
         for (from, to, id) in over_cable {
+            fed.insert(to);
             self.cord(from, to, id, None);
         }
         // Everything else is in a socket in the wall.
@@ -171,8 +177,54 @@ impl Net {
         }
     }
 
-    /// The network, as the design has it cabled and drawn.
-    pub(super) fn data(&self, document: &Document) -> Vec<Lead> {
+    /// The network, as the design has it cabled and drawn. A run in the racks between the two ends
+    /// of a link is that link.
+    pub(super) fn data(&mut self, document: &Document) -> Vec<Lead> {
+        let mut wires = self.cabled(document);
+        let pair = |l: &Lead| (l.from.min(l.to), l.from.max(l.to));
+        let mut runs: HashMap<(usize, usize), Id> = HashMap::new();
+        let mut in_racks: HashSet<usize> = HashSet::new();
+        for wire in &wires {
+            runs.entry(pair(wire)).or_insert_with(|| wire.id.clone().unwrap_or_default());
+            in_racks.extend([wire.from, wire.to]);
+        }
+        for wire in self.drawn(document) {
+            let Some(id) = wire.id.clone() else { continue };
+            // What goes over the air has no cable to look for.
+            if let Some(run) = runs.get(&pair(&wire)).filter(|_| wire.cable) {
+                self.drawn_as.entry(run.clone()).or_default().push(id);
+                continue;
+            }
+            if wire.cable && in_racks.contains(&wire.from) && in_racks.contains(&wire.to) {
+                self.only_drawn.insert(id);
+            }
+            wires.push(wire);
+        }
+        wires
+    }
+
+    /// Notes which leads are drawn and not cabled, wherever they are in the list now.
+    pub(super) fn find_doubtful(&mut self) {
+        let is_open = |l: &Lead| !l.power && l.id.as_ref().is_some_and(|id| self.only_drawn.contains(id));
+        self.doubtful = (0..self.leads.len()).filter(|i| is_open(&self.leads[*i])).collect();
+    }
+
+    /// The links of the diagram that a run in the racks is.
+    pub fn drawn_as(&self, cable: &Id) -> &[Id] {
+        self.drawn_as.get(cable).map_or(&[], Vec::as_slice)
+    }
+
+    /// The cables in the racks.
+    fn cabled(&self, document: &Document) -> Vec<Lead> {
+        self.wires(document, true)
+    }
+
+    /// The links of the diagram.
+    fn drawn(&self, document: &Document) -> Vec<Lead> {
+        self.wires(document, false)
+    }
+
+    fn wires(&self, document: &Document, racks: bool) -> Vec<Lead> {
         // A patch panel only passes a cable on, so what is on both sides of it is joined.
         let port = |end: &PortRef| {
             let device = document.devices.get(end.device_id.as_str())?;
@@ -216,7 +268,7 @@ impl Net {
             out.push(Lead { from, to, power: false, cable, id: Some(id.clone()), supply: None });
         };
         let gives_power = |end: &PortRef| port(end).is_some_and(|(device, port)| is_power_port(device, port));
-        for cable in document.rack_cables.iter().filter(|c| c.kind != Some(CableKind::Console)) {
+        for cable in document.rack_cables.iter().filter(|c| racks && c.kind != Some(CableKind::Console)) {
             match [&cable.a_end, &cable.b_end].map(|e| self.of(&e.device_id)) {
                 [Some(a), Some(b)] => {
                     if !gives_power(&cable.a_end) && !gives_power(&cable.b_end) {
@@ -234,7 +286,7 @@ impl Net {
                 _ => {}
             }
         }
-        for link in document.links.iter().filter(|l| carries_network(l)) {
+        for link in document.links.iter().filter(|l| !racks && carries_network(l)) {
             let air = link.link_type.as_deref().is_some_and(|t| {
                 ["wi-fi", "wifi", "wireless", "802.11"].iter().any(|w| t.eq_ignore_ascii_case(w))
             });
@@ -289,7 +341,8 @@ impl Net {
     pub(super) fn running(&mut self, document: &Document) {
         let count = self.nodes.len();
         self.hosts = vec![Vec::new(); count];
-        self.outside = vec![false; count];
+        self.outside = vec![None; count];
+        self.through = vec![None; count];
         self.wants = vec![Vec::new(); count];
         for service in document.services.iter() {
             let (Some(own), Some(device)) =
@@ -307,12 +360,22 @@ impl Net {
             let Some(own) = self.of_service(&service.id) else { continue };
             for target in &service.runs_on {
                 match self.goal(target) {
-                    Some(Goal::Device(n) | Goal::Service(n) | Goal::Apart(n)) => self.hosts[own].push(n),
-                    Some(Goal::Outside) => self.outside[own] = true,
+                    Some(Goal::Device(n) | Goal::Service(n)) => self.hosts[own].push(n),
+                    Some(Goal::Outside) => {
+                        let at = self.hosts[own].len();
+                        self.outside[own].get_or_insert(at);
+                    }
                     None => {}
                 }
             }
-            self.wants[own] = self.read_needs(&service.needs);
+            self.through[own] =
+                service.through_id.as_ref().and_then(|id| self.of_service(id)).filter(|door| *door != own);
+            let mut wants = self.read_needs(&service.needs);
+            // All that its data is on. Who can do with one of several says so in a need.
+            let kept =
+                service.data_on.iter().filter_map(|t| self.goal(t)).filter(|g| *g != Goal::Service(own));
+            wants.extend(kept.map(|goal| Want { any: vec![goal], least: 1, optional: false }));
+            self.wants[own] = wants;
         }
         for (i, person) in document.people.iter().enumerate() {
             let Some(own) = self.people.get(i).map(|p| p.node) else { continue };
@@ -336,6 +399,12 @@ impl Net {
         // A machine that is drawn on its own has its host's network too.
         let twins: Vec<(usize, usize)> = self.twin.iter().map(|(device, own)| (*device, *own)).collect();
         self.order = self.in_order();
+        self.first = vec![Vec::new(); count];
+        for own in self.order.clone() {
+            if self.is_service(own) {
+                self.first[own] = self.places_of(own);
+            }
+        }
         for node in self.order.clone() {
             let machine = self.first_machine(node);
             if let Some(Node { kind: Kind::Service(i), .. }) = self.nodes.get(node) {
@@ -362,13 +431,40 @@ impl Net {
         }
     }
 
-    fn read_needs(&self, needs: &[Need]) -> Vec<Want> {
-        let read = |need: &Need| Want {
-            any: need.any_of.iter().filter_map(|t| self.goal(t)).collect(),
-            least: need.at_least.map_or(1, |n| n.max(1) as usize),
-            optional: need.is_optional(),
+    /// Every place that a service can be at, as they are written down.
+    fn places_of(&self, own: usize) -> Vec<Root> {
+        let mut out: Vec<Root> = Vec::new();
+        let mut add = |root: Root| {
+            if !out.contains(&root) {
+                out.push(root);
+            }
         };
-        needs.iter().map(read).collect()
+        for (n, host) in self.hosts[own].iter().enumerate() {
+            if self.outside[own] == Some(n) {
+                add(Root::Outside);
+            }
+            match self.nodes[*host].kind {
+                Kind::Service(_) => self.first[*host].iter().for_each(|root| add(*root)),
+                _ => add(Root::Device(*host)),
+            }
+        }
+        if self.outside[own].is_some_and(|n| n >= self.hosts[own].len()) {
+            add(Root::Outside);
+        }
+        if out.is_empty() {
+            out.push(Root::Unknown);
+        }
+        out
+    }
+
+    /// What was only proposed, and what nothing fills, stops nobody.
+    fn read_needs(&self, needs: &[Need]) -> Vec<Want> {
+        let read = |need: &Need| {
+            let any: Vec<Goal> = need.any_of.iter().filter_map(|t| self.goal(t)).collect();
+            let least = need.at_least.map_or(1, |n| n.max(1) as usize).min(any.len());
+            Want { any, least, optional: need.is_optional() }
+        };
+        needs.iter().filter(|n| n.suggested != Some(true)).map(read).filter(|w| !w.any.is_empty()).collect()
     }
 
     fn first_machine(&self, node: usize) -> Option<usize> {
@@ -404,39 +500,18 @@ impl Net {
         order
     }
 
-    /// Passes over what cannot be had even while everything works.
-    pub(super) fn settle(&mut self, document: &Document) {
-        let state = State::rest(self.nodes.len());
-        let reach = self.reach(&state, &Upset::default());
-        let mut unclear = Vec::new();
-        let needs: Vec<(usize, &Vec<Need>)> = document
-            .services
-            .iter()
-            .filter_map(|s| Some((self.of_service(&s.id)?, &s.needs)))
-            .chain(self.people.iter().map(|p| p.node).zip(document.people.iter().map(|p| &p.needs)))
-            .collect();
-        for (own, needs) in needs {
-            let mut wants = std::mem::take(&mut self.wants[own]);
-            for (want, need) in wants.iter_mut().zip(needs) {
-                let met: Vec<Goal> =
-                    want.any.iter().copied().filter(|goal| self.is_met(own, *goal, &state, &reach)).collect();
-                if met.is_empty() {
-                    unclear.push((own, need.id.clone()));
-                    // The way there is not drawn. It stops all the same when what it needs is gone.
-                    for goal in &mut want.any {
-                        if let Goal::Device(n) | Goal::Service(n) = *goal {
-                            *goal = Goal::Apart(n);
-                        }
-                    }
-                    want.any.retain(|goal| matches!(goal, Goal::Apart(n) if state.on(*n)));
-                } else {
-                    want.any = met;
+    /// Notes the needs that nothing meets as far as is drawn, even while everything works.
+    pub(super) fn find_unclear(&mut self, document: &Document) {
+        let mut out = Vec::new();
+        let services = document.services.iter().filter_map(|s| Some((self.of_service(&s.id)?, &s.needs)));
+        let people = self.people.iter().map(|p| p.node).zip(document.people.iter().map(|p| &p.needs));
+        for (own, needs) in services.chain(people) {
+            for need in needs.iter().filter(|n| n.suggested != Some(true)) {
+                if !need.any_of.iter().filter_map(|t| self.goal(t)).any(|goal| self.is_drawn(own, goal)) {
+                    out.push((own, need.id.clone()));
                 }
-                want.least = want.least.min(want.any.len());
             }
-            wants.retain(|w| w.least > 0);
-            self.wants[own] = wants;
         }
-        self.unclear = unclear;
+        self.unclear = out;
     }
 }

@@ -6,15 +6,14 @@ use std::{
     collections::{BTreeMap, HashMap},
     f64::consts::PI,
     rc::Rc,
-    sync::Arc,
 };
 
 use nexmap_art::{Cmd, Detail, Look, Rgb, Theme, model, service::symbol};
 use nexmap_images::OpenPicture;
 use nexmap_model::{Document, Id, Picture, Point, Rect, Running, Service, Target, TargetKind};
 use nexmap_running::plan::{
-    Arranged, Ask, Design, Is, Key, PAGE, Part, Sheet, Spot, Weights, heading, kind_name, lay, lay_some,
-    purpose_of,
+    Arranged, Ask, Carries, Design, Is, Key, PAGE, Part, Sheet, Spot, Weights, heading, kind_name, lay,
+    lay_some, need_list, need_words, purpose_of,
 };
 use nexmap_services::find;
 
@@ -856,16 +855,33 @@ impl<'a> Names<'a> {
     }
 
     fn needs(&self, service: &Service) -> String {
+        self.wanted(&service.needs, false)
+    }
+
+    /// What it does better with, and goes on without.
+    fn better(&self, service: &Service) -> String {
+        self.wanted(&service.needs, true)
+    }
+
+    /// What is needed, without what is only a suggestion of ours. What is not in the design any
+    /// more is named as missing.
+    fn wanted(&self, needs: &[nexmap_model::Need], optional: bool) -> String {
         let one = |need: &nexmap_model::Need| {
             let names: Vec<String> =
                 need.any_of.iter().map(|t| self.of(t)).filter(|n| !n.is_empty()).collect();
             match (names.is_empty(), need.open_name()) {
                 (true, Some(name)) => self.open(name),
                 (true, None) => format!("{} (missing)", purpose_of(need, self.document)),
-                (false, _) => names.join(" or "),
+                (false, _) => need_words(&names, need.at_least.unwrap_or(1)),
             }
         };
-        service.needs.iter().filter(|n| !n.is_optional()).map(one).collect::<Vec<_>>().join(", ")
+        let own = needs.iter().filter(|n| n.is_optional() == optional && n.suggested != Some(true));
+        need_list(&own.map(one).collect::<Vec<_>>())
+    }
+
+    /// Where else it can run, when the first machine is gone.
+    fn moves_to(&self, service: &Service) -> String {
+        self.all(service.runs_on.get(1..).unwrap_or_default())
     }
 
     fn keepers(&self, service: &Service) -> String {
@@ -913,7 +929,11 @@ pub(crate) fn list(document: &Document) -> Vec<Vec<String>> {
                 names.place(s),
                 names.address(s),
                 ports(s),
-                names.needs(s),
+                match (names.needs(s), names.better(s)) {
+                    (needs, better) if better.is_empty() => needs,
+                    (needs, better) if needs.is_empty() => format!("Goes on without {better}"),
+                    (needs, better) => format!("{needs}. Goes on without {better}"),
+                },
                 names.keepers(s),
                 names.backup(s),
             ]
@@ -956,45 +976,69 @@ pub(crate) fn care(document: &Document) -> Vec<Vec<String>> {
 pub(crate) fn people(document: &Document) -> Vec<Vec<String>> {
     let names = Names::new(document);
     let rows = document.people.iter().map(|p| {
-        let uses: Vec<Target> = p.needs.iter().flat_map(|n| n.any_of.iter().cloned()).collect();
+        let uses: Vec<Target> = {
+            let own = p.needs.iter().filter(|n| n.suggested != Some(true));
+            own.flat_map(|n| n.any_of.iter().cloned()).collect()
+        };
         let many = p.size.map_or_else(String::new, |n| n.to_string());
-        vec![p.name.clone(), many, names.all(&uses)]
+        let gone = p.needs.iter().filter(|n| n.any_of.is_empty() && n.suggested != Some(true));
+        let gone: Vec<String> = gone.map(|n| purpose_of(n, document)).collect();
+        vec![p.name.clone(), many, names.all(&uses), gone.join(", ")]
     });
-    rows.filter(|r| !r[2].is_empty()).collect()
+    rows.filter(|r| !r[2].is_empty() || !r[3].is_empty()).collect()
+}
+
+/// What can run in another place too, and where.
+pub(crate) fn moves(document: &Document) -> Vec<Vec<String>> {
+    let names = Names::new(document);
+    let all = document.services.iter().map(|s| vec![names.name(s), names.place(s), names.moves_to(s)]);
+    all.filter(|r| !r[2].is_empty()).collect()
 }
 
 /// Everything to start again once the power is back, in its order, and what each is on.
-pub(crate) fn after_a_power_cut(document: &Document) -> Vec<Vec<String>> {
+/// With what has to be started together, because one needs the other.
+pub(crate) fn after_a_power_cut(document: &Document) -> (Vec<Vec<String>>, Option<String>) {
     let design = Design::new(document);
-    let Some(ask) = Ask::new(&design, &[Key::Mains]) else { return Vec::new() };
+    let Some(ask) = Ask::new(&design, &[Key::Mains]) else { return Default::default() };
     let row = |(n, at): (usize, usize)| {
         let on = design.machine(at);
         let on = if on == at { String::new() } else { design.things[on].name.to_string() };
         vec![(n + 1).to_string(), design.things[at].name.to_string(), on]
     };
-    ask.back(&design).into_iter().enumerate().map(row).collect()
-}
-
-/// What to know of that order: services that need each other, and wishes that cannot be met.
-pub(crate) fn about_the_order(document: &Document) -> Option<String> {
-    let design = Design::new(document);
-    let ask = Ask::new(&design, &[Key::Mains])?;
-    let all: Vec<String> =
+    let about: Vec<String> =
         [ask.wish_words(&design), ask.circle_words(&design)].into_iter().flatten().collect();
-    (!all.is_empty()).then(|| all.join(" "))
+    let rows = ask.back(&design).into_iter().enumerate().map(row).collect();
+    (rows, (!about.is_empty()).then(|| about.join(" ")))
 }
 
-/// What takes the most with it, the worst first.
-pub(crate) fn heaviest(document: &Document, most: usize) -> Vec<Vec<String>> {
+/// What takes the most with it, the worst first, with the parts that the network falls into, and how many more take something with them.
+pub(crate) fn heaviest(document: &Document, most: usize) -> (Vec<Vec<String>>, usize) {
     let design = Design::new(document);
-    let Some(weights) = Weights::new(&design, &Arc::default()) else { return Vec::new() };
+    let weights = Weights::until(&design, &crate::progress::stopper());
+    crate::progress::check();
+    let Some(weights) = weights else { return Default::default() };
     let names = Names::new(document);
     let named = |thing: usize| match design.things[thing].key.target() {
         Some(target) => names.of(&target),
         None => design.things[thing].name.to_string(),
     };
-    let rows = weights.all.iter().filter(|(_, services, _)| *services > 1).take(most);
-    rows.map(|(i, services, people)| vec![named(*i), services.to_string(), people.to_string()]).collect()
+    let rows = weights.all.iter().filter(|own| own.services + own.dark + own.apart() > 1);
+    let parts = |own: &Carries| {
+        let ask = Ask::new(&design, &[design.things[own.thing].key.clone()]);
+        ask.and_then(|ask| ask.falls.detail(named)).unwrap_or_default()
+    };
+    let row = |own: &Carries| {
+        vec![
+            named(own.thing),
+            own.services.to_string(),
+            own.people.to_string(),
+            own.dark.to_string(),
+            own.apart().to_string(),
+            parts(own),
+        ]
+    };
+    let more = rows.clone().count().saturating_sub(most);
+    (rows.take(most).map(row).collect(), more)
 }
 
 /// Every service with everything that is written down about it, for a spreadsheet.
@@ -1023,6 +1067,8 @@ pub fn table(document: &Document) -> Export {
         "container",
         "status",
         "notes",
+        "better_with",
+        "can_move_to",
     ];
     let names = Names { bare: true, ..Names::new(document) };
     let own = |text: &Option<String>| text.clone().unwrap_or_default();
@@ -1065,6 +1111,8 @@ pub fn table(document: &Document) -> Export {
                 own(&s.container),
                 s.status.as_ref().map_or("active", |s| s.as_str()).to_owned(),
                 own(&s.notes),
+                names.better(s),
+                names.moves_to(s),
             ]
         })
         .collect();

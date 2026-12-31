@@ -174,7 +174,7 @@ NexMap notes a cable that is longer than its kind allows at the speed of its por
 | --- | --- |
 | Cat 5e, Cat 6, Cat 6A | 100 m. Cat 6 only 55 m at 10G, and Cat 5e is not made for 10G. |
 | Cat 8 | 30 m at 25G and 40G |
-| DAC | Usually 7 m at 10G and 40G, 5 m at 25G and 100G, 3 m at 50G, 200G and 400G |
+| DAC | Usually 7 m at 10G and 40G, 5 m at 25G and 100G, 3 m at 50G, 200G and 400G, then [an AOC](rack-handoff.md#what-to-order) |
 | Breakout | Usually 7 m for four of 10G, 5 m for four of 25G, 3 m for faster ones |
 | AOC | Usually 100 m |
 | OM3, OM4 | 300 m and 400 m at 10G, 70 m and 100 m at 100G |
@@ -182,7 +182,7 @@ NexMap notes a cable that is longer than its kind allows at the speed of its por
 | A 10G copper module | 30 m, over Cat 6A |
 | USB, console | Usually 5 m and 15 m |
 
-Where it says usually, no standard sets a limit for you: it is what makers sell, and yours may reach further. It is a note, and nothing is refused.
+Where it says usually, no standard sets a limit: it is what makers sell, and yours may reach further. It is a note, and nothing is refused.
 
 A cable between racks that has no length is a finding, because it is the one most often ordered wrong.
 

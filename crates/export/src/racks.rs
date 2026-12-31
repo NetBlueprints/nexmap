@@ -1,9 +1,9 @@
 //! Rack drawings, and the packet an installer takes to the rack.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use nexmap_art::Rgb;
-use nexmap_engine::{LengthUnit, topology::display_name};
+use nexmap_engine::{LengthUnit, fit::cable::Family, topology::display_name};
 use nexmap_model::{Block, CanvasObject, Device, Document, Id, ObjectContent, Point, PortRef, Rack, Rect};
 use nexmap_plan::nameless::Nameless;
 use nexmap_rack::{
@@ -19,8 +19,8 @@ use nexmap_rack::{
     mounting::{self, bracket, lift, millimetres, on_wall},
     notes as rack_notes,
     placement::{Fixing, Slot},
-    power::kilowatts,
-    schedules::{self, Scope},
+    power::{kilos, kilowatts},
+    schedules::{self, CableRow, Scope},
     solid::Seat,
 };
 
@@ -581,7 +581,7 @@ fn title(fleet: &Fleet, rack: &Rack, width: f64, frame: Frame) -> Vec<Item> {
         facts.push(kilowatts(budget.watts));
     }
     if budget.weight_kg > 0. {
-        facts.push(format!("{} kg", budget.weight_kg.round()));
+        facts.push(kilos(budget.weight_kg));
     }
     let mut items = vec![
         Item::Text(Text::new(0., 26., 28., short(&rack.name, 60)).font(Font::SansSemi).fit(width)),
@@ -1154,7 +1154,7 @@ fn area_cells(row: &areas::AreaRow) -> Vec<Cell> {
         some(row.on_wall > 0, row.on_wall.to_string()).into(),
         format!("{} of {}", row.used, row.height).into(),
         some(row.watts > 0., kilowatts(row.watts)).into(),
-        some(row.weight_kg > 0., format!("{} kg", row.weight_kg.round())).into(),
+        some(row.weight_kg > 0., kilos(row.weight_kg)).into(),
         some(row.runs > 0, names::plural(row.runs, "cable")).into(),
     ]
 }
@@ -1390,6 +1390,33 @@ pub fn install_packet_png(
     })
 }
 
+/// "63 cables: 32 between gear in racks, 31 to things outside them." Whoever fetches patch cords by
+/// the number must not count in the runs through the building.
+fn what_cables(cables: &[CableRow], cords: usize) -> String {
+    let power = cables.iter().filter(|r| r.family == Family::Power).count();
+    let out = |r: &&CableRow| r.family != Family::Power && (r.from_rack.is_empty() || r.to_rack.is_empty());
+    let outside = cables.iter().filter(out).count();
+    let inside = cables.len() - power - outside;
+    let mut parts = Vec::new();
+    if outside > 0 || power > 0 {
+        let kinds = [
+            (inside, "between gear in racks"),
+            (outside, "to things outside the racks"),
+            (power, "for power"),
+        ];
+        parts = kinds.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
+    }
+    let all = names::plural(cables.len(), "cable");
+    let mut out = if parts.is_empty() { format!("{all}.") } else { format!("{all}: {}.", parts.join(", ")) };
+    if cords > 0 {
+        out += &format!(
+            " {} below, under Power cords.",
+            if cords == 1 { "1 more is".to_owned() } else { format!("{cords} more are") }
+        );
+    }
+    out
+}
+
 fn packet_pages(
     document: &Document,
     scope: Scope,
@@ -1428,7 +1455,12 @@ fn packet_pages(
     pages.extend(by_area(&fleet, &fronts, scope, &options, paper, &head, &mut one));
 
     let tick = || Cell { text: String::new(), swatch: Some(WHITE) };
-    let cables = schedules::cable_rows(document, scope, unit);
+    let cords = schedules::power_cord_rows(document, scope);
+    // A cord with a line among the power cords is ticked there, and only there.
+    let in_cords: HashSet<&Id> = cords.iter().filter_map(|c| c.cable.as_ref()).collect();
+    let all = schedules::cable_rows(document, scope, unit).into_iter();
+    let (plugged, cables): (Vec<_>, Vec<_>) = all.partition(|r| in_cords.contains(&r.cable));
+    let plugged: HashMap<&Id, &CableRow> = plugged.iter().map(|r| (&r.cable, r)).collect();
     let title = match (scope, racks.first()) {
         (Scope::Rack(_), Some(rack)) => format!("{} cabling and power", rack.name),
         (Scope::Area(place), _) => {
@@ -1440,11 +1472,8 @@ fn packet_pages(
     let missing = |flow: &mut Flow, text: &str| flow.paragraph(text, 9., Font::Sans, MUTED, 0.);
     between(&mut flow, document, scope, &options, true);
     flow.section(
-        "Patch cables",
-        &format!(
-            "{}. Tick each one when both ends are in and labelled.",
-            names::plural(cables.len(), "cable")
-        ),
+        "Cables",
+        &format!("{} Tick each one when both ends are in and labelled.", what_cables(&cables, plugged.len())),
     );
     if cables.is_empty() {
         missing(&mut flow, "No cables are recorded.");
@@ -1494,20 +1523,27 @@ fn packet_pages(
         ];
         flow.table(&columns, &rows);
     }
-    let cords = schedules::power_cord_rows(document, scope);
     flow.section("Power cords", "Which outlet each unit plugs into. A cord that is planned is not drawn yet, and counts as plugged in there.");
     if cords.is_empty() {
         missing(&mut flow, "Power is not planned here: no power strips are mounted.");
     } else {
         let rows: Vec<Vec<Cell>> = cords
-            .into_iter()
+            .iter()
+            .cloned()
             .map(|r| {
-                let text = [r.rack, r.device, r.units, r.feed, r.strip, r.outlet, r.cord.to_owned()];
+                let own = r.cable.as_ref().and_then(|id| plugged.get(id));
+                let label = own.map_or(String::new(), |c| c.label.clone());
+                let length = own.filter(|c| !c.length.is_empty());
+                let length = length.map_or(String::new(), |c| format!("{} {}", c.length, unit.short()));
+                let text =
+                    [r.rack, r.device, r.units, r.feed, r.strip, r.outlet, r.cord.to_owned(), label, length];
                 let text = text.map(Cell::from);
                 std::iter::once(tick()).chain(text).collect()
             })
             .collect();
-        let columns = ["Done", "Rack", "Device", "Unit", "Feed", "Strip", "Outlet", "Cord"].map(Column::mono);
+        let columns =
+            ["Done", "Rack", "Device", "Unit", "Feed", "Strip", "Outlet", "Cord", "Label", "Length"]
+                .map(Column::mono);
         flow.table(&columns, &rows);
     }
     let sources = schedules::power_source_rows(document, scope);
@@ -1523,21 +1559,24 @@ fn packet_pages(
             ["Rack", "Source", "Feed", "Rating", "Load", "If the other fails", "Status"].map(Column::mono);
         flow.table(&columns, &rows);
     }
-    let materials = schedules::bill_of_materials(document, scope);
+    let materials = schedules::bill_of_materials(document, scope, unit);
+    let left_out = materials.left_out(scope);
+    if !materials.rows.is_empty() || !left_out.is_empty() {
+        let all = format!("{} in all.", names::plural(materials.quantity, "unit"));
+        let words: Vec<String> = std::iter::once(all).chain(left_out).collect();
+        flow.section("Parts", &words.join(" "));
+    }
     if !materials.rows.is_empty() {
-        flow.section("Parts", &format!("{} in all.", names::plural(materials.quantity, "unit")));
         let rows: Vec<Vec<Cell>> = materials
             .rows
             .iter()
             .map(|r| {
-                let number =
-                    |n: f64, unit: &str| if n > 0. { format!("{} {unit}", n.round()) } else { String::new() };
                 [
                     r.quantity.to_string(),
                     r.name(),
                     r.kind.as_str().into(),
-                    number(r.watts, "W"),
-                    number(r.weight_kg, "kg"),
+                    if r.watts > 0. { format!("{} W", r.watts.round()) } else { String::new() },
+                    if r.weight_kg > 0. { kilos(r.weight_kg) } else { String::new() },
                 ]
                 .map(Cell::from)
                 .into()
@@ -1574,7 +1613,7 @@ fn packet_pages(
                 let length = c.length_ft.map(|feet| format!("{} {}", unit.number(feet), unit.short()));
                 vec![
                     c.count.to_string().into(),
-                    c.name.clone().into(),
+                    c.words().into(),
                     length.unwrap_or_else(|| "not known".into()).into(),
                 ]
             })
@@ -1733,6 +1772,58 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(turned && png.starts_with(b"\x89PNG"));
+    }
+
+    /// Whoever ticks off the packet meets each cable in one list, and counts patch cords as such.
+    #[test]
+    fn a_cord_is_ticked_once_and_runs_are_told_from_patch_cords() {
+        let mut d = Document::new("Shop");
+        d.racks.insert(Rack { id: "r1".into(), ..Rack::new("Rack 1", 24) });
+        let mount = |d: &mut Document, key: &str, ru| {
+            let gear = nexmap_rack::catalogue::gear(key).unwrap();
+            nexmap_rack::placement::mount_new(d, gear, "r1", &gear.slot(ru, gear.span)).unwrap()
+        };
+        let (switch, other, strip) =
+            (mount(&mut d, "sw-24", 5), mount(&mut d, "sw-24", 7), mount(&mut d, "pdu-1u", 1));
+        let camera = nexmap_rack::catalogue::gear("sw-4").unwrap().device("Camera", "l".into());
+        let camera = Device { ru: None, rack_id: None, name: "Camera".into(), ..camera };
+        let on_wall = camera.id.clone();
+        d.devices.insert(camera);
+        let end = |d: &Document, id: &Id, is: &dyn Fn(&nexmap_model::Interface) -> bool| {
+            let device = d.devices.get(id.as_str()).unwrap();
+            let port = device.interfaces.iter().find(|p| is(p)).unwrap();
+            PortRef { device_id: id.clone(), iface_id: port.id.clone() }
+        };
+        let named = |name: &'static str| move |p: &nexmap_model::Interface| p.name == name;
+        let supply =
+            nexmap_rack::parts::supplies_of(d.devices.get(switch.as_str()).unwrap())[0].part.id.clone();
+        let outlet = schedules::power_cord_rows(&d, Scope::All)[0].outlet.clone();
+        let joined = [
+            (end(&d, &switch, &named("Gi1/0/1")), end(&d, &other, &named("Gi1/0/1"))),
+            (end(&d, &switch, &named("Gi1/0/2")), end(&d, &on_wall, &named("Gi1/0/1"))),
+            (
+                end(&d, &switch, &|p| p.part_id.as_ref() == Some(&supply)),
+                end(&d, &strip, &|p| p.name == outlet),
+            ),
+        ];
+        for (a, b) in joined {
+            nexmap_rack::cabling::connect(&mut d, a, b, "#2563eb", LengthUnit::Metres).unwrap();
+        }
+        let cord = d.rack_cables.iter().last().unwrap().id.clone();
+        d.rack_cables
+            .update(cord.as_str(), |c| (c.label, c.length_ft) = (Some("PWR-7".into()), Some(3.28084)));
+        let pages = packet_pages(&d, Scope::Rack("r1"), Paper::A4, &Stamp::default(), LengthUnit::Metres);
+        let all: Vec<&str> = pages.iter().flat_map(words).collect();
+        let said = all.join(" ");
+        assert_eq!(all.iter().filter(|w| **w == "PWR-7").count(), 1, "{said}");
+        for want in [
+            "2 cables: 1 between gear in racks, 1 to things outside the racks. 1 more is below",
+            "1 thing outside this rack is not in this list.",
+            "planned, not drawn yet",
+        ] {
+            assert!(said.contains(want), "{want}: {said}");
+        }
+        assert!(all.contains(&"Cables") && !all.contains(&"Patch cables"));
     }
 
     #[test]

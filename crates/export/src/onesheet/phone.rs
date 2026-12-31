@@ -21,14 +21,14 @@ use super::{
 use crate::{
     colour::WHITE,
     draw::{Drawing, Item},
-    names::{line, plural},
+    names::{line, plural, plural_as},
     services::{glyph, model_items},
     svg::{self, Fonts, escape},
 };
 
 const DARK: nexmap_art::Rgb = [0x0a; 3];
-/// Things of which the page knows what stops without them. In a hall the rest take nothing
-/// else with them.
+/// Things of which the page says what stops without them, those first that anything leans on. In
+/// a hall it says of the rest that it was not worked out.
 const ASKED: usize = 600;
 
 pub(super) fn e(text: &str) -> String {
@@ -393,6 +393,10 @@ impl Page<'_> {
                 bar(toll.share(tolls)),
             );
         }
+        if tolls.all.len() > 8 {
+            let more = plural_as(tolls.all.len() - 8, "more takes", "more take");
+            let _ = write!(self.out, "<li class=\"quiet\">{more} something with them.</li>");
+        }
         for wide in tolls.wide.iter().filter(|_| tolls.all.len() < 5) {
             let _ = write!(
                 self.out,
@@ -683,36 +687,40 @@ impl Page<'_> {
         let design = &f.design;
         self.out.push_str("<div id=\"answers\" hidden>");
         let list = |all: Vec<usize>| all.iter().map(usize::to_string).collect::<Vec<_>>().join(" ");
-        let mut left = ASKED;
         // What is named in some order to bring things back.
         let mut named = std::collections::BTreeSet::new();
-        for thing in 0..design.things.len() {
+        let is_asked = |thing: &usize| {
+            let own = &design.things[*thing];
+            own.folded.is_none() && !matches!(own.is, Is::People(_))
+        };
+        let leans = |thing: &usize| {
+            let gear = design.things[*thing].key.device().and_then(|id| f.at(id));
+            let holds = |g: usize| !f.gear[g].down.is_empty() || f.batteries.iter().any(|b| b.gear == g);
+            !design.users(*thing).is_empty()
+                || !design.children(*thing).is_empty()
+                || matches!(design.things[*thing].key, Key::Mains | Key::Internet)
+                || gear.is_some_and(holds)
+        };
+        let mut all: Vec<usize> = (0..design.things.len()).filter(is_asked).collect();
+        all.sort_by_key(|t| !leans(t));
+        let unasked = all.split_off(all.len().min(ASKED));
+        all.sort_unstable();
+        for thing in all {
+            crate::progress::check();
             let own = &design.things[thing];
-            if own.folded.is_some() || matches!(own.is, Is::People(_)) || left == 0 {
-                continue;
-            }
-            // Only what something could hang on is worth the work.
-            let gear = own.key.device().and_then(|id| f.at(id));
-            let leans = !design.users(thing).is_empty()
-                || !design.children(thing).is_empty()
-                || gear
-                    .is_some_and(|g| !f.gear[g].down.is_empty() || f.batteries.iter().any(|b| b.gear == g));
-            if !leans {
-                continue;
-            }
             let Some(stops) = Stops::new(f, std::slice::from_ref(&own.key)) else { continue };
+            // Of what is not here the page says that nothing else stops, so that has to be true.
+            if stops.ask.is_nothing(design) && !design.is_off(thing) {
+                continue;
+            }
             let (mut off, mut cut) = (Vec::new(), Vec::new());
             for other in (0..design.things.len()).filter(|t| *t != thing) {
                 match stops.state(other) {
                     State::Off | State::Later(_) => off.push(other),
-                    State::Cut => cut.push(other),
+                    State::Cut | State::Unknown => cut.push(other),
                     _ => {}
                 }
             }
-            if off.is_empty() && cut.is_empty() {
-                continue;
-            }
-            left -= 1;
             let (first, rest) = stops.words(f);
             let back = stops.ask.back(design);
             named.extend(back.iter().copied());
@@ -725,6 +733,9 @@ impl Page<'_> {
                 e(&first),
                 e(&rest)
             );
+        }
+        if !unasked.is_empty() {
+            let _ = write!(self.out, "<i data-unasked=\"{}\"></i>", list(unasked));
         }
         for thing in named {
             let _ = write!(self.out, "<i data-n=\"{thing}\">{}</i>", e(&design.things[thing].name));

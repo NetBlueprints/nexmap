@@ -169,7 +169,7 @@ fn asked_what_stops_it_says_when_and_who_misses_what() {
 fn what_carries_the_most_is_known_in_both_directions() {
     let design = Design::new(&examples::office());
     let weights = Weights::new(&design, &Arc::new(AtomicBool::new(false))).unwrap();
-    assert_eq!(&*design.things[weights.all[0].0].name, "Wall sockets");
+    assert_eq!(&*design.things[weights.all[0].thing].name, "Wall sockets");
     let (cloud, base, host) = (at(&design, "Nextcloud"), at(&design, "PostgreSQL"), at(&design, "Host 2"));
     assert!(weights.up(base).unwrap().contains(&cloud));
     assert!([base, host].iter().all(|i| weights.down(cloud).unwrap().contains(i)));
@@ -571,7 +571,6 @@ fn a_battery_in_a_rack_carries_what_somebody_says_it_does() {
 #[test]
 fn what_a_switch_cuts_off_is_the_same_wherever_it_is_said() {
     use nexmap_running::{
-        cut::Ways,
         net::Net,
         tale::{Mishap, Tale, words},
     };
@@ -588,16 +587,16 @@ fn what_a_switch_cuts_off_is_the_same_wherever_it_is_said() {
     let marie = Key::Person(own.id.clone());
     document.people.insert(own);
     let design = Design::new(&document);
-    let ask = Ask::whole(&design, &[Key::Device(at(&document, "dist-1"))]).unwrap();
+    let ask = Ask::new(&design, &[Key::Device(at(&document, "dist-1"))]).unwrap();
     // The camera has its power from the switch.
     assert_eq!(ask.sentence(&design), "One device stops with it, and 4 devices are cut off.");
     assert!(ask.notices(design.at(&marie).unwrap()), "she sits at one of them");
-    let ask = Ask::whole(&design, &[Key::Device(at(&document, "Till"))]).unwrap();
+    let ask = Ask::new(&design, &[Key::Device(at(&document, "Till"))]).unwrap();
     assert!(ask.sentence(&design).starts_with("Nothing else stops"), "{}", ask.sentence(&design));
     let net = Net::new(&document);
     let node = net.named("dist-1").unwrap();
     let calm = Tale::calm(&net);
-    let tale = Tale::happen(&net, Mishap::Coffee(node), 0., &calm).and_cut(&net, &Ways::new(&document));
+    let tale = Tale::happen(&net, Mishap::Coffee(node), 0., &calm);
     let said = words(&net, &tale, 60.);
     assert!(said.then.contains("he till, the printer") && !said.then.contains("Nothing"), "{}", said.then);
     assert!(!tale.goes_on(net.people[0].node, 60.));
@@ -605,20 +604,21 @@ fn what_a_switch_cuts_off_is_the_same_wherever_it_is_said() {
     let mut some = 0;
     for (name, make) in nexmap_running::sizes::ALL.iter().filter(|s| !s.0.starts_with('8')) {
         let document = make();
-        let (design, net, ways) = (Design::new(&document), Net::new(&document), Ways::new(&document));
+        let (design, net) = (Design::new(&document), Net::new(&document));
         let calm = Tale::calm(&net);
         for (node, own) in net.nodes.iter().enumerate().take(120) {
             let Some(id) = own.device.clone() else { continue };
             let Some(ask) = Ask::new(&design, &[Key::Device(id)]) else { continue };
-            let ask = ask.and_cut(&design, &ways);
-            let tale = Tale::happen(&net, Mishap::Coffee(node), 0., &calm).and_cut(&net, &ways);
+            let tale = Tale::happen(&net, Mishap::Coffee(node), 0., &calm);
             let ids = |all: Vec<Option<nexmap_model::Id>>| {
                 let mut all: Vec<_> = all.into_iter().flatten().collect();
                 all.sort();
                 all
             };
-            let plan = ids(ask.cut.iter().map(|i| design.things[*i].key.device().cloned()).collect());
-            let rooms = ids(tale.cut.iter().map(|i| net.nodes[*i].device.clone()).collect());
+            let lost = ask.cut.iter().chain(&ask.offline);
+            let plan = ids(lost.map(|i| design.things[*i].key.device().cloned()).collect());
+            let lost = tale.cut.iter().chain(&tale.offline);
+            let rooms = ids(lost.map(|i| net.nodes[*i].device.clone()).collect());
             // What stands in the plan and in no room, such as a patch panel, is left out there.
             assert!(
                 rooms.iter().all(|r| plan.contains(r) || design.at(&Key::Device(r.clone())).is_none()),
@@ -657,7 +657,9 @@ fn a_design_has_as_many_services_wherever_they_are_counted() {
         );
         let ask = Ask::new(&design, &[Key::Mains]).unwrap();
         let (now, later, on) = ask.count(&design);
-        assert_eq!(now + later + on, tally.services, "{name}");
+        let planned = (0..design.things.len()).filter(|i| design.is_planned(*i) && !design.is_off(*i));
+        let planned = planned.filter(|i| design.things[*i].is == Is::Service).count();
+        assert_eq!(now + later + on + ask.unsure(&design) + planned, tally.services, "{name}");
     }
     assert!(folded > 1, "{folded}");
 }
@@ -687,4 +689,164 @@ fn a_no_is_forgotten_when_there_is_such_a_need_after_all() {
     assert_eq!(left(&mut document, vec![suggested]), words);
     let open = nexmap_model::Need { role: Some("mail-server".into()), ..nexmap_model::Need::new([]) };
     assert_eq!(left(&mut document, vec![open]), [words[0].clone(), words[2].clone()]);
+}
+
+/// Of several cords one moves and the others stay, and what is tried in Rooms does the same.
+#[test]
+fn a_cord_moves_and_the_others_stay() {
+    use nexmap_running::net::Net;
+    let mut document = Document::new("Cords");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    let [host, one, two] =
+        [DeviceType::Server, DeviceType::Ups, DeviceType::Ups].map(|k| Device::new(k, 0., 0., layer.clone()));
+    let [host_id, one_id, two_id] = [&host, &one, &two].map(|d| d.id.clone());
+    [host, one, two].into_iter().for_each(|d| drop(document.devices.insert(d)));
+    let now = |d: &Document| cords(d, &Net::new(d), &host_id);
+    assert_eq!(now(&document), [None]);
+    // The one in the wall is not lost when another is added.
+    add_cord(&mut document, &host_id, Some(&one_id)).unwrap();
+    assert_eq!(now(&document), [None, Some(one_id.clone())]);
+    let net = Net::new(&document);
+    let tried = net.moved(net.of(&host_id).unwrap(), net.of(&two_id).unwrap());
+    plug(&mut document, &host_id, Some(&two_id)).unwrap();
+    assert_eq!(now(&document), [Some(two_id.clone()), Some(one_id.clone())]);
+    let from = |net: &Net| -> HashSet<usize> {
+        let to = net.of(&host_id);
+        net.leads.iter().filter(|l| l.power && Some(l.to) == to).map(|l| l.from).collect()
+    };
+    assert_eq!(from(&tried), from(&Net::new(&document)));
+    assert!(plug(&mut document, &host_id, Some(&one_id)).is_err());
+    assert!(plug(&mut document, &host_id, None).is_err(), "which of the two is not said");
+    plug_cord(&mut document, &host_id, 1, None).unwrap();
+    remove_cord(&mut document, &host_id, 0);
+    assert_eq!(now(&document), [None]);
+    assert!(add_cord(&mut document, &one_id, Some(&one_id)).is_err(), "round in a circle");
+}
+
+fn typed(text: &str) -> Document {
+    let mut document = Document::new("Typed");
+    drop(nexmap_running::typed::enter(&mut document, text));
+    document
+}
+
+fn sits(document: &mut Document, who: &str, at: &str, needs: Vec<nexmap_model::Need>) {
+    let devices = vec![device(document, at)];
+    document.people.insert(Person { devices, needs, ..Person::new(who, PersonKind::Person) });
+}
+
+#[test]
+fn a_need_that_can_be_missed_does_not_hide_that_somebody_is_cut_off() {
+    let mut document = typed("Internet\nRouter\n core: switch\n  Desk computer\n  Printer");
+    let printer = Target::device(device(&document, "Printer"));
+    let optional = nexmap_model::Need { optional: Some(true), ..nexmap_model::Need::new(vec![printer]) };
+    sits(&mut document, "Kim", "Desk computer", vec![optional]);
+    let design = Design::new(&document);
+    let ask = Ask::new(&design, &[key(&design, "core")]).unwrap();
+    assert_eq!(ask.cut_at(at(&design, "Kim")), Some(0.));
+    assert!(ask.notices(at(&design, "Kim")));
+}
+
+/// The line itself is no device, so of four that still run two are half.
+#[test]
+fn the_line_is_not_counted_among_what_is_left() {
+    let document = typed("one: server\ntwo: router\nmiddle: laptop\nthree: switch\nfour: laptop\nInternet");
+    let mut document = document;
+    document.links.retain(|_| false);
+    let all: Vec<Id> =
+        ["one", "two", "middle", "three", "four", "Internet"].map(|n| device(&document, n)).into();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for pair in all.windows(2) {
+        document.links.insert(Link::new(pair[0].clone(), pair[1].clone(), layer.clone()));
+    }
+    let design = Design::new(&document);
+    let ask = Ask::new(&design, &[key(&design, "middle")]).unwrap();
+    assert_eq!(ask.cut, Vec::<usize>::new());
+    assert_eq!(ask.offline, [at(&design, "one"), at(&design, "two")]);
+}
+
+fn link(document: &mut Document, pairs: &[(&str, &str)]) {
+    document.links.retain(|_| false);
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for (a, b) in pairs {
+        let (a, b) = (device(document, a), device(document, b));
+        document.links.insert(Link::new(a, b, layer.clone()));
+    }
+}
+
+/// Two switches with their computers, and a middle one between them.
+fn two_floors() -> Document {
+    let mut document = typed(
+        "middle: switch\nup: switch\ndown: switch\nu1: server\nu2: server\nu3: server\nd1: server\nd2: server",
+    );
+    let ways = [("up", "u1"), ("up", "u2"), ("up", "u3"), ("down", "d1"), ("down", "d2")];
+    link(&mut document, &[&[("middle", "up"), ("middle", "down")][..], &ways].concat());
+    document
+}
+
+/// A network that falls apart is told as that. Nobody in either part is cut off.
+#[test]
+fn a_network_that_falls_apart_is_told_in_parts() {
+    let document = two_floors();
+    let design = Design::new(&document);
+    let ask = Ask::new(&design, &[key(&design, "middle")]).unwrap();
+    assert_eq!(
+        ask.sentence(&design),
+        "Nothing else stops, but the network falls into 2 parts that cannot reach each other: 4 and 3 devices."
+    );
+    assert!(ask.cut.is_empty() && ask.offline.is_empty() && !ask.is_nothing(&design));
+    let parts: Vec<Vec<&str>> =
+        ask.falls.parts().map(|p| p.2.iter().map(|i| &*design.things[*i].name).collect()).collect();
+    assert_eq!(parts, [vec!["up", "u1", "u2", "u3"], vec!["down", "d1", "d2"]]);
+    let name = |i: usize| design.things[i].name.to_string();
+    assert_eq!(ask.falls.detail(name).as_deref(), Some("up, u1 and 2 more; down, d1 and d2"));
+    // Health counts the smaller part, and so does all that lists what carries the most.
+    assert_eq!(ask.carries(&design).lost, 3);
+    assert_eq!(ask.carries(&design).words(), "3 lose the network");
+    // One that is alone is no part.
+    let one = Ask::new(&design, &[key(&design, "down")]).unwrap();
+    assert!(one.falls.is_none() && one.cut.len() == 2);
+}
+
+/// A second line, one in each part, may still join them.
+#[test]
+fn parts_with_a_line_each_may_reach_each_other_over_the_internet() {
+    let mut document =
+        typed("a: router\nb: router\nmiddle: switch\na1: server\nb1: server\nInternet\nOther: internet");
+    let ways =
+        [("Internet", "a"), ("Other", "b"), ("a", "a1"), ("b", "b1"), ("a", "middle"), ("middle", "b")];
+    link(&mut document, &ways);
+    let design = Design::new(&document);
+    let ask = Ask::new(&design, &[key(&design, "middle")]).unwrap();
+    assert_eq!(
+        ask.sentence(&design),
+        "Nothing else stops, but the network falls into 2 parts that cannot reach each other, unless over the internet: 2 and 2 devices."
+    );
+}
+
+#[test]
+fn a_router_without_a_line_says_that_the_internet_is_not_drawn() {
+    let mut document = typed("r: router\ns: switch\na: server\nb: server");
+    link(&mut document, &[("r", "s"), ("s", "a"), ("s", "b")]);
+    let design = Design::new(&document);
+    let said = |name: &str| Ask::new(&design, &[key(&design, name)]).unwrap().sentence(&design);
+    assert_eq!(
+        said("r"),
+        "Nothing stops, but 3 devices lose the way out of the network. No internet line is drawn, so it cannot be said who loses the internet."
+    );
+    assert!(!said("a").contains("internet"), "{}", said("a"));
+}
+
+#[test]
+fn a_service_without_a_place_is_no_reason_to_doubt_everything() {
+    let mut document = typed("s: switch\na: server\nb: server\n  Wiki");
+    link(&mut document, &[("s", "a"), ("s", "b")]);
+    document.services.insert(Service::new("Lost"));
+    let said = |document: &Document| {
+        let design = Design::new(document);
+        Ask::new(&design, &[key(&design, "a")]).unwrap().sentence(&design)
+    };
+    assert_eq!(
+        said(&document),
+        "Nothing else stops, as far as is written down. One service has no place, so nothing can be said about it."
+    );
 }

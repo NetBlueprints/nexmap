@@ -40,6 +40,28 @@ fn a_cable_is_told_by_its_ends() {
     assert_eq!(facts("SFP+", "SFP+", Some(5. / FOOT)).kind, Some(CableKind::Dac));
 }
 
+/// The length alone makes an optical cable of one that could be a DAC, and the lists say so. They
+/// can be read again.
+#[test]
+fn a_cable_says_that_its_length_has_changed_what_it_is() {
+    let (x, y) = (gear(Switch), gear(Switch));
+    let (p, q) = (port("a", "SFP+"), port("b", "SFP+"));
+    let at = |m: f64, said| Facts::new((&x, &p), (&y, &q), said, Some(m / FOOT));
+    let long = at(7.5, None);
+    assert_eq!(
+        (long.words(), long.words_in_list()),
+        ("AOC, SFP+".into(), "AOC, SFP+, too long for a DAC".into())
+    );
+    assert_eq!(long.why_optical().unwrap(), "It is too long for a DAC, which usually reaches 7 m at 10G.");
+    assert_eq!(parse(&long.words_in_list()), Some(CableKind::Aoc));
+    for own in [at(5., None), at(7.5, Some(&CableKind::Aoc)), at(7.5, Some(&CableKind::Dac))] {
+        assert_eq!((own.words_in_list(), own.why_optical()), (own.words(), None));
+    }
+    // One that somebody bought as a DAC stays one, and is said to be too long.
+    let bought = at(7.5, Some(&CableKind::Dac));
+    assert!(bought.kind == Some(CableKind::Dac) && bought.too_long(Some(7.5 / FOOT)).is_some());
+}
+
 #[test]
 fn what_somebody_said_goes_before_what_the_ends_tell() {
     let (x, y) = (gear(Switch), gear(Switch));
@@ -52,7 +74,7 @@ fn what_somebody_said_goes_before_what_the_ends_tell() {
 fn a_run_longer_than_its_kind_reaches_is_pointed_out() {
     let feet = |m: f64| Some(m / FOOT);
     let long = |kind: CableKind, gbps: Option<f64>, m: f64| {
-        Facts { kind: Some(kind), said: true, plugs: None, gbps, modules_m: None }
+        Facts { kind: Some(kind), said: true, plugs: None, gbps, modules_m: None, past_dac_m: None }
             .too_long(feet(m))
             .map(|t| t.to_string())
     };
@@ -67,7 +89,14 @@ fn a_run_longer_than_its_kind_reaches_is_pointed_out() {
     assert!(long(CableKind::Om3, Some(10.), 350.).is_some());
     assert_eq!(long(CableKind::Om4, Some(10.), 350.), None);
     assert_eq!(long(CableKind::Power, None, 350.), None);
-    let odd = Facts { kind: Some(CableKind::Cat6), said: true, plugs: None, gbps: None, modules_m: None };
+    let odd = Facts {
+        kind: Some(CableKind::Cat6),
+        said: true,
+        plugs: None,
+        gbps: None,
+        modules_m: None,
+        past_dac_m: None,
+    };
     for length in [None, Some(f64::NAN), Some(-1.), Some(f64::INFINITY)] {
         assert_eq!(odd.too_long(length), None);
     }

@@ -14,7 +14,11 @@ use nexmap_art::Icon;
 use nexmap_model::{
     DeviceType, Id, Lifecycle, Person, Protocol, Reach, Running, Service, ServicePort, StartOrder, Target,
 };
-use nexmap_running::plan::{self, Ask, Is, Key, Need, advice};
+use nexmap_running::{
+    lasts::SOMETIME,
+    net::Doubt,
+    plan::{self, Ask, Carries, Is, Key, Need, advice},
+};
 use nexmap_services::{Group, find};
 
 use super::{
@@ -445,8 +449,7 @@ impl Plan {
             }
             Is::People(1) => "1 person".into(),
             Is::People(count) => format!("{count} people"),
-            Is::Power(Some(lasts)) if lasts.is_finite() => format!("Lasts {}", minutes(lasts)),
-            Is::Power(Some(_)) => "Nothing is plugged into it".into(),
+            Is::Power(Some(_)) => self.design.battery_words(thing).0,
             Is::Power(None) => "From the street".into(),
             Is::Strip(_) => "Gives power on".into(),
             Is::Line => "The line from outside".into(),
@@ -465,6 +468,10 @@ impl Plan {
                     .child(div().pt(px(6.)).child(dot(bad, 7.)))
                     .child(div().flex_1().min_w_0().text_sm().line_height(px(19.)).child(off)),
             );
+        }
+        if let Some(why) = self.design.battery_words(thing).1.filter(|_| matches!(own.is, Is::Power(Some(_))))
+        {
+            all = all.child(self.battery_gaps(thing, why, cx));
         }
         match &own.key {
             Key::Service(id) => {
@@ -634,10 +641,33 @@ impl Plan {
             )
             .when(need.any.is_empty() && need.named.is_none(), |el| {
                 let words = if need.gone {
-                    "What did this is not in the design any more."
+                    "It is not in the design any more."
                 } else {
                     "Nothing here does that yet."
                 };
+                let (owner, id, picking) = (owner.clone(), need.id.clone(), other.clone());
+                let choices = need.gone.then(|| {
+                    let choose = Button::new(("plan-gone-choose", n))
+                        .debug_selector(move || format!("plan-gone-choose-{n}"))
+                        .outline()
+                        .xsmall()
+                        .label("Choose another")
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| this.pick(picking.clone(), window, cx)),
+                        );
+                    let without = Button::new(("plan-gone-without", n))
+                        .debug_selector(move || format!("plan-gone-without-{n}"))
+                        .ghost()
+                        .xsmall()
+                        .label("It no longer needs it")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.change("It no longer needs it", cx, |d| {
+                                plan::change_need(d, &owner, &id, |_| false);
+                                Ok(())
+                            });
+                        }));
+                    div().flex().flex_wrap().gap_1p5().pb_1().child(choose).child(without)
+                });
                 el.child(
                     div()
                         .flex()
@@ -649,6 +679,7 @@ impl Plan {
                         .child(icon(Icon::Warning).size(px(13.)))
                         .child(words),
                 )
+                .children(choices)
             })
             .children(self.list_for(&other, window, cx))
     }
@@ -1134,18 +1165,19 @@ impl Plan {
     /// A value that is chosen from a list.
     fn pressable(
         &self,
-        id: &'static str,
-        name: &'static str,
+        id: impl Into<SharedString>,
+        name: impl Into<SharedString>,
         value: SharedString,
         purpose: Purpose,
         cx: &mut Context<Self>,
     ) -> Div {
+        let (id, name): (SharedString, SharedString) = (id.into(), name.into());
         let theme = cx.theme();
         let (ring, hover) = (theme.ring, theme.accent);
-        div().flex().flex_col().gap_1().child(eyebrow(name, cx)).child(
+        div().flex().flex_col().gap_1().child(eyebrow(name.clone(), cx)).child(
             div()
-                .id(id)
-                .debug_selector(move || id.into())
+                .id(id.clone())
+                .debug_selector(move || id.to_string())
                 .role(Role::Button)
                 .aria_label(format!("{name}: {value}. Change it"))
                 .tab_index(0)
@@ -1593,46 +1625,99 @@ impl Plan {
             });
         if powered {
             let purpose = Purpose::Into(id.clone());
-            let node = self.design.node(thing);
-            let from: Vec<usize> = self
-                .design
-                .net
-                .leads
-                .iter()
-                .filter(|l| l.power && Some(l.to) == node)
-                .filter_map(|l| self.design.thing_of(l.from))
-                .collect();
-            let from: Vec<usize> = {
-                let mut seen = std::collections::HashSet::new();
-                from.into_iter().filter(|i| seen.insert(*i)).collect()
-            };
             let document = self.document(cx);
-            let words: Vec<String> = from
+            let net = &self.design.net;
+            let written = document.plugs.iter().filter(|p| p.device_id == *id);
+            let outlets: Vec<Option<Id>> = written.map(|p| p.outlet_id.clone()).collect();
+            let name_of = |into: Option<&Id>| {
+                let at = into.map_or(Some(0), |id| net.of(id)).and_then(|n| self.design.thing_of(n));
+                at.map_or_else(
+                    || "Something without a name".into(),
+                    |i| self.design.things[i].name.to_string(),
+                )
+            };
+            let cords: Vec<SharedString> = plan::cords(document, net, id)
                 .iter()
-                .map(|i| {
-                    let into = self.design.things[*i].key.device();
-                    let plug =
-                        document.plugs.iter().find(|p| p.device_id == *id && p.into_id.as_ref() == into);
-                    let port = plug
-                        .and_then(|p| p.outlet_id.as_ref())
-                        .and_then(|outlet| document.devices.get(into?.as_str())?.interface(outlet.as_str()));
-                    let name = &self.design.things[*i].name;
-                    port.map_or_else(|| name.to_string(), |port| format!("{name}, {}", port.name))
+                .enumerate()
+                .map(|(n, into)| {
+                    let port =
+                        into.as_ref().zip(outlets.get(n).cloned().flatten()).and_then(|(into, outlet)| {
+                            document.devices.get(into.as_str())?.interface(outlet.as_str())
+                        });
+                    let name = name_of(into.as_ref());
+                    port.map_or_else(|| name.clone(), |port| format!("{name}, {}", port.name)).into()
                 })
                 .collect();
-            let value: SharedString =
-                if words.is_empty() { "Its own battery".into() } else { words.join(", ").into() };
+            // What comes over a cable of the network, from the switch.
+            let node = self.design.node(thing);
+            let over = net.leads.iter().filter(|l| l.power && Some(l.to) == node && l.id.is_some());
+            let over: Vec<String> = over
+                .filter_map(|l| net.nodes.get(l.from)?.device.as_ref())
+                .map(|d| name_of(Some(d)))
+                .collect();
+            let value: SharedString = match (cords.first(), over.is_empty()) {
+                (Some(only), _) => only.clone(),
+                (None, false) => over.join(", ").into(),
+                (None, true) => "Its own battery".into(),
+            };
             // Which outlet is asked in the same place, once it is known of what.
             let outlet = self.picking.as_ref().map(|p| p.purpose.clone());
             let outlet = outlet.filter(|p| matches!(p, Purpose::Outlet(device, _) if device == id));
             let open = self.is_open("power");
             let ups = matches!(own.is, Is::Power(Some(_)));
-            let field = self.pressable("plan-into", "Plugged into", value, purpose.clone(), cx);
+            let mut fields: Vec<AnyElement> = Vec::new();
+            if cords.len() < 2 {
+                fields.push(
+                    self.pressable("plan-into", "Plugged into", value, purpose.clone(), cx)
+                        .into_any_element(),
+                );
+                fields.extend(self.list_for(&purpose, window, cx).map(IntoElement::into_any_element));
+            }
+            for (n, value) in cords.iter().enumerate().filter(|_| cords.len() > 1) {
+                let (purpose, id) = (Purpose::Cord(id.clone(), n), id.clone());
+                let name = format!("Cord {}", n + 1);
+                let label = format!("Take cord {} away", n + 1);
+                let field =
+                    self.pressable(format!("plan-cord-{n}"), name, value.clone(), purpose.clone(), cx);
+                let field = div().flex_1().min_w_0().child(field);
+                let row = self.removable(("plan-cord-off", n), field, label, cx, move |this, cx| {
+                    let done = this.change("Take a cord away", cx, |d| {
+                        plan::remove_cord(d, &id, n);
+                        Ok(())
+                    });
+                    if done.is_some() {
+                        audio::play(Sound::Disconnect, cx);
+                    }
+                });
+                fields.push(row.items_end().into_any_element());
+                fields.extend(self.list_for(&purpose, window, cx).map(IntoElement::into_any_element));
+            }
+            // A machine with two supplies has two cords, and they are best in two places.
+            if over.is_empty() && !cords.is_empty() {
+                let another = Purpose::AnotherCord(id.clone());
+                let picking = another.clone();
+                let button = Button::new("plan-another-cord")
+                    .debug_selector(|| "plan-another-cord".into())
+                    .ghost()
+                    .xsmall()
+                    .label("Another cord")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.is_picking(&picking) {
+                            this.picking = None;
+                            return cx.notify();
+                        }
+                        this.pick(picking.clone(), window, cx);
+                    }));
+                fields.push(div().flex().child(button).into_any_element());
+                fields.extend(self.list_for(&another, window, cx).map(IntoElement::into_any_element));
+            }
             all = all.child(self.section("power", "Power", cx).when(open, |el| {
-                el.child(field)
-                    .children(self.list_for(&purpose, window, cx))
+                el.children(fields)
                     .children(outlet.and_then(|purpose| self.list_for(&purpose, window, cx)))
                     .when(ups, |el| el.child(self.text(Field::Battery, id, window, cx)))
+                    .when(!ups && !matches!(own.is, Is::Strip(_)), |el| {
+                        el.child(self.text(Field::Watts, id, window, cx))
+                    })
             }));
         }
         let open = self.is_open("device");
@@ -1648,6 +1733,199 @@ impl Plan {
                 .child(self.text(Field::Notes, id, window, cx))
                 .child(Self::quiet("The rest is known where it is drawn: on the diagram or in its rack.", cx))
         }))
+    }
+
+    /// What is missing to say how long a battery lasts, with the way to where it is written down.
+    fn battery_gaps(&self, thing: usize, why: String, cx: &mut Context<Self>) -> Div {
+        let open = self.design.without_watts(thing);
+        let first = open.first().copied();
+        div()
+            .px_3()
+            .pt_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .debug_selector(|| "plan-battery-gaps".into())
+            .child(
+                div()
+                    .flex()
+                    .gap_2p5()
+                    .child(div().pt(px(6.)).child(dot(Signal::of(cx).warning, 7.)))
+                    .child(div().flex_1().min_w_0().text_sm().line_height(px(19.)).child(why)),
+            )
+            .children(first.map(|first| {
+                let name = self.design.things[first].name.clone();
+                div().flex().pl(px(17.)).child(
+                    Button::new("plan-battery-watts")
+                        .debug_selector(|| "plan-battery-watts".into())
+                        .outline()
+                        .xsmall()
+                        .label(format!("Write down the watts of {name}"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            // All of them, so that the arrow keys of the search go from one to the next.
+                            this.found_set = open.iter().copied().collect();
+                            (this.found, this.found_at) = (open.clone(), 0);
+                            this.choose(Some(first), cx);
+                            this.follow = true;
+                        })),
+                )
+            }))
+    }
+
+    /// What is not known, why, and the way to fill it in.
+    fn unsaid(&mut self, ask: &Ask, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let design = self.design.clone();
+        let all = ask.unsaid(&design);
+        if all.is_empty() {
+            return None;
+        }
+        let shown = self.first_of("unsaid", all.len(), 4);
+        let more = self.rest("unsaid", all.len() - shown, cx);
+        let rows: Vec<Div> = all[..shown]
+            .iter()
+            .enumerate()
+            .map(|(n, own)| {
+                let mut names: Vec<String> =
+                    own.which.iter().take(3).map(|i| design.things[*i].name.to_string()).collect();
+                if own.which.len() > 3 {
+                    names.push(format!("{} more", own.which.len() - 3));
+                }
+                let at = own.at.map(|at| (at, design.things[at].key.clone()));
+                let (label, purpose) = match (own.doubt, &at) {
+                    (Doubt::Place(_), Some((_, Key::Service(id)))) => {
+                        ("Say where it runs", Some(Purpose::PlaceOf(id.clone())))
+                    }
+                    (Doubt::Cable(_), Some((_, Key::Device(id)))) => {
+                        ("Say what it is cabled to", Some(Purpose::Cable(id.clone())))
+                    }
+                    (Doubt::Load(_), _) => ("Look at what hangs on it", None),
+                    _ => ("Look at it", None),
+                };
+                let list = purpose.as_ref().and_then(|p| self.list_for(p, window, cx));
+                let target = match own.doubt {
+                    Doubt::Load(_) => {
+                        let open = at.as_ref().and_then(|(at, _)| design.without_watts(*at).first().copied());
+                        open.or(at.as_ref().map(|a| a.0))
+                    }
+                    _ => at.as_ref().map(|a| a.0),
+                };
+                let button = target.map(|target| {
+                    Button::new(("plan-unsaid", n))
+                        .debug_selector(move || format!("plan-unsaid-{n}"))
+                        .outline()
+                        .xsmall()
+                        .label(label)
+                        .on_click(cx.listener(move |this, _, window, cx| match &purpose {
+                            Some(purpose) if this.is_picking(purpose) => {
+                                this.picking = None;
+                                cx.notify();
+                            }
+                            Some(purpose) => this.pick(purpose.clone(), window, cx),
+                            None => {
+                                this.calm(cx);
+                                this.choose(Some(target), cx);
+                                this.follow = true;
+                            }
+                        }))
+                });
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .pb_1()
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2p5()
+                            .child(div().pt(px(6.)).child(dot(Signal::of(cx).warning, 7.)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .line_height(px(19.))
+                                    .child(own.words.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .pl(px(17.))
+                            .child(Self::quiet(format!("Hangs on it: {}.", names.join(", ")), cx)),
+                    )
+                    .children(button.map(|b| div().pl(px(17.)).flex().child(b)))
+                    .children(list)
+            })
+            .collect();
+        let open = self.is_open("unsaid");
+        let title = format!("Not known, {}", ask.unknown.len() + ask.perhaps.len());
+        Some(self.section("unsaid", title, cx).when(open, |el| {
+            el.child(Self::quiet("They may stop or go on. Something about them is not written down.", cx))
+                .children(rows)
+                .children(more)
+        }))
+    }
+
+    /// Things that run on and have lost something, in a list of their own.
+    fn lost(
+        &mut self,
+        (name, title): (&'static str, &str),
+        words: &'static str,
+        all: &[usize],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        self.few((name, title), words, (all, 8), window, cx)
+    }
+
+    /// The same with only so many of them, until somebody opens it.
+    fn few(
+        &mut self,
+        (name, title): (&'static str, &str),
+        words: &'static str,
+        (all, few): (&[usize], usize),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if all.is_empty() {
+            return None;
+        }
+        let design = self.design.clone();
+        let shown = self.first_of(name, all.len(), few);
+        let rows: Vec<Div> = all[..shown]
+            .iter()
+            .map(|i| div().flex().child(self.link(*i, design.things[*i].address.to_string(), window, cx)))
+            .collect();
+        let more = self.rest(name, all.len() - shown, cx);
+        let open = self.is_open(name);
+        Some(self.section(name, format!("{title}, {}", all.len()), cx).gap_0p5().when(open, |el| {
+            el.child(div().pb_1().child(Self::quiet(words, cx))).children(rows).children(more)
+        }))
+    }
+
+    /// Every part that the network falls into, each to open and with the names of its devices.
+    fn parts(&mut self, ask: &Ask, window: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
+        const NAMES: [&str; 6] = ["part-1", "part-2", "part-3", "part-4", "part-5", "part-6"];
+        let several = ask.falls.first.len() > 1;
+        let all: Vec<(usize, usize, &[usize])> = ask.falls.parts().collect();
+        let more = all.len().saturating_sub(NAMES.len());
+        let mut out: Vec<Div> = Vec::new();
+        for (name, (net, part, own)) in NAMES.into_iter().zip(all) {
+            let title = match several {
+                true => format!("Network {}, part {part}", net + 1),
+                false => format!("Part {part}"),
+            };
+            let words = "They reach each other, and none of the other parts.";
+            out.extend(self.few((name, &title), words, (own, 3), window, cx));
+        }
+        if let Some(last) = out.pop() {
+            let words = match more {
+                0 => None,
+                1 => Some("There is one more part.".to_owned()),
+                n => Some(format!("There are {n} more parts.")),
+            };
+            out.push(last.children(words.map(|w| div().child(Self::quiet(w, cx)))));
+        }
+        out
     }
 
     /// Several at once: what they are, and what can be done with all of them.
@@ -1936,21 +2214,28 @@ impl Plan {
             .border_color(border)
             .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(name))
             .child(div().text_sm().text_color(muted).child(words));
-        let heavy: Vec<(usize, usize, u32)> = self
+        let heavy: Vec<Carries> = self
             .weights
             .all
             .iter()
-            .filter(|(i, count, _)| {
-                *count > 0
-                    && self.design.things.get(*i).is_some_and(|t| t.is != Is::Host && t.key != Key::Internet)
+            .filter(|own| {
+                own.services > 0
+                    && self
+                        .design
+                        .things
+                        .get(own.thing)
+                        .is_some_and(|t| t.is != Is::Host && t.key != Key::Internet)
             })
-            .take(6)
             .copied()
             .collect();
-        let most = heavy.iter().map(|w| w.1).max().unwrap_or(1);
+        let most = heavy.iter().map(|w| w.services).max().unwrap_or(1);
+        let shown = self.first_of("weight", heavy.len(), 6);
+        let heavier = self.rest("weight", heavy.len() - shown, cx);
         let rows: Vec<_> = heavy
             .into_iter()
-            .map(|(i, count, people)| {
+            .take(shown)
+            .map(|own| {
+                let (i, count, people) = (own.thing, own.services, own.people);
                 let own = &self.design.things[i];
                 let share = count as f32 / most as f32;
                 div()
@@ -2059,7 +2344,9 @@ impl Plan {
             .when(!rows.is_empty(), |el| {
                 let open = self.is_open("weight");
                 el.child(self.section("weight", "What carries the most", cx).when(open, |el| {
-                    el.child(Self::quiet("Services that stop with it, and who notices.", cx)).children(rows)
+                    el.child(Self::quiet("Services that stop with it, and who notices.", cx))
+                        .children(rows)
+                        .children(heavier)
                 }))
             })
             .when(!gaps.is_empty(), |el| {
@@ -2099,11 +2386,23 @@ impl Plan {
                 let past = time <= ask.minute;
                 let words = match (moment.services, moment.machines) {
                     (0, 0) if time <= 0. && !ask.cut.is_empty() => format!("{} cut off", ask.cut.len()),
+                    (0, 0) if time <= 0. && !ask.offline.is_empty() => {
+                        format!("{} without internet", ask.offline.len())
+                    }
+                    (0, 0) if time <= 0. && ask.falls.at_once().next().is_some() => {
+                        ask.falls.short().unwrap_or_default()
+                    }
                     (0, 0) => "nothing else".to_owned(),
                     (0, machines) => count(machines, "machine", "machines"),
                     (services, _) => count(services, "service", "services"),
                 };
-                let when = if time <= 0. { "At once".to_owned() } else { format!("After {}", minutes(time)) };
+                let when = if time <= 0. {
+                    "At once".to_owned()
+                } else if time >= SOMETIME {
+                    "When the battery is empty".to_owned()
+                } else {
+                    format!("After {}", minutes(time))
+                };
                 div()
                     .id(("plan-moment", n))
                     .debug_selector(move || format!("plan-moment-{n}"))
@@ -2155,8 +2454,8 @@ impl Plan {
             .iter()
             .enumerate()
             .filter(|(i, t)| matches!(t.is, Is::People(_)) && !ask.is_broken(*i))
-            // Whoever is cut off notices at once.
-            .map(|(i, _)| (if ask.cut_people.contains(&i) { 0. } else { ask.end(i) }, i))
+            // Whoever is cut off notices then.
+            .map(|(i, _)| (ask.cut_at(i).unwrap_or(ask.end(i)), i))
             .collect();
         people.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let noticing: u32 = people
@@ -2187,7 +2486,9 @@ impl Plan {
                     ask.missed(&design, *i).iter().map(|m| things[*m].name.to_string()).collect();
                 let lost = match missed.as_slice() {
                     _ if before => "Could not go on before that either.".to_owned(),
-                    [] if ask.cut_people.contains(i) => "Is cut off.".to_owned(),
+                    [] if ask.cut_at(*i).is_some() => {
+                        if ask.cut.is_empty() { "Is without internet." } else { "Is cut off." }.to_owned()
+                    }
                     [] => "Cannot go on.".to_owned(),
                     [one] => format!("Without {one}."),
                     [all @ .., last] => format!("Without {} and {last}.", all.join(", ")),
@@ -2244,12 +2545,32 @@ impl Plan {
                     .child(self.link(*i, aside, window, cx))
             })
             .collect();
-        let shown = self.first_of("cut", ask.cut.len(), 8);
-        let cut: Vec<_> = ask.cut[..shown]
-            .iter()
-            .map(|i| div().flex().child(self.link(*i, things[*i].address.to_string(), window, cx)))
-            .collect();
-        let cut_more = self.rest("cut", ask.cut.len() - shown, cx);
+        let cut = self.lost(
+            ("cut", "Cut off"),
+            "They run, and are cut off from most of the others.",
+            &ask.cut,
+            window,
+            cx,
+        );
+        let offline = self.lost(
+            ("offline", "Without internet"),
+            "They run and still reach each other. The internet is gone for them.",
+            &ask.offline,
+            window,
+            cx,
+        );
+        let (title, words) = if ask.is_way_out {
+            (
+                "Lose the way out",
+                "They run and still reach each other. The way out of the network is gone for them.",
+            )
+        } else {
+            ("Lose the rest of the network", "They run, and most of the others are out of reach for them.")
+        };
+        let strays = self.lost(("strays", title), words, ask.told_strays(), window, cx);
+        let parts = self.parts(ask, window, cx);
+        let unsaid = self.unsaid(ask, window, cx);
+        let notes = ask.notes(&design);
         let said = ask.sentence(&design);
         let who = match noticing {
             _ if people.is_empty() => "Nobody in this design uses anything yet.".to_owned(),
@@ -2326,6 +2647,11 @@ impl Plan {
                             .child(said),
                     )
                     .child(div().text_sm().text_color(muted).child(who))
+                    .children(
+                        notes
+                            .into_iter()
+                            .map(|note| div().text_sm().line_height(px(19.)).text_color(muted).child(note)),
+                    )
                     .child(Self::quiet("Press anything to ask about it instead. Hold Shift to add it.", cx)),
             )
             .child(
@@ -2333,19 +2659,11 @@ impl Plan {
                     .gap_0p5()
                     .when(self.is_open("when"), |el| el.children(moments).child(goes_on)),
             )
-            .when(!cut.is_empty(), |el| {
-                let open = self.is_open("cut");
-                let title = format!("Cut off, {}", ask.cut.len());
-                el.child(self.section("cut", title, cx).gap_0p5().when(open, |el| {
-                    el.child(
-                        div()
-                            .pb_1()
-                            .child(Self::quiet("They run, and have no way to the rest any more.", cx)),
-                    )
-                    .children(cut)
-                    .children(cut_more)
-                }))
-            })
+            .children(unsaid)
+            .children(cut)
+            .children(offline)
+            .children(strays)
+            .children(parts)
             .when(!rows.is_empty(), |el| {
                 let open = self.is_open("notices");
                 el.child(self.section("notices", "Who notices", cx).when(open, |el| el.children(rows)))

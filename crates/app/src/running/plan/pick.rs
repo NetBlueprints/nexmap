@@ -1,6 +1,8 @@
 //! Choosing one thing of the design from a list one can type in: what something runs on, what
 //! it needs, who looks after it.
 
+use std::collections::HashSet;
+
 use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _,
@@ -33,6 +35,10 @@ pub enum Purpose {
     UsedBy(Key),
     /// Where the chosen services run.
     RunsOn,
+    /// Where one service runs, of which nobody has said it.
+    PlaceOf(Id),
+    /// What a machine is joined to by a cable.
+    Cable(Id),
     /// Where a service goes when its place is gone.
     MovesTo(Id),
     DataOn(Id),
@@ -44,6 +50,10 @@ pub enum Purpose {
     Team(Id),
     /// What a machine is plugged into.
     Into(Id),
+    /// What one of its cords is in, by its place among them.
+    Cord(Id, usize),
+    /// What another cord of it goes into.
+    AnotherCord(Id),
     /// Which outlet of what it is plugged into: the machine, and the strip or the UPS.
     Outlet(Id, Id),
     /// What a service is, in the catalogue.
@@ -60,14 +70,16 @@ impl Purpose {
             Self::Needs(_) => "What does it need?",
             Self::Or(..) => "What else will do?",
             Self::UsedBy(_) => "Who or what uses it?",
-            Self::RunsOn => "Where does it run?",
+            Self::RunsOn | Self::PlaceOf(_) => "Where does it run?",
+            Self::Cable(_) => "What is it cabled to?",
             Self::MovesTo(_) => "Where does it go instead?",
             Self::DataOn(_) => "What is its data on?",
             Self::BackupTo(_) => "What copies it?",
             Self::Keeper(_) => "Who looks after it?",
             Self::At(_) => "What do they work at?",
             Self::Team(_) => "Which team are they in?",
-            Self::Into(_) => "What is it plugged into?",
+            Self::Into(_) | Self::Cord(..) => "What is it plugged into?",
+            Self::AnotherCord(_) => "What does the other cord go into?",
             Self::Outlet(..) => "Which outlet?",
             Self::Kind(_) => "What is it?",
         };
@@ -219,6 +231,14 @@ impl Plan {
                             self.picked_services().iter().all(|id| document.can_run_on(id, t))
                         })
                 }
+                Purpose::PlaceOf(id) => {
+                    runs(is) && self.target_of(key).is_some_and(|t| document.can_run_on(id, &t))
+                }
+                Purpose::Cable(id) => {
+                    let joined = |own: &Id| document.links.iter().any(|l| l.touches(id) && l.touches(own));
+                    matches!(is, Is::Machine(_) | Is::Line)
+                        && key.device().is_some_and(|own| own != id && !joined(own))
+                }
                 Purpose::MovesTo(id) => {
                     let target = self.target_of(key);
                     runs(is)
@@ -256,7 +276,7 @@ impl Plan {
                     }
                     _ => false,
                 },
-                Purpose::Into(id) => {
+                Purpose::Into(id) | Purpose::Cord(id, _) | Purpose::AnotherCord(id) => {
                     *key != Key::Device(id.clone()) && matches!(is, Is::Power(_) | Is::Strip(_))
                 }
                 Purpose::Named(_) => key.target().is_some() && !matches!(is, Is::Strip(_) | Is::People(_)),
@@ -269,6 +289,8 @@ impl Plan {
             let apt = match &picking.purpose {
                 Purpose::BackupTo(_) => things[*i].group != "backup",
                 Purpose::DataOn(_) => things[*i].group != "storage",
+                // What others are joined to already comes first.
+                Purpose::Cable(_) => !self.design.node(*i).is_some_and(|n| self.design.net.is_waited_for(n)),
                 _ => false,
             };
             let like = match &picking.purpose {
@@ -368,6 +390,12 @@ impl Plan {
                 };
                 plan::join(d, &who, &own).map(drop)
             }),
+            Purpose::PlaceOf(id) => self
+                .change("Where it runs", cx, |d| plan::move_to(d, &HashSet::from([id]), on.as_ref(), None)),
+            Purpose::Cable(id) => self.change("Join", cx, |d| {
+                let to = key.as_ref().ok_or("That is not in the design any more.")?;
+                plan::join(d, &Key::Device(id), to).map(drop)
+            }),
             Purpose::MovesTo(id) => self.change("Where it moves to", cx, |d| {
                 let on = on.ok_or("That is not in the design any more.")?;
                 d.services.update(id.as_str(), |s| s.runs_on.push(on));
@@ -434,6 +462,14 @@ impl Plan {
                     return self.pick(Purpose::Outlet(id, into), window, cx);
                 }
                 done
+            }
+            Purpose::Cord(id, cord) => {
+                let into = key.as_ref().and_then(Key::device).cloned();
+                self.change("Plug in", cx, |d| plan::plug_cord(d, &id, cord, into.as_ref()))
+            }
+            Purpose::AnotherCord(id) => {
+                let into = key.as_ref().and_then(Key::device).cloned();
+                self.change("Another cord", cx, |d| plan::add_cord(d, &id, into.as_ref()))
             }
             Purpose::Outlet(id, _) => {
                 let Choice::Outlet(outlet, ..) = choice else { return };

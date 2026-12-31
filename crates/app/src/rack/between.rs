@@ -625,7 +625,9 @@ impl RackDesigner {
             .and_then(|_| joining::feed_of(self.document(), cable));
         let mut kind = section("Kind", cx).child(picker);
         if cable.kind.is_none() && known.as_ref().is_some_and(|f| f.kind.is_some()) {
-            kind = kind.child(div().text_xs().text_color(muted).child("Worked out from its two ends."));
+            let why = known.as_ref().and_then(|f| f.why_optical());
+            let words = why.unwrap_or_else(|| "Worked out from its two ends.".into());
+            kind = kind.child(div().text_xs().text_color(muted).child(words));
         }
         if let Some(feed) = feed {
             kind = kind.child(super::bits::fact("Feed", feed.to_string(), cx));

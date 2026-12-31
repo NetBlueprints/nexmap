@@ -318,22 +318,45 @@ impl Plan {
         let name = &self.design.things.get(*ask.at.first()?)?.name;
         let more = ask.at.len() - 1;
         let (now, later, on) = ask.count(&self.design);
-        let mut text =
-            format!("{now} {} · {on} go on", if now == 1 { "service stops" } else { "services stop" });
+        // The worst that is true comes first, and no line says that nothing stops while people notice.
+        let some = |n: usize, one: &str, many: &str| {
+            (n > 0).then(|| format!("{n} {}", if n == 1 { one } else { many }))
+        };
+        let dark = ask.dark(&self.design);
+        let mut parts: Vec<String> = Vec::new();
         if later > 0 {
-            text = format!("{now} stopped · {later} will stop · {on} go on");
+            parts.push(format!("{now} stopped · {later} will stop · {on} go on"));
+        } else if now > 0 {
+            parts.push(format!(
+                "{now} {} · {on} go on",
+                if now == 1 { "service stops" } else { "services stop" }
+            ));
         }
+        if now + later == 0 {
+            parts.extend(some(dark, "device stops", "devices stop"));
+        }
+        parts.extend(some(ask.cut.len(), "cut off", "cut off"));
+        parts.extend(some(ask.offline.len(), "without internet", "without internet"));
+        let from = if ask.is_way_out { "lose the way out" } else { "lose the network" };
+        parts.extend(some(ask.told_strays().len(), from, from));
+        parts.extend(ask.falls.short());
+        parts.extend(some(ask.unknown.len() + ask.perhaps.len(), "not known", "not known"));
+        if parts.is_empty() {
+            let people = ask.noticing(&self.design) as usize;
+            parts.extend(some(people, "person notices", "people notice"));
+        }
+        if parts.is_empty() {
+            parts.push("Nothing else stops".into());
+        }
+        let mut text = parts.join(" · ");
         let before = (0..self.design.things.len())
             .filter(|i| self.design.things[*i].is == Is::Service && self.design.is_off(*i))
             .count();
         if before > 0 {
             text += &format!(" · {before} off before");
         }
-        if !ask.cut.is_empty() {
-            text += &format!(" · {} cut off", ask.cut.len());
-        }
         // Something is known to be missing, so it may well be more.
-        if self.design.missing().is_some() {
+        if self.design.missing().is_some() && now + later > 0 {
             text = format!("At least {text}");
         }
         let off = match more {

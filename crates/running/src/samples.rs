@@ -179,6 +179,9 @@ pub fn home() -> Document {
     m.plug("Fibre box", "UPS");
     m.plug("Home server", "Power strip");
     m.plug("Study PC", "Power strip");
+    if let Some(ups) = m.id("UPS") {
+        m.d.devices.update(ups.as_str(), |d| d.battery_wh = Some(84.));
+    }
     m.service("Films", "jellyfin", "Home server", &["NAS"]);
     m.service("Photos", "immich", "Home server", &["NAS"]);
     m.service("DNS", "dns-server", "Home server", &[]);

@@ -7,7 +7,9 @@ mod common;
 
 use common::*;
 use nexmap_import::{Change, Group, MatchedBy, Output, Preview, Source, Target, read_text};
-use nexmap_model::{Device, DeviceType, Document, Editor, Id, Interface, Link, LinkMode, Vlan};
+use nexmap_model::{
+    Device, DeviceType, Document, Editor, Id, Interface, Link, LinkMode, PortRef, RackCable, Vlan,
+};
 
 const STATUS: &str = "sw1#show interfaces status
 Port      Name               Status       Vlan       Duplex  Speed Type
@@ -442,4 +444,129 @@ fn a_design_that_changed_since_the_preview_is_not_damaged() {
     later.remove_devices(&[b.id].into());
     preview.apply(&mut later);
     assert_eq!((names(&later), later.links.len()), (vec!["sw1"], 0));
+}
+
+/// What a switch says of its ports, in the order it says it, and of its neighbours.
+fn status(name: &str, ports: &[&str]) -> String {
+    let rows: String = ports
+        .iter()
+        .map(|p| {
+            format!(
+                "{p:<10}{:<19}{:<13}{:<11}{:<8}{:<6}{}\n",
+                "", "connected", "1", "a-full", "a-1000", "10/100/1000BaseTX"
+            )
+        })
+        .collect();
+    let head = "Port      Name               Status       Vlan       Duplex  Speed Type";
+    format!("{name}#show interfaces status\n{head}\n{rows}")
+}
+
+fn neighbour(name: &str, port: &str, other: &str) -> String {
+    format!(
+        "{name}#show cdp neighbors detail\nDevice ID: {other}\nPlatform: cisco C9200L,  Capabilities: Switch IGMP\nInterface: {port},  Port ID (outgoing port): GigabitEthernet1/0/24\n"
+    )
+}
+
+fn ports_of(device: &Device) -> Vec<&str> {
+    device.interfaces.iter().map(|p| p.name.as_str()).collect()
+}
+
+fn count_up(head: &str, last: usize) -> Vec<String> {
+    (1..=last).map(|n| format!("{head}{n}")).collect()
+}
+
+/// In the picture of a rack, the first port of a device is in its first hole.
+#[test]
+fn ports_come_in_the_order_of_their_numbers_whatever_is_pasted_first() {
+    let copper = count_up("Gi1/0/", 48);
+    let ports: Vec<&str> = copper.iter().map(String::as_str).chain(["Te1/1/1", "Te1/1/2"]).collect();
+    let mut mixed = ports.clone();
+    mixed.reverse();
+    mixed.swap(3, 30);
+    let near =
+        neighbour("sw1", "GigabitEthernet1/0/48", "sw2") + &neighbour("sw1", "GigabitEthernet1/0/47", "fw");
+    for text in [
+        status("sw1", &ports),
+        status("sw1", &mixed),
+        near.clone() + &status("sw1", &ports),
+        status("sw1", &ports) + &near,
+    ] {
+        let mut doc = empty();
+        read_text(&text, &doc).unwrap().apply(&mut doc);
+        let sw1 = doc.devices.iter().find(|d| d.name == "sw1").unwrap();
+        assert_eq!(ports_of(sw1), ports);
+        // The links know their ports still.
+        for link in doc.links.iter().filter(|l| l.touches(&sw1.id)) {
+            let end = [&link.source_iface_id, &link.target_iface_id];
+            let port = sw1.interfaces.iter().find(|p| end.contains(&&Some(p.id.clone()))).unwrap();
+            assert!(["Gi1/0/47", "Gi1/0/48"].contains(&port.name.as_str()));
+        }
+    }
+    // One after the other: the second finds the device that the first has made.
+    for texts in [[near.clone(), status("sw1", &ports)], [status("sw1", &ports), near]] {
+        let mut doc = empty();
+        for text in texts {
+            read_text(&text, &doc).unwrap().apply(&mut doc);
+        }
+        assert_eq!(ports_of(doc.devices.iter().find(|d| d.name == "sw1").unwrap()), ports);
+    }
+}
+
+#[test]
+fn each_unit_of_a_stack_has_its_uplinks_after_its_copper() {
+    let one = |unit: usize| {
+        let mut all = count_up(&format!("Gi{unit}/0/"), 24);
+        all.extend(count_up(&format!("Gi{unit}/1/"), 4));
+        all.extend(count_up(&format!("Te{unit}/1/"), 4));
+        all
+    };
+    let want: Vec<String> = one(1).into_iter().chain(one(2)).collect();
+    let mut said: Vec<&str> = want.iter().map(String::as_str).collect();
+    said.sort_unstable();
+    let mut doc = empty();
+    let text = neighbour("sw1", "TenGigabitEthernet2/1/4", "core") + &status("sw1", &said);
+    read_text(&text, &doc).unwrap().apply(&mut doc);
+    assert_eq!(ports_of(doc.devices.iter().find(|d| d.name == "sw1").unwrap()), want);
+}
+
+/// Up to 0.8.0 a paste could put ports into the wrong holes. A cable is in a port and not in a hole,
+/// so the order can be put right without taking one out, and only if somebody says so.
+#[test]
+fn a_project_saved_with_ports_in_the_wrong_order_is_put_right_when_asked() {
+    let copper = count_up("Gi1/0/", 48);
+    let right: Vec<&str> = copper.iter().map(String::as_str).collect();
+    let wrong: Vec<&str> = ["Gi1/0/48", "Gi1/0/47"].into_iter().chain(right[..46].iter().copied()).collect();
+    let text = status("sw1", &right) + &neighbour("sw1", "GigabitEthernet1/0/48", "sw2");
+    let mut doc = design(vec![switch("sw1", &wrong), switch("sw2", &["Gi1/0/24"])], vec![], vec![]);
+    let [sw1, sw2] = ["sw1", "sw2"].map(|n| doc.devices.iter().find(|d| d.name == n).unwrap().clone());
+    let end = |d: &Device| PortRef { device_id: d.id.clone(), iface_id: d.interfaces[0].id.clone() };
+    doc.rack_cables.insert(RackCable::new(end(&sw1), end(&sw2), "#64748b"));
+
+    let mut preview = read_text(&text, &doc).unwrap();
+    let order = preview.changes.iter().position(|c| c.label == "Order of the ports").unwrap();
+    let change = &preview.changes[order];
+    assert_eq!((change.group, change.on), (Group::Conflict, false));
+    assert_eq!(change.from.as_deref(), Some("Gi1/0/48, Gi1/0/47, Gi1/0/1, Gi1/0/2, …"));
+    assert_eq!(change.to, "Gi1/0/1, Gi1/0/2, Gi1/0/3, Gi1/0/4, …");
+    // Without a word from anybody, nothing moves.
+    let mut same = doc.clone();
+    preview.apply(&mut same);
+    assert_eq!(ports_of(same.devices.get(sw1.id.as_str()).unwrap()), wrong);
+
+    preview.changes[order].on = true;
+    preview.apply(&mut doc);
+    let after = doc.devices.get(sw1.id.as_str()).unwrap();
+    assert_eq!(ports_of(after), right);
+    let cable = doc.rack_cables.at(0).unwrap();
+    let port = after.interfaces.iter().find(|p| p.id == cable.a_end.iface_id).unwrap();
+    assert_eq!((port.name.as_str(), &cable.a_end), ("Gi1/0/48", &end(&sw1)));
+    let again = read_text(&text, &doc).unwrap();
+    assert!(again.changes.iter().all(|c| c.label != "Order of the ports"));
+
+    // Before anything is plugged in, the ports that a paste adds bring the order along.
+    let mut fresh = design(vec![switch("sw1", &["Gi1/0/48", "Gi1/0/47"])], vec![], vec![]);
+    let preview = read_text(&text, &fresh).unwrap();
+    assert!(preview.changes.iter().any(|c| c.label == "Order of the ports" && c.on));
+    preview.apply(&mut fresh);
+    assert_eq!(ports_of(fresh.devices.iter().find(|d| d.name == "sw1").unwrap()), right);
 }

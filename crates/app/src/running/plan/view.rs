@@ -144,6 +144,10 @@ pub struct Plan {
     pub(super) panel_open: Option<bool>,
     pub(super) weights: Rc<Weights>,
     weighing: Task<()>,
+    /// The weights are those of the design as it is.
+    is_weighed: bool,
+    /// Somebody has asked what stops with what carries the most, and that is not known yet.
+    waits: bool,
     stop: Arc<AtomicBool>,
     pub(super) said: Option<Said>,
     said_over: Task<()>,
@@ -275,6 +279,8 @@ impl Plan {
             panel_open: None,
             weights: Rc::default(),
             weighing: Task::ready(()),
+            is_weighed: false,
+            waits: false,
             stop: Arc::default(),
             said: None,
             said_over: Task::ready(()),
@@ -311,7 +317,7 @@ impl Plan {
         self.hover = None;
         if let Some(ask) = &self.ask {
             let minute = ask.minute;
-            self.ask = Ask::whole(&self.design, &ask.broken).map(|ask| Ask { minute, ..ask });
+            self.ask = Ask::new(&self.design, &ask.broken).map(|ask| Ask { minute, ..ask });
         }
         if let Some(adding) = &self.adding
             && self.design.at(&adding.on).is_none()
@@ -353,7 +359,8 @@ impl Plan {
         self.stop = Arc::default();
         // The old ones are by places that may be others by now.
         self.weights = Rc::default();
-        if self.design.is_bare() {
+        self.is_weighed = self.design.is_bare();
+        if self.is_weighed {
             return;
         }
         let (design, stop) = ((*self.design).clone(), self.stop.clone());
@@ -366,7 +373,11 @@ impl Plan {
             let Some(weights) = work.await else { return };
             let _ = this.update(cx, |this, cx| {
                 this.weights = Rc::new(weights);
+                this.is_weighed = true;
                 this.tie();
+                if std::mem::take(&mut this.waits) && this.ask.is_none() {
+                    this.ask_the_most(cx);
+                }
                 cx.notify();
             });
         });
@@ -376,6 +387,7 @@ impl Plan {
     #[cfg(any(test, feature = "frames"))]
     pub fn weigh_now(&mut self) {
         self.weights = Rc::new(Weights::new(&self.design, &Arc::default()).unwrap_or_default());
+        self.is_weighed = true;
         self.tie();
     }
 
@@ -508,7 +520,7 @@ impl Plan {
 
     pub(super) fn ask_keys(&mut self, keys: Vec<Key>, cx: &mut Context<Self>) {
         (self.adding, self.picking) = (None, None);
-        self.ask = Ask::whole(&self.design, &keys);
+        self.ask = Ask::new(&self.design, &keys);
         self.whole.clear();
         if self.ask.is_some() {
             self.panel_scroll.set_offset(Point::default());
@@ -527,11 +539,16 @@ impl Plan {
         if !self.picked.is_empty() {
             return self.ask_keys(self.picked.clone(), cx);
         }
-        if self.weights.all.is_empty() {
-            self.weights = Rc::new(Weights::new(&self.design, &Arc::default()).unwrap_or_default());
+        if !self.is_weighed {
+            self.waits = true;
+            return self.say("Working out what carries the most.", Tone::Info, cx);
         }
+        self.ask_the_most(cx);
+    }
+
+    fn ask_the_most(&mut self, cx: &mut Context<Self>) {
         match self.weights.all.first() {
-            Some((thing, ..)) => self.ask(*thing, cx),
+            Some(own) => self.ask(own.thing, cx),
             None => {
                 self.say("Nothing here hangs on anything yet. Say what runs where first.", Tone::Info, cx)
             }

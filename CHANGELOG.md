@@ -69,6 +69,15 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **Older versions keep your floors.** NexMap 0.3.0 to 0.7.3 open a project that has some, say that a newer version saved
   it, do not show them, and leave them in the file. A project without floors is saved as before.
 
+### Lifelines: what stops
+
+Some answers to "What stops?" were wrong. Look at yours again if you rely on them.
+
+- **A need stays when what filled it is deleted.** It went without a word before, unless its kind was known, and after that
+  nothing depended on it. Now it says "Licence server (gone)", with **Choose another** and **It no longer needs it**.
+- **A machine keeps its other cords when you plug one in elsewhere.** One that was on a UPS and in the wall was on the new
+  one alone afterwards. Now each cord has its own line in the panel, and **Another cord** adds one.
+
 ### Changed
 
 - **Skip at the first start** takes you to your library, and leaves no sample project in your folder.
@@ -104,6 +113,26 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
   cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
   before, and lists the notes that it leaves out.
+- **The handoff package and the lists for a spreadsheet leave out lines that look like passwords**, in every file. The
+  export window says which, and **Keep them in this export** keeps them. Your project stays as it is.
+- **The ports of a switch that you paste stand in the order of their numbers**, whatever the output names first. With
+  neighbours in it, the ports that lead to them came first, so the picture had them in the wrong holes. Each unit of a
+  stack has its uplinks after its copper. Cables and links were always at the right port by name, only the place drawn
+  was wrong, and with it the estimated length. For a switch that you have already, paste its output again: **Order of the
+  ports** puts them right if you tick it, and no cable changes its port. Then estimate the lengths anew.
+- **The parts list has everything that has to be bought.** Power cords that are planned and not drawn yet have lines of
+  their own. Gear has a name that can be ordered, such as "Cable manager (1U)" and "48-port PoE switch, 4 uplinks", where
+  it said "Node" and "Switch", and two different things are never in one line. The provider is no part any more. Links on
+  the diagram without a cable are not counted, and the list says how many there are. A project without racks has the list too.
+- **A list of one rack or room says how much is not in it**, and **Include everything** takes all of the project. The file
+  name of the devices, ports and links says which rack it is, and "Parts" in the install packet says it as well.
+- **A direct-attach cable that gets too long for one says that it is an active optical cable now**, when it happens and in
+  the lists. A kind that you import stays what the list said.
+- **The install packet has each power cord in one list**, so it is ticked once, with its label and length there. "Cables"
+  tells those between gear in racks from those to things outside the racks.
+- **Small things that were not so**: things on a wall take 0U in a rack, the documentation is called as-built only when no
+  device is planned any more, a UPS without a feed or a rating is among the power strips and says what is missing, and a
+  weight is rounded in the same way everywhere.
 - **A switch that is on means the same everywhere in the export window**: it is in the file. For lines that look like
   passwords it was the other way round, and says **Keep them in this export** now.
 - **A cable can go from a rack to something outside it**, such as a phone or a camera: the cable tool finds it by name,
@@ -188,6 +217,11 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - The buttons of the first start can be read on a computer that is set to light. **Skip** was black on black there.
 - After a click on the tab of a rack or a room, Ctrl+V and all other keys work at once. Before, one had to click the
   drawing first.
+- **Lifelines: names in Arabic and Hebrew stand right on the Sheet.** Lines with several names, or with some in English, were
+  jumbled, and names were cut though there was room.
+- **Rooms: the names of services cover less.** On a small screen, twelve of them could lie over the furniture and the UPS. They
+  now go where there is room.
+- A card terminal is called one in Lifelines, and is no longer counted among the tills.
 
 ## 0.7.3
 

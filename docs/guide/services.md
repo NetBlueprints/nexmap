@@ -29,7 +29,7 @@ You can also drag a service from the library onto a machine. It can run on anoth
 
 ### Which outlet it is in
 
-Choose a machine and press **Plugged into** to say which UPS or power strip it is on. If the ports of that UPS are written down as outlets, NexMap asks which one. You can leave that open with <kbd>Esc</kbd>.
+Choose a machine and press **Plugged into** to say which UPS or power strip it is on. If the ports of that UPS are written down as outlets, NexMap asks which one. You can leave that open with <kbd>Esc</kbd>. A machine with two power supplies has two cords: press **Another cord** and say where that one goes. Each cord has its own line then, and moving one leaves the others where they are.
 
 A device with a link of the type `PoE` takes its power from the switch at the other end, and stops with it. Access points, cameras and telephones do so without being told.
 
@@ -61,7 +61,7 @@ The three dots beside a need have more:
 | **Two of these have to be there** | For a cluster that needs more than one. |
 | **Say what it is for** | A word or two, such as database or sign-in. |
 
-If something it needed is deleted, the need stays, marked as missing, until you say what does it now.
+If something it needed is deleted, the need stays with its name, such as **Licence server (gone)**. Press **Choose another** to say what does it now, or **It no longer needs it**.
 
 ## Say who uses it
 

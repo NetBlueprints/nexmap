@@ -12,9 +12,12 @@ use nexmap_model::{Device, Document, Id, Running, Service, StartOrder, Target, T
 use nexmap_plan::sites::{Level, NO_PLACE, split_where};
 use nexmap_services::{Group, find};
 
+use super::ask::Unsaid;
 use crate::{
-    net::{Kind, Net, Upset},
+    lasts::{Lasts, SOMETIME},
+    net::{Doubt, Kind, Net, Status, Upset},
     scene::look_of,
+    what_if::what_if,
 };
 
 /// What a thing of the plan is in the document. The last three are in none.
@@ -149,6 +152,10 @@ pub struct Design {
     things_of: Vec<Option<usize>>,
     children: Vec<Vec<usize>>,
     users: Vec<Vec<usize>>,
+    /// By thing, how long a UPS lasts in a power cut.
+    lasts: HashMap<usize, Lasts>,
+    /// What gives out in a power cut, because more hangs on it than it can carry.
+    gives_out: HashSet<usize>,
 }
 
 /// What a kind is called, or what to call something that is of none.
@@ -358,16 +365,23 @@ impl Design {
         let place = |id: &Id| split.of(id).unwrap_or(0);
 
         m.push(Making::plain(Key::Mains, Is::Power(None), "Wall sockets", 0), Some(0));
-        let calm = Upset::default();
-        let state = net.solve(&calm);
-        let loads = net.loads(&calm, &state);
+        // What a battery is there for is a power cut, so that is what it is asked about.
+        let mut cut = Upset { broken: [0].into(), ..Upset::default() };
+        let (_, loads) = net.course(&mut cut);
+        let end = what_if(&net, &Upset { broken: [0].into(), ..Upset::default() });
+        let ends: HashMap<usize, f32> = end.batteries.iter().copied().collect();
+        let lasts_of = |ups: usize| match (net.minutes_of(ups, loads[ups])?, ends.get(&ups)) {
+            // Longer or shorter than at first, as other batteries run out before it.
+            (Lasts::For(_), Some(end)) if *end < SOMETIME => Some(Lasts::For(*end)),
+            (lasts, _) => Some(lasts),
+        };
         let mut machines = Vec::new();
         for device in document.devices.iter().filter(|d| shown(d)) {
             let node = net.of(&device.id);
             let is = match node.and_then(|n| net.nodes.get(n)).map(|n| &n.kind) {
                 Some(Kind::Ups { .. }) => {
-                    let ups = node.unwrap_or_default();
-                    Is::Power(Some(net.minutes_of(ups, loads[ups]).unwrap_or(f32::INFINITY)))
+                    let lasts = node.and_then(lasts_of).and_then(Lasts::minutes);
+                    Is::Power(Some(lasts.unwrap_or(f32::INFINITY)))
                 }
                 Some(Kind::Strip) => Is::Strip(look_of(device)),
                 Some(Kind::Line) => Is::Line,
@@ -381,6 +395,12 @@ impl Design {
                 },
                 node,
             );
+            if let Some(lasts) = node.and_then(lasts_of) {
+                m.out.lasts.insert(made, lasts);
+            }
+            if node.is_some_and(|n| end.tripped.contains(&n)) {
+                m.out.gives_out.insert(made);
+            }
             if matches!(is, Is::Machine(_)) || !running.on_device(&device.id).is_empty() {
                 machines.push((made, device));
             }
@@ -457,7 +477,7 @@ impl Making<'_> {
                         .collect();
                     Need {
                         id: need.id.clone(),
-                        gone: known.iter().any(Option::is_none),
+                        gone: known.iter().any(Option::is_none) || need.is_gone(),
                         named: need.open_name().map(Into::into),
                         any: known.into_iter().flatten().collect(),
                         what: purpose_of(need, document).into(),
@@ -584,6 +604,90 @@ impl Design {
         }
     }
 
+    /// How long a UPS lasts in a power cut. `None` where nothing draws on it.
+    pub fn lasts(&self, thing: usize) -> Option<Lasts> {
+        self.lasts.get(&thing).copied()
+    }
+
+    /// What a UPS does in a power cut, in a few words, and what is missing to say more.
+    pub fn battery_words(&self, thing: usize) -> (String, Option<String>) {
+        let node = self.node(thing);
+        if self.gives_out.contains(&thing) {
+            return ("Gives out in a power cut".into(), Some("More hangs on it than it can carry.".into()));
+        }
+        match self.lasts(thing) {
+            None if node.is_some_and(|n| self.net.feeds_any(n)) => {
+                ("Nothing draws on it in a power cut".into(), None)
+            }
+            None => ("Nothing is plugged into it".into(), None),
+            Some(lasts @ Lasts::For(_)) => (format!("Lasts {}", lasts.short()), None),
+            Some(lasts) => {
+                let words = match lasts {
+                    Lasts::AtMost(_) => format!("Lasts {}", lasts.short()),
+                    _ => "How long it lasts is not known".into(),
+                };
+                let mut why = lasts.missing().unwrap_or_default().to_owned();
+                let open = self.without_watts(thing);
+                if !open.is_empty() {
+                    let names: Vec<&str> = open.iter().take(3).map(|i| &*self.things[*i].name).collect();
+                    let more = open.len() - names.len();
+                    let names = match (names.as_slice(), more) {
+                        ([one], 0) => format!("{one} has"),
+                        ([all @ .., last], 0) => format!("{} and {last} have", all.join(", ")),
+                        (all, more) => format!("{} and {more} more have", all.join(", ")),
+                    };
+                    let battery = match lasts {
+                        Lasts::Unknown { battery: true } => "What its battery holds is not written down. ",
+                        _ => "",
+                    };
+                    why = format!("{battery}{names} no watts written down.");
+                }
+                (words, Some(why))
+            }
+        }
+    }
+
+    /// What hangs on a supply, also over strips, and has no watts written down.
+    pub fn without_watts(&self, thing: usize) -> Vec<usize> {
+        let Some(node) = self.node(thing) else { return Vec::new() };
+        let (mut out, mut seen, mut next) = (Vec::new(), HashSet::from([node]), vec![node]);
+        while let Some(at) = next.pop() {
+            for lead in self.net.leads.iter().filter(|l| l.power && l.from == at) {
+                if !seen.insert(lead.to) {
+                    continue;
+                }
+                next.push(lead.to);
+                if matches!(self.net.nodes[lead.to].kind, Kind::Gear { watts: None, .. }) {
+                    out.extend(self.thing_of(lead.to));
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    /// Whether it is only planned. What is in use does not count on it.
+    pub fn is_planned(&self, thing: usize) -> bool {
+        self.node(thing).is_some_and(|n| self.net.status[n] == Status::Planned)
+    }
+
+    /// What is not written down, and where to do that.
+    pub(super) fn unsaid(&self, doubt: Doubt, thing: usize) -> Unsaid {
+        let name = |n: usize| self.net.nodes.get(n).map_or("", |n| n.name.trim());
+        let (words, at) = match doubt {
+            Doubt::Cable(n) => (format!("No cable is drawn to {}.", name(n)), n),
+            Doubt::Place(n) => (format!("Nobody has said where {} runs.", name(n)), n),
+            Doubt::Drawn(a, b) => {
+                (format!("{} and {} are drawn as joined, but not cabled in the racks.", name(a), name(b)), a)
+            }
+            Doubt::Load(n) => (
+                format!("What hangs on {} has no watts written down, and may be too much for it.", name(n)),
+                n,
+            ),
+        };
+        Unsaid { words, doubt, at: self.thing_of(at), which: vec![thing] }
+    }
+
     /// Whether it is itself without power, and not what runs on something without.
     pub fn is_dark(&self, thing: usize) -> bool {
         self.node(thing).is_some_and(|n| self.net.dark.contains(&n))
@@ -594,16 +698,27 @@ impl Design {
         if !self.is_off(thing) {
             return None;
         }
+        if self.node(thing).is_some_and(|n| self.net.status[n] == Status::Out) {
+            return Some("It is out of use.".into());
+        }
         if self.is_dark(thing) {
             return Some("It has no power, because no outlet is left for it in its rack.".into());
         }
-        let on = self.machine(thing);
-        let on =
-            if on == thing { self.node(thing).and_then(|n| self.net.rest.because[n]) } else { self.node(on) };
-        Some(match on.and_then(|n| self.net.nodes.get(n)) {
-            Some(on) => format!("It is off, because {} has no power.", on.name),
-            None => "It is off, because what it needs has no power.".into(),
-        })
+        // Back to where it begins.
+        let mut at = self.node(thing);
+        for _ in 0..self.net.nodes.len() {
+            let Some(next) = at.and_then(|n| self.net.rest.because[n]) else { break };
+            at = Some(next);
+        }
+        let on = at.filter(|n| Some(*n) != self.node(thing)).and_then(|n| {
+            let state = match self.net.status[n] {
+                Status::Out => "is out of use",
+                Status::Planned => "is only planned",
+                Status::InUse => "has no power",
+            };
+            Some(format!("It is off, because {} {state}.", self.net.nodes.get(n)?.name))
+        });
+        Some(on.unwrap_or_else(|| "It is off, because what it needs is not there.".into()))
     }
 
     /// What has no power before anything happens. `None` when all of it has.
@@ -721,6 +836,12 @@ impl Design {
         self.written(self.things.get(thing)?)?.start_order.clone()
     }
 
+    /// Whether nothing is written down about what a service needs.
+    pub(super) fn says_nothing(&self, thing: usize) -> bool {
+        let own = &self.things[thing];
+        own.needs.is_empty() && self.written(own).is_some_and(|s| s.data_on.is_empty())
+    }
+
     /// What is not written down yet, worst first.
     pub fn gaps(&self) -> Vec<Gap> {
         let blank = |text: &Option<String>| text.as_deref().is_none_or(|t| t.trim().is_empty());
@@ -770,6 +891,9 @@ impl Design {
         let mut all: Vec<Gap> = all.into_iter().map(word).collect();
         // Said once, by the machine that is missing.
         all[1].which.retain(|i| !is_far(i));
+        let is_gone = |t: &Thing| t.needs.iter().any(|n| !n.optional && !n.suggested && n.any.is_empty());
+        let people = self.things.iter().enumerate().filter(|(_, t)| matches!(t.is, Is::People(_)));
+        all[1].which.extend(people.filter(|(_, t)| is_gone(t)).map(|(i, _)| i));
         if all[1].which.len() == 1 {
             all[1].words = "One needs something that is not here".into();
         } else {
@@ -789,10 +913,22 @@ impl Design {
             return Some(said.join(" "));
         }
         let open = |t: &&Thing| t.needs.iter().any(Need::is_missing);
-        match self.things.iter().filter(|t| t.is == Is::Service).filter(open).count() {
-            0 => None,
-            1 => Some("1 service needs something that is not in this design.".into()),
-            n => Some(format!("{n} services need something that is not in this design.")),
-        }
+        let services = self.things.iter().filter(|t| t.is == Is::Service).filter(open).count();
+        let people = self.things.iter().filter(|t| matches!(t.is, Is::People(_))).filter(open);
+        let people: Vec<&str> = people.map(|t| &*t.name).collect();
+        let what = match (services, people.as_slice()) {
+            (0, []) => return None,
+            (1, []) => "1 service needs".into(),
+            (n, []) => format!("{n} services need"),
+            (0, [one]) => format!("{one} needs"),
+            (0, all) => format!("{} people or teams need", all.len()),
+            (1, [one]) => format!("1 service and {one} need"),
+            (n, [one]) => format!("{n} services and {one} need"),
+            (n, all) => {
+                let services = if n == 1 { "1 service".to_owned() } else { format!("{n} services") };
+                format!("{services} and {} people or teams need", all.len())
+            }
+        };
+        Some(format!("{what} something that is not in this design."))
     }
 }

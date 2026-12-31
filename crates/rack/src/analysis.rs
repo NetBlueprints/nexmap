@@ -354,7 +354,7 @@ mod tests {
             cable_rows(doc, scope, LengthUnit::Feet);
             power_cord_rows(doc, scope);
             power_source_rows(doc, scope);
-            bill_of_materials(doc, scope);
+            bill_of_materials(doc, scope, LengthUnit::Metres);
         }
         for device in doc.devices.iter() {
             face_seen(device, crate::Side::Front, Detail::Full);

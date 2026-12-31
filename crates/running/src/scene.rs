@@ -198,6 +198,20 @@ fn boxed(points: &[V3], by: f32) -> (V3, V3) {
     })
 }
 
+/// What a box in the room takes on the page.
+pub fn hull(lo: V3, hi: V3) -> [f32; 4] {
+    let corners = (0..8).map(|i| {
+        project([
+            if i & 1 == 0 { lo[0] } else { hi[0] },
+            if i & 2 == 0 { lo[1] } else { hi[1] },
+            if i & 4 == 0 { lo[2] } else { hi[2] },
+        ])
+    });
+    corners.fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, p| {
+        [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]
+    })
+}
+
 /// Rounds the corners of a run, as a cable does.
 fn eased(points: &[V3], bend: f32) -> Vec<V3> {
     let mut out: Vec<V3> = Vec::new();
@@ -235,18 +249,6 @@ impl Scene {
         let still = |items: &mut Vec<Item>, solid: Solid| {
             let (lo, hi) = (solid.lo, solid.hi);
             items.push(Item { what: What::Still(solid), sits: [0.; 2], lo, hi });
-        };
-        let hull = |lo: V3, hi: V3| -> [f32; 4] {
-            let corners = (0..8).map(|i| {
-                project([
-                    if i & 1 == 0 { lo[0] } else { hi[0] },
-                    if i & 2 == 0 { lo[1] } else { hi[1] },
-                    if i & 4 == 0 { lo[2] } else { hi[2] },
-                ])
-            });
-            corners.fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, p| {
-                [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]
-            })
         };
         // Racks, with their real ports.
         let mut ports: HashMap<PortRef, V3> = HashMap::new();

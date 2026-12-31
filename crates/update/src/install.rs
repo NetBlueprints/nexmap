@@ -306,7 +306,9 @@ impl Install {
     /// Why NexMap cannot put a new version in place by itself, if it cannot.
     pub fn by_hand(&self) -> Option<&'static str> {
         match self {
-            Self::Store => Some("The Microsoft Store brings new versions."),
+            Self::Store => {
+                Some("The Microsoft Store brings new versions, often later than the download page.")
+            }
             Self::Flatpak => Some(
                 "Flatpak keeps NexMap away from the network, so it cannot look for new versions. The download page has them.",
             ),

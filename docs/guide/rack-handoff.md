@@ -24,8 +24,8 @@ Choose **Schedules** at the bottom right, or one of these commands:
 | --- | --- | --- |
 | **Cables** | Show the cable schedule | Every cable: label, kind, both ends, units, length, the modules at its ends and the managers it runs through |
 | **Power cords** | Show the power cords | Which outlet each device plugs into. **Drawn** is a cord you drew, and **planned** one that counts as plugged in there. Cords into a transfer switch, a UPS or a strip are listed when they are known. An input of a transfer switch that has no cord yet, while the other one has, is **not plugged in**, with the outlet that is free for it |
-| **Power strips** | Show the power strips | The rating and load of each strip and UPS, now and if the other feed fails |
-| **Materials** | Show the materials | What to order: one line for each make and model, then for each kind of [module](rack-cabling.md#something-in-between), and each kind and length of cable |
+| **Power strips** | Show the power strips | The rating and load of each strip and UPS, now and if the other feed fails. A UPS without a feed or a rating is listed too, and says what is missing |
+| **Materials** | Show the materials | [What to order](#what-to-order) |
 | **Rooms**, **Between rooms** | Show the rooms, Show the cables between rooms | [What each room holds, and the cables from one to another](rack-areas.md#cables-between-rooms) |
 | **Diagram** | Show what is drawn against what is patched | [Where the two differ](rack-checks.md#compare-the-diagram-with-the-cabling) |
 
@@ -35,12 +35,24 @@ Choose **Schedules** at the bottom right, or one of these commands:
 
 A project from elsewhere may have prices for its gear. **Materials** adds them up, and says how many items have one. The app has no field to type a price, and without one the list has no column for it.
 
+### What to order
+
+**Materials**, and **Parts list** in the export window, have one line for each make and model, each kind of [module](rack-cabling.md#something-in-between), and each kind and length of cable.
+
+- Gear without a model has its name from the library, such as **Cable manager (1U)** or **48-port PoE switch, 4 uplinks**. Where you changed its ports, the list says what is known: **Switch, 12 ports, 1U**.
+- **Planned, not drawn yet** marks power cords that your gear needs and nobody has drawn. Once you draw one, it is in the line of the cords that are there, and never in both. They are counted in racks with a power strip or a UPS that feeds a rack.
+- **AOC, too long for a DAC** is a cable that became an optical one because of its length. NexMap says so when that happens. A kind that you set for a cable or import stays.
+- The internet provider, and what runs in a cloud or on a machine, is no part and is not listed.
+- A link on the diagram without a cable has no kind and no length. The list does not count it, and says how many there are.
+
+A list of one rack or room says how many things of your project stand outside it, such as access points and outlets. **Include everything** in the export window takes them all, and a project without racks has a parts list too.
+
 ## Drawings to print
 
 **Export** in the rack designer starts with the rack you are looking at, and holds only racks. **Take the whole design** goes to the [sheet](sheet.md), which has the network and the services as well.
 
 - **Rack drawing** has every rack from the front and the back, as PDF, PNG or SVG. Each [kind of cable](rack-cabling.md#kinds-of-cable) has its own form, and a key below the racks names those that are there, so a print in black and white says the same. Cables to other racks are not drawn. Each rack has a line below it that counts them and names those racks, and the cable list has them all.
-- **Install packet** has that, and then every cable, power cord and part, with a box to tick for each. Racks in [rooms](rack-areas.md#print-it) come room by room, after a list of contents.
+- **Install packet** has that, and then every cable, power cord and part. Each cable and cord has one box to tick. The heading tells cables between gear in racks from those to things outside them. Racks in [rooms](rack-areas.md#print-it) come room by room, after a list of contents.
 - [Labels](rack-labels.md) go on the cables, devices and panels.
 
 [Export](export.md) explains the choices each has.

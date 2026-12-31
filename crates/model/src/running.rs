@@ -372,19 +372,25 @@ impl Document {
     }
 
     /// Takes out what runs on devices that go, the services given, and whatever points at
-    /// either. A need of which nothing is left stays only when it says what it was for.
+    /// either. A need of which nothing is left stays, with the name of what filled it: that it
+    /// is missing is worth knowing. So does data that was kept on something that goes.
     pub(crate) fn remove_running(&mut self, devices: &HashSet<Id>, services: &HashSet<Id>) {
         if self.services.is_empty() && self.people.is_empty() && self.plugs.is_empty() {
             return;
         }
         let going = self.going(devices, services);
         // What a need was for is known from what filled it.
-        let kinds: HashMap<Id, String> = self
-            .services
-            .iter()
-            .filter(|s| going.contains(&s.id))
-            .filter_map(|s| Some((s.id.clone(), s.kind.clone()?)))
-            .collect();
+        let mut kinds: HashMap<Id, String> = HashMap::new();
+        let mut names: HashMap<Id, String> = HashMap::new();
+        for service in self.services.iter().filter(|s| going.contains(&s.id)) {
+            kinds.extend(service.kind.clone().map(|kind| (service.id.clone(), kind)));
+            names.insert(service.id.clone(), service.name.clone());
+        }
+        for device in devices.iter().filter_map(|id| self.devices.get(id.as_str())) {
+            names.insert(device.id.clone(), device.name.clone());
+        }
+        let name_of =
+            |t: &Target| names.get(t.id.as_ref()?).map(|name| name.trim()).filter(|n| !n.is_empty());
         self.services.retain(|s| !going.contains(&s.id));
         self.plugs.retain(|p| !devices.contains(&p.device_id));
         let gone = |t: &Target| {
@@ -396,10 +402,17 @@ impl Document {
             needs.retain_mut(|need| {
                 let had = need.any_of.len();
                 let kind = need.any_of.iter().find_map(|t| kinds.get(t.service_id()?).cloned());
+                let was: Vec<&str> = need.any_of.iter().filter(|t| gone(t)).filter_map(name_of).collect();
+                let was = was.join(" or ");
                 need.any_of.retain(|t| !gone(t));
                 if need.any_of.len() < had && need.any_of.is_empty() {
+                    // Nobody ever said that it is needed.
+                    if need.suggested == Some(true) {
+                        need.role = need.role.take().or(kind);
+                        return need.role.is_some();
+                    }
                     need.role = need.role.take().or(kind);
-                    return need.role.is_some() || need.notes.is_some();
+                    need.say_gone(&was);
                 }
                 true
             });
@@ -410,6 +423,7 @@ impl Document {
             .filter(|s| {
                 let lists = [&s.runs_on, &s.data_on, &s.backup_to];
                 gone_device(&s.device_id)
+                    || s.through_id.as_ref().is_some_and(|id| going.contains(id))
                     || lists.into_iter().flatten().any(gone)
                     || s.needs.iter().flat_map(|n| &n.any_of).any(gone)
             })
@@ -417,12 +431,21 @@ impl Document {
             .collect();
         for id in touched {
             self.services.update(id.as_str(), |s| {
+                // Its data is needed as much as anything else, unless a need says so already.
+                for lost in s.data_on.iter().filter(|t| gone(t)) {
+                    if !s.needs.iter().any(|n| n.any_of.contains(lost)) {
+                        let mut need = Need::new([]);
+                        need.say_gone(name_of(lost).unwrap_or_default());
+                        s.needs.push(need);
+                    }
+                }
                 for list in [&mut s.runs_on, &mut s.data_on, &mut s.backup_to] {
                     list.retain(|t| !gone(t));
                 }
                 if gone_device(&s.device_id) {
                     s.device_id = None;
                 }
+                s.through_id.take_if(|id| going.contains(id));
                 mend(&mut s.needs);
             });
         }
@@ -476,7 +499,32 @@ impl Document {
 /// What stands in the notes of a need for a machine that is not in the design yet.
 const FAR: &str = "Folders on ";
 
+/// What follows, in the notes of a need, the name of something that has been deleted.
+const GONE: &str = " (gone)";
+
 impl Need {
+    /// Keeps the name of what filled it, for whoever has to find another.
+    fn say_gone(&mut self, name: &str) {
+        let name = if name.is_empty() { "Something without a name" } else { name };
+        let own = self.notes.as_deref().map(str::trim).filter(|n| !n.is_empty() && !n.ends_with(GONE));
+        self.notes = Some(match own {
+            Some(own) => format!("{own}: {name}{GONE}"),
+            None => format!("{name}{GONE}"),
+        });
+    }
+
+    /// Whether it names something that has been deleted, and nothing has taken its place.
+    pub fn is_gone(&self) -> bool {
+        self.any_of.is_empty() && self.notes.as_deref().is_some_and(|n| n.ends_with(GONE))
+    }
+
+    /// Forgets the name of what is gone, now that something else fills it.
+    pub fn is_filled_again(&mut self) {
+        let Some(words) = self.notes.as_deref().and_then(|n| n.strip_suffix(GONE)) else { return };
+        // Somebody's own words stand before the name.
+        self.notes = words.rsplit_once(": ").map(|(own, _)| own.to_owned());
+    }
+
     /// For folders of a machine that is known by its address and is not in the design.
     pub fn far(host: &str, shares: &[&str]) -> Self {
         let shares: Vec<&str> = shares.iter().copied().filter(|s| !s.is_empty()).collect();

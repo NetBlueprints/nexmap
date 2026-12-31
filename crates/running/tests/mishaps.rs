@@ -73,7 +73,7 @@ fn the_cat_takes_the_server_and_everything_on_it() {
     let step = |name: &str| tale.state.step[net.named(name).unwrap()];
     assert!(step("Power strip") < step("Home server"));
     assert!(step("Home server") < step("Films"));
-    assert!(step("Films") < step("Sam"));
+    assert!(step("DNS") < step("Kit"));
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn the_ups_holds_the_network_until_its_battery_is_empty() {
         assert!(!up(&tale, name), "{name}");
     }
     // 84 Wh over a router, a switch, a NAS, the fibre box and an access point: 115 W.
-    let minutes = net.minutes(ups, &tale.upset).unwrap();
+    let minutes = net.minutes_of(ups, net.load(ups, &tale.upset)).unwrap().minutes().unwrap();
     assert!((minutes - 84. / 115. * 60.).abs() < 0.01, "{minutes}");
     assert!(tale.runs_out(&net, 5.).is_none());
     let empty = tale.runs_out(&net, 1. + minutes * MINUTE).unwrap();
@@ -151,7 +151,7 @@ fn it_is_said_in_plain_words() {
     // Nothing has stopped yet when the cat is still on its way.
     assert_eq!(words(&net, &tale, ARRIVES * 0.5).then, "Nothing has stopped yet.");
     let woken = words(&net, &tale.mend(&net, 60.), 0.);
-    assert_eq!(woken.then, "First the study PC and the home server, and then the five services.");
+    assert_eq!(woken.then, "First the home server and the study PC, and then the five services.");
 }
 
 #[test]
@@ -301,9 +301,9 @@ fn a_name_that_somebody_gave_has_no_article() {
     ));
     let net = net(&home);
     let pulled = Mishap::Pulled(lead(&net, "Router", "Wi-Fi", false));
-    let tale = after(&net, pulled).and_cut(&net, &nexmap_running::cut::Ways::new(&home));
+    let tale = after(&net, pulled);
     let then = words(&net, &tale, 60.).then;
-    assert_eq!(then, "Five devices are cut off: the Wi-Fi, my phone, jonas phone and two more.");
+    assert_eq!(then, "Five devices are without internet: the Wi-Fi, my phone, jonas phone and two more.");
 }
 
 /// A shop where nobody has written down who works there.
@@ -323,4 +323,18 @@ fn the_things_say_who_would_notice_when_nobody_is_written_down() {
     let blocks = nexmap_running::layout::blocks(&design);
     let rooms: Vec<String> = blocks.iter().flat_map(|b| b.rooms()).map(str::to_owned).collect();
     assert!(rooms.contains(&"Shop".to_owned()) && !rooms.iter().any(|r| r.contains("Living")), "{rooms:?}");
+}
+
+#[test]
+fn a_card_terminal_is_no_till() {
+    let mut document = home();
+    let id = document.devices.iter().find(|d| d.name == "Study PC").unwrap().id.clone();
+    let sort = |document: &Document| {
+        let net = net(document);
+        net.nodes[net.named("Study PC").unwrap()].sort.clone().unwrap()
+    };
+    document.devices.update(id.as_str(), |d| d.device_type = nexmap_model::DeviceType::PointOfSale);
+    assert_eq!(sort(&document), nexmap_model::DeviceType::PointOfSale);
+    document.devices.update(id.as_str(), |d| d.look = Some("card".into()));
+    assert_eq!(sort(&document), nexmap_running::net::card_terminal());
 }

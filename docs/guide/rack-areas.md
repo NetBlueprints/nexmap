@@ -129,7 +129,7 @@ They are under **Schedules**. **This room** limits the other lists to the room o
 
 Cabinets and frames for the wall have 4 to 18 units: see [Kinds of rack](rack-gear.md#kinds-of-rack). A floor rack that goes on the wall gets a depth that is usual there, as nothing 900 mm deep hangs on one. Change it under **Depth, mm**.
 
-**The wall holds about** adds the weight of the gear to what an empty rack of that size usually weighs. Give the rack a **Weight cap** for its gear, from what its maker says and what the wall takes. The [suggestions](rack-checks.md) then say when there is too much in it. They also mention gear that is deeper than the cabinet, and gear on the rear of a cabinet that does not swing out.
+**Hangs on the wall** adds the weight of the gear to what an empty rack of that size usually weighs. Give the rack a **Weight cap** for its gear, from what its maker says and what the wall takes. The [suggestions](rack-checks.md) then say when there is too much in it. They also mention gear that is deeper than the cabinet, and gear on the rear of a cabinet that does not swing out.
 
 A wall rack hangs at its height in every view, in 3D and on every drawing you export.
 

@@ -339,7 +339,7 @@ impl Help {
                             .child(
                                 quiet(
                                     if from_store {
-                                        "There is no account, no cloud and no telemetry. NexMap connects to nothing. The Microsoft Store brings new versions."
+                                        "There is no account, no cloud and no telemetry. NexMap connects to nothing. The Microsoft Store brings new versions, often later than the download page."
                                     } else {
                                         "There is no account, no cloud and no telemetry. NexMap connects to one place only, GitHub, to look for new versions, and only if you say so."
                                     },

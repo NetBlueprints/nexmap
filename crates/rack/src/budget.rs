@@ -6,7 +6,7 @@ use crate::{
     Fleet,
     gear::{Side, figure, needs_power_cord, positive},
     placement::{Fixing, Slot, height_of},
-    power::kilowatts,
+    power::{kilos, kilowatts},
 };
 
 /// Pairs too deep to share a unit are listed up to this many per rack.
@@ -84,7 +84,7 @@ pub fn power_words(watts: f64, gear: usize, most: Option<f64>) -> String {
 
 /// The same for what it weighs.
 pub fn weight_words(kg: f64, gear: usize, most: Option<f64>) -> String {
-    against(kg, gear, most, |kg| format!("{kg:.0} kg"))
+    against(kg, gear, most, kilos)
 }
 
 fn against(sum: f64, gear: usize, most: Option<f64>, say: fn(f64) -> String) -> String {

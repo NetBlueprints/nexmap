@@ -15,6 +15,7 @@ use gpui_kit::{
 use nexmap_art::Icon;
 use nexmap_export::{
     onesheet::{self, Facts, Sheet, SheetOptions, Spot, State, Stops, Tolls, What},
+    progress::{self, Progress},
     sheet::Paper,
 };
 use nexmap_model::{Device, DeviceType, Document, Id, Link};
@@ -72,6 +73,8 @@ const NARROW: f32 = 1180.;
 const SOON: Duration = Duration::from_millis(160);
 /// Lines of things that are counted together. Past that, a list helps nobody.
 const LISTED: usize = 300;
+/// So many devices take long enough to say that it is being worked out.
+const LARGE: usize = 800;
 
 pub struct SheetView {
     session: Entity<Session>,
@@ -81,6 +84,8 @@ pub struct SheetView {
     coming: Option<u64>,
     paper: Paper,
     making: Task<()>,
+    /// Stops what is being worked out, also when this is closed.
+    work: Work,
     eye: Eye,
     /// As wide as the window.
     fits: bool,
@@ -119,6 +124,16 @@ impl Focusable for SheetView {
     }
 }
 
+/// Work that nobody waits for any more once this is gone.
+#[derive(Default)]
+struct Work(Arc<Progress>);
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
 fn work_out(document: &Document, paper: Paper) -> Made {
     let design = Arc::new(Design::new(document));
     let facts = Facts::of(document, design);
@@ -150,6 +165,7 @@ impl SheetView {
             coming: None,
             paper: Paper::A3,
             making: Task::ready(()),
+            work: Work::default(),
             eye: Eye { scale: 1., at: (ROUND, ROUND) },
             fits: true,
             size: (0., 0.),
@@ -199,13 +215,16 @@ impl SheetView {
         (self.coming, self.paper) = (Some(now), paper);
         let document = self.session.read(cx).document().clone();
         self.pictures.borrow_mut().follow(&document);
+        self.work = Work::default();
+        let watched = self.work.0.clone();
         let wait = cx.background_executor().timer(if first { Duration::ZERO } else { SOON });
         let work = cx.background_spawn(async move {
             wait.await;
-            work_out(&document, paper)
+            progress::run(&watched, || work_out(&document, paper))
         });
         self.making = cx.spawn(async move |this, cx| {
-            let made = work.await;
+            // Stopped, another is on its way.
+            let Some(made) = work.await else { return };
             let _ = this.update(cx, |this, cx| {
                 this.shown = Some(now);
                 this.coming = None;
@@ -888,7 +907,9 @@ impl SheetView {
                     State::Broken => ", asked about",
                     State::Off => ", stops",
                     State::Later(_) => ", stops later",
+                    State::Cut if stops.ask.offline.contains(&thing) => ", without internet",
                     State::Cut => ", cut off",
+                    State::Unknown => ", not known",
                     State::Before => ", was off before",
                     State::On => ", goes on",
                 };
@@ -1145,8 +1166,12 @@ impl SheetView {
                 let needs: Vec<String> = own
                     .needs
                     .iter()
-                    .filter(|n| !n.any.is_empty())
-                    .map(|n| n.any.iter().map(name).collect::<Vec<_>>().join(" or "))
+                    .filter(|n| !n.any.is_empty() && !n.suggested)
+                    .map(|n| {
+                        let all: Vec<String> = n.any.iter().map(name).collect();
+                        let words = nexmap_running::plan::need_words(&all, n.least);
+                        if n.optional { format!("{words} (goes on without)") } else { words }
+                    })
                     .collect();
                 let users: Vec<String> = design.users(thing).iter().map(name).collect();
                 let device = own.key.device().cloned();
@@ -1162,7 +1187,8 @@ impl SheetView {
                     })
                     .children(lines.into_iter().filter(|l| !l.is_empty()).map(quiet))
                     .when(!needs.is_empty(), |el| {
-                        el.child(div().pt_1().child(eyebrow("Needs", cx))).child(quiet(needs.join(", ")))
+                        el.child(div().pt_1().child(eyebrow("Needs", cx)))
+                            .child(quiet(nexmap_running::plan::need_list(&needs)))
                     })
                     .when(!users.is_empty(), |el| {
                         el.child(div().pt_1().child(eyebrow("Needed by", cx))).child(quiet(shortened(&users)))
@@ -1383,6 +1409,19 @@ impl SheetView {
                         .size_full(),
                     ),
             )
+            .when(!ready && self.session.read(cx).document().devices.len() > LARGE, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Working out the sheet"),
+                )
+            })
             .when(!self.alone && !empty && ready, |el| {
                 el.children(self.verdict(cx))
                     .children(self.card(window, cx))

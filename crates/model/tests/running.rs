@@ -413,3 +413,39 @@ fn a_password_among_the_steps_is_found_and_taken_out() {
         !clean.contains("Tr0ub4dor") && clean.contains("Open the door") && clean.contains("Ask at the desk")
     );
 }
+
+#[test]
+fn what_is_deleted_is_still_named_where_it_is_needed() {
+    let mut doc = Document::new("Office");
+    let nas = gear(&mut doc, "NAS");
+    let [licence, proxy, plain] = ["Licence server", "Proxy", "Plain"].map(|name| {
+        let made = Service::new(name);
+        let id = made.id.clone();
+        doc.services.insert(made);
+        id
+    });
+    let s = |id: &Id| Target::service(id.clone());
+    let own = Need { notes: Some("Its keys".into()), ..Need::new([s(&licence)]) };
+    let guess = Need { suggested: Some(true), ..Need::new([s(&plain)]) };
+    let mut web = Service::new("Web");
+    web.needs = vec![Need::new([s(&licence)]), own, guess];
+    web.data_on = vec![Target::device(nas.clone())];
+    web.through_id = Some(proxy.clone());
+    let web_id = web.id.clone();
+    doc.services.insert(web);
+    let mut sam = Person::new("Sam", PersonKind::Person);
+    sam.needs = vec![Need::new([s(&licence)])];
+    doc.people.insert(sam);
+    doc.remove_services(&set(&[&licence, &proxy, &plain]));
+    doc.remove_devices(&set(&[&nas]));
+    let web = doc.services.get(web_id.as_str()).unwrap();
+    let said: Vec<&str> = web.needs.iter().filter_map(|n| n.notes.as_deref()).collect();
+    assert_eq!(said, ["Licence server (gone)", "Its keys: Licence server (gone)", "NAS (gone)"]);
+    assert!(web.needs.iter().all(Need::is_gone) && web.data_on.is_empty() && web.through_id.is_none());
+    assert!(doc.people.at(0).unwrap().needs[0].is_gone());
+    // With another in its place the name goes, and one's own words stay.
+    let mut needs = web.needs.clone();
+    needs.iter_mut().for_each(Need::is_filled_again);
+    assert_eq!(needs[0].notes, None);
+    assert_eq!(needs[1].notes.as_deref(), Some("Its keys"));
+}

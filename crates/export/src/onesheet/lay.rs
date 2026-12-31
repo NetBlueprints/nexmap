@@ -880,6 +880,9 @@ impl<'a> Lay<'a> {
             && !tolls.all.is_empty()
         {
             b.text(used + 10., 9., &format!("At least that. {why}"), w - used - 10., BODY, None);
+        } else if tolls.all.len() > shown.len() && tolls.alone().is_none() {
+            let words = format!("The {} that take the most, of {}.", shown.len(), tolls.all.len());
+            b.text(used + 10., 9., &words, w - used - 10., QUIET, None);
         }
         const APART: f64 = 14.;
         let cw = ((w + APART) / shown.len() as f64 - APART).min(420.);

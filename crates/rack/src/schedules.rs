@@ -10,17 +10,18 @@ use nexmap_engine::{
         cable::{Facts, Family},
     },
 };
-use nexmap_model::{Device, DeviceType, Document, Id, PortRef, Rack, RackCable};
+use nexmap_model::{Device, DeviceType, Document, Id, Link, PortRef, PowerFeed, Rack, RackCable};
 
 use crate::{
     Fleet,
     areas::area_of,
     cabling::Lanes,
-    gear::{Feed, figure, is_pdu, is_rack_ups, kind_label, positive},
-    joining::{CableStock, facts, feed_of, small_parts},
+    gear::{Feed, feed_of_source, figure, is_pdu, is_rack_ups, positive},
+    joining::{CableStock, facts, feed_of, planned_cords, small_parts},
+    ordering,
     placement::Slot,
     power::{BOTH_FEEDS, Load, LoadState, Plug, PowerCord, RackPower, StripLoad, kilowatts, leads},
-    trace::Wiring,
+    trace::{Wiring, compare_with_diagram},
 };
 
 /// What a list covers.
@@ -172,7 +173,7 @@ pub fn cable_rows(document: &Document, scope: Scope, unit: LengthUnit) -> Vec<Ca
             to_area: called(to_area),
             vlan,
             length: cable.length_ft.map_or(String::new(), |feet| unit.number(feet)),
-            kind: known.as_ref().filter(|f| f.kind.is_some()).map_or(String::new(), Facts::words),
+            kind: known.as_ref().filter(|f| f.kind.is_some()).map_or(String::new(), Facts::words_in_list),
             family: known.as_ref().map_or(Family::Unknown, Facts::family),
             kind_said: cable.kind.is_some(),
             modules: [near, far]
@@ -258,6 +259,8 @@ pub struct PowerCordRow {
     /// The strip, or "no free outlet", or "no strip on feed B" where there is none to have one.
     pub strip: String,
     pub outlet: String,
+    /// The cable, once somebody has drawn it.
+    pub cable: Option<Id>,
     /// "drawn", "planned" where nobody has drawn it and the outlet is the one it counts as in, or
     /// "not plugged in" for the second input of a transfer switch, with the outlet to put it in.
     pub cord: &'static str,
@@ -269,6 +272,9 @@ pub struct PowerCordRow {
 pub fn power_cord_rows(document: &Document, scope: Scope) -> Vec<PowerCordRow> {
     let fleet = Fleet::new(document);
     let leads = leads(document);
+    let ends = |c: &RackCable| [&c.a_end, &c.b_end].map(|e| (e.device_id.clone(), e.iface_id.clone()));
+    let in_port: HashMap<(Id, Id), &Id> =
+        document.rack_cables.iter().flat_map(|c| ends(c).map(|end| (end, &c.id))).collect();
     let mut rows = Vec::new();
     for rack in scope.racks(&fleet) {
         let power = RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads);
@@ -317,6 +323,9 @@ pub fn power_cord_rows(document: &Document, scope: Scope) -> Vec<PowerCordRow> {
                 feed: power.feed_label(cord),
                 strip,
                 outlet,
+                cable: cord.plug.as_ref().filter(|_| cord.drawn).and_then(|plug| {
+                    in_port.get(&(plug.strip.clone(), plug.port.clone())).map(|id| (*id).clone())
+                }),
                 cord: match cord {
                     c if c.drawn => "drawn",
                     c if c.plug.is_some() => "planned",
@@ -393,6 +402,30 @@ pub fn power_source_rows(document: &Document, scope: Scope) -> Vec<PowerSourceRo
             let rating = format!("UPS · {} output", kilowatts(ups.load.rated.unwrap_or(0.)));
             add(ups.names.join(" + "), &ups.load, rating, "overloads", ups.load.feed.to_string());
         }
+        // One without a feed or a rating is there all the same, and nothing can be said of its load.
+        let is_told = |d: &Device| {
+            power.strips.iter().any(|s| s.strip == d.id) || power.ups.iter().any(|u| u.units.contains(&d.id))
+        };
+        for ups in fleet.gear_in(rack.id.as_str()).iter().filter(|d| is_rack_ups(d) && !is_told(d)) {
+            let output = positive(ups.rated_watts);
+            let status = match (&ups.power_feed, output) {
+                (None, _) => "no feed chosen",
+                (_, None) => "no rating",
+                _ => "on both feeds",
+            };
+            rows.push(PowerSourceRow {
+                rack: rack.name.clone(),
+                source: ups.name.clone(),
+                feed: match ups.power_feed {
+                    None | Some(PowerFeed::Both) => String::new(),
+                    _ => feed_of_source(ups).to_string(),
+                },
+                rating: output.map_or(String::new(), |w| format!("UPS · {} output", kilowatts(w))),
+                load: String::new(),
+                failover: String::new(),
+                status: status.into(),
+            });
+        }
     }
     rows
 }
@@ -406,6 +439,8 @@ pub struct MaterialRow {
     pub device_type: DeviceType,
     /// "Switch", "Power strip"
     pub kind: String,
+    /// What the library calls it, such as "48-port PoE switch, 4 uplinks".
+    pub known_as: String,
     /// For the whole line.
     pub watts: f64,
     pub weight_kg: f64,
@@ -414,11 +449,10 @@ pub struct MaterialRow {
 }
 
 impl MaterialRow {
-    /// Its make and model, or the kind of gear when neither is known.
+    /// Its make and model, or as much of what it is as the design says.
     pub fn name(&self) -> String {
-        let name = format!("{} {}", self.vendor, self.model);
-        let name = name.trim();
-        if name.is_empty() { self.kind.clone() } else { name.to_owned() }
+        let what = if self.model.is_empty() { &self.known_as } else { &self.model };
+        format!("{} {what}", self.vendor).trim().to_owned()
     }
 }
 
@@ -434,28 +468,77 @@ pub struct Materials {
     pub priced: usize,
     /// The modules in the ports, by name.
     pub modules: Vec<(String, usize)>,
-    /// The cables, by what they are and how long.
+    /// The cables, by what they are and how long. After those that are drawn come the power cords
+    /// that the plan counts on.
     pub cables: Vec<CableStock>,
+    /// Things of the project that stand outside what the list covers.
+    pub elsewhere: usize,
+    /// Links on the diagram without a cable behind them, which nothing here counts.
+    pub uncabled: usize,
+}
+
+impl Materials {
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty() && self.modules.is_empty() && self.cables.is_empty()
+    }
+
+    /// What is not in the list and has to be said beside it.
+    pub fn left_out(&self, scope: Scope) -> Vec<String> {
+        let place = if matches!(scope, Scope::Rack(_)) { "this rack" } else { "this room" };
+        let elsewhere = match self.elsewhere {
+            0 => None,
+            1 => Some(format!("1 thing outside {place} is not in this list.")),
+            n => Some(format!("{n} things outside {place} are not in this list.")),
+        };
+        elsewhere.into_iter().chain(self.not_cabled()).collect()
+    }
+
+    pub fn not_cabled(&self) -> Option<String> {
+        match self.uncabled {
+            0 => None,
+            1 => Some("1 link on the diagram has no cable yet, and is not counted.".to_owned()),
+            n => Some(format!("{n} links on the diagram have no cable yet, and are not counted.")),
+        }
+    }
+}
+
+/// Links that somebody drew, that stand for a cable, and that have none.
+fn uncabled(document: &Document, covered: impl Fn(&Device) -> bool) -> usize {
+    let found = compare_with_diagram(document);
+    let cabled: HashSet<&Id> = found.cabled.iter().map(|(link, _)| link).collect();
+    let is_wireless = |link: &Link| {
+        let said = link.link_type.as_deref().unwrap_or_default().to_lowercase();
+        ["wi-fi", "wifi", "wireless", "wlan", "802.11"].iter().any(|w| said.contains(w))
+    };
+    let is_here = |id: &Id| document.devices.get(id.as_str()).is_some_and(&covered);
+    let all = document.links.iter().filter(|l| l.inferred != Some(true) && !is_wireless(l));
+    all.filter(|l| !cabled.contains(&l.id) && (is_here(&l.source_id) || is_here(&l.target_id))).count()
 }
 
 /// What to buy: the gear in a rack, or every device in the project, since gear
 /// that has no place yet still has to be bought.
-pub fn bill_of_materials(document: &Document, scope: Scope) -> Materials {
-    let mut lines: BTreeMap<(&str, &str, &str, &str), MaterialRow> = BTreeMap::new();
+pub fn bill_of_materials(document: &Document, scope: Scope, unit: LengthUnit) -> Materials {
+    let mut lines: BTreeMap<(&str, String, &str, &str), MaterialRow> = BTreeMap::new();
     let mut out = Materials::default();
     let covered = |d: &&Device| match scope {
         Scope::All => true,
         _ => d.ru.is_some() && d.rack_id.as_ref().is_some_and(|r| scope.covers(document, r)),
     };
-    for device in document.devices.iter().filter(covered) {
+    let parts = || document.devices.iter().filter(|d| ordering::is_a_part(d));
+    out.elsewhere = parts().filter(|d| !covered(d)).count();
+    out.uncabled = uncabled(document, |device| covered(&device));
+    for device in parts().filter(covered) {
         let vendor = device.vendor.as_deref().unwrap_or_default().trim();
         let model = device.model.as_deref().unwrap_or_default().trim();
         let (watts, weight_kg) = (figure(device.watts), figure(device.weight_kg));
         let price = device.price_usd.filter(|p| *p == 0.).or_else(|| positive(device.price_usd));
-        let kind = kind_label(device);
-        let key = (device.device_type.as_str(), kind, vendor, model);
+        let (kind, known_as) = (ordering::kind(device), ordering::name(device));
+        // A make and a model say which it is. Without them it is told apart by all that is known.
+        let what = if model.is_empty() { &known_as } else { &kind };
+        let key = (device.device_type.as_str(), what.clone(), vendor, model);
         let line = lines.entry(key).or_insert_with(|| MaterialRow {
-            kind: kind.to_owned(),
+            kind,
+            known_as,
             quantity: 0,
             vendor: vendor.to_owned(),
             model: model.to_owned(),
@@ -477,6 +560,7 @@ pub fn bill_of_materials(document: &Document, scope: Scope) -> Materials {
     out.rows = lines.into_values().collect();
     let small = small_parts(document, |device| covered(&device));
     (out.modules, out.cables) = (small.modules.into_iter().collect(), small.cables);
+    out.cables.extend(planned_cords(document, scope, unit));
     out
 }
 
@@ -646,10 +730,149 @@ mod tests {
         taken.sort_unstable();
         taken.dedup();
         assert_eq!(taken.len(), rows.len(), "no outlet twice");
-        let list = bill_of_materials(&doc, Scope::All);
+        let list = bill_of_materials(&doc, Scope::All, LengthUnit::Metres);
         let mut kinds: Vec<(&str, usize)> = list.rows.iter().map(|r| (r.kind.as_str(), r.quantity)).collect();
         kinds.sort_unstable();
         assert_eq!(kinds, [("Power strip", 2), ("Server", 1), ("Transfer switch", 1), ("UPS", 1)]);
+    }
+
+    fn from_library(keys: &[&str]) -> Document {
+        let mut doc = document([rack("r1", 42)], [], []);
+        let mut ru = 1;
+        for key in keys {
+            let made = crate::catalogue::gear(key).unwrap();
+            crate::placement::mount_new(&mut doc, made, "r1", &made.slot(ru, made.span)).unwrap();
+            ru += made.span;
+        }
+        doc
+    }
+
+    /// Whoever orders from the list has to know which switch and which panel it is.
+    #[test]
+    fn every_line_has_a_name_that_can_be_ordered() {
+        let keys = ["sw-48-up", "sw-24", "cable-mgr", "cable-mgr", "cable-mgr-2u", "blank", "server-2u"];
+        let mut doc = from_library(&keys);
+        let wall = |n: usize| Device {
+            name: format!("Outlet {n:02}"),
+            look: Some("wall".into()),
+            ..device(&format!("o{n}"), Generic)
+        };
+        doc.devices.extend([wall(1), wall(2)]);
+        doc.devices.extend([device("isp", Isp), device("vm", Vm)]);
+        // Ports of its own make it no unit of the library any more.
+        doc.devices.insert(with_ports(racked("own", Switch, 30, 1), 5));
+        doc.devices
+            .insert(Device { vendor: Some("Cisco".into()), ..with_ports(racked("c", Switch, 31, 1), 5) });
+        let list = bill_of_materials(&doc, Scope::All, LengthUnit::Metres);
+        let mut lines: Vec<(usize, String)> = list.rows.iter().map(|r| (r.quantity, r.name())).collect();
+        lines.sort_by(|a, b| a.1.cmp(&b.1));
+        let want = [
+            (1, "24-port switch"),
+            (1, "48-port PoE switch, 4 uplinks"),
+            (1, "Blanking panel (1U)"),
+            (2, "Cable manager (1U)"),
+            (1, "Cable manager (2U)"),
+            (1, "Cisco Switch, 5 ports, 1U"),
+            (2, "Outlet"),
+            (1, "Server (2U)"),
+            (1, "Switch, 5 ports, 1U"),
+        ];
+        assert_eq!(lines, want.map(|(n, name)| (n, name.to_owned())));
+        assert_eq!(list.quantity, 11, "the provider and what runs on a machine are no parts");
+    }
+
+    /// A unit is known again by its shape, and one that could be two is called by what is certain.
+    #[test]
+    fn the_whole_library_has_its_own_names() {
+        for gear in crate::catalogue::GEAR.iter() {
+            let mut unit = gear.device("x", "l".into());
+            (unit.rack_id, unit.ru) = (Some("r1".into()), Some(1));
+            let name = crate::ordering::name(&unit);
+            assert!(!name.contains("Node") && name != "Switch" && name != "Server", "{}: {name}", gear.key);
+            assert!(name.starts_with(gear.label) || name.contains(crate::ordering::kind(&unit).as_str()));
+        }
+    }
+
+    /// The cords that the plan counts on have to be bought as well. Once one is drawn it is in
+    /// the other line, and never in both.
+    #[test]
+    fn cords_that_nobody_has_drawn_are_lines_of_their_own() {
+        let mut doc = from_library(&["pdu-1u", "server-1u", "server-1u"]);
+        let count = |doc: &Document, scope| {
+            let list = bill_of_materials(doc, scope, LengthUnit::Metres);
+            let sum = |planned: bool| {
+                let own = list.cables.iter().filter(|c| c.planned == planned && c.family == Family::Power);
+                own.map(|c| c.count).sum::<usize>()
+            };
+            (sum(false), sum(true))
+        };
+        let rows = power_cord_rows(&doc, Scope::All);
+        let all = rows.len();
+        assert!(all >= 2 && rows.iter().all(|r| r.cord != "drawn"), "{rows:?}");
+        assert_eq!(count(&doc, Scope::All), (0, all));
+        assert_eq!(count(&doc, Scope::Rack("r1")), (0, all));
+        let strip = doc.devices.iter().find(|d| is_pdu(d)).unwrap();
+        let server = doc.devices.iter().find(|d| d.device_type == Server).unwrap();
+        let inlet = server.ports_of(&crate::parts::supplies_of(server)[0].part.id).next().unwrap();
+        let outlet = strip.interfaces.iter().find(|p| p.name == rows[0].outlet).unwrap();
+        let end = |d: &Device, p: &nexmap_model::Interface| PortRef {
+            device_id: d.id.clone(),
+            iface_id: p.id.clone(),
+        };
+        let (a, b) = (end(server, inlet), end(strip, outlet));
+        let before = bill_of_materials(&doc, Scope::All, LengthUnit::Metres).cables;
+        let id = crate::cabling::connect(&mut doc, a, b, "#000", LengthUnit::Metres).unwrap();
+        assert_eq!(count(&doc, Scope::All), (1, all - 1));
+        // It stays the same cord, with the same length.
+        let list = bill_of_materials(&doc, Scope::All, LengthUnit::Metres).cables;
+        let drawn = list.iter().find(|c| !c.planned).unwrap();
+        assert!(
+            before.iter().any(|c| (&c.name, c.length_ft) == (&drawn.name, drawn.length_ft)),
+            "{before:?}"
+        );
+        assert_eq!(
+            power_cord_rows(&doc, Scope::All).iter().filter(|r| r.cable == Some(id.clone())).count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_list_says_what_is_not_in_it() {
+        let mut doc = from_library(&["sw-24"]);
+        doc.devices.extend([device("ap", AccessPoint), device("cam", Camera)]);
+        let switch = doc.devices.iter().find(|d| d.device_type == Switch).unwrap().id.clone();
+        doc.links.extend([link("1", switch.as_str(), "ap"), link("2", switch.as_str(), "cam")]);
+        doc.links.insert(Link { link_type: Some("Wi-Fi".into()), ..link("3", "ap", "cam") });
+        let one = bill_of_materials(&doc, Scope::Rack("r1"), LengthUnit::Metres);
+        assert_eq!((one.quantity, one.elsewhere, one.uncabled), (1, 2, 2));
+        assert_eq!(
+            one.left_out(Scope::Rack("r1")),
+            [
+                "2 things outside this rack are not in this list.",
+                "2 links on the diagram have no cable yet, and are not counted."
+            ]
+        );
+        doc.racks.remove("r1");
+        let all = bill_of_materials(&doc, Scope::All, LengthUnit::Metres);
+        assert_eq!((all.quantity, all.elsewhere, all.uncabled), (3, 0, 2), "also without a rack");
+    }
+
+    /// One that nobody gave a feed or a rating is a UPS all the same.
+    #[test]
+    fn every_ups_is_among_the_strips() {
+        let mut doc = from_library(&["ups", "pdu-1u"]);
+        let ups = doc.devices.iter().find(|d| is_rack_ups(d)).unwrap().id.clone();
+        for (feed, watts, status) in [
+            (None, Some(3000.), "no feed chosen"),
+            (Some(PowerFeed::A), None, "no rating"),
+            (Some(PowerFeed::Both), Some(3000.), "on both feeds"),
+            (Some(PowerFeed::A), Some(3000.), "fine"),
+        ] {
+            doc.devices.update(ups.as_str(), |d| (d.power_feed, d.rated_watts) = (feed, watts));
+            let rows = power_source_rows(&doc, Scope::All);
+            assert_eq!(rows.len(), 2, "{rows:?}");
+            assert_eq!(rows.last().unwrap().status, status);
+        }
     }
 
     #[test]
@@ -669,10 +892,10 @@ mod tests {
             loose,
         ];
         let doc = document([rack("r1", 9)], gear, []);
-        let all = bill_of_materials(&doc, Scope::All);
+        let all = bill_of_materials(&doc, Scope::All, LengthUnit::Metres);
         let lines: Vec<_> = all.rows.iter().map(|r| (r.name(), r.quantity, r.price_usd)).collect();
         assert_eq!(lines, [("X".into(), 2, Some(30.)), ("Y".into(), 2, None), ("Switch".into(), 1, None)]);
         assert_eq!((all.quantity, all.priced, all.price_usd, all.watts), (5, 3, 35., 400.));
-        assert_eq!(bill_of_materials(&doc, Scope::Rack("r1")).quantity, 4);
+        assert_eq!(bill_of_materials(&doc, Scope::Rack("r1"), LengthUnit::Metres).quantity, 4);
     }
 }

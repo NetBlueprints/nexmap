@@ -28,12 +28,11 @@ use nexmap_model::{Document, Id};
 
 use nexmap_rack::solid::Room;
 use nexmap_running::{
-    cut::Ways,
     guests,
     layout::{Block, blocks, key_of, set_out},
     net::{Kind, Net},
     page::{Edge, Shape, Tone as Hue, stroke, through},
-    plan::{Design, Key, plug},
+    plan::{Design, Key, add_cord, plug},
     scene::{Cable, Scene},
     tale::{Mishap, Tale, advice, words},
 };
@@ -82,7 +81,6 @@ pub struct Rooms {
     at: usize,
     /// As the design says, or as somebody tries it.
     net: Rc<Net>,
-    ways: Rc<Ways>,
     /// Drawn for a look at the whole, and for a close one, which is made when it is needed.
     pub(super) scene: Rc<Scene>,
     fine: Option<Rc<Scene>>,
@@ -154,7 +152,6 @@ impl Rooms {
             tale: Rc::new(Tale::calm(&net)),
             scene: Rc::new(Scene::new(&Document::new(""), &net, &Room::default(), Default::default(), false)),
             net: Rc::new(net),
-            ways: Rc::new(Ways::new(&Document::new(""))),
             fine: None,
             outlines: RefCell::default(),
             since: now,
@@ -240,7 +237,6 @@ impl Rooms {
         let setting =
             self.blocks.get(self.at).map(|b| set_out(&self.design, b, &self.room)).unwrap_or_default();
         self.scene = Rc::new(Scene::new(document, &self.net, &self.room, setting, false));
-        self.ways = Rc::new(Ways::new(document));
         self.tale = Rc::new(Tale::calm(&self.net));
         (self.fine, self.hover, self.tried) = (None, None, None);
         self.kept.borrow_mut().clear();
@@ -329,8 +325,7 @@ impl Rooms {
     pub(super) fn happen(&mut self, mishap: Mishap, cx: &mut Context<Self>) {
         let clock = self.clock();
         self.untry();
-        self.tale =
-            Rc::new(Tale::happen(&self.net, mishap, clock, &self.tale).and_cut(&self.net, &self.ways));
+        self.tale = Rc::new(Tale::happen(&self.net, mishap, clock, &self.tale));
         self.start();
         self.say(
             match mishap {
@@ -375,7 +370,7 @@ impl Rooms {
         // With all that is pulled out, however many cables that are.
         let mut calm = Tale::calm(&self.net);
         (calm.mishap, calm.upset.pulled) = (self.tale.mishap, self.tale.upset.pulled.clone());
-        self.tale = Rc::new(Tale::happen(&self.net, mishap, 0., &calm).and_cut(&self.net, &self.ways));
+        self.tale = Rc::new(Tale::happen(&self.net, mishap, 0., &calm));
         self.start();
         self.say(Sound::Connect, cx);
         cx.notify();
@@ -388,8 +383,11 @@ impl Rooms {
         let (Some(device), Some(to)) = (of(device), of(to)) else { return };
         self.session.update(cx, |session, cx| {
             session.edit("Plug it in elsewhere", cx, |d| {
-                // Refused only in a circle, which was never offered.
-                let _ = plug(d, &device, Some(&to));
+                // One with several cords and none in the wall gets another. A circle is refused, and
+                // was never offered.
+                if plug(d, &device, Some(&to)).is_err() {
+                    let _ = add_cord(d, &device, Some(&to));
+                }
             });
         });
         self.say(Sound::Connect, cx);
@@ -445,7 +443,8 @@ impl Rooms {
             }
         }
         if next.is_none()
-            && self.tale.batteries.iter().any(|b| {
+            // Of one of which nobody knows the time, no minute can be told.
+            && self.tale.batteries.iter().filter(|b| b.1.is_finite()).any(|b| {
                 // Every fifth minute, and each of the last three.
                 let left = |t: f32| self.tale.left(b.0, t).map_or(0, |m| m.ceil() as u32);
                 let (before, now) = (left(self.heard), left(clock));
@@ -461,7 +460,7 @@ impl Rooms {
         if self.frozen.is_none()
             && let Some(tale) = self.tale.runs_out(&self.net, clock)
         {
-            self.tale = Rc::new(tale.and_cut(&self.net, &self.ways));
+            self.tale = Rc::new(tale);
             self.start();
             cx.notify();
         }
@@ -688,7 +687,7 @@ impl Rooms {
         }
         // Others that were pulled stay out.
         let Some(tale) = self.tale.plug_in(&self.net, &back, self.clock()) else { return self.mend(cx) };
-        self.tale = Rc::new(tale.and_cut(&self.net, &self.ways));
+        self.tale = Rc::new(tale);
         self.start();
         self.say(Sound::Connect, cx);
         cx.notify();
@@ -1127,7 +1126,11 @@ impl Rooms {
                             if on {
                                 who.content.clone()
                             } else if is_cut {
-                                " cannot reach the rest".into()
+                                if self.tale.cut.is_empty() {
+                                    " has no internet".into()
+                                } else {
+                                    " cannot reach the rest".into()
+                                }
                             } else {
                                 lost(i)
                             }

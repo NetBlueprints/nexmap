@@ -1365,9 +1365,8 @@ impl Table {
                 self.short(row, Field::Label),
             ];
             let about = about.into_iter().flatten().collect::<Vec<_>>().join(" · ");
-            // What the ports tell needs no saying, and follows them when they change.
-            let told = cable::kind_between(a, b, length.map(|f| f * cable::FOOT));
-            let kind = said.filter(|k| told.as_ref() != Some(k));
+            // It is what somebody has or buys, whatever length or ports it gets later.
+            let kind = said;
             let [a_end, b_end] = pair;
             let new = RackCable {
                 label: self.short(row, Field::Label),

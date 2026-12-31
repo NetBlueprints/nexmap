@@ -532,28 +532,43 @@ fn one_number_for_one_device() {
             // The foot, and what one is told who presses it.
             let asked = Stops::new(&made.facts, &[made.facts.design.things[toll.thing].key.clone()]).unwrap();
             let (now, later, _) = asked.ask.count(&made.facts.design);
-            assert_eq!((toll.services, toll.cut), (now + later, asked.ask.cut.len()), "{name}: the foot");
+            assert_eq!(
+                (toll.how.services, toll.how.lost),
+                (now + later, asked.ask.carries(&made.facts.design).lost),
+                "{name}: the foot"
+            );
             let dark = asked.ask.dark(&made.facts.design);
-            assert_eq!(toll.dark, dark, "{name}: the foot and the Plan");
+            assert_eq!(toll.how.dark, dark, "{name}: the foot and the Plan");
             let said = toll.count_words();
-            assert_eq!(said.contains("stop"), now + later + dark > 0 || toll.cut == 0, "{name}: {said}");
-            assert_eq!(said.contains("cut off"), toll.cut > 0, "{name}: {said}");
+            assert_eq!(said.contains("stop"), now + later + dark > 0 || toll.how.lost == 0, "{name}: {said}");
+            assert_eq!(
+                ["cut off", "internet", "lose"].iter().any(|w| said.contains(w)),
+                toll.how.lost > 0,
+                "{name}: {said}"
+            );
             // What takes no other gear with it is a question of the cables alone.
             let dark = |g: &read::Gear| g.id != *id && g.thing.is_some_and(|t| asked.ask.end(t) <= 0.);
             if !made.facts.gear.iter().any(dark) {
-                assert_eq!(toll.cut, lost, "{name}: the sheet and the stress test");
+                assert_eq!(toll.how.lost, lost, "{name}: the sheet and the stress test");
             }
             assert_eq!(points.get(id).copied().unwrap_or(0), lost, "{name}: Health and the stress test");
             // And the card that is called by it.
             for (part, count) in made.facts.parts.iter().zip(&made.tolls.parts) {
                 if part.head.is_some_and(|h| made.facts.gear[h].id == *id) {
-                    assert_eq!((toll.services, toll.cut), *count, "{name}: the card of {}", part.name);
+                    assert_eq!(
+                        (toll.how.services, toll.how.lost),
+                        *count,
+                        "{name}: the card of {}",
+                        part.name
+                    );
                 }
             }
         }
     }
     let made = laid(&shop, Paper::A4);
-    assert_eq!((made.tolls.all[0].cut, made.tolls.all[0].words.as_str()), (7, "Everything else here."));
+    // The phone and its access point still have each other.
+    let most = &made.tolls.all[0];
+    assert_eq!((most.how.lost, most.words.as_str()), (7, "Everything else here."));
 }
 
 #[test]
@@ -791,7 +806,7 @@ fn what_is_on_a_battery_is_the_same_on_the_sheet_as_in_the_racks() {
         )
     };
     let (rows, words) = read(&document);
-    assert!(rows.is_empty() && words.contains(nothing), "{rows:?} {words}");
+    assert!(rows == [""] && words.contains(nothing), "{rows:?} {words}");
     document.devices.update("battery", |d| d.power_feed = Some(PowerFeed::A));
     let (rows, words) = read(&document);
     assert!(rows.len() == 1 && rows[0].starts_with("0.20 kW"), "{rows:?}");

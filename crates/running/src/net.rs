@@ -1,20 +1,29 @@
 //! What hangs on what, and what stops when something fails, read from the design: its gear
 //! and how that is plugged in and cabled, its services and what they need, and its people.
 //!
-//! What the design does not say is never taken for a fault. A service whose place nobody
-//! has given goes on, and a need that cannot be met even while everything works says more
-//! about the design than about the network: it is listed in [`Net::unclear`].
+//! What the design does not say is never taken for a fault, and never for certain either: see
+//! [`World`]. A need that is met by nothing that is drawn, even while everything works, is listed
+//! in [`Net::unclear`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use nexmap_art::Look;
-use nexmap_model::{DeviceType, Document, Id};
-use nexmap_rack::gear::{is_pdu, needs_power_cord};
+use nexmap_model::{DeviceType, Document, Id, Lifecycle};
+use nexmap_rack::{
+    gear::{is_pdu, needs_power_cord},
+    power::strip_rating,
+};
 
-use crate::services::look_of_kind;
+use crate::{lasts::Lasts, services::look_of_kind};
 
 mod busy;
+mod reach;
 mod read;
+mod solve;
+
+pub(crate) use reach::Fallen;
+use solve::Calm;
+pub use solve::{Doubt, Load, Root, State, World};
 
 /// Something that runs, as it is drawn.
 #[derive(Clone, Debug)]
@@ -51,11 +60,12 @@ pub enum Kind {
     /// Gives power on, and has none of its own.
     Strip,
     Ups {
-        /// What its battery holds.
-        watt_hours: f32,
+        /// What its battery holds, where that is written down.
+        watt_hours: Option<f32>,
     },
     Gear {
-        watts: f32,
+        /// What it draws, where that is written down.
+        watts: Option<f32>,
         /// Runs on by itself, as a laptop does, or has no plug at all.
         own_battery: bool,
     },
@@ -63,6 +73,17 @@ pub enum Kind {
     Service(usize),
     /// By its place in [`Net::people`].
     Person(usize),
+}
+
+/// What a card terminal is counted as. Files keep it as a till, which it stands beside.
+pub fn card_terminal() -> DeviceType {
+    DeviceType::Other("card terminal".into())
+}
+
+/// What a device is, as somebody says it who counts what there is.
+pub fn sort_of(device: &nexmap_model::Device) -> DeviceType {
+    let is_card = device.device_type == DeviceType::PointOfSale && device.look.as_deref() == Some("card");
+    if is_card { card_terminal() } else { device.device_type.clone() }
 }
 
 #[derive(Clone, Debug)]
@@ -94,8 +115,26 @@ enum Goal {
     Device(usize),
     Service(usize),
     Outside,
-    /// There, and nobody has drawn how it is reached. It has to work, and no more is known.
-    Apart(usize),
+}
+
+/// Whether something is there yet, or still.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Status {
+    #[default]
+    InUse,
+    Planned,
+    /// Out of use for good. It neither runs nor helps.
+    Out,
+}
+
+impl From<Option<&Lifecycle>> for Status {
+    fn from(status: Option<&Lifecycle>) -> Self {
+        match status {
+            Some(Lifecycle::Planned) => Self::Planned,
+            Some(Lifecycle::Decommissioned) => Self::Out,
+            _ => Self::InUse,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -104,18 +143,6 @@ struct Want {
     least: usize,
     /// It goes on without.
     optional: bool,
-}
-
-/// Where something is for the network.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Root {
-    Device(usize),
-    /// On the internet.
-    Outside,
-    /// Nobody has said. It is taken to be reached.
-    Unknown,
-    /// Everything it was on has stopped.
-    Gone,
 }
 
 /// Everything, and what it hangs on.
@@ -133,24 +160,56 @@ pub struct Net {
     /// Who needs something that they do not reach even now, as far as the design says, by
     /// their node and the need.
     pub unclear: Vec<(usize, Id)>,
+    /// By node.
+    pub status: Vec<Status>,
+    has_planned: bool,
     by_device: HashMap<Id, usize>,
     by_service: HashMap<Id, usize>,
-    /// By node: what it runs on, or the devices somebody is at. The first that works counts.
+    /// By node: what it runs on, or the devices somebody is at. Any that works will do.
     hosts: Vec<Vec<usize>>,
-    /// It can also run on the internet.
-    outside: Vec<bool>,
+    /// It can also run on the internet, which is so far down among its hosts.
+    outside: Vec<Option<usize>>,
+    /// Every place that a service can be at, the usual one first.
+    first: Vec<Vec<Root>>,
+    /// What people open a service through.
+    through: Vec<Option<usize>>,
     wants: Vec<Vec<Want>>,
     /// How many of its supplies each node needs.
     supplies: Vec<usize>,
     /// The service that a device of the diagram is.
     twin: HashMap<usize, usize>,
     lines: Vec<usize>,
+    /// The ways out of the network, as Health has them.
+    exits: Vec<usize>,
     /// Services and people, each after what it runs on.
     order: Vec<usize>,
     /// Power leads by the node they feed.
     feeds: Vec<Vec<usize>>,
+    /// The same leads by the node that gives the power.
+    gives: Vec<Vec<usize>>,
+    /// By node, the leads that join it to others over the network.
+    wires: Vec<Vec<usize>>,
+    /// Devices in use that are counted as those of the design.
+    ours: Vec<usize>,
+    /// What gives power to anything.
+    givers: Vec<usize>,
+    /// What needs something, or has more than one supply.
+    spare: Vec<usize>,
     /// By node, the nodes to look at again when it stops.
     leaning: Vec<Vec<usize>>,
+    /// Links that are drawn while the racks have both ends cabled to something else, and the
+    /// leads that these are.
+    only_drawn: HashSet<Id>,
+    doubtful: HashSet<usize>,
+    /// For a cable in the racks, the links of the diagram that it is.
+    drawn_as: HashMap<Id, Vec<Id>>,
+    /// The watts that a UPS or a strip can carry, where that is written down.
+    rated: Vec<(usize, f32)>,
+    /// How everything is before anything happens, in each world.
+    calm: Vec<Calm>,
+    is_settled: bool,
+    /// Something is not written down that an answer could hang on.
+    pub(crate) is_open: bool,
 }
 
 /// What is wrong at the moment.
@@ -160,6 +219,11 @@ pub struct Upset {
     pub pulled: HashSet<usize>,
     /// Batteries that have run out.
     pub empty: HashSet<usize>,
+    /// What gave out because too much was on it.
+    pub tripped: HashSet<usize>,
+    /// The internet itself is gone, and not only a line to it.
+    pub no_internet: bool,
+    pub world: World,
 }
 
 impl Upset {
@@ -167,63 +231,6 @@ impl Upset {
         self.broken.is_empty() && self.pulled.is_empty()
     }
 }
-
-/// Which nodes work, after how many steps each of the others stopped, and what it missed.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct State {
-    pub up: Vec<bool>,
-    pub step: Vec<usize>,
-    /// The nearest thing that each one that stopped had to have.
-    pub because: Vec<Option<usize>>,
-}
-
-impl State {
-    /// Everything works. How a design is before anything happens is [`Net::rest`].
-    fn rest(nodes: usize) -> Self {
-        Self { up: vec![true; nodes], step: vec![0; nodes], because: vec![None; nodes] }
-    }
-
-    fn on(&self, node: usize) -> bool {
-        self.up.get(node).copied().unwrap_or(false)
-    }
-}
-
-/// What is joined to what over the network at one moment, and where everything is.
-struct Reach {
-    group: Vec<u32>,
-    /// The groups with a line to the outside.
-    outside: HashSet<u32>,
-    root: Vec<Root>,
-}
-
-impl Reach {
-    fn joined(&self, a: Root, b: Root) -> bool {
-        let group = |n: usize| self.group.get(n).copied().unwrap_or(u32::MAX);
-        match (a, b) {
-            (Root::Unknown | Root::Gone, _) | (_, Root::Unknown | Root::Gone) => true,
-            (Root::Outside, Root::Outside) => true,
-            (Root::Device(a), Root::Device(b)) => a == b || group(a) == group(b),
-            (Root::Device(n), Root::Outside) | (Root::Outside, Root::Device(n)) => {
-                self.outside.contains(&group(n))
-            }
-        }
-    }
-}
-
-/// Joins the groups of two things, and halves the way to the first of each.
-fn first_of(group: &mut [u32], mut at: usize) -> usize {
-    while let Some(up) = group.get(at).copied()
-        && up as usize != at
-    {
-        let above = group.get(up as usize).copied().unwrap_or(up);
-        group[at] = above;
-        at = above as usize;
-    }
-    at
-}
-
-/// What a small tower UPS and one in a rack hold, to a volt-ampere of their size.
-const WATT_HOURS: f32 = 84.;
 
 /// Whether a kind of device has no plug: it has a battery, or it is no box at all.
 fn has_no_plug(kind: &DeviceType) -> bool {
@@ -267,6 +274,7 @@ impl Net {
     pub fn new(document: &Document) -> Self {
         let mut net = Self::default();
         net.nodes.push(Node { name: "The mains".into(), kind: Kind::Mains, device: None, sort: None });
+        net.status.push(Status::InUse);
         // Some draw the internet as a cloud, and nothing else.
         let has_line = document.devices.iter().any(|d| d.device_type == DeviceType::Isp);
         for device in document.devices.iter() {
@@ -283,15 +291,21 @@ impl Net {
                     continue;
                 }
                 DeviceType::Ups => {
-                    let rated = device.rated_watts.unwrap_or(700.) as f32;
-                    let held = device.battery_wh.filter(|wh| *wh > 0.).map(|wh| wh as f32);
-                    Kind::Ups { watt_hours: held.unwrap_or(WATT_HOURS * (rated / 700.).max(0.2)) }
+                    let held = device.battery_wh.filter(|wh| *wh > 0.);
+                    Kind::Ups { watt_hours: held.map(|wh| wh.min(1e9) as f32) }
                 }
                 _ => Kind::Gear {
-                    watts: device.watts.unwrap_or(0.).clamp(0., 1e6) as f32,
+                    watts: device.watts.map(|w| w.clamp(0., 1e6) as f32),
                     own_battery: has_no_plug(&device.device_type),
                 },
             };
+            let rated = match kind {
+                Kind::Strip => strip_rating(device),
+                Kind::Ups { .. } => device.rated_watts.filter(|w| *w > 0.),
+                _ => None,
+            };
+            net.rated.extend(rated.map(|w| (net.nodes.len(), w as f32)));
+            net.status.push(device.status.as_ref().into());
             net.by_device.insert(device.id.clone(), net.nodes.len());
             if kind == Kind::Line {
                 net.lines.push(net.nodes.len());
@@ -300,13 +314,14 @@ impl Net {
                 name: device.name.clone(),
                 kind,
                 device: Some(device.id.clone()),
-                sort: Some(device.device_type.clone()),
+                sort: Some(sort_of(device)),
             });
         }
         let running = nexmap_model::Running::new(document);
         for service in document.services.iter() {
             let node = net.nodes.len();
             net.by_service.insert(service.id.clone(), node);
+            net.status.push(service.status.as_ref().into());
             net.nodes.push(Node {
                 name: service.name.clone(),
                 kind: Kind::Service(net.services.len()),
@@ -324,6 +339,7 @@ impl Net {
         }
         for person in document.people.iter() {
             let node = net.nodes.len();
+            net.status.push(Status::InUse);
             net.nodes.push(Node {
                 name: person.name.clone(),
                 kind: Kind::Person(net.people.len()),
@@ -339,6 +355,7 @@ impl Net {
                 content: String::new(),
             });
         }
+        net.has_planned = net.status.contains(&Status::Planned);
         net.supplies = vec![1; net.nodes.len()];
         let wires = net.data(document);
         net.power(document, &wires);
@@ -349,10 +366,13 @@ impl Net {
         let mut seen = HashSet::new();
         net.leads.retain(|lead| seen.insert(lead.clone()));
         net.without_circles();
+        net.find_doubtful();
+        net.find_exits(document);
         net.running(document);
         net.lean();
-        net.settle(document);
-        net.rest = net.solve(&Upset::default());
+        net.settle();
+        net.find_open();
+        net.find_unclear(document);
         net.busy(document);
         net
     }
@@ -390,9 +410,16 @@ impl Net {
     fn lean(&mut self) {
         let count = self.nodes.len();
         self.feeds = vec![Vec::new(); count];
+        self.gives = vec![Vec::new(); count];
         self.leaning = vec![Vec::new(); count];
+        self.wires = vec![Vec::new(); count];
+        for (i, lead) in self.leads.iter().enumerate().filter(|(_, l)| !l.power) {
+            self.wires[lead.from].push(i);
+            self.wires[lead.to].push(i);
+        }
         for (i, lead) in self.leads.iter().enumerate().filter(|(_, l)| l.power) {
             self.feeds[lead.to].push(i);
+            self.gives[lead.from].push(i);
             self.leaning[lead.from].push(lead.to);
         }
         for own in 0..count {
@@ -400,21 +427,27 @@ impl Net {
                 self.leaning[*host].push(own);
             }
             for goal in self.wants[own].iter().flat_map(|w| &w.any) {
-                if let Goal::Device(n) | Goal::Service(n) | Goal::Apart(n) = goal {
+                if let Goal::Device(n) | Goal::Service(n) = goal {
                     self.leaning[*n].push(own);
+                    if let Some(door) = self.through[*n] {
+                        self.leaning[door].push(own);
+                    }
                 }
             }
         }
         for (device, own) in &self.twin {
             self.leaning[*own].push(*device);
         }
+        self.ours = (0..count).filter(|n| self.is_ours(*n)).collect();
+        self.givers = (0..count).filter(|n| !self.gives[*n].is_empty()).collect();
+        let is_spare = |n: &usize| !self.wants[*n].is_empty() || self.feeds[*n].len() > 1;
+        self.spare = (0..count).filter(is_spare).collect();
     }
 
-    /// What is joined at one moment.
     /// Devices that people use and that work, and have lost their way to the internet.
     pub fn offline(&self, state: &State, upset: &Upset) -> Vec<usize> {
-        let now = self.reach(state, upset);
-        let before = self.reach(&self.rest, &Upset::default());
+        let now = self.groups(state, upset);
+        let before = &self.calm[0].groups;
         let is_used = |n: &Node| {
             use DeviceType::*;
             n.sort.as_ref().is_some_and(|k| {
@@ -434,235 +467,137 @@ impl Net {
                         | VideoRecorder
                         | Server
                         | Nas
-                )
+                ) || *k == card_terminal()
             })
         };
-        let lost = |i: &usize| {
-            let own = Root::Device(*i);
-            state.on(*i) && before.joined(own, Root::Outside) && !now.joined(own, Root::Outside)
-        };
+        let lost = |i: &usize| state.on(*i) && before.is_out(*i) && !now.is_out(*i);
         self.nodes.iter().enumerate().filter(|(_, n)| is_used(n)).map(|(i, _)| i).filter(lost).collect()
     }
 
-    fn reach(&self, state: &State, upset: &Upset) -> Reach {
-        let mut group: Vec<u32> = (0..self.nodes.len() as u32).collect();
-        for (i, lead) in self.leads.iter().enumerate().filter(|(_, l)| !l.power) {
-            if state.on(lead.from) && state.on(lead.to) && !upset.pulled.contains(&i) {
-                let (a, b) = (first_of(&mut group, lead.from), first_of(&mut group, lead.to));
-                group[a.max(b)] = a.min(b) as u32;
-            }
-        }
-        for at in 0..group.len() {
-            group[at] = first_of(&mut group, at) as u32;
-        }
-        let outside = self.lines.iter().filter(|l| state.on(**l)).map(|l| group[*l]).collect();
-        let mut reach = Reach { group, outside, root: Vec::new() };
-        self.place(state, &mut reach);
-        reach
-    }
-
-    /// Finds where everything is at one moment. Whether that has changed.
-    fn place(&self, state: &State, reach: &mut Reach) -> bool {
-        let mut root: Vec<Root> = (0..self.nodes.len()).map(Root::Device).collect();
-        for own in &self.order {
-            let hosts = &self.hosts[*own];
-            root[*own] = match hosts.iter().find(|h| state.on(**h)) {
-                Some(host) => root[*host],
-                None if self.outside[*own] => Root::Outside,
-                None if hosts.is_empty() => Root::Unknown,
-                None => Root::Gone,
-            };
-        }
-        let changed = root != reach.root;
-        reach.root = root;
-        changed
-    }
-
-    fn is_met(&self, own: usize, goal: Goal, state: &State, reach: &Reach) -> bool {
-        let root = |n: usize| reach.root.get(n).copied().unwrap_or(Root::Unknown);
-        match goal {
-            Goal::Apart(n) => state.on(n),
-            Goal::Device(n) => state.on(n) && reach.joined(root(own), Root::Device(n)),
-            // With its machine gone, the service goes first, and is what is missed.
-            Goal::Service(n) => state.on(n) && reach.joined(root(own), root(n)),
-            Goal::Outside => !self.lines.is_empty() && reach.joined(root(own), Root::Outside),
-        }
-    }
-
-    /// Whether a node still works, and if not, what it missed.
-    fn stands(&self, node: usize, state: &State, upset: &Upset, reach: &Reach) -> Result<(), Option<usize>> {
-        if upset.broken.contains(&node) || self.dark.contains(&node) {
-            return Err(None);
-        }
-        let powered = || {
-            let live = |i: &&usize| !upset.pulled.contains(i) && state.on(self.leads[**i].from);
-            let feeds = &self.feeds[node];
-            if feeds.iter().filter(live).count() >= self.supplies[node] {
-                return Ok(());
-            }
-            Err(feeds.iter().find(|i| !live(i)).map(|i| self.leads[*i].from))
-        };
-        match &self.nodes[node].kind {
-            Kind::Mains | Kind::Line => Ok(()),
-            Kind::Strip => powered(),
-            Kind::Ups { .. } if !upset.empty.contains(&node) => Ok(()),
-            Kind::Ups { .. } => powered(),
-            Kind::Gear { own_battery, .. } => match self.twin.get(&node) {
-                Some(own) if state.on(*own) => Ok(()),
-                Some(own) => Err(Some(*own)),
-                None if *own_battery => Ok(()),
-                None => powered(),
-            },
-            Kind::Service(_) | Kind::Person(_) => {
-                let hosts = &self.hosts[node];
-                if !hosts.is_empty() && !self.outside[node] && !hosts.iter().any(|h| state.on(*h)) {
-                    return Err(hosts.first().copied());
-                }
-                for want in self.wants[node].iter().filter(|w| !w.optional) {
-                    self.has(node, want, state, reach)?;
-                }
-                Ok(())
-            }
-        }
-    }
-
-    fn has(&self, node: usize, want: &Want, state: &State, reach: &Reach) -> Result<(), Option<usize>> {
-        let met = |goal: &&Goal| self.is_met(node, **goal, state, reach);
-        if want.any.iter().filter(met).count() >= want.least {
-            return Ok(());
-        }
-        Err(want.any.iter().find(|g| !met(g)).and_then(|goal| match goal {
-            Goal::Device(n) | Goal::Service(n) | Goal::Apart(n) => Some(*n),
-            Goal::Outside => self.lines.first().copied(),
-        }))
-    }
-
-    /// Lets trouble run its course, a step at a time, so that the order things stop in is
-    /// the order they really would.
-    pub fn solve(&self, upset: &Upset) -> State {
-        let n = self.nodes.len();
-        let mut state = State::rest(n);
-        let mut reach = self.reach(&state, upset);
-        let mut look: Vec<usize> = (0..n).collect();
-        // Nothing comes back within one run, so there are at most as many steps as nodes.
-        for step in 1..=n + 1 {
-            let mut failing: Vec<(usize, Option<usize>)> = Vec::new();
-            for node in look.drain(..).filter(|i| state.up[*i]) {
-                if let Err(because) = self.stands(node, &state, upset, &reach) {
-                    failing.push((node, because));
-                }
-            }
-            if failing.is_empty() {
-                break;
-            }
-            let mut joins = false;
-            for (node, because) in &failing {
-                state.up[*node] = false;
-                state.step[*node] = step;
-                state.because[*node] = *because;
-                joins |= !matches!(self.nodes[*node].kind, Kind::Service(_) | Kind::Person(_));
-            }
-            let moved = if joins {
-                reach = self.reach(&state, upset);
-                true
-            } else {
-                self.place(&state, &mut reach)
-            };
-            look.extend(failing.iter().flat_map(|(node, _)| &self.leaning[*node]));
-            if moved {
-                look.extend(&self.order);
-            }
-            look.sort_unstable();
-            look.dedup();
-        }
-        state
-    }
-
-    /// What goes on, but without something that it does better with, or with none to spare
-    /// of what it had two of.
-    pub fn reduced(&self, upset: &Upset, state: &State) -> Vec<usize> {
-        let reach = self.reach(state, upset);
-        let is_less = |node: &usize| {
-            self.wants[*node].iter().any(|want| {
-                let met = want.any.iter().filter(|g| self.is_met(*node, **g, state, &reach)).count();
-                met < want.any.len() && met <= want.least
-            })
-        };
-        let up = (0..self.nodes.len()).filter(|n| state.up[*n]);
-        let supplies = |node: &usize| {
-            let live = |i: &&usize| !upset.pulled.contains(i) && state.on(self.leads[**i].from);
-            let feeds = &self.feeds[*node];
-            let now = feeds.iter().filter(live).count();
-            matches!(self.nodes[*node].kind, Kind::Gear { .. })
-                && feeds.len() > self.supplies[*node]
-                && now < feeds.len()
-                && now <= self.supplies[*node]
-        };
-        up.filter(|n| is_less(n) || supplies(n)).collect()
-    }
-
-    /// The order in which things come back: what gives, before what takes.
+    /// The order in which things come back: power, the lines, the network from the line on, the
+    /// machines, the services and the people, and none of them before what it needs. Those with
+    /// the same number come back together.
     pub fn depth(&self) -> Vec<usize> {
         let n = self.nodes.len();
-        let mut depth = vec![0usize; n];
-        // Cords go in no circle, so each is passed once, after those before it.
-        let mut left: Vec<usize> = self.feeds.iter().map(Vec::len).collect();
-        let mut next: Vec<usize> = (0..n).filter(|i| left[*i] == 0).collect();
-        let mut takes: Vec<Vec<usize>> = vec![Vec::new(); n];
-        for lead in self.leads.iter().filter(|l| l.power) {
-            takes[lead.from].push(lead.to);
+        let turns = self.turns();
+        // Those that need each other start together, so they do not wait for each other.
+        let mut circle = vec![usize::MAX; n];
+        for (i, own) in self.circles().iter().enumerate() {
+            own.iter().for_each(|node| circle[*node] = i);
         }
-        while let Some(at) = next.pop() {
-            for to in &takes[at] {
-                depth[*to] = depth[*to].max(depth[at] + 1);
-                left[*to] -= 1;
-                if left[*to] == 0 {
-                    next.push(*to);
+        let mut waits: Vec<Vec<usize>> = (0..n).map(|i| self.before(i)).collect();
+        for (own, all) in waits.iter_mut().enumerate() {
+            all.retain(|to| *to != own && (circle[own] == usize::MAX || circle[own] != circle[*to]));
+            all.sort_unstable();
+            all.dedup();
+        }
+        let mut left: Vec<usize> = waits.iter().map(Vec::len).collect();
+        let mut opens: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (own, all) in waits.iter().enumerate() {
+            all.iter().for_each(|to| opens[*to].push(own));
+        }
+        let mut next: BTreeSet<((u8, usize), usize)> =
+            (0..n).filter(|i| left[*i] == 0).map(|i| (turns[i], i)).collect();
+        let mut depth = vec![0usize; n];
+        // Each turn begins behind all that came before its first.
+        let mut begins: HashMap<(u8, usize), usize> = HashMap::new();
+        let mut level = 0;
+        while let Some((turn, at)) = next.pop_first() {
+            let begin = *begins.entry(turn).or_insert(level);
+            depth[at] = waits[at].iter().map(|to| depth[*to] + 1).fold(begin, usize::max);
+            level = level.max(depth[at] + 1);
+            for own in &opens[at] {
+                left[*own] -= 1;
+                if left[*own] == 0 {
+                    next.insert((turns[*own], *own));
                 }
             }
         }
-        let most = depth.iter().copied().max().unwrap_or(0);
-        for service in &self.services {
-            // A machine with work to do takes longer to start than the network it is on.
-            if let Some(machine) = service.machine {
-                depth[machine] = most + 1;
-            }
-        }
-        let after = self.after();
-        let last = after.iter().copied().max().unwrap_or(0);
-        for (i, node) in self.nodes.iter().enumerate() {
-            match node.kind {
-                Kind::Service(_) => depth[i] = most + 2 + after[i],
-                Kind::Person(_) => depth[i] = most + 3 + last,
-                _ => {}
-            }
-        }
-        for (device, own) in &self.twin {
-            depth[*device] = depth[*own];
-        }
+        // What is left goes round in a way that nobody can start.
+        (0..n).filter(|i| left[*i] > 0).for_each(|i| depth[i] = level);
         depth
+    }
+
+    /// Where each node comes, as long as nothing it needs says otherwise.
+    fn turns(&self) -> Vec<(u8, usize)> {
+        let n = self.nodes.len();
+        // How far everything is from a line, or from what the most is joined to where none is drawn.
+        let mut beside: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for lead in self.leads.iter().filter(|l| !l.power) {
+            beside[lead.from].push(lead.to);
+            beside[lead.to].push(lead.from);
+        }
+        let mut far = vec![usize::MAX; n];
+        let mut from: Vec<usize> = self.lines.clone();
+        if from.is_empty() {
+            from.extend((1..n).max_by_key(|i| (beside[*i].len(), usize::MAX - i)));
+        }
+        from.iter().for_each(|i| far[*i] = 0);
+        let mut at = 0;
+        while let Some(own) = from.get(at).copied() {
+            at += 1;
+            for to in &beside[own] {
+                if far[*to] == usize::MAX {
+                    far[*to] = far[own] + 1;
+                    from.push(*to);
+                }
+            }
+        }
+        let mut needed = vec![false; n];
+        for goal in self.wants.iter().flatten().flat_map(|w| &w.any) {
+            if let Goal::Device(to) = goal {
+                needed[*to] = true;
+            }
+        }
+        let carries: HashSet<usize> = self.hosts.iter().flatten().copied().collect();
+        (0..n)
+            .map(|i| match &self.nodes[i].kind {
+                Kind::Mains => (0, 0),
+                Kind::Ups { .. } | Kind::Strip => (1, 0),
+                Kind::Line => (2, 0),
+                Kind::Gear { .. } if self.passes_on(i) => (3, far[i]),
+                // Storage and the like, before the machines that use it.
+                Kind::Gear { .. } => (4, usize::from(!needed[i])),
+                // What others run on, such as a virtual machine, before what only does its work.
+                Kind::Service(_) => (5, usize::from(!carries.contains(&i))),
+                Kind::Person(_) => (6, 0),
+            })
+            .collect()
     }
 
     fn is_service(&self, node: usize) -> bool {
         matches!(self.nodes[node].kind, Kind::Service(_))
     }
 
-    /// The services that have to be there before this one: what it needs, whether or not
-    /// anybody has drawn how that is reached, and what it runs in.
+    /// What has to be there before this one: its power, what it runs on, and all that it needs,
+    /// whether or not anybody has drawn how that is reached.
     pub fn before(&self, node: usize) -> Vec<usize> {
-        let wants = self.wants[node].iter().filter(|w| !w.optional).flat_map(|w| &w.any);
-        let needed = wants.filter_map(|g| match g {
-            Goal::Service(n) | Goal::Apart(n) if self.is_service(*n) => Some(*n),
-            _ => None,
-        });
-        needed.chain(self.hosts[node].iter().copied().filter(|h| self.is_service(*h))).collect()
+        let mut out: Vec<usize> = self.feeds[node].iter().map(|i| self.leads[*i].from).collect();
+        out.extend(self.twin.get(&node));
+        out.extend(&self.hosts[node]);
+        for goal in self.wants[node].iter().filter(|w| !w.optional).flat_map(|w| &w.any) {
+            match goal {
+                Goal::Device(n) | Goal::Service(n) => out.push(*n),
+                Goal::Outside => out.extend(&self.lines),
+            }
+        }
+        out
     }
 
     /// Services that need each other, all round, so that none of them can be the first.
     pub fn circles(&self) -> Vec<Vec<usize>> {
+        self.circles_among(|_| true)
+    }
+
+    /// The same among some of them only, such as those that have stopped: what goes on is there
+    /// already, and nobody waits for it.
+    pub fn circles_among(&self, is_one: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
         let n = self.nodes.len();
-        let before: Vec<Vec<usize>> =
-            (0..n).map(|i| if self.is_service(i) { self.before(i) } else { Vec::new() }).collect();
+        let is_one = |i: usize| self.is_service(i) && is_one(i);
+        let before = |i: usize| -> Vec<usize> {
+            if is_one(i) { self.before(i).into_iter().filter(|to| is_one(*to)).collect() } else { Vec::new() }
+        };
+        let before: Vec<Vec<usize>> = (0..n).map(before).collect();
         let mut needed_by = vec![Vec::new(); n];
         for (i, all) in before.iter().enumerate() {
             all.iter().for_each(|to| needed_by[*to].push(i));
@@ -705,112 +640,50 @@ impl Net {
         out
     }
 
-    /// How many services have to be there before each, one after the other. Two that need
-    /// each other start together.
-    fn after(&self) -> Vec<usize> {
-        let n = self.nodes.len();
-        let is_service = |i: usize| self.is_service(i);
-        let before = |i: usize| self.before(i);
-        let mut depth = vec![0usize; n];
-        // 0 is not seen, 1 is on the way, 2 is done.
-        let mut seen = vec![0u8; n];
-        for start in (0..n).filter(|i| is_service(*i)) {
-            if seen[start] != 0 {
-                continue;
-            }
-            seen[start] = 1;
-            let mut way = vec![(start, before(start))];
-            while let Some((at, left)) = way.last_mut() {
-                let at = *at;
-                match left.pop() {
-                    Some(to) if seen[to] == 0 => {
-                        seen[to] = 1;
-                        way.push((to, before(to)));
-                    }
-                    Some(to) if seen[to] == 2 => depth[at] = depth[at].max(depth[to] + 1),
-                    Some(_) => {}
-                    None => {
-                        seen[at] = 2;
-                        way.pop();
-                        if let Some((above, _)) = way.last() {
-                            depth[*above] = depth[*above].max(depth[at] + 1);
-                        }
-                    }
-                }
-            }
-        }
-        depth
-    }
-
-    /// The watts that each node gives on or uses, in a state. What has several supplies
-    /// takes the same from each that works.
-    pub fn loads(&self, upset: &Upset, state: &State) -> Vec<f32> {
-        let n = self.nodes.len();
-        let own = |i: usize| match self.nodes[i].kind {
-            Kind::Gear { watts, .. } if state.up[i] => watts,
-            _ => 0.,
-        };
-        let mut watts: Vec<f32> = (0..n).map(own).collect();
-        let mut left = vec![0usize; n];
-        for lead in self.leads.iter().filter(|l| l.power) {
-            left[lead.from] += 1;
-        }
-        let mut next: Vec<usize> = (0..n).filter(|i| left[*i] == 0).collect();
-        while let Some(at) = next.pop() {
-            let live = |i: &&usize| !upset.pulled.contains(i) && state.on(self.leads[**i].from);
-            let count = self.feeds[at].iter().filter(live).count();
-            for i in &self.feeds[at] {
-                let from = self.leads[*i].from;
-                if live(&i) && state.up[at] {
-                    watts[from] += watts[at] / count as f32;
-                }
-                left[from] -= 1;
-                if left[from] == 0 {
-                    next.push(from);
-                }
-            }
-        }
-        watts
-    }
-
     /// The watts that hang on a node.
-    pub fn load(&self, node: usize, upset: &Upset) -> f32 {
-        self.loads(upset, &self.solve(upset)).get(node).copied().unwrap_or(0.)
+    pub fn load(&self, node: usize, upset: &Upset) -> Load {
+        self.loads(upset, &self.solve(upset)).get(node).copied().unwrap_or_default()
     }
 
-    /// How long a UPS lasts with what is on it, in minutes. `None` without anything to carry.
-    pub fn minutes(&self, ups: usize, upset: &Upset) -> Option<f32> {
-        self.minutes_of(ups, self.load(ups, upset))
-    }
-
-    /// How long a UPS lasts with a load.
-    pub fn minutes_of(&self, ups: usize, load: f32) -> Option<f32> {
+    /// How long a UPS lasts with a load. `None` where nothing is on it.
+    pub fn minutes_of(&self, ups: usize, load: Load) -> Option<Lasts> {
         let Some(Node { kind: Kind::Ups { watt_hours }, .. }) = self.nodes.get(ups) else { return None };
-        (load > 0.).then(|| watt_hours / load * 60.)
-    }
-
-    /// Every UPS that lives on its battery.
-    pub fn on_battery(&self, upset: &Upset, state: &State) -> Vec<usize> {
-        let fed = |ups: usize| {
-            self.feeds[ups].iter().any(|i| !upset.pulled.contains(i) && state.on(self.leads[*i].from))
-        };
-        (0..self.nodes.len())
-            .filter(|i| matches!(self.nodes[*i].kind, Kind::Ups { .. }) && state.on(*i) && !fed(*i))
-            .collect()
+        if load.is_none() {
+            return None;
+        }
+        let known = watt_hours.filter(|_| load.watts > 0.).map(|held| held / load.watts * 60.);
+        Some(match known {
+            Some(minutes) if !load.open => Lasts::For(minutes),
+            Some(minutes) => Lasts::AtMost(minutes),
+            None => Lasts::Unknown { battery: watt_hours.is_none() },
+        })
     }
 
     /// The same with something plugged in elsewhere, to see what that would change.
     pub fn moved(&self, device: usize, to: usize) -> Self {
         let mut net = self.clone();
         net.dark.retain(|n| *n != device);
-        for lead in &mut net.leads {
-            if lead.power && lead.to == device && device != to {
-                lead.from = to;
-            }
+        let is_cord = |l: &Lead| l.power && l.to == device;
+        let now: Vec<usize> = (0..net.leads.len()).filter(|i| is_cord(&net.leads[*i])).collect();
+        if device == to || now.iter().any(|i| net.leads[*i].from == to) {
+            return net;
+        }
+        let in_wall = now.iter().copied().find(|i| net.leads[*i].from == 0);
+        // As it is written down: of several cords only the one in the wall moves, and where
+        // there is none it gets another.
+        if now.len() == 1 || now.iter().any(|i| net.leads[*i].id.is_some()) {
+            net.leads.retain(|l| !is_cord(l));
+            net.cord(to, device, None, None);
+        } else if let Some(wall) = in_wall {
+            net.leads[wall].from = to;
+        } else {
+            net.cord(to, device, None, Some("tried".into()));
         }
         net.without_circles();
+        net.find_doubtful();
         net.lean();
-        net.rest = net.solve(&Upset::default());
+        net.settle();
+        net.find_open();
         net
     }
 }
@@ -882,6 +755,7 @@ mod tests {
         for _ in 0..16 {
             let mut device = Device::new(kinds[dice.roll(kinds.len())].clone(), 0., 0., layer.clone());
             device.watts = Some(50.);
+            device.status = (dice.roll(8) == 0).then_some(Lifecycle::Planned);
             if dice.roll(2) == 0 {
                 device.look = Some("strip".into());
             }
@@ -906,7 +780,8 @@ mod tests {
             out
         };
         for service in services {
-            let made = Made { runs_on: some(dice, 2), needs: needs(dice), ..service };
+            let through_id = (dice.roll(4) == 0).then(|| all[16 + dice.roll(20)].id.clone()).flatten();
+            let made = Made { runs_on: some(dice, 2), needs: needs(dice), through_id, ..service };
             doc.services.insert(made);
         }
         for _ in 0..4 {
@@ -920,40 +795,22 @@ mod tests {
         doc
     }
 
-    /// Looks at everything again after each step, which is slow and plain.
-    fn solve_plainly(net: &Net, upset: &Upset) -> State {
-        let mut state = State::rest(net.nodes.len());
-        for step in 1.. {
-            let reach = net.reach(&state, upset);
-            let failing: Vec<_> = (0..net.nodes.len())
-                .filter(|n| state.up[*n])
-                .filter_map(|n| Some((n, net.stands(n, &state, upset, &reach).err()?)))
-                .collect();
-            if failing.is_empty() {
-                break;
-            }
-            for (node, because) in failing {
-                (state.up[node], state.step[node], state.because[node]) = (false, step, because);
-            }
-        }
-        state
-    }
-
     #[test]
     fn looking_only_where_something_changed_misses_nothing() {
         let mut dice = Dice(0x2545_f491_4f6c_dd1d);
         for round in 0..400 {
             let net = Net::new(&jumble(&mut dice));
-            let rest = net.solve(&Upset::default());
-            assert!(rest.up.iter().all(|up| *up), "round {round}: something is down at rest");
-            for _ in 0..6 {
+            for turn in 0..12 {
                 let mut upset = Upset::default();
                 for _ in 0..=dice.roll(3) {
                     upset.broken.insert(dice.roll(net.nodes.len()));
-                    upset.pulled.insert(dice.roll(net.leads.len()));
-                    upset.empty.insert(dice.roll(net.nodes.len()));
+                    if turn % 2 == 0 {
+                        upset.pulled.insert(dice.roll(net.leads.len()));
+                        upset.empty.insert(dice.roll(net.nodes.len()));
+                    }
                 }
-                assert_eq!(net.solve(&upset), solve_plainly(&net, &upset), "round {round}");
+                upset.world = World::new(dice.roll(2) == 0, false, dice.roll(2) == 0);
+                assert_eq!(net.solve_in(&upset), net.step_by_step(&upset), "round {round}");
             }
             let outcome = crate::what_if::what_if(&net, &Upset { broken: [0].into(), ..Upset::default() });
             assert_eq!(outcome.fates.len(), net.nodes.len());

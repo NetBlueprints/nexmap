@@ -7,6 +7,7 @@ use nexmap_rack::{gear::is_power_port, power::is_outlet};
 use nexmap_services::{Group, How, Kind, apart, candidates, fills, find, new_service};
 
 use super::design::{Key, purpose};
+use crate::net::Net;
 
 /// Something that NexMap filled in and nobody has said yet is right.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -273,6 +274,7 @@ pub fn join(document: &mut Document, from: &Key, to: &Key) -> Result<Joined, &'s
     let id = match open.map(|at| &mut needs[at]) {
         Some(need) => {
             need.any_of.push(target);
+            need.is_filled_again();
             (need.suggested, need.named) = (None, None);
             need.id.clone()
         }
@@ -377,6 +379,9 @@ pub fn or(document: &mut Document, owner: &Key, need: &Id, to: &Key) -> Result<(
     if one.any_of.contains(&target) {
         return Err("It is joined to that already.");
     }
+    if one.any_of.is_empty() {
+        one.is_filled_again();
+    }
     one.any_of.push(target);
     set_needs(document, owner, needs);
     Ok(())
@@ -424,35 +429,113 @@ pub fn plug_outlet(document: &mut Document, device: &Id, outlet: &Id) -> Result<
     Ok(())
 }
 
-/// Plugs a machine into a strip or a UPS, or into the wall.
-pub fn plug(document: &mut Document, device: &Id, into: Option<&Id>) -> Result<(), &'static str> {
+/// Whether something can be plugged in there. Round in a circle there is no power.
+fn can_plug(document: &Document, device: &Id, into: Option<&Id>) -> Result<(), &'static str> {
     if !document.devices.contains(device.as_str()) {
         return Err("That is not in the design any more.");
     }
-    if let Some(into) = into {
-        // Round in a circle there is no power.
-        let mut at = Some(into.clone());
-        let mut seen = HashSet::new();
-        while let Some(id) = at.filter(|id| seen.insert(id.clone())) {
-            if id == *device {
-                return Err("It would be plugged into itself.");
-            }
-            at = document.plugs.iter().find(|p| p.device_id == id).and_then(|p| p.into_id.clone());
+    let mut next: Vec<&Id> = into.into_iter().collect();
+    let mut seen = HashSet::new();
+    while let Some(at) = next.pop() {
+        if at == device {
+            return Err("It would be plugged into itself.");
+        }
+        if seen.insert(at) {
+            next.extend(
+                document.plugs.iter().filter(|p| p.device_id == *at).filter_map(|p| p.into_id.as_ref()),
+            );
         }
     }
-    let now: Vec<&Plug> = document.plugs.iter().filter(|p| p.device_id == *device).collect();
-    if let [one] = now.as_slice()
-        && one.into_id.as_ref() == into
-    {
+    Ok(())
+}
+
+/// What each cord of a machine is in, in their order: as it is written down, or as the racks and
+/// the plan take it while nothing is. `None` is the wall.
+pub fn cords(document: &Document, net: &Net, device: &Id) -> Vec<Option<Id>> {
+    let written = document.plugs.iter().filter(|p| p.device_id == *device);
+    let written: Vec<Option<Id>> = written.map(|p| p.into_id.clone()).collect();
+    if !written.is_empty() {
+        return written;
+    }
+    let node = net.of(device);
+    // Power that comes over a cable of the network needs no cord.
+    let taken = net.leads.iter().filter(|l| l.power && l.id.is_none() && Some(l.to) == node);
+    taken.map(|l| net.nodes.get(l.from).and_then(|n| n.device.clone())).collect()
+}
+
+/// Writes down the cords of a machine as they are taken to be, so that one of them can be changed
+/// and the others stay.
+fn write_down(document: &mut Document, device: &Id) {
+    if document.plugs.iter().any(|p| p.device_id == *device) {
+        return;
+    }
+    for into in cords(document, &Net::new(document), device) {
+        document.plugs.insert(Plug::new(device.clone(), into));
+    }
+}
+
+fn plugs_of(document: &Document, device: &Id) -> Vec<Id> {
+    document.plugs.iter().filter(|p| p.device_id == *device).map(|p| p.id.clone()).collect()
+}
+
+/// Plugs a machine into a strip or a UPS, or into the wall. Of one with several cords it is the
+/// one in the wall that moves, and the others stay where they are.
+pub fn plug(document: &mut Document, device: &Id, into: Option<&Id>) -> Result<(), &'static str> {
+    can_plug(document, device, into)?;
+    let is_written = document.plugs.iter().any(|p| p.device_id == *device);
+    // In a rack, the strips there would be taken for what it is in, unless something is said.
+    let racked = document.devices.get(device.as_str()).is_some_and(|d| d.rack_id.is_some());
+    let now = if is_written || racked { cords(document, &Net::new(document), device) } else { Vec::new() };
+    if now.len() > 1 {
+        if now.iter().any(|to| to.as_ref() == into) {
+            return Err("One of its cords is in there already.");
+        }
+        let cord = now.iter().position(Option::is_none);
+        let cord = cord.ok_or("It has several cords. Choose in its panel which one to move.")?;
+        return plug_cord(document, device, cord, into);
+    }
+    if is_written && now.first().is_some_and(|to| to.as_ref() == into) {
         return Err("It is plugged in there already.");
     }
     document.plugs.retain(|p| p.device_id != *device);
-    // In a rack, the strips there would be taken for what it is in, unless something is said.
-    let racked = document.devices.get(device.as_str()).is_some_and(|d| d.rack_id.is_some());
     if into.is_some() || racked {
         document.plugs.insert(Plug::new(device.clone(), into.cloned()));
     }
     Ok(())
+}
+
+/// Plugs one cord of a machine in elsewhere, by its place in [`cords`].
+pub fn plug_cord(
+    document: &mut Document,
+    device: &Id,
+    cord: usize,
+    into: Option<&Id>,
+) -> Result<(), &'static str> {
+    can_plug(document, device, into)?;
+    write_down(document, device);
+    let id = plugs_of(document, device).get(cord).cloned().ok_or("That cord is gone.")?;
+    let same = document.plugs.get(id.as_str()).is_some_and(|p| p.into_id.as_ref() == into);
+    if same {
+        return Err("It is plugged in there already.");
+    }
+    document.plugs.update(id.as_str(), |p| (p.into_id, p.outlet_id) = (into.cloned(), None));
+    Ok(())
+}
+
+/// Gives a machine another cord, and leaves those it has.
+pub fn add_cord(document: &mut Document, device: &Id, into: Option<&Id>) -> Result<(), &'static str> {
+    can_plug(document, device, into)?;
+    write_down(document, device);
+    document.plugs.insert(Plug::new(device.clone(), into.cloned()));
+    Ok(())
+}
+
+/// Takes a cord away, by its place in [`cords`].
+pub fn remove_cord(document: &mut Document, device: &Id, cord: usize) {
+    write_down(document, device);
+    if let Some(id) = plugs_of(document, device).get(cord) {
+        document.plugs.remove(id.as_str());
+    }
 }
 
 /// Adds a person or a team.

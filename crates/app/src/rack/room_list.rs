@@ -15,7 +15,7 @@ use nexmap_model::{Document, Id, Location, LocationKind};
 use nexmap_plan::places;
 use nexmap_rack::{
     areas::{self, AreaRow, without_racks_elsewhere},
-    power::kilowatts,
+    power::{kilos, kilowatts},
 };
 
 use super::{
@@ -572,7 +572,7 @@ impl RackDesigner {
             .child(cell(46., row.racks.len().to_string()))
             .child(cell(78., or(some, format!("{}/{}U", row.used, row.height))))
             .child(cell(66., or(row.watts > 0., kilowatts(row.watts))))
-            .when(roomy, |el| el.child(cell(60., or(row.weight_kg > 0., format!("{:.0} kg", row.weight_kg)))))
+            .when(roomy, |el| el.child(cell(60., or(row.weight_kg > 0., kilos(row.weight_kg)))))
             .child(cell(74., or(row.runs > 0, row.runs.to_string())))
             .when(roomy, |el| {
                 let note = row.note.lines().collect::<Vec<_>>().join(" ");

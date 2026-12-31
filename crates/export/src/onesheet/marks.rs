@@ -5,11 +5,9 @@
 use nexmap_art::Look;
 use nexmap_model::{Id, Point, Rect};
 
-use crate::{
-    draw::Anchor,
-    fonts::{self, Font},
-    names,
-};
+use crate::{draw::Anchor, fonts::Font, names};
+
+use super::words;
 
 /// What a colour is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -181,7 +179,7 @@ impl Style {
     }
 
     pub fn width(&self, text: &str) -> f64 {
-        fonts::width(self.font, text, self.size)
+        words::width(self.font, text, self.size)
     }
 }
 
@@ -242,7 +240,7 @@ impl Block {
         if room < 4. || text.trim().is_empty() {
             return 0.;
         }
-        let text = fonts::fit(s.font, text, s.size, room);
+        let text = words::in_order(words::fit(s.font, text, s.size, room));
         let wide = s.width(&text);
         let shape = Shape::Text {
             at: pt(x, y),
@@ -276,15 +274,16 @@ impl Block {
 
     /// Small spaced capitals that name a part.
     pub fn eyebrow(&mut self, x: f64, y: f64, text: &str, room: f64) -> f64 {
-        let track = 0.6;
         let text = names::short(text, 90).to_uppercase();
+        // Letters that are joined to each other are not spaced.
+        let track = if text.chars().all(|c| EYEBROW.font.glyph(c).is_some()) { 0.6 } else { 0. };
         let mut size = room;
         let mut text = text;
         // The spaces between the letters take room as well.
         let need = |t: &str| EYEBROW.width(t) + track * t.chars().count() as f64;
         while need(&text) > room && size > 10. {
             size -= 6.;
-            text = fonts::fit(EYEBROW.font, &text, EYEBROW.size, size);
+            text = words::fit(EYEBROW.font, &text, EYEBROW.size, size);
         }
         let wide = need(&text);
         let shape = Shape::Text {
@@ -354,11 +353,11 @@ pub fn broken(text: &str, room: f64, most: usize, s: Style) -> Vec<String> {
     if text.trim().is_empty() || room < 8. || most == 0 {
         return Vec::new();
     }
-    let mut lines = fonts::wrap(s.font, text, s.size, room);
+    let mut lines = words::wrap(s.font, text, s.size, room);
     if lines.len() > most {
         let rest = lines[most - 1..].join(" ");
         lines.truncate(most - 1);
-        lines.push(fonts::fit(s.font, &rest, s.size, room));
+        lines.push(words::fit(s.font, &rest, s.size, room));
     }
     lines
 }

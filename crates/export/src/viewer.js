@@ -138,6 +138,12 @@
     things.forEach(function (n) { n.classList.toggle(name, on ? on(n) : false); });
   }
   function answer(id) { return sheet.querySelector('#answers [data-of="' + Number(id) + '"]'); }
+  // What there was no room for is not said to take nothing with it.
+  function plain(id) {
+    var rest = sheet.querySelector('#answers [data-unasked]');
+    var open = rest && rest.getAttribute('data-unasked').split(' ').indexOf(id) >= 0;
+    return open ? '. This page does not say what stops without it. Ask in NexMap.' : '. Nothing else stops without it, as far as is written down.';
+  }
   function calm() {
     ['off', 'cut', 'gone'].forEach(function (name) { each(name); });
     bar.classList.remove('asked');
@@ -151,7 +157,7 @@
     var own = things.filter(function (n) { return n.getAttribute('data-t') === id; })[0];
     var number = (own.getAttribute('data-find') || '').split(' ')[0];
     var found = answer(id);
-    said.textContent = own.getAttribute('data-name') + (number ? '  ' + number : '') + (found ? '' : '. Nothing else stops without it, as far as is written down.');
+    said.textContent = own.getAttribute('data-name') + (number ? '  ' + number : '') + (found ? '' : plain(id));
     ask.hidden = !found;
     back.hidden = true;
   }

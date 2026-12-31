@@ -410,7 +410,7 @@ fn the_sheet_draws_itself_follows_the_design_and_says_what_stops(cx: &mut TestAp
         stops.words(facts)
     });
     assert_eq!(stopped.0, "Without ups");
-    assert!(stopped.1.contains("services stop"), "{stopped:?}");
+    assert!(stopped.1.contains("25 services and 2 devices stop"), "{stopped:?}");
     press(cx, "escape");
     assert!(cx.update(|_, cx| sheet.read(cx).asked().is_none()));
     // The keyboard goes from one thing to the next, and finds one by its name.
@@ -453,6 +453,8 @@ fn the_whole_order_to_bring_things_back_opens_in_its_place(cx: &mut TestAppConte
     bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
     settle(cx);
     press(cx, "w");
+    // What carries the most is worked out aside.
+    cx.executor().advance_clock(std::time::Duration::from_secs(2));
     settle(cx);
     let plan = bench.plan(cx);
     let (all, _) = cx.update(|_, cx| plan.read(cx).to_bring_back());
