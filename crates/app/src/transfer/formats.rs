@@ -986,13 +986,17 @@ fn floors_cut(design: &Document, choices: &Choices, floors: &[Id]) -> (Document,
             out.floor_plans.update(plan.id.as_str(), |p| p.picture = None);
         }
     }
-    let before: Vec<Id> =
-        out.floor_plans.iter().filter(|p| p.picture.is_some()).map(|p| p.id.clone()).collect();
+    flat_floors(&out, choices)
+}
+
+/// The design with each floor on a picture of what one sees of its page, and a sentence for each whose
+/// page could not be drawn.
+fn flat_floors(design: &Document, choices: &Choices) -> (Document, Vec<String>) {
     // A drawing in a file would still have what is covered on it, and a picture the colours that it has
     // under its clear parts.
-    let out = crate::ground::flat(&out);
-    let lost =
-        before.iter().filter_map(|id| out.floor_plans.get(id.as_str()).filter(|p| p.picture.is_none()));
+    let out = crate::ground::flat(design);
+    let had = design.floor_plans.iter().filter(|p| p.picture.is_some());
+    let lost = had.filter(|p| out.floor_plans.get(p.id.as_str()).is_none_or(|p| p.picture.is_none()));
     let lost = lost.map(|p| match choices.labels {
         true => nexmap_ground::plans::told_apart(design, p),
         false => floors::title(design, p, &choices.floors()),
@@ -1092,10 +1096,11 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
         Kind::Labels => labels::pdf(design, &choices.job(design))
             .ok_or("There is nothing to label here. Pick another kind of label or another rack.")?,
         Kind::Package => {
+            let has_pages = whole.floor_plans.iter().any(|p| p.picture.is_some());
             let project = match &choices.sealed {
                 // The project itself is always all of it, but for what a floor does not show of its
                 // page: that is for nobody else.
-                Sealed::Plain if bare.is_some() || seen.is_some() || crops(whole) => {
+                Sealed::Plain if bare.is_some() || seen.is_some() || has_pages => {
                     let shown = crops(whole).then(|| crate::ground::only_shown(whole));
                     let whole = shown.as_ref().unwrap_or(whole);
                     Some(to_json(whole).map_err(|e| e.to_string())?.into_bytes())
@@ -1112,8 +1117,11 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
                 unit: choices.unit,
                 project,
             };
-            let shown = crops(design).then(|| crate::ground::only_shown(design));
-            package::handoff(shown.as_ref().unwrap_or(design), &options).map_err(words)?
+            // The PDF of the floors is as when it is saved by itself. The project keeps its pages.
+            let (shown, lost) = flat_floors(design, choices);
+            let mut made = package::handoff(&shown, &options).map_err(words)?;
+            made.notes.extend(lost);
+            made
         }
         Kind::SafeCopy => {
             let copy = safe(design, choices).document;

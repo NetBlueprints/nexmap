@@ -811,7 +811,7 @@ impl ExportWindow {
         let replaced = vec![
             "The project's name".to_owned(),
             "Names of devices, racks, places and zones".to_owned(),
-            "Every address, its last number too, also as the name of a port. What shared a subnet still does"
+            "Every address, its last number too (in a small range it can come out the same), also as the name of a port. What shared a subnet still does"
                 .to_owned(),
         ];
         let mut stays =

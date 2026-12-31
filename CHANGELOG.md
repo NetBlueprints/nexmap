@@ -140,7 +140,8 @@ And this is new:
 - **A new address or name in a safe copy is never one that your project has**, not even by chance. The endings of
   IPv6 addresses are shuffled within each range, and the window says how many things on hidden layers are in the copy.
 - **A floor saved as a PDF or SVG has its page as a picture of what you see**, so what is covered or hidden on the page is
-  not in the file, and neither are the colours under clear parts.
+  not in the file, and neither are the colours under clear parts. The same goes for the PDF of the floors in a
+  handoff package. The project file beside it keeps its pages.
 - **Cable lengths go by where the port is.** They were taken from the lowest unit of each device, so a cord to the top of a
   tall power strip came out far too short, and one to the outlet beside it too long. The way is now measured from port to
   port, as the cable is drawn in 3D, plus slack, so the length of a new cable can differ from that of one like it that you
@@ -166,7 +167,7 @@ And this is new:
   leaves such gear off the diagram of a package now, as it says.
 - **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
   cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
-  before, and lists the notes that it leaves out.
+  before (in a small range one can still come out the same), and lists the notes that it leaves out.
 - **Every file you export leaves out lines that look like passwords**: the handoff package with all that is in it, the
   lists for a spreadsheet, the documentation, the interactive page, the Sheet, the install packet, the drawings and the
   typed list. The export window says which, and **Keep them in this export** keeps them. Your project stays as it is.
