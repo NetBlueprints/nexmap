@@ -12,6 +12,8 @@ use nexmap_running::plan::{Ask, Design, Key};
 
 #[path = "life_views/away.rs"]
 mod away;
+#[path = "life_views/fast.rs"]
+mod fast;
 #[path = "life_views/most.rs"]
 mod most;
 #[path = "life_paper/mod.rs"]
@@ -686,6 +688,8 @@ struct Course {
     offline: Vec<bool>,
     /// Which services at somebody else's go on at once, and nobody here reaches them any more.
     away: Vec<bool>,
+    /// Devices, services and people that go on in the end with less than they had.
+    less: [Vec<bool>; 3],
     /// What is in parts at each moment, the first being at once.
     parts: Vec<(f64, Vec<Fallen>)>,
 }
@@ -782,7 +786,8 @@ fn in_turn(p: &Plan, turns: &[(f64, Broken)], w: World) -> Course {
             continue;
         }
         let Some(next) = next else {
-            return Course { ends, offline: offline.clone(), away: away.clone(), parts };
+            let less = c.less(&now.dev, b.mains);
+            return Course { ends, offline: offline.clone(), away: away.clone(), less, parts };
         };
         let times: Vec<f64> = used.iter().map(|u| lasts(*u)).collect();
         clock += next;
@@ -794,6 +799,38 @@ fn in_turn(p: &Plan, turns: &[(f64, Broken)], w: World) -> Course {
 }
 
 impl Calc<'_> {
+    /// Who goes on without something that they do better with, or with none to spare of what they
+    /// had more of: one of several supplies, or one of several that a need can be met by.
+    fn less(&self, up: &[bool], mains: bool) -> [Vec<bool>; 3] {
+        let (p, g) = (self.p, self.groups(up));
+        let at = self.services(up, &g);
+        let fed = |d: usize| {
+            // Two cords into the same place are two all the same.
+            let all = sources(p, d).len();
+            let left = self.live(d, up, mains).len();
+            // A line and a cloud need no power from here.
+            let needs_none =
+                matches!(p.devs[d].kind, DeviceType::Ups | DeviceType::Isp) || is_cloud(&p.devs[d]);
+            up[d] && !needs_none && all > 1 && left < 2
+        };
+        let is_short = |from: &[Place], w: &Want| {
+            let met = w.any.iter().filter(|t| self.met(from, **t, up, &g, &at)).count();
+            met < w.any.len() && met <= w.least
+        };
+        let person = |w: &Who| {
+            let mut from: Vec<Place> = w.at.iter().filter(|d| up[**d]).map(|d| Place::Dev(*d)).collect();
+            if w.at.is_empty() {
+                from.push(Place::Somewhere);
+            }
+            w.needs.iter().any(|w| is_short(&from, w))
+        };
+        [
+            (0..p.devs.len()).map(fed).collect(),
+            p.svcs.iter().zip(&at).map(|(s, at)| s.needs.iter().any(|w| is_short(at, w))).collect(),
+            p.who.iter().map(person).collect(),
+        ]
+    }
+
     /// Services that run on nothing but the internet or a cloud, that go on, that some device here
     /// reached before, and that none reaches now.
     fn away(&self, before: &[bool], now: &[bool]) -> Vec<bool> {
@@ -883,9 +920,10 @@ fn all_parts(p: &Plan, b: &Broken, worlds: &[Course], only_now: bool) -> Parts {
             let counts = |i: usize| (0..32).any(|n| all[n] != all[n ^ (1 << i)]);
             let reasons = [
                 (Open::Link, counts(0)),
-                // How long a battery lasts is not known either where a load on it is not.
+                // How long a battery lasts hangs on what it holds and on the load. Where only one of
+                // them is not written down, that is the reason.
                 (Open::Load, counts(1) || counts(3) || counts(4)),
-                (Open::Battery, counts(2) || counts(3) || counts(4)),
+                (Open::Battery, counts(2) || counts(4)),
             ];
             reasons.into_iter().filter(|r| r.1).map(|r| r.0).collect()
         };
@@ -2602,6 +2640,8 @@ fn the_calculation_knows_the_parts() {
     };
     assert_eq!(why(&p), [(true, vec![Open::Battery])]);
     (p.devs[9].wh, p.devs[5].watts) = (Some(100.), None);
+    assert_eq!(why(&p), [(true, vec![Open::Load])]);
+    p.devs[9].wh = None;
     assert_eq!(why(&p), [(true, vec![Open::Load, Open::Battery])]);
     // Either may be named then, and with only one of them that one.
     let mut said = truth(&p, &mains).parts;
