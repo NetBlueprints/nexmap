@@ -39,7 +39,10 @@ pub fn exits(p: &Plan) -> Vec<bool> {
         Cloud => Some(1),
         // It is the way to the internet by itself. Beside a line it is only a part of that.
         InternetGateway if !is_beside_a_line(d) => Some(0),
-        Router | Firewall | NatGateway => Some(2),
+        // Where a line is drawn they are ordinary gear, unless they have a way of their own.
+        _ if second::has_own_way(p, d) => Some(0),
+        Modem | Ont | SatelliteTerminal if !second::is_beside_a_line(p, d) => Some(0),
+        Router | Firewall | NatGateway | CellularRouter => Some(2),
         LoadBalancer => Some(3),
         _ => None,
     };

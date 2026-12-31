@@ -20,12 +20,18 @@ mod late;
 mod most;
 #[path = "life_paper/mod.rs"]
 mod paper;
+#[path = "life_views/planned.rs"]
+mod planned;
 #[path = "life_views/rooms.rs"]
 mod rooms;
 #[path = "life_views/said.rs"]
 mod said;
+#[path = "life_views/second.rs"]
+mod second;
 #[path = "life_views/strays.rs"]
 mod strays;
+#[path = "life_views/times.rs"]
+mod times;
 #[path = "life_views/mod.rs"]
 mod views;
 #[path = "life_views/random.rs"]
@@ -314,6 +320,9 @@ impl<'a> Calc<'a> {
                     outside[to] |= outside[from] && is_cloud(to);
                 }
             }
+        }
+        for (d, out) in outside.iter_mut().enumerate() {
+            *out |= own.calm[d] && second::has_own_way(p, d);
         }
         own.outside = outside;
         // All that was before is from before anything was pulled out.
@@ -1304,6 +1313,8 @@ struct Has {
     long: bool,
     /// No line to the internet is drawn, but maybe another way out, or none.
     lineless: bool,
+    /// Other ways to the internet: modems, ONTs, satellite terminals and cellular routers.
+    second: bool,
     /// Everything has its place and its cable.
     placed: bool,
 }
@@ -1398,7 +1409,23 @@ fn long(dice: &mut Dice, has: Has) -> Plan {
     p
 }
 
+/// Whether nothing of ours is in use and something is planned. The app answers then as if all of it
+/// were there, which `planned` holds against the same design in use.
+fn is_all_planned(p: &Plan) -> bool {
+    let ours = || p.devs.iter().filter(|d| d.kind != DeviceType::Isp && !is_cloud(d));
+    ours().all(|d| d.status != Status::Used) && ours().any(|d| d.status == Status::Planned)
+}
+
 fn random(dice: &mut Dice, has: Has) -> Plan {
+    let mut p = made_up(dice, has);
+    if is_all_planned(&p) {
+        let ours = p.devs.iter_mut().find(|d| d.kind != DeviceType::Isp && !is_cloud(d));
+        ours.expect("one of ours").status = Status::Used;
+    }
+    p
+}
+
+fn made_up(dice: &mut Dice, has: Has) -> Plan {
     use DeviceType::*;
     if has.long {
         return long(dice, has);
@@ -1425,6 +1452,9 @@ fn random(dice: &mut Dice, has: Has) -> Plan {
     }
     if has.providers {
         kinds.extend(AT_A_PROVIDER);
+    }
+    if has.second {
+        kinds.extend([Modem, Ont, MediaConverter, SatelliteTerminal, SatelliteTerminal, CellularRouter]);
     }
     if has.lineless {
         kinds.retain(|k| !matches!(k, Isp | Router | Firewall));
@@ -1595,7 +1625,7 @@ fn random(dice: &mut Dice, has: Has) -> Plan {
 /// The smallest design that still has something wrong with it.
 fn smallest(p: &Plan, is_bad: &dyn Fn(&Plan) -> bool) -> Plan {
     let mut p = p.clone();
-    while let Some(next) = smaller(&p).into_iter().find(is_bad) {
+    while let Some(next) = smaller(&p).into_iter().find(|q| !is_all_planned(q) && is_bad(q)) {
         p = next;
     }
     p
@@ -1937,7 +1967,7 @@ fn compare(has: Has, rounds: usize, seed: u64) -> (usize, usize, usize, Kinds) {
                 entry.0 += 1;
                 if new {
                     let bad = |q: &Plan| -> Option<(Broken, String)> {
-                        if q.devs.is_empty() || has.placed && !is_placed(q) {
+                        if q.devs.is_empty() || is_all_planned(q) || has.placed && !is_placed(q) {
                             return None;
                         }
                         let mut same = Dice(5);
@@ -2020,6 +2050,7 @@ const PLAIN: Has = Has {
     providers: false,
     long: false,
     lineless: false,
+    second: false,
     placed: true,
 };
 
@@ -2073,6 +2104,7 @@ fn groups() -> Vec<(&'static str, Has)> {
                 providers: false,
                 long: false,
                 lineless: false,
+                second: false,
                 placed: false,
             },
         ),
@@ -2082,6 +2114,7 @@ fn groups() -> Vec<(&'static str, Has)> {
             Has {
                 long: true,
                 lineless: false,
+                second: false,
                 placed: false,
                 cables: true,
                 unknown_watts: true,
@@ -2126,6 +2159,7 @@ fn groups() -> Vec<(&'static str, Has)> {
                 providers: false,
                 long: false,
                 lineless: false,
+                second: false,
                 placed: false,
             },
         ),
@@ -2134,6 +2168,7 @@ fn groups() -> Vec<(&'static str, Has)> {
             "no line drawn, much open",
             Has {
                 lineless: true,
+                second: false,
                 placed: false,
                 cables: true,
                 unknown_watts: true,
@@ -2170,7 +2205,10 @@ fn groups() -> Vec<(&'static str, Has)> {
 
 /// Compares in every group of designs, those with everything at a provider by themselves.
 fn in_every_group(providers: bool) {
-    let kinds = groups().into_iter().filter(|(_, has)| has.providers == providers);
+    in_these(groups().into_iter().filter(|(_, has)| has.providers == providers));
+}
+
+fn in_these(kinds: impl IntoIterator<Item = (&'static str, Has)>) {
     let only = std::env::var("ONLY").ok();
     let mut bad = 0;
     for (name, has) in kinds {

@@ -163,6 +163,9 @@ fn why_it_is_off_and_what_is_plugged_in() {
                 d.status = dice.pick(&[Status::Planned, Status::Out]);
             }
         }
+        if is_all_planned(&p) {
+            p.devs.iter_mut().for_each(|d| d.status = Status::Used);
+        }
         p
     };
     assert_eq!(all_kinds(&mut plans, &told_of_power), 0);
@@ -216,34 +219,10 @@ fn the_numbers_in_the_sentence() {
                 d.status = dice.pick(&[Status::Planned, Status::Out]);
             }
         }
+        if is_all_planned(&p) {
+            p.devs.iter_mut().for_each(|d| d.status = Status::Used);
+        }
         p
     };
     assert_eq!(all_kinds(&mut plans, &sentence_and_list), 0);
-}
-
-/// A line, and a dish beside it that is a second way to the internet. The line fails: the stress test
-/// says that nothing lost its path, and the Plan that all are without internet, the dish too.
-#[test]
-#[ignore = "a modem, ONT or satellite terminal without a provider behind it is no line to Lifelines (net.rs)"]
-fn a_dish_beside_a_line_is_a_second_way_out() {
-    use DeviceType::*;
-    for kind in [SatelliteTerminal, Modem, Ont] {
-        let p = small(&[Isp, Router, kind.clone(), Switch, Laptop], &[(0, 1), (1, 2), (1, 3), (3, 4)], &[]);
-        let doc = document(&p);
-        let design = Design::new(&doc);
-        for d in [0, 1] {
-            let ask = Ask::new(&design, &keys(&Broken { dev: vec![d], ..Broken::default() })).unwrap();
-            let lost = StressTest::new(&doc).fail([&id('d', d)], &Target::AnyExit).isolated.len();
-            assert_eq!(ask.carries(&design).lost, lost, "{kind}: {}", ask.sentence(&design));
-        }
-    }
-}
-
-fn small(devs: &[DeviceType], links: &[(usize, usize)], plugs: &[(usize, Option<usize>)]) -> Plan {
-    Plan {
-        devs: devs.iter().cloned().map(own).collect(),
-        links: links.iter().map(|l| link(l.0, l.1)).collect(),
-        plugs: plugs.to_vec(),
-        ..Plan::default()
-    }
 }
