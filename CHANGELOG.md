@@ -63,7 +63,7 @@ These were wrong, and are right now:
   these devices no longer reach a router, and that nobody can know what that means for the internet.
 - **Devices and cords that are only planned** counted as if they were there already, so a second switch that you had not
   bought yet kept everything going. Now they keep nothing going, and are not counted as stopping either. NexMap says how
-  many it has not counted. If no device of yours is in use yet, the whole design is a plan, and the answer is for the
+  many it has not counted, and Health, which does count them, says that beside its numbers. If no device of yours is in use yet, the whole design is a plan, and the answer is for the
   finished job. NexMap says that too.
 - **A service whose needs have no machine yet** was said to go on, whatever failed. Now it says that this is not known.
 - **A UPS without a size** got one that NexMap had guessed, and showed minutes that nobody had measured. Now it says that the

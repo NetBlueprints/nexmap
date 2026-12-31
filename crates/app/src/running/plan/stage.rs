@@ -423,11 +423,13 @@ impl Plan {
             words += &format!(", on {on}");
         }
         if let Some(ask) = &self.ask {
-            let end = ask.end(at);
+            let end = ask.end_in_use(&self.design, at);
             words += &if ask.is_broken(at) {
                 ", asked about".to_owned()
             } else if self.design.is_off(at) {
                 ", was off before".into()
+            } else if self.design.is_planned(at) {
+                ", is only planned".into()
             } else if end <= 0. {
                 ", stops at once".into()
             } else if end.is_finite() {

@@ -341,7 +341,8 @@ fn answer(document: &Document, ask: &Ask, before: Option<&ColourView>, held: Opt
         broken: violations.iter().flat_map(|v| v.objects.iter().cloned()).collect(),
         holds: held.1.as_ref().clone(),
     };
-    let health = analyze_health(document);
+    let mut health = analyze_health(document);
+    health.granted.extend(nexmap_running::net::planned_in_health(document));
     Answers {
         fixes: fixes::labels(document, &issues),
         reasons,

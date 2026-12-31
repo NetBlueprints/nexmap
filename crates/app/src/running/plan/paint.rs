@@ -245,7 +245,7 @@ impl Scene<'_> {
             return State::Off;
         }
         let Some(ask) = self.ask else { return State::On };
-        let end = ask.end(thing);
+        let end = ask.end_in_use(self.design, thing);
         if ask.is_broken(thing) {
             State::Broken
         } else if end <= ask.minute {
@@ -259,7 +259,8 @@ impl Scene<'_> {
 
     /// What is to say of something that goes on all the same, in a word or two.
     fn note(&self, thing: usize) -> Option<&'static str> {
-        let ask = self.ask.filter(|a| !a.is_broken(thing) && !a.end(thing).is_finite())?;
+        let ask =
+            self.ask.filter(|a| !a.is_broken(thing) && !a.end_in_use(self.design, thing).is_finite())?;
         if self.design.is_off(thing) {
             None
         } else if ask.is_open(thing) {

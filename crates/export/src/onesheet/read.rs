@@ -813,8 +813,11 @@ impl Facts {
             .into_iter()
             .map(|rack| RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads))
             .collect();
+        // What is only planned is not there to go dark.
+        let is_there =
+            |id: &Id| self.design.at(&Key::Device(id.clone())).is_none_or(|t| !self.design.is_planned(t));
         let made = |feed: Feed, mut things: Vec<usize>| {
-            let dark: Vec<Id> = racks.iter().flat_map(|r| r.dark_if(feed)).collect();
+            let dark: Vec<Id> = racks.iter().flat_map(|r| r.dark_if(feed)).filter(is_there).collect();
             // What is too much for the feed that is left stops as well, which no cord tells.
             let keys: Vec<Key> = things.iter().map(|t| self.design.things[*t].key.clone()).collect();
             if let Some(ask) = Ask::new(&self.design, &keys) {
@@ -825,7 +828,7 @@ impl Facts {
             let devices = |n: usize| if n == 1 { "1 device".into() } else { format!("{n} devices") };
             let go = if dark == 1 { "goes" } else { "go" };
             let fine = {
-                let off: usize = racks.iter().map(|r| r.dark_now().len()).sum();
+                let off: usize = racks.iter().flat_map(RackPower::dark_now).filter(is_there).count();
                 if dark > 0 {
                     format!("No service stops, but {} {go} dark.", devices(dark))
                 } else if racks.iter().any(RackPower::is_open) {

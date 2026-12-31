@@ -40,6 +40,8 @@ What stands at a provider does not count as cut off here either, as in the stres
 
 Health looks at the diagram only. If your racks join two devices that the diagram does not, also over a patch panel, it says *as drawn on the diagram* beside the number, because in truth more or fewer devices may be cut off. **What stops if…?** in [Lifelines](what-stops.md) looks at both.
 
+What is only planned counts here as if it were there, and in Lifelines not until it is in use. If a part of your design is planned, Health and the documentation say so beside the numbers: *31 planned devices count here as well. Lifelines leaves them out until they are in use.*
+
 | Score | Word |
 | --- | --- |
 | 80 to 100 | Sound |

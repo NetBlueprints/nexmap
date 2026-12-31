@@ -2303,7 +2303,11 @@ impl Plan {
             .child(div().flex_1().text_sm().child(if ask.less.is_empty() {
                 "Goes on".to_owned()
             } else {
-                let less = ask.less.iter().filter(|i| things[**i].is == Is::Service).count();
+                let less = ask
+                    .less
+                    .iter()
+                    .filter(|i| things[**i].is == Is::Service && !design.is_planned(**i))
+                    .count();
                 if less > 0 { format!("Goes on, {less} with less") } else { "Goes on".into() }
             }))
             .child(div().font_family(MONO).text_xs().child(count(on, "service", "services")));

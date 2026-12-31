@@ -5,7 +5,7 @@ use nexmap_model::DeviceType;
 use crate::{
     falls::Falls,
     lasts::Lasts,
-    net::{Kind, Net, Node, State, Upset, card_terminal},
+    net::{Kind, Net, Node, State, Status, Upset, card_terminal},
     what_if::{Fate, what_if},
 };
 
@@ -191,6 +191,10 @@ impl Tale {
                 // What was off before stays so, and what may stop goes on, and is told of.
                 Fate::Off => {}
                 _ => state.up[i] = net.rest.up[i],
+            }
+            // Nothing stops of what is only planned, unless something happens to that itself.
+            if net.status[i] == Status::Planned && !upset.broken.contains(&i) {
+                state.up[i] = net.rest.up[i];
             }
         }
         let mut turns: Vec<Turn> = Vec::with_capacity(net.nodes.len());

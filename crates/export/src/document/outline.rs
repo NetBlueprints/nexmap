@@ -341,6 +341,7 @@ fn health(document: &Document, points: &[nexmap_engine::health::SinglePoint]) ->
         section.table = Table::new(&["Device", "Type", "Devices cut off"], rows);
     }
     section.bullets.extend(health.granted);
+    section.bullets.extend(nexmap_running::net::planned_in_health(document));
     Some(section)
 }
 

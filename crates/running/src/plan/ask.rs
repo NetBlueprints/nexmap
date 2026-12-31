@@ -703,9 +703,16 @@ impl Ask {
         self.ends.get(thing).copied().unwrap_or(f32::INFINITY)
     }
 
+    /// The same for all that shows or counts what stops. What is only planned is not there yet, so
+    /// nothing stops of it, unless it is what is asked about.
+    pub fn end_in_use(&self, design: &Design, thing: usize) -> f32 {
+        if design.is_planned(thing) && !self.is_broken(thing) { f32::INFINITY } else { self.end(thing) }
+    }
+
     /// The moments at which something stops, the first at once.
     pub fn moments(&self, design: &Design) -> Vec<Moment> {
-        let mut times: Vec<f32> = self.ends.iter().copied().filter(|e| e.is_finite()).collect();
+        let ends = (0..design.things.len()).map(|i| self.end_in_use(design, i));
+        let mut times: Vec<f32> = ends.filter(|e| e.is_finite()).collect();
         times.push(0.);
         times.sort_by(f32::total_cmp);
         times.dedup();
@@ -714,7 +721,8 @@ impl Ask {
             .map(|minute| {
                 let count = |want: &dyn Fn(usize) -> bool| {
                     let all = 0..design.things.len();
-                    all.filter(|i| self.end(*i) == minute && !self.is_broken(*i) && want(*i)).count()
+                    let then = |i: &usize| self.end_in_use(design, *i) == minute && !self.is_broken(*i);
+                    all.filter(|i| then(i) && want(*i)).count()
                 };
                 Moment {
                     minute,
@@ -776,7 +784,7 @@ impl Ask {
     /// What has stopped and has to be started again.
     fn gone(&self, design: &Design) -> Vec<usize> {
         (0..design.things.len())
-            .filter(|i| self.end(*i).is_finite() && !design.is_off(*i))
+            .filter(|i| self.end_in_use(design, *i).is_finite() && !design.is_off(*i))
             .filter(|i| matches!(design.things[*i].is, Is::Service | Is::Host | Is::Machine(_)))
             .filter(|i| design.things[*i].folded.is_none())
             .filter(|i| !matches!(design.things[*i].key, Key::Internet | Key::Nowhere))
@@ -807,7 +815,7 @@ impl Ask {
 
     /// Services among what has stopped that need each other, so that none can be the first.
     pub fn circles(&self, design: &Design) -> Vec<Vec<usize>> {
-        let stopped = |n: usize| design.thing_of(n).is_some_and(|i| self.end(i).is_finite());
+        let stopped = |n: usize| design.thing_of(n).is_some_and(|i| self.end_in_use(design, i).is_finite());
         let all = design.net.circles_among(stopped).into_iter();
         all.map(|own| own.into_iter().filter_map(|n| design.thing_of(n)).collect::<Vec<usize>>())
             .filter(|own| own.len() > 1)
@@ -1081,7 +1089,8 @@ pub fn advice(design: &Design, ask: &Ask) -> Option<String> {
     let [broken] = ask.at.as_slice() else { return None };
     let own = design.things.get(*broken)?;
     let services: Vec<usize> = (0..design.things.len())
-        .filter(|i| design.things[*i].is == Is::Service && !ask.is_broken(*i) && ask.end(*i).is_finite())
+        .filter(|i| design.things[*i].is == Is::Service && !ask.is_broken(*i))
+        .filter(|i| ask.end_in_use(design, *i).is_finite())
         .collect();
     if services.len() < 2 {
         return None;
@@ -1090,7 +1099,8 @@ pub fn advice(design: &Design, ask: &Ask) -> Option<String> {
     // Of what stops, what most of the others there need.
     let heaviest = || {
         let on = |i: &usize| design.above(*i).contains(broken);
-        let lost = |i: usize| design.users(i).iter().filter(|u| ask.end(**u).is_finite()).count();
+        let lost =
+            |i: usize| design.users(i).iter().filter(|u| ask.end_in_use(design, **u).is_finite()).count();
         let best = services
             .iter()
             .filter(|i| on(i))
@@ -1101,7 +1111,8 @@ pub fn advice(design: &Design, ask: &Ask) -> Option<String> {
     Some(match own.is {
         Is::Power(None) => {
             let bare = design.things.iter().enumerate().find(|(i, t)| {
-                matches!(t.is, Is::Machine(_)) && !design.children(*i).is_empty() && ask.end(*i) == 0.
+                matches!(t.is, Is::Machine(_)) && !design.children(*i).is_empty()
+                    && ask.end_in_use(design, *i) == 0.
             });
             match bare {
                 Some((_, machine)) => format!(

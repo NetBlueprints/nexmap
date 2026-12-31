@@ -886,3 +886,102 @@ fn what_is_planned_as_a_whole_is_answered_as_it_will_be() {
         assert!(some.ends_with(" planned devices are not counted."), "{some}");
     }
 }
+
+/// One part of a design in use and the other planned: whatever shows or counts what stops takes the
+/// same devices and services, and no planned one is among them.
+#[test]
+fn what_is_only_planned_is_neither_drawn_as_stopped_nor_brought_back() {
+    use nexmap_running::tale::{Mishap, Tale};
+    let mut seen = 0;
+    for (n, document) in [examples::office(), examples::home(), samples::home()].iter().enumerate() {
+        for turn in 0..4 {
+            let mut document = document.clone();
+            for (i, id) in document.devices.ids().cloned().collect::<Vec<_>>().into_iter().enumerate() {
+                if (i + turn) % 4 > 1 {
+                    document.devices.update(id.as_str(), |d| d.status = Some(Lifecycle::Planned));
+                }
+            }
+            for (i, id) in document.services.ids().cloned().collect::<Vec<_>>().into_iter().enumerate() {
+                if (i + turn) % 5 == 0 {
+                    document.services.update(id.as_str(), |s| s.status = Some(Lifecycle::Planned));
+                }
+            }
+            let design = Design::new(&document);
+            let all = 0..design.things.len();
+            assert!(design.planned_words().is_some_and(|w| w.contains("not counted")), "{n} {turn}");
+            for at in all.clone() {
+                let ask = Ask::new(&design, &[design.things[at].key.clone()]).unwrap();
+                let what = format!("{n} {turn} {}: {}", design.things[at].name, ask.sentence(&design));
+                let is_drawn = |i: &usize| {
+                    !ask.is_broken(*i) && !design.is_off(*i) && ask.end_in_use(&design, *i).is_finite()
+                };
+                let drawn: Vec<usize> = all.clone().filter(is_drawn).collect();
+                assert!(drawn.iter().all(|i| !design.is_planned(*i)), "{what}");
+                let back = ask.back(&design);
+                assert!(back.iter().all(|i| is_drawn(i) || ask.is_broken(*i)), "{what}");
+                let machines = drawn.iter().filter(|i| matches!(design.things[**i].is, Is::Machine(_)));
+                assert_eq!(machines.count(), ask.dark(&design), "{what}");
+                let (now, later, _) = ask.count(&design);
+                let moments = ask.moments(&design);
+                let sum = |of: &dyn Fn(&Moment) -> usize| moments.iter().map(of).sum::<usize>();
+                assert_eq!(sum(&|m| m.services), now + later, "{what}");
+                assert_eq!(sum(&|m| m.machines), ask.dark(&design), "{what}");
+                seen += all.clone().filter(|i| ask.end(*i).is_finite() && design.is_planned(*i)).count();
+            }
+            // Rooms draws and tells by its own course.
+            let net = &design.net;
+            let calm = Tale::calm(net);
+            let nodes = (1..net.nodes.len()).filter(|n| net.rest.up[*n]).map(Mishap::Coffee);
+            for mishap in nodes.chain([Mishap::Outage]) {
+                let tale = Tale::happen(net, mishap, 0., &calm);
+                let stopped = tale.stopped(net, 1e6);
+                let planned =
+                    stopped.iter().filter(|(i, _)| design.thing_of(*i).is_some_and(|i| design.is_planned(i)));
+                assert_eq!(planned.count(), 0, "{n} {turn} Rooms {mishap:?}");
+            }
+        }
+    }
+    assert!(seen > 100, "{seen}");
+}
+
+/// Health and Lifelines go by the same devices for what is planned: whether that is all of it, a
+/// part, or none.
+#[test]
+fn what_is_planned_is_said_of_the_same_devices_beside_health() {
+    use nexmap_running::net::{Planned, planned_in_health};
+    let mut seen = [0; 3];
+    for document in [examples::office(), examples::home(), samples::home(), samples::office()] {
+        let ids: Vec<Id> = document.devices.ids().cloned().collect();
+        for (every, other) in
+            [(1, None), (2, None), (3, None), (5, None), (3, Some(Lifecycle::Decommissioned)), (999, None)]
+        {
+            let mut document = document.clone();
+            for (i, id) in ids.iter().enumerate() {
+                let status = if i % every == 0 { Some(Lifecycle::Planned) } else { other.clone() };
+                document.devices.update(id.as_str(), |d| d.status = status);
+            }
+            // Everything is linked, so that Health counts all of it.
+            let mut linked = document.clone();
+            let is_own = |d: &&Device| !matches!(d.device_type, DeviceType::Isp | DeviceType::Cloud);
+            let own: Vec<&Id> = document.devices.iter().filter(is_own).map(|d| &d.id).collect();
+            for pair in own.windows(2) {
+                let layer = document.layers.at(0).unwrap().id.clone();
+                linked.links.insert(Link::new(pair[0].clone(), pair[1].clone(), layer));
+            }
+            let said = planned_in_health(&linked);
+            let words = match Design::new(&linked).net.planned {
+                Planned::Some(1) => Some("One planned device counts here".to_owned()),
+                Planned::Some(n) => Some(format!("{n} planned devices count here")),
+                _ => None,
+            };
+            seen[match Design::new(&linked).net.planned {
+                Planned::None => 0,
+                Planned::Some(_) => 1,
+                Planned::All => 2,
+            }] += 1;
+            assert_eq!(said.is_some(), words.is_some(), "{said:?} {words:?}");
+            assert!(said.unwrap_or_default().starts_with(&words.unwrap_or_default()));
+        }
+    }
+    assert!(seen[1] > 5 && seen[2] > 2, "{seen:?}");
+}

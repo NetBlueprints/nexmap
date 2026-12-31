@@ -10,7 +10,7 @@ use nexmap_export::{
     onesheet::{
         self, SheetOptions,
         read::Facts,
-        stops::{self, Stops},
+        stops::{self, State, Stops},
     },
     services::{self, PlanOptions},
     viewer,
@@ -79,6 +79,42 @@ fn what_is_not_counted_is_said_where_nothing_seems_to_hang_on_anything() {
         assert!(made.contains(&words));
     }
     assert_eq!(stops::weigh(&Facts::read(&document)).planned, Some(words));
+}
+
+/// The Sheet draws nothing planned as stopped, and has nothing planned go on in a power cut. Beside the
+/// numbers of Health, which count what is planned, that is said.
+#[test]
+fn the_papers_of_a_design_that_is_planned_in_part_agree() {
+    const HERE: &str = "count here as well. Lifelines leaves them out until they are in use.";
+    let whole = examples::office();
+    let text = |d: &Document| {
+        let made = document::markdown(d, Stamp::from("2026-01-02"));
+        String::from_utf8(made.bytes).unwrap()
+    };
+    let mut document = whole.clone();
+    let ids: Vec<Id> = document.devices.ids().cloned().collect();
+    for id in ids.iter().step_by(3) {
+        document.devices.update(id.as_str(), |d| d.status = Some(Lifecycle::Planned));
+    }
+    let facts = Facts::read(&document);
+    let design = &facts.design;
+    let planned: Vec<usize> = (0..design.things.len()).filter(|i| design.is_planned(*i)).collect();
+    let mut would = 0;
+    for thing in &design.things {
+        let stops = Stops::new(&facts, std::slice::from_ref(&thing.key)).unwrap();
+        for i in planned.iter().filter(|i| !stops.ask.is_broken(**i)) {
+            would += usize::from(stops.ask.end(*i).is_finite());
+            assert!(!matches!(stops.state(*i), State::Off | State::Later(_)), "{}", thing.name);
+        }
+    }
+    assert!(planned.len() > 3 && would > 10, "{} {would}", planned.len());
+    let cut = |d: &Document| stops::cut_words(&Facts::read(d), 0);
+    assert!(cut(&whole).contains("Switch 1, Switch 2, Firewall"), "{}", cut(&whole));
+    for i in &planned {
+        assert!(!cut(&document).contains(&*design.things[*i].name), "{}", cut(&document));
+    }
+    assert!(text(&document).contains(HERE) && !text(&whole).contains(HERE));
+    assert!(!text(&all_of_it(&whole, Lifecycle::Planned)).contains(HERE));
 }
 
 /// The text without the fonts and pictures in it, where any number can stand by chance.

@@ -8,8 +8,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use nexmap_art::Look;
-use nexmap_engine::health::is_at_provider;
-use nexmap_model::{DeviceType, Document, Id, Lifecycle};
+use nexmap_engine::{health::is_at_provider, topology::carries_power};
+use nexmap_model::{Device, DeviceType, Document, Id, Lifecycle};
 use nexmap_rack::{
     gear::{is_pdu, needs_power_cord},
     power::strip_rating,
@@ -148,6 +148,42 @@ pub enum Planned {
     Some(usize),
     /// All that is ours. Then everything is answered as it will be, and counts as there.
     All,
+}
+
+/// Something in a rack that nothing could happen to, such as a shelf or a drawer, or a patch panel.
+fn cannot_stop(device: &Device) -> bool {
+    device.device_type == DeviceType::PatchPanel
+        || device.rack_id.is_some()
+            && device.device_type != DeviceType::Ups
+            && !is_pdu(device)
+            && !needs_power_cord(device)
+}
+
+/// What to say beside the numbers of Health where a design is planned in part. Health looks at all
+/// that is drawn, whether it is there yet or not.
+pub fn planned_in_health(document: &Document) -> Option<String> {
+    let is_ours =
+        |d: &&Device| d.device_type != DeviceType::Isp && !is_at_provider(&d.device_type) && !cannot_stop(d);
+    let of = |status| {
+        document.devices.iter().filter(is_ours).filter(move |d| Status::from(d.status.as_ref()) == status)
+    };
+    // Where nothing is in use yet, Lifelines counts all of it as well.
+    of(Status::InUse).next()?;
+    let linked: HashSet<&Id> = document
+        .links
+        .iter()
+        .filter(|l| !carries_power(l))
+        .flat_map(|l| [&l.source_id, &l.target_id])
+        .collect();
+    match of(Status::Planned).filter(|d| linked.contains(&d.id)).count() {
+        0 => None,
+        1 => {
+            Some("One planned device counts here as well. Lifelines leaves it out until it is in use.".into())
+        }
+        n => Some(format!(
+            "{n} planned devices count here as well. Lifelines leaves them out until they are in use."
+        )),
+    }
 }
 
 impl Planned {
@@ -315,15 +351,8 @@ impl Net {
             let kind = match device.device_type {
                 DeviceType::Isp => Kind::Line,
                 DeviceType::Cloud if !has_line => Kind::Line,
-                DeviceType::PatchPanel => continue,
                 _ if is_pdu(device) => Kind::Strip,
-                // Panels, shelves and drawers have nothing that could stop.
-                _ if device.rack_id.is_some()
-                    && device.device_type != DeviceType::Ups
-                    && !needs_power_cord(device) =>
-                {
-                    continue;
-                }
+                _ if cannot_stop(device) => continue,
                 DeviceType::Ups => {
                     let held = device.battery_wh.filter(|wh| *wh > 0.);
                     Kind::Ups { watt_hours: held.map(|wh| wh.min(1e9) as f32) }

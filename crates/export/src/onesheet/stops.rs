@@ -272,7 +272,8 @@ fn words_of(f: &Facts, toll: &Toll) -> String {
     let Some(ask) = ask else { return dark };
     // Those that most others need are named first.
     let mut lost: Vec<usize> = (0..design.things.len())
-        .filter(|i| design.things[*i].is == Is::Service && !ask.is_broken(*i) && ask.end(*i).is_finite())
+        .filter(|i| design.things[*i].is == Is::Service && !ask.is_broken(*i))
+        .filter(|i| ask.end_in_use(design, *i).is_finite())
         .collect();
     lost.sort_by_key(|i| (std::cmp::Reverse(design.users(*i).len()), *i));
     let names: Vec<String> = lost.iter().map(|i| design.things[*i].name.to_string()).collect();
@@ -293,7 +294,11 @@ pub fn cut_words(f: &Facts, battery: usize) -> String {
         .feeds
         .iter()
         .map(|(g, _)| *g)
-        .filter(|g| f.gear[*g].thing.is_some_and(|t| ask.end(t) > 0.))
+        // What is off as it is, or not there yet, does not go on.
+        .filter(|g| {
+            let is_on = |t| ask.end(t) > 0. && !design.is_off(t) && !design.is_planned(t);
+            f.gear[*g].thing.is_some_and(is_on)
+        })
         .collect();
     if on.is_empty() {
         return String::new();
@@ -309,7 +314,8 @@ pub fn cut_words(f: &Facts, battery: usize) -> String {
             at = *up;
         }
     }
-    let dark = |g: &usize| f.gear[*g].thing.is_some_and(|t| ask.end(t) <= 0.) && !on.contains(g);
+    let dark =
+        |g: &usize| f.gear[*g].thing.is_some_and(|t| ask.end_in_use(design, t) <= 0.) && !on.contains(g);
     let gone: Vec<usize> = through.into_iter().filter(dark).collect();
     // As everywhere else, by all that hangs on it.
     let said = f.gear[own.gear].thing.map(|t| (design.lasts(t), design.battery_words(t).1));
@@ -380,6 +386,8 @@ pub struct Stops {
     pub called: Option<String>,
     /// What was off before.
     off: HashSet<usize>,
+    /// When each thing stops, of what is there.
+    ends: Vec<f32>,
 }
 
 impl Stops {
@@ -388,7 +396,8 @@ impl Stops {
         let design = &f.design;
         let off = (0..design.things.len()).filter(|i| design.is_off(*i)).collect();
         let ask = Ask::new(design, broken)?;
-        Some(Self { ask, called: None, off })
+        let ends = (0..design.things.len()).map(|i| ask.end_in_use(design, i)).collect();
+        Some(Self { ask, called: None, off, ends })
     }
 
     pub fn state(&self, thing: usize) -> State {
@@ -398,7 +407,7 @@ impl Stops {
         if self.off.contains(&thing) {
             return State::Before;
         }
-        match self.ask.end(thing) {
+        match self.ends.get(thing).copied().unwrap_or(f32::INFINITY) {
             end if end <= self.ask.minute => State::Off,
             end if end.is_finite() => State::Later(end),
             _ if self.ask.is_open(thing) => State::Unknown,
