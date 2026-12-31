@@ -571,7 +571,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
     let real = Real::of(doc);
     let mut addresses = AddressMapper::apart_from(doc, &real);
     let mut lost = 0;
-    let mut out = copy(doc, options, &mut Ids::default(), &real, |text| {
+    let mut out = copy(doc, options, &mut Ids::default(), &real, |text, _| {
         let new = addresses.map(text.as_deref()?)?;
         let is_real = self::addresses(&new).any(|(ip, prefix)| real.has(ip, prefix));
         lost += usize::from(is_real);
@@ -581,13 +581,21 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
     out
 }
 
+/// Where an address stands.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum In {
+    Field,
+    /// Somebody calls a port by it.
+    PortName,
+}
+
 /// The copy itself, with what becomes of an address.
 pub(crate) fn copy(
     doc: &Document,
     options: RedactOptions,
     ids: &mut Ids,
     real: &Real,
-    mut address: impl FnMut(&Option<String>) -> Option<String>,
+    mut address: impl FnMut(&Option<String>, In) -> Option<String>,
 ) -> Redacted {
     let mut groups = Ids::default();
     let mut names = Names { last: HashMap::new(), real };
@@ -663,13 +671,14 @@ pub(crate) fn copy(
             .enumerate()
             .map(|(i, p)| Interface {
                 id: ids.add(&p.id),
-                name: port_name(&p.name, &mut address).unwrap_or_else(|| format!("port {}", i + 1)),
+                name: port_name(&p.name, |t| address(t, In::PortName))
+                    .unwrap_or_else(|| format!("port {}", i + 1)),
                 kind: keep(&p.kind, is_medium),
                 speed: keep(&p.speed, is_speed),
                 vlan: p.vlan.filter(|v| is_vlan((*v).into())),
                 side: p.side.as_ref().and_then(|v| known(v, Face::ALL)),
                 through_to: ids.opt(&p.through_to),
-                ip: address(&p.ip),
+                ip: address(&p.ip, In::Field),
                 notes: None,
                 // Only one of our own, and never somebody's words.
                 module: p.module.as_deref().and_then(Module::find).map(|m| m.key.to_owned()),
@@ -712,7 +721,7 @@ pub(crate) fn copy(
             vendor,
             model,
             location_id: ids.opt(&d.location_id),
-            management_ip: address(&d.management_ip),
+            management_ip: address(&d.management_ip, In::Field),
             icon_scale: d.icon_scale,
             label_height: d.label_height,
             rack_id: ids.opt(&d.rack_id),
@@ -771,7 +780,7 @@ pub(crate) fn copy(
         };
         let mut port = |label: &Option<String>| {
             let label = label.as_deref().filter(|l| !l.trim().is_empty())?;
-            Some(port_name(label, &mut address).unwrap_or_else(|| "port".into()))
+            Some(port_name(label, |t| address(t, In::PortName)).unwrap_or_else(|| "port".into()))
         };
         out.links.insert(Link {
             id: ids.add(&l.id),
@@ -807,8 +816,8 @@ pub(crate) fn copy(
     }
     for s in doc.subnets.iter() {
         // Text that is not a range could say anything.
-        if let Some(cidr) = address(&Some(s.cidr.clone())) {
-            let gateway = address(&s.gateway);
+        if let Some(cidr) = address(&Some(s.cidr.clone()), In::Field) {
+            let gateway = address(&s.gateway, In::Field);
             out.subnets.insert(Subnet {
                 gateway,
                 vlan_id: s.vlan_id.filter(|v| is_vlan(*v)),

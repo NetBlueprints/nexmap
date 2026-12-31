@@ -1034,6 +1034,44 @@ fn without_names_no_container_is_named_in_any_file() {
     }
 }
 
+/// Some people call a port by its address. Without names nobody looks for one in a drawing.
+#[test]
+fn without_names_no_port_is_named_by_an_address() {
+    const NAMED: [&str; 5] =
+        ["10.77.41.7", "lan 10.77.41.8/24", "2a02:4b1d:77::5", "024b.1d77.192a", "02:4b:1d:77:19:2b"];
+    const TELLS: [&str; 5] = ["10.77.41", "2a02:4b1d", "4b1d", "1d77", "4b:1d"];
+    let mut full = full();
+    let d = &mut full.design;
+    for (i, id) in d.devices.ids().cloned().collect::<Vec<Id>>().iter().enumerate() {
+        d.devices.update(id.as_str(), |x| {
+            for (j, port) in x.interfaces.iter_mut().enumerate() {
+                port.name = if j == 1 { "Gi1/0/77".into() } else { NAMED[(i + j) % 5].into() };
+            }
+        });
+    }
+    for (i, id) in d.links.ids().cloned().collect::<Vec<Id>>().iter().enumerate() {
+        d.links.update(id.as_str(), |l| {
+            l.source_interface = Some(NAMED[i % 5].into());
+            l.target_interface = Some("Gi1/0/77".into());
+        });
+    }
+    let (mut told, mut ordinary) = (0, 0);
+    for kind in Kind::all().filter(|k| decided(*k, Switch::Names).is_ok()) {
+        for on in files(kind) {
+            let mut off = on.clone();
+            turn(&full, Switch::Names, &mut off);
+            let text = |c| about(kind, Switch::Names, words(&make(&full.design, c).unwrap().bytes));
+            let tells = |text: &str| TELLS.iter().any(|t| text.contains(t));
+            told += text(&on).iter().filter(|(_, text)| tells(text)).count();
+            for (file, text) in text(&off) {
+                assert!(!tells(&text), "{kind:?} {file} {:?}", on.projection);
+                ordinary += usize::from(text.contains("Gi1/0/77"));
+            }
+        }
+    }
+    assert!(told > 0 && ordinary > 0, "{told} {ordinary}");
+}
+
 #[test]
 fn racks_alone_say_no_names_either() {
     let mut full = full();

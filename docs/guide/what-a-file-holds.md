@@ -28,7 +28,7 @@ The sheet, the install packet and the lists are there for their names, so they h
 
 ## Without names
 
-NexMap suggests a file name that says nothing, such as "Diagram.svg". Type another if you like. The logo and the name of whoever made the drawing are left out. So are the [rules](rules.md) in a PDF, as they name things.
+NexMap suggests a file name that says nothing, such as "Diagram.svg". Type another if you like. A port that is named by an address says "port 3" instead, and ordinary port names such as Gi1/0/3 stay. The logo and the name of whoever made the drawing are left out. So are the [rules](rules.md) in a PDF, as they name things.
 
 ## If a file has to be clean
 

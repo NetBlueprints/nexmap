@@ -105,6 +105,8 @@ And this is new:
 
 - **A safe copy replaces an address that is the name of a port too**, or that stands at the end of a cable, such as
   "lan 10.0.0.1". A hardware address there goes, and so does anything in the VLAN field of a cable that is no list of VLANs.
+- **A drawing without names does not name a port by its address** either. It says "port 3". Ports with ordinary names, such
+  as Gi1/0/3, keep them.
 - **A safe copy keeps only makers and models that NexMap knows**, and lists the others, so that you choose which may be
   seen. Anything can be written there, such as "NAS (Anna)". Parts that are built in go the same way.
 - **A new address or name in a safe copy is never one that your project has**, not even by chance. The last numbers of
