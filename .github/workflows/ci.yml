@@ -17,16 +17,22 @@ env:
 
 jobs:
   test:
-    name: ${{ matrix.name }}
+    name: ${{ matrix.name }}, ${{ matrix.part }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
+        name: [Linux, macOS, Windows]
+        # Side by side, because all of it takes one machine about two hours. Together they are every test.
+        part: [app, app from outside, everything else]
         include:
           - { name: Linux, os: ubuntu-24.04 }
           - { name: macOS, os: macos-15 }
           - { name: Windows, os: windows-2022 }
+          - { part: app, tests: -p nexmap-app --lib --bins --examples }
+          - { part: app from outside, tests: "-p nexmap-app --test *" }
+          - { part: everything else, tests: --workspace --exclude nexmap-app }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
@@ -46,20 +52,30 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: ${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-
+          key: ${{ runner.os }}-${{ matrix.part }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.part }}-
+            ${{ runner.os }}-
       - name: Check formatting
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part == 'everything else'
         run: cargo fmt --all --check
       - name: Lint
+        if: matrix.part == 'everything else'
         run: cargo clippy --workspace --all-targets --locked --profile ci -- -D warnings
       - name: Test
         # Also after a failed lint, so one run shows every problem.
         if: success() || failure()
         # Among them are those that open the files of every released version.
-        run: cargo test --workspace --locked --profile ci --no-fail-fast
+        shell: bash
+        env: { TESTS: "${{ matrix.tests }}" }
+        run: |
+          set -f # the star is for cargo
+          cargo test $TESTS --locked --profile ci --no-fail-fast
+      - name: Test the examples in the documentation of the app
+        if: (success() || failure()) && matrix.part == 'app'
+        run: cargo test -p nexmap-app --doc --locked --profile ci
       - name: Check that it starts on a new Windows
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.part == 'app'
         run: |
           cargo build --locked --profile ci -p nexmap-app
           python packaging/windows/needs.py target/ci/nexmap.exe
