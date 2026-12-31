@@ -61,7 +61,7 @@ Into an empty design, a list of a dozen devices or more comes in order: each sit
 
 ### Places
 
-**Location** is only words. **Place** puts a device in one of the [places](places.md) of your project, and the list of devices that NexMap exports has it as its last column. So you can export that list, change `place` in a spreadsheet, and bring it in again. A device that is in no place yet goes there. For one that is somewhere else you see both places, and tick it if it is to move. What is in a rack stays with its rack. NexMap makes no places from a table: it names those that it does not know, and a new device keeps the words.
+**Location** is only words. **Place** puts a device in one of the [places](places.md) of your project, and the list of devices that NexMap exports has it as its last column. So you can export that list, change `place` in a spreadsheet, and bring it in again. A device that is in no place yet goes there. For one that is somewhere else you see both places, and tick it if it is to move. What is in a rack stays with its rack, and what stands on a floor plan stays there until you move it, so for that only the written place changes. NexMap makes no places from a table: it names those that it does not know, and a new device keeps the words.
 
 ## Links
 

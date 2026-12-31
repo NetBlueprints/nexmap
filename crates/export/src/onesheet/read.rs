@@ -222,6 +222,8 @@ pub struct Together {
     pub dark: usize,
     /// Whether the design leaves open what else stops, which both sentences then say.
     pub is_open: bool,
+    /// Of how many things that is said.
+    pub open: usize,
 }
 
 /// A battery, and what is on it.
@@ -781,6 +783,7 @@ impl Facts {
                 bad: String::new(),
                 dark: 0,
                 is_open: false,
+                open: 0,
             })
         };
         self.pairs = all.iter().take(12).filter_map(pair).collect();
@@ -853,7 +856,7 @@ impl Facts {
                     format!("No service stops, but {gone}.")
                 });
             }
-            parts.extend(open.clone());
+            parts.extend(open.clone().map(|o| o.1));
             let fine = if !parts.is_empty() {
                 parts.join(" ")
             } else if design.net.has_open_racks {
@@ -870,8 +873,8 @@ impl Facts {
             let why = if both { "Not everything has the other feed" } else { "There is no other feed" };
             let bad = if dark == 0 { format!("{why}.") } else { format!("{why}: {gone}.") };
             let is_open = open.is_some();
-            let bad = open.map_or(bad.clone(), |open| format!("{bad} {open}"));
-            Some(Together { name: format!("Feed {feed}"), things, fine, bad, dark, is_open })
+            let (open, bad) = open.map_or((0, bad.clone()), |(n, words)| (n, format!("{bad} {words}")));
+            Some(Together { name: format!("Feed {feed}"), things, fine, bad, dark, is_open, open })
         };
         let all = all.into_iter().filter(|(_, things)| !things.is_empty());
         self.feeds = all.filter_map(|(feed, things)| made(feed, things)).collect();

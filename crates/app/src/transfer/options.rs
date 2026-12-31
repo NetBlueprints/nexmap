@@ -517,9 +517,7 @@ impl ExportWindow {
         let count = rack_only(&self.design).count();
         (count > 0).then(|| {
             let on = if self.has_lists() { " on the drawing" } else { "" };
-            // Nobody without a rack knows what is only in one.
-            let gear = if self.design.racks.is_empty() { "Gear made for racks" } else { "Rack-only gear" };
-            let name = format!("{gear}{on} ({count})");
+            let name = format!("{}{on} ({count})", rack_gear_name(&self.design));
             let choose = Self::pick(cx, |c, v| c.rack_gear = v);
             toggle("rack-gear", name, self.choices.rack_gear, cx, choose).into_any_element()
         })
@@ -966,9 +964,6 @@ impl ExportWindow {
     /// Says that a choice of the last time still holds, before a floor goes to somebody who needs all
     /// of it, with one click for that.
     fn as_last_time(&self, which: &str, gone: usize, cx: &Context<Self>) -> AnyElement {
-        let gone = count(gone, "thing is left out", "things are left out");
-        let ratio = self.choices.floor_ratio.map(|r| floors::say_ratio(r, self.choices.unit));
-        let scale = ratio.map(|r| format!(" The scale is {r}.")).unwrap_or_default();
         let all = Self::pick(cx, |c, ()| {
             c.floor_leave_out.clear();
             c.floor_racks = true;
@@ -979,7 +974,7 @@ impl ExportWindow {
             .flex_col()
             .items_start()
             .gap_1p5()
-            .child(remark(Tone::Info, format!("{which}, as last time. {gone}.{scale}"), cx).w_full())
+            .child(remark(Tone::Info, last_time_words(which, gone, &self.choices), cx).w_full())
             .child(
                 Button::new("floor-everything")
                     .debug_selector(|| "floor-everything".into())
@@ -1091,12 +1086,7 @@ impl ExportWindow {
             (false, true) => " That shows where doors are watched, too.",
             (false, false) => "",
         };
-        let what = match (self.design.room_outlines.is_empty(), self.design.spots.is_empty()) {
-            (false, false) => "The shape of the rooms, and where things stand.",
-            (false, true) => "The shape of the rooms.",
-            (true, false) => "Where things stand. No rooms are drawn.",
-            (true, true) => "Only how large the floors are. No rooms are drawn, and nothing stands there.",
-        };
+        let what = floors_have(&self.design);
         // They show where cameras are, so each copy is asked again, and nobody misses them unsaid.
         let off = match self.before.had_floors && !self.choices.keep_floors {
             true => " The last copy had them. This one only has them if you turn this on.",
@@ -1524,13 +1514,62 @@ impl ExportWindow {
     }
 }
 
+/// Nobody without a rack knows what is only in one.
+fn rack_gear_name(design: &Document) -> &'static str {
+    if design.racks.is_empty() { "Gear made for racks" } else { "Rack-only gear" }
+}
+
+/// What a floor has from the last time it went out.
+fn last_time_words(which: &str, gone: usize, choices: &Choices) -> String {
+    let gone = count(gone, "thing is left out", "things are left out");
+    let ratio = choices.floor_ratio.map(|r| floors::say_ratio(r, choices.unit));
+    let scale = ratio.map(|r| format!(" The scale is {r}.")).unwrap_or_default();
+    format!("{which}, as last time. {gone}.{scale}")
+}
+
+/// What the floors of a safe copy show.
+fn floors_have(design: &Document) -> &'static str {
+    match (design.room_outlines.is_empty(), design.spots.is_empty()) {
+        (false, false) => "The shape of the rooms, and where things stand.",
+        (false, true) => "The shape of the rooms.",
+        (true, false) => "Where things stand. No rooms are drawn.",
+        (true, true) => "Only how large the floors are. No rooms are drawn, and nothing stands there.",
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::rack_named;
+    use super::{Choices, Document, floors_have, last_time_words, rack_gear_name, rack_named};
 
     #[test]
     fn a_rack_is_called_one_once() {
         let names = ["Rack 1", "Core rack", "CR1", "Racket"].map(|n| rack_named(&n.into()).to_string());
         assert_eq!(names, ["Rack 1", "Core rack", "Rack CR1", "Rack Racket"]);
+    }
+
+    #[test]
+    fn what_is_as_the_last_time_has_the_scale_too() {
+        let said =
+            |floor_ratio| last_time_words("No cameras", 2, &Choices { floor_ratio, ..Choices::default() });
+        assert_eq!(said(None), "No cameras, as last time. 2 things are left out.");
+        assert_eq!(said(Some(200)), "No cameras, as last time. 2 things are left out. The scale is 1:200.");
+    }
+
+    #[test]
+    fn a_project_without_racks_has_no_rack_only_gear() {
+        let mut design = Document::new("Office");
+        assert_eq!(rack_gear_name(&design), "Gear made for racks");
+        design.racks.insert(nexmap_model::Rack::new("R1", 42));
+        assert_eq!(rack_gear_name(&design), "Rack-only gear");
+    }
+
+    #[test]
+    fn floors_without_rooms_do_not_promise_them() {
+        let mut design = nexmap_ground::samples::drawn();
+        assert_eq!(floors_have(&design), "The shape of the rooms, and where things stand.");
+        design.room_outlines.retain(|_| false);
+        assert_eq!(floors_have(&design), "Where things stand. No rooms are drawn.");
+        design.spots.retain(|_| false);
+        assert!(floors_have(&design).starts_with("Only how large the floors are."));
     }
 }

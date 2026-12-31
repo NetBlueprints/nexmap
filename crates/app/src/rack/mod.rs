@@ -13,6 +13,7 @@ mod clipboard;
 mod commands;
 mod compare;
 mod connect;
+pub(crate) use connect::why_no_cable;
 mod dialogs;
 mod floor;
 mod inspector;

@@ -114,7 +114,7 @@ The page also has the [sheet](sheet.md) in one column, and shows it first on a p
 
 ### Documentation
 
-The design in writing: the [sheet](#sheet) as a drawing, inventory, what runs here, what stops the most and into which parts the network falls, in which order to start it after a power cut, addresses, ports, racks, rules and findings. The inventory goes by the place that was set for a device, and by its words where there is none. The document is called as-built once no device is planned any more. As a web page, which also prints well, or as Markdown for a wiki. Your notes are in it.
+The design in writing: the [sheet](#sheet) as a drawing, inventory, what runs here, what stops the most and into which parts the network falls, in which order to start it after a power cut, addresses, ports, racks, rules and findings. The inventory goes by where a device stands on its [floor](whereabouts.md), else by the place that was set, else by its words. The document is called as-built once no device is planned any more. As a web page, which also prints well, or as Markdown for a wiki. Your notes are in it.
 
 ### Install packet
 
@@ -132,7 +132,7 @@ These are CSV files. The preview shows only the first columns, so **Columns** na
 
 | List | Rows |
 | --- | --- |
-| **Devices** | Every device with all its details. `location` holds the words as typed, and `place` at the end the room that was set, that of its rack, or else the floor. An [import](import-spreadsheets.md#places) reads both. |
+| **Devices** | Every device with all its details. `location` holds the words as typed, and `place` at the end where it stands, or else the place that was set. An [import](import-spreadsheets.md#places) reads both. |
 | **Links** | Every connection |
 | **Ports** | Every port with its device, connector, module, speed, VLAN, address, side and part. It can be [imported](import-spreadsheets.md#ports) again. |
 | **Rules** | Every rule, whether it holds or matches no device, and what breaks it |

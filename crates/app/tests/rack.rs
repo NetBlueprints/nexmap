@@ -1564,7 +1564,7 @@ fn a_phone_goes_to_the_back_of_a_panel_and_to_the_front_when_somebody_says_so(cx
     document.devices.update("panel", |d| {
         nexmap_rack::trace::wire_panel(d);
     });
-    for id in ["one", "two"] {
+    for id in ["one", "two", "three"] {
         let mut phone = nexmap_model::Device::new(nexmap_model::DeviceType::IpPhone, 0., 0., "l".into());
         (phone.id, phone.name) = (id.into(), format!("Phone {id}"));
         let lan = format!("{id}-0").as_str().into();
@@ -1589,7 +1589,22 @@ fn a_phone_goes_to_the_back_of_a_panel_and_to_the_front_when_somebody_says_so(cx
     assert_eq!(cables(&session, cx), [(port("one", 0), port("panel", 0))]);
     session.update(cx, |s, cx| s.undo(cx));
     settle(cx);
-    // Another phone finds the back taken, and may have the front.
+    // Another phone finds the back taken, and may have the front. The port says so before it is pressed.
+    let tip = |i: usize, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.back_words(&port("panel", i)).unwrap_or_default())
+    };
+    assert_eq!(tip(0, cx), "", "nothing is in the hand");
+    let first = session.read_with(cx, |s, _| s.document().rack_cables.at(0).unwrap().id.clone());
+    view.update(cx, |v, cx| {
+        v.choose_cable(first, cx);
+        v.begin_outside(&"two".into(), cx)
+    });
+    settle(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.chosen_cables().len()), 0, "that is the way of another cable");
+    let taken = "Free in front. At the back it has a cable already, to Phone one LAN.";
+    assert_eq!((tip(0, cx), tip(1, cx)), (taken.into(), String::new()));
+    cx.simulate_keystrokes("escape");
+    settle(cx);
     view.update(cx, |v, cx| v.connect(port("two", 0), port("panel", 0), cx));
     settle(cx);
     let said = view.read_with(cx, |v, _| v.notice_words()).unwrap_or_default();
@@ -1601,6 +1616,10 @@ fn a_phone_goes_to_the_back_of_a_panel_and_to_the_front_when_somebody_says_so(cx
     view.update(cx, |v, cx| v.connect(port("sw", 1), port("panel", 1), cx));
     settle(cx);
     assert_eq!(cables(&session, cx)[2], (port("sw", 1), port("panel", 1)));
+    // A phone may go behind that patch, and the port does not turn it away.
+    view.update(cx, |v, cx| v.begin_outside(&"three".into(), cx));
+    settle(cx);
+    assert_eq!(tip(1, cx), "In use in front. This cable goes to its back, which is free.");
 }
 
 #[gpui_kit::test]

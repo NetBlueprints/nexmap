@@ -14,7 +14,7 @@ use nexmap_rack::{
     trace::wired_through,
 };
 
-use super::{Goal, Kind, Lead, Net, Node, Root, Status, Want, back_ways};
+use super::{Goal, Kind, Lead, Net, NoPower, Node, Root, Status, Want, back_ways};
 
 impl Net {
     pub(super) fn lead(&mut self, lead: Lead) {
@@ -64,6 +64,10 @@ impl Net {
             let own =
                 || gear.iter().filter_map(|d| Some((d, self.of(&d.id)?))).filter(|(_, n)| !fed.contains(n));
             let off: Vec<usize> = own().filter(|(d, _)| is_dark(&d.id)).map(|(_, n)| n).collect();
+            let why = own()
+                .filter(|(_, n)| off.contains(n))
+                .filter_map(|(d, n)| Some((n, self.why_dark(&d.id, n, power_of(&d.id), &all)?)));
+            let why: Vec<(usize, NoPower)> = why.collect();
             let is_open = used.as_ref().unwrap_or(&all).is_open();
             let backing = |feed| -> Vec<usize> {
                 let on = |d: &&&Device| {
@@ -145,6 +149,7 @@ impl Net {
                     cords.insert(node, count);
                 }
             }
+            self.no_power.extend(why);
             self.dark.extend(off);
             self.has_open_racks |= is_open;
             for (from, to, supply) in found {
@@ -206,6 +211,41 @@ impl Net {
             if has_plug && !fed.contains(&node) && !self.dark.contains(&node) {
                 self.cord(0, node, None, None);
             }
+        }
+    }
+
+    /// Why something has no power in its rack: `now` is the power there as it counts for it, and
+    /// `whole` with all that is planned or out of use as well.
+    fn why_dark(&self, id: &Id, node: usize, now: &RackPower, whole: &RackPower) -> Option<NoPower> {
+        let cords = |power: &RackPower| -> Vec<PowerCord> {
+            let inputs = power.into_switches().iter().filter(|c| c.device == *id);
+            power.cords_of(id).chain(inputs).cloned().collect()
+        };
+        if self.status[node] == Status::InUse {
+            let strips = cords(whole).into_iter().filter_map(|c| self.of(&c.plug?.strip));
+            let mut absent: Vec<usize> = strips.filter(|s| self.status[*s] != Status::InUse).collect();
+            absent.sort_unstable();
+            absent.dedup();
+            if !absent.is_empty() {
+                return Some(NoPower::Absent(absent));
+            }
+        }
+        let mut waits: Vec<Feed> = cords(now).iter().filter(|c| c.plug.is_none()).map(|c| c.feed).collect();
+        waits.sort_unstable();
+        waits.dedup();
+        // What takes the last outlet from something planned may be out of use itself.
+        let is_sure = self.status[node] == Status::InUse || !self.status.contains(&Status::Out);
+        let is_full =
+            |feed: &Feed| is_sure && now.coverage(*feed).outlets > 0 && now.free_outlets(*feed) == 0;
+        match waits.as_slice() {
+            [] => None,
+            // One that is not in use would not help it either, and is still on that feed.
+            [feed] if !now.has_strip(*feed) => (!whole.has_strip(*feed)).then_some(NoPower::NoStrip(*feed)),
+            [feed] if is_full(feed) => {
+                Some(NoPower::Full((now.free_outlets(feed.other()) > 0).then_some(*feed)))
+            }
+            all if all.iter().all(is_full) => Some(NoPower::Full(None)),
+            _ => None,
         }
     }
 

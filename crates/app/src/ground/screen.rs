@@ -765,7 +765,13 @@ impl Floors {
             TurnFloor => |this, window, cx| this.turn_floor(cx);
             Straighten => |this, window, cx| this.use_tool(Tool::Straighten, cx);
             Crop => |this, window, cx| this.use_tool(Tool::Crop, cx);
-            LineUp => |this, window, cx| this.use_tool(Tool::LineUp, cx);
+            LineUp => |this, window, cx| {
+                // After a new picture it is asked for by what stands there as well.
+                if !this.has_rooms() && !this.open_plan().is_some_and(plans::is_unsure) {
+                    return this.refuse("This floor has no rooms yet to line a picture up with.", cx);
+                }
+                this.use_tool(Tool::LineUp, cx);
+            };
             NextFloor => |this, window, cx| this.step_floor(false, cx);
             PreviousFloor => |this, window, cx| this.step_floor(true, cx);
             RenameFloor => |this, window, cx| this.rename_floor(None, window, cx);

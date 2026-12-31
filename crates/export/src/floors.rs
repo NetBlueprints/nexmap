@@ -1160,9 +1160,13 @@ mod tests {
         for names in [true, false] {
             let options = FloorOptions { names, photos: vec!["plan".into()], ..Default::default() };
             let (paper, _) = pages(&doc, &options);
-            for all in [words(&draw(&doc, &options)), words(&paper[0])] {
+            for drawing in [&draw(&doc, &options), &paper[0]] {
+                let all = words(drawing);
                 assert!(PHOTO.iter().all(|line| has(&all, line)), "{all:?}");
                 assert!(!has(&all, FOREIGN[0]), "{all:?}");
+                let mut colour = None;
+                drawing.each_text(&mut |t| colour = colour.or((t.text == PHOTO[0]).then_some(t.colour)));
+                assert_eq!(colour, Some(INK), "it is no small print");
             }
             let bare = FloorOptions { picture: false, ..options };
             assert!(!has(&words(&draw(&doc, &bare)), PHOTO[0]));

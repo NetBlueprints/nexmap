@@ -851,19 +851,23 @@ impl<'a> Lay<'a> {
             count: toll.count_words(),
             share: toll.share(tolls),
             words: toll.words.clone(),
-            lines: 2,
+            lines: if toll.open > 0 { 8 } else { 2 },
             what: What::Thing(toll.thing),
         });
         let mut shown: Vec<Foot> = single.collect();
         for wide in tolls.wide.iter().take(most - shown.len()) {
-            let what = What::Group(self.group(wide.things.clone()));
+            // One that gives its name to all that hangs on it is asked about by itself.
+            let what = match wide.things[..] {
+                [thing] if self.name(thing) == wide.name => What::Thing(thing),
+                _ => What::Group(self.group(wide.things.clone())),
+            };
             shown.push(Foot {
                 name: wide.name.clone(),
                 count: wide.count_words(),
                 share: tolls.share_of(wide),
                 words: wide.words.clone(),
                 // Why something is not known is at the end, and goes on it.
-                lines: if wide.is_open { 8 } else { 2 },
+                lines: if wide.open > 0 { 8 } else { 2 },
                 what,
             });
         }
@@ -894,9 +898,13 @@ impl<'a> Lay<'a> {
         let mut more = 0f64;
         for (n, foot) in shown.into_iter().enumerate() {
             let x = n as f64 * (cw + APART);
-            let taken = CODE.width(&foot.count) + 8.;
+            // The name has to be read as well. What is not known is said again below.
+            let whole = foot.count.as_str();
+            let short = whole.rsplit_once(", ").filter(|(_, last)| last.ends_with("not known"));
+            let count = short.filter(|_| CODE.width(whole) > cw * 0.6).map_or(whole, |s| s.0);
+            let taken = CODE.width(count) + 8.;
             b.text(x, 26., &foot.name, cw - taken, plain(NAME), None);
-            b.text_end(x + cw, 26., &foot.count, taken, CODE, None);
+            b.text_end(x + cw, 26., count, taken, CODE, None);
             b.fill(rect(x, 31., cw, 3.), 1.5, Tone::Wash, None);
             if foot.share > 0. {
                 b.fill(rect(x, 31., (cw * foot.share).max(3.), 3.), 1.5, Tone::Bad, None);

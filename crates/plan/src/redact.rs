@@ -1263,7 +1263,20 @@ mod tests {
     #[test]
     fn nothing_private_survives_wherever_it_was() {
         let redacted = redact(&secret(), RedactOptions::default());
-        let text = serde_json::to_string(&redacted.document).unwrap();
+        let value = serde_json::to_value(&redacted.document).unwrap();
+        // New ids are random, and the time at which the copy was made has any numbers.
+        let mut found = Vec::new();
+        strings(&value, "", &mut found);
+        let new = found.iter().filter(|(path, own)| {
+            let is_time = |c: char| c.is_ascii_digit() || "-:.TZ".contains(c);
+            let id = [".id", "Id", ".hiddenLayers"].iter().any(|end| path.ends_with(end))
+                && own.len() == Id::new().as_str().len();
+            id || path.starts_with(".project.")
+                && path.ends_with("At")
+                && own.len() > 19
+                && own.chars().all(is_time)
+        });
+        let text = new.fold(value.to_string(), |text, (_, own)| text.replace(own.as_str(), ""));
         for word in [MARK, "10.20.30", "2031", "somethingNew"] {
             assert!(!text.contains(word), "{word} in {text}");
         }

@@ -143,6 +143,8 @@ impl Groups {
 pub(super) struct Calm {
     pub up: Vec<bool>,
     pub groups: Groups,
+    /// What is joined on paper: over all that is in use, whether it has power or not.
+    pub paper: Groups,
     /// What has the internet by itself: the lines, and the clouds that hang on one of them.
     pub outside: Vec<bool>,
     /// The watts on each node.
@@ -286,7 +288,12 @@ impl Net {
             let groups = self.groups(&state, &upset);
             let outside = self.find_outside(&state, world);
             let loads = self.loads(&upset, &state);
-            all.push(Calm { loads, up: state.up, groups, outside, start: None });
+            let up = (0..self.nodes.len()).map(|n| !self.is_absent(n, world)).collect();
+            let paper = self.groups(
+                &State { up, ..State::default() },
+                &Upset { world: World { worst: false, ..world }, ..Upset::default() },
+            );
+            all.push(Calm { loads, up: state.up, groups, paper, outside, start: None });
         }
         self.calm = all;
         self.is_settled = true;
@@ -629,7 +636,14 @@ impl Net {
         // Only out of reach because nobody has written down how it is reached.
         let doubtful = worst && enough(false);
         let missed = want.any.iter().copied().find(|g| !met(*g, worst) && (!doubtful || met(*g, false)));
-        let doubt = missed.filter(|_| doubtful).map(|goal| self.doubt_of(node, from, goal, state, upset));
+        let doubt = missed.filter(|_| doubtful).map(|goal| match goal {
+            // It is reached, and what it is opened through may not be, or not reach it.
+            Goal::Service(n) if is_person && self.is_met(from, goal, state, upset, now, worst) => {
+                let door = self.through[n].unwrap_or(n);
+                self.doubt_of(door, &state.places[door], goal, state, upset)
+            }
+            _ => self.doubt_of(node, from, goal, state, upset),
+        });
         let because = missed.and_then(|goal| match goal {
             // It runs, and what it is opened through does not.
             Goal::Service(n) if is_person && self.is_met(from, goal, state, upset, now, worst) => {
@@ -664,6 +678,10 @@ impl Net {
             Goal::Service(n) => state.places[n].clone(),
             Goal::Outside => vec![Root::Outside],
         };
+        // What is out of use, or only planned, is not where anything is missing.
+        let is_there = |r: &&Root| !matches!(r, Root::Device(d) if self.is_absent(*d, upset.world));
+        let from: Vec<Root> = from.iter().filter(is_there).copied().collect();
+        let to: Vec<Root> = to.iter().filter(is_there).copied().collect();
         let calm = &self.calm_of(upset.world).groups;
         let usual = &self.calm_of(World { worst: false, ..upset.world }).groups;
         // Joined on the diagram, but not in the racks.
@@ -683,17 +701,25 @@ impl Net {
         }
         // Of the two, the one that stands alone is the one without a cable.
         let device = |r: &Root| if let Root::Device(d) = r { Some(*d) } else { None };
-        let ends = to.iter().chain(from).filter_map(device);
+        let ends = to.iter().chain(&from).filter_map(device);
         let alone = ends.min_by_key(|d| (calm.is_out(*d), calm.size(*d)));
-        alone.map_or(Doubt::Other(node), Doubt::Cable)
+        // Where the way is drawn, over something without power, no cable is missing.
+        let paper = &self.calm_of(upset.world).paper;
+        let joined = |a: &Root, b: &Root| match (*a, *b) {
+            (Root::Device(a), Root::Device(b)) => paper.of(a) == paper.of(b),
+            (Root::Device(d), Root::Outside) | (Root::Outside, Root::Device(d)) => paper.is_out(d),
+            _ => false,
+        };
+        let is_drawn = from.iter().any(|a| to.iter().any(|b| joined(a, b)));
+        alone.map_or(Doubt::Other(node), |d| if is_drawn { Doubt::Other(d) } else { Doubt::Cable(d) })
     }
 
-    /// Whether something in use is not joined to this, neither by what is cabled nor by what is only drawn.
+    /// Whether something that works is not joined to this, not even over what has no power.
     pub(crate) fn is_apart(&self, node: usize) -> bool {
         let world = World::new(false, false, self.status[node] == Status::Planned);
         let calm = self.calm_of(world);
         let counts = |n: &usize| calm.up[*n] && matches!(self.nodes[*n].kind, Kind::Gear { .. } | Kind::Line);
-        (0..self.nodes.len()).filter(counts).any(|n| calm.groups.of(n) != calm.groups.of(node))
+        (0..self.nodes.len()).filter(counts).any(|n| calm.paper.of(n) != calm.paper.of(node))
     }
 
     /// Whether gear still works, and if not, what it missed.

@@ -67,7 +67,7 @@ At the left, under **Not placed yet**, is everything that is on no floor. What b
 - Or press <kbd>Enter</kbd> on one in the list, move it with the arrow keys, and press <kbd>Enter</kbd> again.
 - Or choose a room and **Put all of this room here** (<kbd>P</kbd>). Everything that is said to be in it is put there in rows, and you drag it to where it really is.
 
-If you put something in a room that is not written down as its room, NexMap offers to set that. It never moves something to another room by itself.
+If you put something in a room that is not written down as its room, NexMap offers to set that. It never moves something to another room by itself. Until you set it, the inventory and the documentation say both, such as "Open office, written down for Copy room".
 
 The Internet line, cloud services and virtual machines are at the end, under **Not on a floor**, and are not counted as missing.
 
@@ -100,7 +100,7 @@ Choose a device, and **Joined to** at the right says where its cables go, such a
 - **On the diagram** is a link of the diagram without a cable yet. Where nobody said the port either, it says **Drawn on the diagram, no port yet**.
 - **Partly drawn** is a line to a port of a patch panel, and a cable from there. It names the device at the far end, and the panel on the way. No cable is recorded for the way to the panel yet.
 - **Wi-Fi** is a wireless link, and **Power** is a power cord.
-- **No cable known yet** means that nobody has drawn one. NexMap does not guess. **Connect it to a port** leads to the racks, where you choose the port, and **Back to** returns.
+- **No cable known yet** means that nobody has drawn one. NexMap does not guess. **Connect it to a port** begins a cable there and shows the racks. Click the port for it, and **Back to** returns. If no rack has a free port that fits, it says so.
 
 ## Move, turn and take away
 

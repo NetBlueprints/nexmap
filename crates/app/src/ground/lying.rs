@@ -645,7 +645,7 @@ impl Floors {
             )));
         };
         let cropped = plans::is_cropped(&self.doc, plan);
-        let drawn = self.sheet().is_some_and(|s| !s.rooms.is_empty() || !s.spots.is_empty());
+        let drawn = self.has_rooms();
         let missing = if let Look::Missing(why) = &look { Some(why.clone()) } else { None };
         let gone = missing.is_some();
         section

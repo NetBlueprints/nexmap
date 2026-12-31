@@ -452,12 +452,53 @@ fn a_device_without_a_cable_leads_to_where_it_gets_one(cx: &mut TestAppContext) 
     assert!(bounds(cx, "no-cable").is_some());
     click(cx, "spot-connect");
     assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Racks));
+    // The cable has begun, and it says what comes next.
+    let racks = bench.shell.read_with(cx, |s, _| s.racks()).unwrap();
+    let name = bench.document(cx).devices.get("printer").unwrap().name.clone();
+    let words = racks.read_with(cx, |racks, _| racks.next_words());
+    assert_eq!(words, Some(format!("Click the port for {name}")));
+    assert!(bounds(cx, "rack-hand").is_some());
+    // Pressing the button there as well takes nothing away.
     click(cx, "rack-plug-outside");
+    assert_eq!(racks.read_with(cx, |racks, _| racks.next_words()), words);
     press(cx, "secondary-shift-b");
     assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Floors));
     let floors = bench.floors(cx);
     let spot = bench.document(cx).spot_of(&device("printer")).unwrap().id.clone();
     assert_eq!(floors.read_with(cx, |f, _| f.picked().to_vec()), [spot]);
+}
+
+/// Where no port is left in any rack it stays on the floor and says so.
+#[gpui_kit::test]
+fn a_device_that_no_port_is_left_for_leads_nowhere(cx: &mut TestAppContext) {
+    let mut design = samples::office();
+    design.rack_cables.retain(|_| false);
+    design.links.retain(|_| false);
+    let at = design.spot_of(&device("printer")).map(|s| (s.x, s.y)).unwrap();
+    design.devices.retain(|d| d.rack_id.is_none());
+    let (bench, cx) = open(cx, design);
+    bench.click_at(cx, at.0, at.1);
+    click(cx, "spot-connect");
+    assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Floors));
+    let said = bench.floors(cx).read_with(cx, |f, _| f.words()).unwrap();
+    assert!(said.contains("No rack has a free port"), "{said}");
+}
+
+/// A picture is only lined up with rooms where there are some.
+#[gpui_kit::test]
+fn lining_up_with_the_rooms_needs_rooms(cx: &mut TestAppContext) {
+    let mut design = samples::drawn();
+    design.room_outlines.retain(|_| false);
+    let (bench, cx) = open(cx, design);
+    assert!(bounds(cx, "floor-crop").is_some());
+    assert!(bounds(cx, "picture-line-up").is_none());
+    press(cx, "secondary-k");
+    type_in(cx, "Line up the picture with the rooms");
+    press(cx, "enter");
+    let floors = bench.floors(cx);
+    assert_eq!(floors.read_with(cx, |f, _| f.tool()), Tool::Select);
+    let said = floors.read_with(cx, |f, _| f.words()).unwrap();
+    assert!(said.contains("no rooms yet"), "{said}");
 }
 
 /// A drawing of another shape is lined up, said to lie right, put off, or not taken at all.

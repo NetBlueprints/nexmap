@@ -126,6 +126,22 @@ fn without_data(text: &str) -> String {
     })
 }
 
+/// Without the ids, as those that are drawn at random can spell "NaN" by chance.
+fn without_ids(text: &str, document: &Document) -> String {
+    fn read(value: &serde_json::Value, ids: &mut Vec<String>) {
+        if let Some(fields) = value.as_object() {
+            ids.extend(fields.get("id").and_then(|id| id.as_str()).map(str::to_owned));
+            fields.values().for_each(|own| read(own, ids));
+        }
+        value.as_array().into_iter().flatten().for_each(|own| read(own, ids));
+    }
+    let mut ids = Vec::new();
+    read(&serde_json::to_value(document).unwrap(), &mut ids);
+    // The others are words that somebody chose.
+    let drawn = ids.iter().filter(|id| id.len() == Id::new().as_str().len());
+    drawn.fold(text.to_owned(), |text, id| text.replace(id.as_str(), "id"))
+}
+
 /// Every number in a text that is said to be a time, as minutes.
 fn times(text: &str) -> Vec<(f64, String)> {
     let mut out = Vec::new();
@@ -208,7 +224,8 @@ fn no_time_that_nobody_knows_is_ever_told_as_a_number() {
             }
             assert!(Weights::new(&design, &Default::default()).is_some());
             let mut add = |name: &str, export: Export| {
-                texts.push((name.to_owned(), without_data(&String::from_utf8_lossy(&export.bytes))));
+                let text = without_data(&String::from_utf8_lossy(&export.bytes));
+                texts.push((name.to_owned(), without_ids(&text, &document)));
             };
             let diagram = DiagramOptions::default();
             add("documentation.md", document::markdown(&document, Stamp::from("2026-01-02")));
@@ -351,6 +368,83 @@ fn a_cord_in_a_planned_strip_is_in_nothing_yet() {
     cord(&mut document, "in one", "new", 1);
     let all = feeds(&document);
     assert!(all.iter().all(|f| f.1 == 0 && f.2.contains("1 device has no power even now")), "{all:?}");
+}
+
+/// Outlets are only named where none is left that it could have, and else what is not in use, or nothing.
+#[test]
+fn why_something_has_no_power_is_true() {
+    use Lifecycle::{Active, Decommissioned, Planned};
+    use PowerFeed::{A, B, Both};
+    let strip = |name, feed, status| (name, true, feed, status);
+    let server = |name, feed| (name, false, feed, Active);
+    let said = |document: &Document| {
+        let design = Design::new(document);
+        let own = (0..design.things.len()).filter(|t| design.is_dark(*t));
+        // Each by itself says the same as the line for all.
+        let own: Vec<String> = own.filter_map(|t| design.off_words(t)).collect();
+        (design.without_power().unwrap_or_default(), own)
+    };
+    for (status, state) in [(Planned, "only planned"), (Decommissioned, "out of use")] {
+        let document = in_a_rack(&[strip("a", A, Active), strip("b", B, status), server("fw", B)]);
+        let why = format!("no power, because b is {state}.");
+        assert_eq!(said(&document), (format!("fw has {why}"), vec![format!("It has {why}")]));
+    }
+    // There is none on that feed at all.
+    let document = in_a_rack(&[strip("a", A, Active), server("fw", B)]);
+    assert_eq!(said(&document).0, "fw has no power, because no power strip in its rack is on feed B.");
+    // One is there and full, and the other has room.
+    let few = |document: &mut Document, name: &str, n: usize| {
+        document.devices.update(name, |d| d.interfaces.truncate(n));
+    };
+    let mut document =
+        in_a_rack(&[strip("a", A, Active), strip("b", B, Active), server("one", B), server("two", B)]);
+    few(&mut document, "b", 1);
+    let (all, own) = said(&document);
+    assert!(all.ends_with("has no power, because no outlet on feed B is left for it in its rack."), "{all}");
+    assert_eq!(own.len(), 1);
+    // No outlet is left anywhere.
+    let mut document = in_a_rack(&[
+        strip("a", A, Active),
+        strip("b", B, Active),
+        server("one", Both),
+        server("two", Both),
+        server("three", A),
+        server("four", A),
+    ]);
+    few(&mut document, "a", 1);
+    few(&mut document, "b", 1);
+    let (all, own) = said(&document);
+    assert!(all.ends_with(" have no power, because no outlet is left for them in their rack."), "{all}");
+    assert_eq!(own.len(), 2);
+    // The planned one has no room for it either, so that is not the reason.
+    let mut document =
+        in_a_rack(&[strip("a", A, Active), strip("b", B, Planned), server("one", B), server("two", B)]);
+    few(&mut document, "b", 1);
+    let all = said(&document).0;
+    assert!(all.contains("because b is only planned.") && all.contains("one has no power. "), "{all}");
+}
+
+/// What is out of use is not counted either, and the Sheet says so beside the numbers.
+#[test]
+fn the_sheet_says_that_what_is_out_of_use_is_not_counted() {
+    use Lifecycle::{Active, Decommissioned, Planned};
+    use PowerFeed::{A, B};
+    let gear = |b: Lifecycle| {
+        in_a_rack(&[
+            ("a", true, A, Active),
+            ("b", true, B, b),
+            ("s", false, A, Active),
+            ("n", false, A, Planned),
+        ])
+    };
+    let words = |document: &Document| stops::weigh(&Facts::read(document)).planned.unwrap();
+    assert_eq!(words(&gear(Active)), "One planned device is not counted.");
+    let document = gear(Decommissioned);
+    let both = "One planned device is not counted. One device out of use is not counted.";
+    assert_eq!(words(&document), both);
+    let paper = onesheet::svg(&document, &SheetOptions::default());
+    let paper = String::from_utf8(paper.bytes).unwrap();
+    assert!(paper.contains("out of use is not counted"));
 }
 
 /// What is only planned and finds no outlet has not lost any power, and is not said to have none.

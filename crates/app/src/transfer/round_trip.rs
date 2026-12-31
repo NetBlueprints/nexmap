@@ -297,6 +297,22 @@ fn the_places_in_a_list_of_devices_are_read_back() {
     assert_eq!((after.devices.len(), &first.location_id), (2, &Some("site".into())));
     assert_eq!(first.location.as_deref(), Some("Entrance"));
 
+    // One that stands on a floor plan stays where it stands, and that is said.
+    let mut drawn = design.clone();
+    let plan = nexmap_model::FloorPlan::new(
+        Some(drawn.devices.at(0).unwrap().location_id.clone().unwrap()),
+        90.,
+        50.,
+    );
+    let what = nexmap_model::SpotThing::device(drawn.devices.at(0).unwrap().id.clone());
+    drawn.spots.insert(nexmap_model::Spot::new(plan.id.clone(), what, nexmap_model::Point { x: 9., y: 9. }));
+    drawn.floor_plans.insert(plan);
+    let list = text(csv::inventory(&drawn, &Scope::Whole));
+    assert!(read(&list, &drawn).changes.iter().all(|c| c.section != "Places"));
+    let notes = read(&list.replace("Finch Lane/Reception", "Finch Lane"), &drawn).notes;
+    let stands = "On its floor plan, CAM-1 stands in =Finch Lane/Reception.";
+    assert!(notes.iter().any(|note| note.starts_with(stands)), "{notes:?}");
+
     // In a project that has the places, and in one that has none.
     let mut same = Document { devices: Default::default(), ..design.clone() };
     let mut fresh = Document::new("Another");

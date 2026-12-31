@@ -9,6 +9,7 @@ use std::{
 };
 
 use nexmap_model::{DeviceType, StartOrder};
+use nexmap_plan::text::plural;
 
 use super::design::{Design, Is, Key};
 use crate::{
@@ -371,6 +372,30 @@ impl Ask {
         (own(&self.unknown), own(&self.perhaps))
     }
 
+    /// The same as it is told. A strip or a UPS that may give out is told by what hangs on it, and
+    /// people who may be cut off by what they sit at.
+    pub fn open_things(&self, design: &Design) -> (Open, Open) {
+        let is = |u: &(usize, Doubt)| &design.things[u.0].is;
+        let is_told = |u: &(usize, Doubt)| !matches!(is(u), Is::Power(_) | Is::Strip(_) | Is::Host);
+        let (mut stop, mut cut) = self.open(design);
+        if stop.iter().any(is_told) {
+            stop.retain(is_told);
+        }
+        cut.retain(|u| !matches!(is(u), Is::People(_)));
+        (stop, cut)
+    }
+
+    /// Of how many it is not known, by the number that the answer has: "4", or "2 services and 3
+    /// more", as the answer names only services where there are some.
+    pub fn open_number(&self, design: &Design) -> Option<String> {
+        let (stop, cut) = self.open_things(design);
+        let services = self.unsure(design);
+        Some(match stop.len() + cut.len() - services {
+            more if services > 0 && more > 0 => format!("{} and {more} more", plural(services, "service")),
+            _ => self.open_said(design)?.0.to_string(),
+        })
+    }
+
     /// Services that may stop or not.
     pub fn unsure(&self, design: &Design) -> usize {
         self.open(design).0.iter().filter(|(i, _)| design.things[*i].is == Is::Service).count()
@@ -383,13 +408,11 @@ impl Ask {
             return why;
         }
         let mut said = self.certain(design);
-        let open = match self.without_place(design).filter(|_| said == NOT_SURE) {
-            Some(words) => {
-                said = "Nothing else stops, as far as is written down.".into();
-                Some(words)
-            }
-            None => self.open_words(design),
-        };
+        let (open, is_place) = self.open_told(design, &said);
+        let open = open.map(|o| o.1);
+        if is_place {
+            said = "Nothing else stops, as far as is written down.".into();
+        }
         match self.falls.words() {
             Some(falls) if said == NOTHING => {
                 said = format!("Nothing stops, but {}", first_lower(&falls));
@@ -400,6 +423,20 @@ impl Ask {
         let more = more.into_iter().flatten().chain(self.granted.iter().cloned());
         more.for_each(|words| said += &format!(" {words}"));
         said
+    }
+
+    /// What the answer says is not known, and of how many things.
+    pub fn open_answer(&self, design: &Design) -> Option<(usize, String)> {
+        self.open_told(design, &self.certain(design)).0
+    }
+
+    /// The same beside what is certain, and whether it is only that something has no place.
+    fn open_told(&self, design: &Design, certain: &str) -> (Option<(usize, String)>, bool) {
+        let open = self.open_said(design);
+        match self.without_place(design).filter(|_| certain == NOT_SURE) {
+            Some(words) => (Some((open.map_or(1, |o| o.0), words)), true),
+            None => (open, false),
+        }
     }
 
     /// "One service has no place, so nothing can be said about it.", where that is all that is not
@@ -548,11 +585,15 @@ impl Ask {
 
     /// "Of 2 services it is not known." with why, where that is one thing.
     pub fn open_words(&self, design: &Design) -> Option<String> {
+        self.open_said(design).map(|(_, words)| words)
+    }
+
+    /// The same, and of how many things it is said.
+    pub fn open_said(&self, design: &Design) -> Option<(usize, String)> {
         let is = |i: usize| &design.things[i].is;
-        let (stop, cut) = self.open(design);
+        let (stop, cut) = self.open_things(design);
         let services: Vec<_> = stop.iter().filter(|u| *is(u.0) == Is::Service).copied().collect();
         let stop = if services.is_empty() { stop } else { services };
-        let cut = cut.into_iter().filter(|u| !matches!(is(u.0), Is::People(_))).collect();
         // "More" than those that were named before.
         let (now, later, _) = self.count(design);
         let is_dark = self.dark(design) > 0;
@@ -564,14 +605,19 @@ impl Ask {
                 true => format!("{n} more {what}"),
                 false => format!("{n} {what}"),
             };
+            let is_person = |u: &(usize, Doubt)| matches!(is(u.0), Is::People(_));
+            let heads = |u: &(usize, Doubt)| if let Is::People(n) = is(u.0) { *n as usize } else { 1 };
+            let mut count = own.len();
             let what = match own.as_slice() {
                 [] => return None,
                 [one] => design.things[one.0].name.to_string(),
                 [a, b] => format!("{} and {}", design.things[a.0].name, design.things[b.0].name),
                 more if *is(more[0].0) == Is::Service => more_of(more.len(), "services"),
-                more if more.iter().all(|u| matches!(is(u.0), Is::Machine(_))) => {
-                    more_of(more.len(), "devices")
+                more if more.iter().all(is_person) => {
+                    count = more.iter().map(heads).sum();
+                    more_of(count, "people")
                 }
+                more if !more.iter().any(is_person) => more_of(more.len(), "devices"),
                 more => more_of(more.len(), "devices and people"),
             };
             let verb = if own.len() == 1 { one } else { many };
@@ -579,19 +625,19 @@ impl Ask {
                 [one] => one.words.clone(),
                 all => format!("{} things about that are not written down.", all.len()),
             };
-            Some(format!("Whether {what} {verb} is not known: {}", lower_first(&why)))
+            Some((count, format!("Whether {what} {verb} is not known: {}", lower_first(&why))))
         };
         let said = [
             open(stop, ("goes on", "go on"), now + later > 0 || is_dark),
             open(cut, ("is cut off", "are cut off"), is_cut),
         ];
-        let said: Vec<String> = said.into_iter().flatten().collect();
-        (!said.is_empty()).then(|| said.join(" "))
+        let (counts, said): (Vec<usize>, Vec<String>) = said.into_iter().flatten().unzip();
+        (!said.is_empty()).then(|| (counts.iter().sum(), said.join(" ")))
     }
 
     /// The same in few words and by the devices, for what is said of a whole feed: "Whether NAS and 2
     /// others go on is not known: 2 things about that are not written down."
-    pub fn open_briefly(&self, design: &Design) -> Option<String> {
+    pub fn open_briefly(&self, design: &Design) -> Option<(usize, String)> {
         let (stop, _) = self.open(design);
         let of = |is: fn(&Is) -> bool| -> Vec<(usize, Doubt)> {
             stop.iter().filter(|u| is(&design.things[u.0].is)).copied().collect()
@@ -599,7 +645,7 @@ impl Ask {
         let kinds: [fn(&Is) -> bool; 3] =
             [|is| matches!(is, Is::Machine(_)), |is| *is == Is::Service, |_| true];
         let own = kinds.into_iter().map(of).find(|own| !own.is_empty());
-        let Some(own) = own else { return self.open_words(design) };
+        let Some(own) = own else { return self.open_said(design) };
         let first = &design.things[own[0].0].name;
         let what = match own.len() - 1 {
             0 => format!("{first} goes on"),
@@ -610,7 +656,7 @@ impl Ask {
             [one] => lower_first(&one.words),
             all => format!("{} things about that are not written down.", all.len()),
         };
-        Some(format!("Whether {what} is not known: {why}"))
+        Some((own.len(), format!("Whether {what} is not known: {why}")))
     }
 
     /// What is not written down and leaves part of the answer open, what the most hangs on first.

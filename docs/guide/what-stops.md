@@ -10,7 +10,7 @@ Choose something and then **What stops without it?**, or run **What stops if…?
 
 - What stops turns red, and so does the way there. The line on top has the answer in a sentence.
 - **When** says what stops at once and what stops when a battery is empty. Press a line to see that moment.
-- Gear for which [no outlet is left in its rack](rack-power.md) is off before you ask, and so is what runs on it. The plan shows it like that and says why. It does not count as stopping.
+- Gear that has no power in its rack, because [no outlet is left for it](rack-power.md) or its power strip is only planned or out of use, is off before you ask, and so is what runs on it. The plan shows it like that and says why. It does not count as stopping.
 - What still runs can have lost the rest all the same: see [cut off, without internet, and in parts](#cut-off-without-internet-and-in-parts).
 - **Not known** lists what may stop or go on, with what is missing for an answer: see [when it is not known](#when-it-is-not-known).
 - **Who notices** says for each team what they miss.

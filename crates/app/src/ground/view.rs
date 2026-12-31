@@ -1354,6 +1354,11 @@ impl Floors {
 
     // ---- drawing rooms ------------------------------------------------------------
 
+    /// Whether a room is drawn on this floor.
+    pub(super) fn has_rooms(&self) -> bool {
+        self.sheet().is_some_and(|s| !s.rooms.is_empty())
+    }
+
     pub(super) fn use_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
         if tool == Tool::Measure && !self.has_scale() {
             return self.refuse("This floor has no scale yet, so nothing on it has a length.", cx);
@@ -1487,7 +1492,10 @@ impl Floors {
 
     pub(super) fn connect(&mut self, cx: &mut Context<Self>) {
         match self.to_connect() {
-            Some(id) => cx.emit(FloorsEvent::Connect(id)),
+            Some(id) => match crate::rack::why_no_cable(&self.doc, &id) {
+                Some(why) => self.refuse(why, cx),
+                None => cx.emit(FloorsEvent::Connect(id)),
+            },
             None if self.doc.racks.is_empty() => {
                 self.refuse("There is no rack with a port in this project yet.", cx);
             }

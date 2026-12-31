@@ -1179,14 +1179,32 @@ impl Table {
                 continue;
             }
             let from = located.put(&device.id).map(str::to_owned);
+            let to = nexmap_plan::places::path(document, place);
+            // Written in another way.
+            if from.as_ref() == Some(&to) {
+                continue;
+            }
             let group = if from.is_some() { Group::Conflict } else { Group::New };
             let edit = Edit::SetDevice { id: device.id.clone(), value: DeviceValue::Place(place.clone()) };
-            let to = nexmap_plan::places::path(document, place);
             let change = Change::new(format!("place|{}", device.id), group, "Places", &device.name, to, edit);
-            moves.push((*row, Change { from, ..change }));
+            moves.push((*row, Change { from, ..change }, device.id.clone(), place.clone()));
         }
-        moves.sort_by_key(|(row, _)| *row);
-        plan.changes.extend(moves.into_iter().map(|(_, change)| change));
+        moves.sort_by_key(|(row, ..)| *row);
+        // What stands on a floor plan is where it stands, whatever is written down for it.
+        let mut then = document.clone();
+        for (.., id, place) in &moves {
+            then.devices.update(id.as_str(), |d| d.location_id = Some(place.clone()));
+        }
+        let located = Located::of(&then);
+        for (_, change, id, _) in &moves {
+            if let Some(stands) = located.put(id).filter(|stands| *stands != change.to) {
+                plan.notes.add(format!(
+                    "On its floor plan, {} stands in {stands}. Move it there too, as this changes only what is written down.",
+                    change.label
+                ));
+            }
+        }
+        plan.changes.extend(moves.into_iter().map(|(_, change, ..)| change));
         let names: Vec<String> = unknown.into_iter().map(|(_, said)| said).collect();
         let mut seen = HashSet::new();
         for said in names.iter().filter(|said| seen.insert(said.as_str())) {
@@ -2226,7 +2244,9 @@ mod tests {
             let mut after = document.clone();
             preview.apply(&mut after);
             let d = after.devices.iter().next().unwrap();
-            assert!(!format!("{d:?}").contains("7788"), "{text}");
+            // Its ids are drawn at random.
+            let said = [&d.id, &d.layer_id].iter().fold(format!("{d:?}"), |s, id| s.replace(id.as_str(), ""));
+            assert!(!said.contains("7788"), "{text}");
             assert!(!d.owner.as_deref().unwrap_or_default().contains("svc"), "{text}");
             assert!(d.owner.as_deref().is_none_or(|owner| owner == "Kim"), "{text}");
         }

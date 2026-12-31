@@ -353,7 +353,7 @@ fn inventory(document: &Document) -> Option<Section> {
         return None;
     }
     let located = Located::of(document);
-    let place = |d: &Device| located.say(d).to_owned();
+    let place = |d: &Device| located.heading(d).to_owned();
     let mut groups: BTreeMap<String, Vec<&Device>> = BTreeMap::new();
     document.devices.iter().for_each(|d| groups.entry(place(d)).or_default().push(d));
     let table = |devices: &mut Vec<&Device>| {
@@ -367,7 +367,7 @@ fn inventory(document: &Document) -> Option<Section> {
                     own(&d.vendor),
                     own(&d.model),
                     own(&d.role),
-                    place(d),
+                    located.say(d).to_owned(),
                     own(&d.management_ip),
                     d.status.as_ref().map_or("active", |s| s.as_str()).to_owned(),
                     own(&d.serial),

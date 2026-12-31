@@ -1660,10 +1660,8 @@ impl Shell {
                 let id = id.clone();
                 self.led(window, cx, |this, window, cx| {
                     this.turn_to(Side::Racks, window, cx);
-                    if let Some(design) = this.design() {
-                        design.session.clone().update(cx, |session, cx| {
-                            session.choose_only(std::collections::HashSet::from([id]), cx);
-                        });
+                    if let Some(racks) = this.design().and_then(|design| design.racks.clone()) {
+                        racks.update(cx, |racks, cx| racks.begin_outside(&id, cx));
                     }
                 });
             }

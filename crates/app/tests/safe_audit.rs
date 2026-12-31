@@ -4,6 +4,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+use std::collections::HashSet;
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use nexmap_app::transfer::{Choices, Kind, make_as};
 use nexmap_model::{Document, load};
@@ -29,6 +31,58 @@ fn choices() -> impl Iterator<Item = Choices> {
 fn copy(design: &Document, choices: &Choices) -> String {
     let made = make_as(design, choices).unwrap();
     format!("{}\n{}", made.file_name, String::from_utf8(made.bytes).unwrap())
+}
+
+fn ids(value: &Value, out: &mut HashSet<String>) {
+    match value {
+        Value::Object(fields) => {
+            out.extend(fields.get("id").and_then(Value::as_str).map(str::to_owned));
+            fields.values().for_each(|own| ids(own, out));
+        }
+        Value::Array(all) => all.iter().for_each(|own| ids(own, out)),
+        _ => {}
+    }
+}
+
+/// A copy without what is new in each and can spell any few letters by chance: its ids, and the time
+/// at which it was made. That it is that time is looked at here.
+fn lasting(design: &Document, choices: &Choices) -> String {
+    let now = || jiff::Timestamp::now().to_string();
+    let from = now();
+    let made = copy(design, choices);
+    let to = now();
+    let file: Value = serde_json::from_str(made.split_once('\n').unwrap().1).unwrap();
+    let mut new = HashSet::new();
+    ids(&file, &mut new);
+    for field in ["createdAt", "updatedAt"] {
+        let time = file["project"][field].as_str().unwrap();
+        let (second, rest) = time.split_at(19);
+        assert!((&from[..19]..=&to[..19]).contains(&second), "{field}: {time}");
+        assert!(rest.chars().all(|c| c.is_ascii_digit() || ".Z".contains(c)), "{field}: {time}");
+        new.insert(time.to_owned());
+    }
+    // What points to nothing that is in the copy is new too.
+    let is_new = |line: &str| {
+        if line.contains("Id\":") {
+            return true;
+        }
+        let value = line.trim().trim_end_matches(',');
+        let value = value.split_once("\": ").map_or(value, |(_, value)| value);
+        new.contains(value.trim_matches('"'))
+    };
+    made.lines().filter(|line| !is_new(line)).collect::<Vec<_>>().join("\n").to_lowercase()
+}
+
+/// Where a part of something hidden is in a copy. New addresses are random too, so one that has a few
+/// numbers in a row by chance is told from one that was kept: what was kept is in other copies as well.
+fn told(design: &Document, choices: &Choices, made: &str, part: &str) -> Option<String> {
+    let at = made.find(part)?;
+    let can_be_drawn = part.chars().all(|c| c.is_ascii_hexdigit() || ".:".contains(c));
+    if can_be_drawn && !(0..3).any(|_| lasting(design, choices).contains(part)) {
+        return None;
+    }
+    let near = made[..at].chars().rev().take(60).collect::<Vec<_>>().into_iter().rev();
+    Some(near.chain(made[at..].chars().take(40)).collect())
 }
 
 fn read(file: &Value) -> Document {
@@ -112,12 +166,9 @@ fn a_value_hidden_in_any_field_is_not_in_a_copy() {
         own.into_iter().for_each(|text| *text = value.into());
         let design = read(&file);
         for choices in choices() {
-            // New ids are random and addresses too, so only what stands apart from them counts.
-            let made = copy(&design, &choices).to_lowercase();
-            let made = made.lines().filter(|l| !l.contains("id\":")).collect::<Vec<_>>().join("\n");
+            let made = lasting(&design, &choices);
             for part in parts {
-                let near = made.find(part).map(|at| &made[at.saturating_sub(60)..(at + 40).min(made.len())]);
-                assert_eq!(near, None, "{value}");
+                assert_eq!(told(&design, &choices, &made, part), None, "{value}");
             }
         }
     }
@@ -144,8 +195,11 @@ fn makers_and_models_carry_no_names() {
         device["hardware"][0]["name"] = "WD Red S/N WX11D77QUOKKA".into();
         device["hardware"][0]["size"] = "12 TB, 10.88.41.7".into();
     }
-    let made = copy(&read(&file), &Choices { kind: Kind::SafeCopy, ..Default::default() }).to_lowercase();
-    assert!(!made.contains("quokka") && !made.contains("88.41"), "{made}");
+    let (design, choices) = (read(&file), Choices { kind: Kind::SafeCopy, ..Default::default() });
+    let made = lasting(&design, &choices);
+    for part in ["quokka", "88.41"] {
+        assert_eq!(told(&design, &choices, &made, part), None);
+    }
 }
 
 /// What is in the pictures of a copy, unpacked.

@@ -48,8 +48,6 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Choose several cables** in the list or in the racks with Ctrl or Shift, to change or delete them together.
 - **Prices, stock and buying notes stay with you.** The handoff package leaves them out unless you switch them on, and a
   copied change log leaves out prices.
-- **What is in a rack is listed where its rack is**, in the inventory, the documentation and the list of devices. Until now
-  it stood under "No location" if only the rack had a place.
 
 ### Whereabouts
 
@@ -80,7 +78,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
 ### And more
 
 - **A phone that you connect to a patch panel is not on the network yet**, and NexMap says which panel port to join to the
-  switch next. That gear got its usual ports is said once for each kind.
+  switch next. A panel port with a patch in front says that its back is free for the phone. That gear got its usual ports is said once for each kind.
 - **A safe copy says when the last one had the floor plans** and this one does not, and what a floor without rooms shows.
 - **An exported floor says the scale it still has from the last time.** That a photo may be off is easier to read on paper.
 - **A project you have clicked has an Open button** right where it is, besides the one at the bottom.
@@ -113,7 +111,7 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **Search all floors at once** for a device, a rack, a room or somebody, by name, address or serial number. Enter goes
   there. What is not placed yet is found too, and a chosen device says what it is joined to, such as "Switch 1 port 7",
   also over a patch panel, and a switch names what is at the other end. A click goes there, and **Back to** returns.
-  If no cable is known yet, **Connect it to a port** leads to the racks.
+  If no cable is known yet, **Connect it to a port** begins one and shows the racks, where you click its port.
 - **Show in Whereabouts** leads from a device, a rack, a room or Lifelines to where it stands, and **Back to** returns
   to where you were, after every link from one side to another.
 - **Work on many things at once**: drag a frame round them with Shift held, go from one to the next with Tab and keep
@@ -163,8 +161,14 @@ These were wrong, and are right now:
   failure of all that gives this feed. In the sample office, 10 devices go dark with feed A, not 7, as a camera, a phone
   and an access point have their power from a switch there. Where a strip may get too
   much to carry and nobody has written down the watts, it says that this is not known, where it said that nothing stops.
+- **At the foot of the Sheet, what is not known is counted too**, for a single device, a pair and a rack as for a feed:
+  "3 stop, 1 not known", with the reason. The Plan, its list and the bar above it have the same number. On paper it said "3 stop" alone, which sounded surer than it was. An entry that
+  is named after one device now gives the same answer when you press it as the Plan gives for that device.
 - **Cords that nobody has drawn yet** could be taken to be in a strip that is only planned, although one in use stood
   beside it, and a planned server could take the last outlet from one that runs. Now what is in use comes first, and only goes into what is in use.
+- **Gear in a rack that has no power now** is named with the true reason: that its power strip is only planned or out of
+  use, that no strip is on its feed, or that no outlet is left. The Sheet also says how many devices are out of use and
+  not counted.
 - **The order after a power cut** could say of a service that it is on a server that is only planned, in its column "On".
 - **A service whose needs have no machine yet** was said to go on, whatever failed. Now it says that this is not known.
 - **A UPS without a size** got one that NexMap had guessed, and showed minutes that nobody had measured. Now it says that the
@@ -216,10 +220,11 @@ And this is new:
 - **The test of a feed in the racks counts what is planned or out of use as if it were in use**, so it could say that
   nothing loses power because of a strip that is not there yet. It still counts them, and now says how many right beside
   the answer, in 2D, in 3D, in the details of a device, and above the power strips in the install packet. Lifelines leaves them out.
-- **The documentation and the interactive page say where a device is as the inventory does**: the place you set, and the
-  words you typed or imported only where there is none. They always said the words, also after you had set a room.
-  The list of devices has the place in a column of its own at the end, `place`, or the floor a device stands on.
-  `location` still has the words.
+- **The documentation, the interactive page and the inventory all say the same of where a device is**: where it stands on
+  a floor plan, or else the place you set. The words you typed or imported are there only where neither is known. Until
+  now the files always said the words, also after you had set a room. If you moved something and did not set its new
+  room, they say both: "Open office, written down for Copy room". What is in a rack is where its rack is. The list of
+  devices has the place in a column of its own at the end, `place`, and `location` still has the words.
 - **The list of links in a PDF without names says "VLAN A"**, as the legend does.
 - **A new address or name in a safe copy is never one that your project has**, not even by chance. The endings of
   IPv6 addresses are shuffled within each range, and the window says how many things on hidden layers are in the copy.
@@ -247,7 +252,7 @@ And this is new:
   somebody such a file from an older version, it is in it. **Rack-only gear** leaves such gear off the diagram of a package
   now, as it says.
 - **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
-  cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
+  cables and the floors, and the window says how many. As long as cameras are in it, it says that too. It also changes the last number of each address now, which stayed
   before (in a small range one can still come out the same), and lists the notes that it leaves out. The next copy of the
   same project leaves out the same kinds, and says so.
 - **The handoff package and the documentation say what goes along**: your notes, how many cameras, and the floor plans.
@@ -287,7 +292,8 @@ And this is new:
 - **A patch panel is wired front to back from the start.** If you joined a phone to a panel port with its patch in front,
   NexMap said that it "already has a cable". Now a cable from a phone, a camera or anything else outside the racks goes to
   the back of the port, where the cables from the rooms end, whether the front has its patch yet or not. **Put it in
-  front** is in the message for whoever wants that. Between gear in racks a cable goes to the side you choose, and to the
+  front** is in the message for whoever wants that. A port that looks free, and has a room's cable at the back, says so
+  under the pointer while you hold such a cable. Between gear in racks a cable goes to the side you choose, and to the
   other one when that is taken. Cables that you have stay where they are. Panels that you have stay as they are: **Wire all
   24 front to back** is beside their ports, and in the message when a cable needs it. A port and its back count as one
   port. A run that stops at a panel says why, and the same at both of its ends.

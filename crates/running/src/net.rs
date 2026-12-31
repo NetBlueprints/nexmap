@@ -11,7 +11,7 @@ use nexmap_art::Look;
 use nexmap_engine::{health::is_at_provider, topology::carries_power};
 use nexmap_model::{Device, DeviceType, Document, Id, Lifecycle};
 use nexmap_rack::{
-    gear::{is_pdu, needs_power_cord},
+    gear::{Feed, is_pdu, needs_power_cord},
     power::strip_rating,
 };
 
@@ -186,6 +186,17 @@ pub fn planned_in_health(document: &Document) -> Option<String> {
     }
 }
 
+/// Why something in a rack has no power, though a strip there gives some.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum NoPower {
+    /// These would give it, and are only planned or out of use.
+    Absent(Vec<usize>),
+    /// Every outlet that is there for it is taken: on one feed, where the other has some left.
+    Full(Option<Feed>),
+    /// No strip that is in use gives this feed.
+    NoStrip(Feed),
+}
+
 impl Planned {
     /// What to say of it, once.
     pub fn words(self) -> Option<String> {
@@ -216,6 +227,8 @@ pub struct Net {
     pub leads: Vec<Lead>,
     /// Gear that the racks say has no power now, as it found no outlet.
     pub dark: Vec<usize>,
+    /// Why each of them has none, as far as that can be said.
+    pub(crate) no_power: HashMap<usize, NoPower>,
     /// Whether a rack has gear that needs power, and nothing that it could come from.
     pub has_open_racks: bool,
     /// How things are before anything happens. What is dark is off, with all that needs it, and it
@@ -231,6 +244,8 @@ pub struct Net {
     has_planned: bool,
     /// How much of the design is only planned.
     pub planned: Planned,
+    /// How many devices are out of use, and are not counted either.
+    pub out: usize,
     by_device: HashMap<Id, usize>,
     by_service: HashMap<Id, usize>,
     /// By node: what it runs on, or the devices somebody is at. Any that works will do.
@@ -457,6 +472,7 @@ impl Net {
         let count = |all: &[usize], status| all.iter().filter(|n| self.status[**n] == status).count();
         let mut own: Vec<usize> = (0..self.nodes.len()).filter(is_ours).collect();
         let planned = count(&own, Status::Planned);
+        let out = count(&own, Status::Out);
         if own.is_empty() {
             own = self.services.iter().map(|s| s.node).collect();
         }
@@ -466,6 +482,7 @@ impl Net {
         } else if planned > 0 {
             self.planned = Planned::Some(planned);
         }
+        self.out = out;
         self.has_planned = self.status.contains(&Status::Planned);
     }
 

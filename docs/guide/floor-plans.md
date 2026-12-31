@@ -48,7 +48,7 @@ Choose **Replace** and the new file. The rooms, devices and racks stay where the
 - **Line it up later** leaves the new one where it is. Until you do, the floor has a mark in the list, and an exported file says that lengths in the plan are not true.
 - **It lies right** if it does.
 
-**Line up with the rooms**, or the command **Line up the picture with the rooms**, does this at any time.
+**Line up with the rooms**, or the command **Line up the picture with the rooms**, does this at any time on a floor that has rooms.
 
 If another floor shows the same file, as two parts of one page do, NexMap says so until you answer, and **Replace it there too** gives it the new one as well.
 

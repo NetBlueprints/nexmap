@@ -4,9 +4,12 @@
 //! A damaged file can have places inside each other. Every walk here ends all the
 //! same, and shows each place once.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    cell::OnceCell,
+    collections::{HashMap, HashSet},
+};
 
-use nexmap_model::{Device, Document, Entities, Id, Location, LocationKind, Spot, SpotKind};
+use nexmap_model::{Device, Document, Entities, Id, Location, LocationKind, RoomOutline, Spot, SpotKind};
 
 use crate::{
     colour::{location_chain, location_path},
@@ -28,49 +31,122 @@ pub fn paths(doc: &Document) -> Vec<(Id, String)> {
     all
 }
 
-/// What is said of where devices are, the same in the app and in every file made from it: the
-/// place that was set or that of its rack, the words that were typed only where there is none, and
-/// the floor it stands on where there are no words either.
+/// What is said of where devices are, the same in the app and in every file made from it: where one
+/// stands on a floor plan, or else the place that was set for it or for its rack, and the words that
+/// were typed only where there is none of these.
 #[derive(Clone, Debug, Default)]
-pub struct Located {
-    /// By the id of the device: where it was put, and the floor of those that have no place.
-    places: HashMap<Id, String>,
-    floors: HashMap<Id, String>,
+pub struct Located(HashMap<Id, Put>);
+
+#[derive(Clone, Debug)]
+struct Put {
+    place: String,
+    /// The place, and what is written down where that is another one.
+    said: Option<String>,
 }
 
 impl Located {
     pub fn of(doc: &Document) -> Self {
-        let paths: HashMap<&Id, String> = doc.locations.ids().map(|id| (id, path(doc, id))).collect();
-        let path = |id: &Option<Id>| paths.get(id.as_ref()?).map(|p| p.trim()).filter(|p| !p.is_empty());
-        let stands = |of: SpotKind| -> HashMap<&Id, &str> {
-            let spots = doc.spots.iter().filter(|s| s.what.kind == of);
-            let floor = |s: &Spot| path(&doc.floor_plans.get(s.floor_plan_id.as_str())?.location_id);
-            spots.filter_map(|s| Some((&s.what.id, floor(s)?))).collect()
+        let paths: HashMap<&Id, String> =
+            doc.locations.ids().map(|id| (id, path(doc, id).trim().to_owned())).collect();
+        // One without a name says nothing.
+        let known = |id: &Option<Id>| {
+            paths.get_key_value(id.as_ref()?).filter(|(_, p)| !p.is_empty()).map(|(id, _)| *id)
         };
-        let (devices, racks) = (stands(SpotKind::Device), stands(SpotKind::Rack));
-        let mut located = Self::default();
-        for d in doc.devices.iter() {
-            let rack = d.rack_id.as_ref().and_then(|r| doc.racks.get(r.as_str()));
-            if let Some(place) = path(&d.location_id).or_else(|| path(&rack?.location_id)) {
-                located.places.insert(d.id.clone(), place.to_owned());
-            } else if let Some(floor) = devices.get(&d.id).or_else(|| racks.get(&rack?.id)) {
-                located.floors.insert(d.id.clone(), (*floor).to_owned());
-            }
+        let mut spots: HashMap<(&SpotKind, &Id), &Spot> = HashMap::new();
+        for spot in doc.spots.iter() {
+            spots.entry((&spot.what.kind, &spot.what.id)).or_insert(spot);
         }
-        located
+        let names = OnceCell::new();
+        let mut all = HashMap::new();
+        for device in doc.devices.iter() {
+            let rack = doc.rack_of(device);
+            let set = known(&device.location_id).or_else(|| known(&rack?.location_id));
+            // What is in a rack stands where that does.
+            let spot = spots
+                .get(&rack.map_or((&SpotKind::Device, &device.id), |r| (&SpotKind::Rack, &r.id)))
+                .copied();
+            let Some(place) = spot.and_then(|spot| stands(doc, spot, set, known)).or(set) else { continue };
+            // A place round it is only less exact, and so is where it stands if the other is not drawn.
+            let fits = |other: &Id| {
+                let is_in =
+                    |spot: &Spot| is_within(doc, other, place) && !is_drawn_below(doc, spot, place, other);
+                is_within(doc, place, other) || spot.is_some_and(is_in)
+            };
+            let words = device.location.as_deref().map(str::trim).filter(|w| !w.is_empty());
+            let written = match (set, words) {
+                (Some(set), _) if fits(set) => None,
+                (Some(set), _) => Some(called_after(doc, place, set, &paths)),
+                (None, Some(words)) if is_named(doc, place, words) => None,
+                (None, Some(words)) => {
+                    let meant = names.get_or_init(|| Names::of(doc)).find(words);
+                    meant.is_none_or(|meant| !fits(meant)).then(|| words.to_owned())
+                }
+                (None, None) => None,
+            };
+            let place = paths[place].clone();
+            let said = written.map(|other| format!("{place}, written down for {other}"));
+            all.insert(device.id.clone(), Put { place, said });
+        }
+        Self(all)
     }
 
-    /// Nothing if nothing is known.
-    pub fn say<'a>(&'a self, device: &'a Device) -> &'a str {
-        let words = || device.location.as_deref().map(str::trim).filter(|words| !words.is_empty());
-        let floor = || self.floors.get(&device.id).map(String::as_str);
-        self.places.get(&device.id).map(String::as_str).or_else(words).or_else(floor).unwrap_or_default()
-    }
-
-    /// Where it was put, whatever words were typed for it.
+    /// The place alone, whatever words were typed. Nothing if none is known.
     pub fn put(&self, device: &Id) -> Option<&str> {
-        self.places.get(device).or_else(|| self.floors.get(device)).map(String::as_str)
+        self.0.get(device).map(|put| put.place.as_str())
     }
+
+    /// The place alone or else the words, to list things by it. Nothing if neither is known.
+    pub fn heading<'a>(&'a self, device: &'a Device) -> &'a str {
+        self.put(&device.id).unwrap_or_else(|| device.location.as_deref().unwrap_or_default().trim())
+    }
+
+    /// The same, with what is written down for it if that is somewhere else than it stands.
+    pub fn say<'a>(&'a self, device: &'a Device) -> &'a str {
+        let said = self.0.get(&device.id).and_then(|put| put.said.as_deref());
+        said.unwrap_or_else(|| self.heading(device))
+    }
+}
+
+/// The place that something stands in on a floor plan: the drawn room round it, or else the floor. One
+/// that was set and is in there says it more exactly, unless it is drawn and the thing is not in it.
+fn stands<'a>(
+    doc: &'a Document,
+    spot: &Spot,
+    set: Option<&'a Id>,
+    known: impl Fn(&Option<Id>) -> Option<&'a Id>,
+) -> Option<&'a Id> {
+    let plan = doc.floor_plans.get(spot.floor_plan_id.as_str())?;
+    // The smallest of those round it that have a name, as in [`Document::outline_at`].
+    let round = doc.room_outlines.iter().filter(|o| o.floor_plan_id == plan.id && o.contains(spot.at()));
+    let named = round.filter_map(|o| Some((o.area(), known(&o.location_id)?)));
+    let room = named.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id);
+    let at = room.or_else(|| known(&plan.location_id))?;
+    let is_in = |set: &&Id| is_within(doc, set, at) && !is_drawn_below(doc, spot, at, set);
+    Some(set.filter(is_in).unwrap_or(at))
+}
+
+/// Whether a place, or one between it and where something stands, is drawn on that floor. The thing is
+/// not in it then.
+fn is_drawn_below(doc: &Document, spot: &Spot, at: &Id, place: &Id) -> bool {
+    let chain = location_chain(doc, place);
+    let own = |o: &&RoomOutline| o.floor_plan_id == spot.floor_plan_id;
+    let drawn: HashSet<&Id> =
+        doc.room_outlines.iter().filter(own).filter_map(|o| o.location_id.as_ref()).collect();
+    chain.iter().rev().take_while(|l| l.id != *at).any(|l| drawn.contains(&l.id))
+}
+
+/// Whether a place is another one, or somewhere in it.
+fn is_within(doc: &Document, inner: &Id, outer: &Id) -> bool {
+    location_chain(doc, inner).iter().any(|l| l.id == *outer)
+}
+
+/// What a second place is called after a first: by its own name if the first is in the
+/// same place or is that place, and else in full.
+fn called_after(doc: &Document, first: &Id, second: &Id, paths: &HashMap<&Id, String>) -> String {
+    let full = paths[second].as_str();
+    let above = parent(doc, second).filter(|up| is_within(doc, first, up));
+    let own = above.and_then(|up| full.strip_prefix(paths[up].as_str())?.strip_prefix('/'));
+    own.unwrap_or(full).to_owned()
 }
 
 /// One place in the tree as it is shown.
@@ -585,14 +661,14 @@ mod tests {
         // One with a place of its own is there.
         doc.devices.update("srv", |d| d.location_id = Some("A".into()));
         assert_eq!(said(&doc), "HQ/A");
-        // Where only the rack stands on a plan, it is on that floor, after the words.
+        // Where only the rack stands on a plan, it is on that floor.
         doc.devices.update("srv", |d| d.location_id = None);
         doc.racks.update(id.as_str(), |r| r.location_id = None);
         let plan = FloorPlan::new(Some("1".into()), 90., 50.);
         let what = SpotThing::rack(id);
         doc.spots.insert(Spot::new(plan.id.clone(), what, Point { x: 9., y: 9. }));
         doc.floor_plans.insert(plan);
-        assert_eq!(said(&doc), "Closet");
+        assert_eq!(said(&doc), "HQ/A/1, written down for Closet");
         assert_eq!(Located::of(&doc).put(&"srv".into()), Some("HQ/A/1"));
         doc.devices.update("srv", |d| d.location = None);
         assert_eq!(said(&doc), "HQ/A/1");
