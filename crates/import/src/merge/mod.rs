@@ -402,7 +402,11 @@ impl Output {
                 Target::Existing(id) => match document.devices.get(id.as_str()) {
                     // One pasted device per device of the design, whatever was chosen.
                     Some(_) if !taken.insert(id) => continue,
-                    Some(existing) => plan_existing(pasted, existing, &mut plan.changes),
+                    Some(existing) => {
+                        let ends = document.rack_cables.iter().flat_map(|c| [&c.a_end, &c.b_end]);
+                        let is_cabled = ends.into_iter().any(|end| end.device_id == *id);
+                        plan_existing(pasted, existing, is_cabled, &mut plan.changes)
+                    }
                     None => plan_new(pasted, &mut plan.changes),
                 },
                 Target::New => plan_new(pasted, &mut plan.changes),

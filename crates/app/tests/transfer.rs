@@ -1338,6 +1338,44 @@ fn the_rack_designer_exports_its_racks(cx: &mut TestAppContext) {
     assert!(fs::read(bench.out("Racks.pdf")).unwrap().starts_with(b"%PDF"));
 }
 
+/// A list of one rack says how much of the project is not in it, and one press takes all of it.
+#[gpui_kit::test]
+fn a_list_of_one_rack_says_what_stands_outside_it(cx: &mut TestAppContext) {
+    let design = racked();
+    let rack = design.racks.at(0).unwrap().clone();
+    let (bench, cx) = open(cx, design.clone());
+    press(cx, "secondary-e");
+    for (kind, list) in [(Kind::PartsList, "bill of materials"), (Kind::Inventory, "inventory")] {
+        let view = bench.choose(cx, kind);
+        assert!(cx.debug_bounds("export-outside").is_none(), "{kind:?}: all of it is in");
+        view.update(cx, |v, cx| v.set(cx, |c| c.reach = Reach::Rack(rack.id.clone())));
+        settle(cx);
+        assert!(view.read_with(cx, |v, _| v.choices().outside(&design)) > 0);
+        let name = view.read_with(cx, |v, _| v.file().map(|f| f.file_name.clone()));
+        assert!(name.as_ref().is_some_and(|n| n.contains(&format!("{} {list}", rack.name))), "{name:?}");
+        click(cx, "export-everything");
+        assert_eq!(view.read_with(cx, |v, _| v.choices().reach.clone()), Reach::All);
+        assert!(cx.debug_bounds("export-outside").is_none());
+    }
+}
+
+/// What has to be bought is known before there is a rack.
+#[gpui_kit::test]
+fn a_project_without_racks_has_a_parts_list(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::PartsList);
+    let (rows, notes) = view.read_with(cx, |v, _| {
+        let rows = match v.view() {
+            Some(View::Table { total, .. }) => *total,
+            _ => 0,
+        };
+        (rows, v.file().map(|f| f.notes.join(" ")).unwrap_or_default())
+    });
+    assert!(rows > 1);
+    assert!(notes.contains("on the diagram"), "{notes}");
+}
+
 #[gpui_kit::test]
 fn an_export_from_a_rack_list_opens_on_that_list(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, racked());

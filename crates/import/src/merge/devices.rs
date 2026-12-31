@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use nexmap_engine::{
     fit::{Module, said},
-    iface,
+    iface, port_order,
 };
 use nexmap_model::{Device, DeviceType, Document, Face, Id, Interface, Vlan};
 
@@ -191,6 +191,13 @@ pub(super) fn plan_new(pasted: &PastedDevice, changes: &mut Vec<Change>) -> Land
             port.values.replace(have);
         }
     }
+    // The neighbours name a few ports, in any order, and what it says itself comes after them.
+    let told: HashMap<&str, usize> =
+        facts.iter().flat_map(|f| &f.ports).enumerate().map(|(i, p)| (p.key.as_str(), i)).collect();
+    device.interfaces.sort_by_key(|p| told.get(iface::key(&p.name).as_str()).copied().unwrap_or(usize::MAX));
+    let names: Vec<&str> = device.interfaces.iter().map(|p| p.name.as_str()).collect();
+    let order = port_order::in_order(&names, 0);
+    device.interfaces = order.into_iter().map(|i| device.interfaces[i].clone()).collect();
     let ports: HashMap<String, (Id, String)> =
         device.interfaces.iter().map(|p| (iface::key(&p.name), (p.id.clone(), p.name.clone()))).collect();
     let landing = Landing {
@@ -267,7 +274,12 @@ fn difference(
     }
 }
 
-pub(super) fn plan_existing(pasted: &PastedDevice, device: &Device, changes: &mut Vec<Change>) -> Landing {
+pub(super) fn plan_existing(
+    pasted: &PastedDevice,
+    device: &Device,
+    is_cabled: bool,
+    changes: &mut Vec<Change>,
+) -> Landing {
     let facts = pasted.facts.as_ref();
     let seen = pasted.seen.as_ref();
     let said = facts.map_or_else(|| NEIGHBOUR_OUTPUT.to_owned(), sources);
@@ -345,6 +357,7 @@ pub(super) fn plan_existing(pasted: &PastedDevice, device: &Device, changes: &mu
         have.iter().map(|(key, port)| (key.clone(), (port.id.clone(), port.name.clone()))).collect();
     let known = ports.keys().cloned().collect();
     let address = device.management_ip.as_deref().or(management.as_ref().map(|(ip, _)| ip.as_str()));
+    let mut added: Vec<String> = Vec::new();
     for port in pasted_ports(facts, address) {
         let key = format!("port|{}", port.key);
         let Some(old) = have.get(&port.key) else {
@@ -352,12 +365,33 @@ pub(super) fn plan_existing(pasted: &PastedDevice, device: &Device, changes: &mu
             let about = describe_values(&port.values);
             port.values.replace(&mut new);
             ports.insert(port.key, (new.id.clone(), new.name.clone()));
+            added.push(new.name.clone());
             let to = if about.is_empty() { "New port".to_owned() } else { about };
             let edit = Edit::AddPort { device: device.id.clone(), port: Box::new(new) };
             out.add(Some(Group::New), difference(&key, &port.name, None, &to, port.source, edit));
             continue;
         };
         plan_port(&mut out, &key, old, port);
+    }
+    // Up to 0.8.0 a paste could put them in the wrong holes. A cable knows its port and stays in
+    // it, but it is drawn somewhere else then, so nobody is taken by surprise.
+    let front = device.interfaces.iter().filter(|p| p.side != Some(Face::Rear)).map(|p| p.name.as_str());
+    let front: Vec<&str> = front.collect();
+    let all: Vec<&str> = front.iter().copied().chain(added.iter().map(String::as_str)).collect();
+    let now: Vec<&str> = port_order::in_order(&all, front.len()).into_iter().map(|i| all[i]).collect();
+    if !pasted_ports(facts, address).is_empty() && port_order::is_mixed_up(&now) {
+        let sorted = port_order::in_order(&now, 0).into_iter().map(|i| now[i]);
+        let first =
+            |names: &mut dyn Iterator<Item = &str>| names.take(4).collect::<Vec<_>>().join(", ") + ", …";
+        let (from, to) = (first(&mut now.iter().copied()), first(&mut sorted.into_iter()));
+        let edit = Edit::OrderPorts { device: device.id.clone() };
+        let about = "Every cable and link stays in its port. The picture of the device changes, and with it how long a cable has to be.";
+        let change = Change {
+            about: Some(about.into()),
+            ..difference("order", "Order of the ports", Some(&from), &to, None, edit)
+        };
+        let is_safe = !is_cabled && !added.is_empty();
+        out.add(Some(if is_safe { Group::Changed } else { Group::Conflict }), change);
     }
     let name = if device.name.is_empty() { &pasted.name } else { &device.name };
     Landing { id: device.id.clone(), name: name.clone(), needs: None, ports, known, trunks: trunks(pasted) }

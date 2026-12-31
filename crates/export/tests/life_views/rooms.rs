@@ -415,7 +415,6 @@ fn rooms_says_what_is_right() {
 /// The smallest: a UPS that is only planned, a UPS of 333 Wh with its cord in that one, and a server
 /// of 10 W on it. In a power cut the server stops after 1998 minutes, and Rooms never says so.
 #[test]
-#[ignore = "the battery of a UPS that hangs on a planned one never runs down (course in tale.rs)"]
 fn rooms_counts_down_behind_a_planned_ups() {
     compare_rooms(true);
 }

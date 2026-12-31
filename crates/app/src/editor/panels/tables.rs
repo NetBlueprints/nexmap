@@ -18,7 +18,11 @@ use nexmap_engine::{
 };
 use nexmap_model::{Device, Document, Id, Lifecycle, Link, Subnet, Vlan};
 use nexmap_plan::{address, colour::parse_vlan_list, places};
-use nexmap_rack::{Fleet, budget::rack_budget, power::kilowatts};
+use nexmap_rack::{
+    Fleet,
+    budget::rack_budget,
+    power::{kilos, kilowatts},
+};
 
 use super::{Panel, bar, nothing};
 use crate::{
@@ -119,7 +123,6 @@ const RACKS: [Column; 7] = [
 /// What the racks hold, against what they can take.
 fn rack_rows(document: &Document) -> HashMap<Id, RackRow> {
     let fleet = Fleet::new(document);
-    let whole = |n: f64| format!("{}", n.round());
     let mut out = HashMap::new();
     for rack in document.racks.iter() {
         let gear = fleet.gear_in(rack.id.as_str());
@@ -140,11 +143,7 @@ fn rack_rows(document: &Document) -> HashMap<Id, RackRow> {
             format!("{} of {}", budget.used, budget.height),
             gear.len().to_string(),
             of(budget.watts, kilowatts(budget.watts), budget.max_watts.map(kilowatts)),
-            of(
-                budget.weight_kg,
-                format!("{} kg", whole(budget.weight_kg)),
-                budget.max_weight_kg.map(|w| format!("{} kg", whole(w))),
-            ),
+            of(budget.weight_kg, kilos(budget.weight_kg), budget.max_weight_kg.map(kilos)),
             rack.notes.clone().unwrap_or_default(),
         ];
         let over = [budget.used > budget.height, budget.over_watts(), budget.over_weight()];

@@ -224,6 +224,7 @@ pub fn shots() -> Vec<Shot> {
         this.every_rack = true;
         this.show_schedule(Some(Schedule::Cables), cx);
     });
+    add("materials", 1440., 900., site, |this, _, cx| this.show_schedule(Some(Schedule::Materials), cx));
     add("schedule-small", 880., 600., site, |this, _, cx| this.show_schedule(Some(Schedule::Sources), cx));
     add("several", 1440., 900., site, |this, _, cx| {
         this.show_single(true, cx);

@@ -337,7 +337,7 @@ impl Plan {
         }
         parts.extend(some(ask.cut.len(), "cut off", "cut off"));
         parts.extend(some(ask.offline.len(), "without internet", "without internet"));
-        parts.extend(Some(ask.told_strays().len()).filter(|n| *n > 0).map(|n| stray_words(n, ask.way)));
+        parts.extend(ask.strays_by_way().into_iter().map(|(way, all)| stray_words(all.len(), way)));
         parts.extend(ask.falls.short());
         parts.extend(some(ask.unknown.len() + ask.perhaps.len(), "not known", "not known"));
         if parts.is_empty() {

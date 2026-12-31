@@ -48,8 +48,9 @@ pub struct Outcome {
     pub cut: Vec<Fate>,
     /// What is still joined to the greater part of the network at first, or may be.
     pub rest: HashSet<usize>,
-    /// At first nothing here has a way to the internet any more.
-    pub is_shut: bool,
+    /// Services that go on at first where nobody here reaches them any more, on the internet or at a
+    /// provider: see [`Net::away`].
+    pub away: Vec<usize>,
     /// Into which parts the network falls that cannot reach each other, by node.
     pub falls: Falls,
     /// How the parts come about in each world.
@@ -78,7 +79,7 @@ struct Run {
     /// When each node is cut off, or never.
     cut: Vec<f32>,
     rest: HashSet<usize>,
-    is_shut: bool,
+    away: Vec<usize>,
     course: Course,
     strays: (HashSet<usize>, bool),
 }
@@ -99,7 +100,7 @@ fn run(net: &Net, upset: &Upset) -> Run {
         less: Vec::new(),
         cut: vec![f32::INFINITY; count],
         rest: HashSet::new(),
-        is_shut: false,
+        away: Vec::new(),
         course: Course { world: upset.world, moments: Vec::new() },
         strays: (HashSet::new(), false),
     };
@@ -133,7 +134,11 @@ fn run(net: &Net, upset: &Upset) -> Run {
             if out.cut.iter().any(|c| c.is_finite()) {
                 out.rest = reach.main_part();
             }
-            (out.is_shut, out.strays) = (reach.is_shut(), reach.strays());
+            out.strays = reach.strays();
+            // One cloud that hangs on another is no matter of ours while there is internet here.
+            if reach.is_shut() {
+                out.away = net.away(&state, &moment, &upset);
+            }
         }
         let fallen = reach.fallen();
         if !fallen.is_empty() {
@@ -283,6 +288,8 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
     let is_stray = |n: &usize| in_use.iter().all(|run| run.strays.0.contains(n));
     let mut strays: Vec<usize> = in_use[0].strays.0.iter().copied().filter(is_stray).collect();
     strays.sort_unstable();
+    let is_away = |n: &usize| in_use.iter().all(|run| run.away.contains(n));
+    let away = in_use[0].away.iter().copied().filter(is_away).collect();
     let usual = in_use.swap_remove(0);
     let bounds: Option<Vec<f32>> = usual.bounds.iter().copied().collect();
     Outcome {
@@ -293,7 +300,7 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
         moved: usual.moved,
         cut,
         rest,
-        is_shut: usual.is_shut,
+        away,
         falls: Falls::new(&courses, &mut |world| run(net, &Upset { world, ..upset.clone() }).course),
         courses,
         strays,

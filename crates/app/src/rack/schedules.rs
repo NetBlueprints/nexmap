@@ -16,7 +16,7 @@ use nexmap_engine::{LengthUnit, fit::cable::Family};
 use nexmap_model::{Document, Id};
 use nexmap_rack::{
     areas,
-    power::kilowatts,
+    power::{kilos, kilowatts},
     reconcile::Settle,
     schedules::{CableRow, Scope, bill_of_materials, cable_rows, power_cord_rows, power_source_rows},
 };
@@ -189,7 +189,7 @@ impl Table {
                         },
                         format!("{}/{}U", r.used, r.height),
                         some(r.watts > 0., kilowatts(r.watts)),
-                        some(r.weight_kg > 0., format!("{:.0} kg", r.weight_kg)),
+                        some(r.weight_kg > 0., kilos(r.weight_kg)),
                         some(r.runs > 0, r.runs.to_string()),
                         r.note.lines().collect::<Vec<_>>().join(" "),
                     ])
@@ -267,7 +267,7 @@ impl Table {
                 (columns, rows)
             }
             Schedule::Materials => {
-                let list = bill_of_materials(document, scope);
+                let list = bill_of_materials(document, scope, unit);
                 let price = if list.priced == 0 {
                     String::new()
                 } else if list.priced < list.quantity {
@@ -278,19 +278,20 @@ impl Table {
                 let said =
                     |known: bool, words: String| if known { format!(" · {words}") } else { String::new() };
                 total = Some(format!(
-                    "{} items{}{}{price}",
+                    "{} items{}{}{}{}{price}",
                     list.quantity,
+                    // First what is not in it, as a narrow window cuts the rest off.
+                    said(list.elsewhere > 0, format!("{} more outside it", list.elsewhere)),
+                    said(list.uncabled > 0, format!("links without a cable: {}", list.uncabled)),
                     said(list.watts > 0., kilowatts(list.watts)),
-                    said(list.weight_kg > 0., format!("{:.0} kg", list.weight_kg)),
+                    said(list.weight_kg > 0., kilos(list.weight_kg)),
                 ));
                 let priced = list.priced > 0;
                 let small = list.modules.iter().map(|(name, count)| (name.clone(), "Module", *count));
                 let cables = list.cables.iter().map(|c| {
                     let name = match c.length_ft {
-                        Some(feet) => {
-                            format!("{}, {}", c.name, format_args!("{} {}", unit.number(feet), unit.short()))
-                        }
-                        None => format!("{}, length not known", c.name),
+                        Some(feet) => format!("{}, {} {}", c.words(), unit.number(feet), unit.short()),
+                        None => format!("{}, length not known", c.words()),
                     };
                     (name, "Cable", c.count)
                 });
@@ -319,11 +320,7 @@ impl Table {
                                 r.name(),
                                 r.kind.clone(),
                                 if r.watts > 0. { kilowatts(r.watts) } else { "–".into() },
-                                if r.weight_kg > 0. {
-                                    format!("{:.1} kg", r.weight_kg)
-                                } else {
-                                    "–".into()
-                                },
+                                if r.weight_kg > 0. { kilos(r.weight_kg) } else { "–".into() },
                                 match r.price_usd {
                                     Some(price) => format!("${price:.0}"),
                                     None if priced => "–".into(),

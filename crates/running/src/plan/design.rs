@@ -355,7 +355,7 @@ impl Design {
         m.push(Making::plain(Key::Mains, Is::Power(None), "Wall sockets", 0), Some(0));
         // What a battery is there for is a power cut, so that is what it is asked about.
         let mut cut = Upset { broken: [0].into(), ..Upset::default() };
-        let (_, loads) = net.course(&mut cut);
+        let (_, loads, _) = net.course(&mut cut);
         let end = what_if(&net, &Upset { broken: [0].into(), ..Upset::default() });
         let ends: HashMap<usize, f32> = end.batteries.iter().copied().collect();
         let lasts_of = |ups: usize| match (net.minutes_of(ups, loads[ups])?, ends.get(&ups)) {

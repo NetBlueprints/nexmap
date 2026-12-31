@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashSet, VecDeque};
 use nexmap_engine::{
     fit::{self, Answer, Connector, cable::FOOT, connector, fits_directly, gbps},
     graph::{Edge, Graph},
-    health::{exits, is_outside},
+    health::{exits, is_at_provider, is_outside},
     iface::is_management,
     topology::display_name,
 };
@@ -129,15 +129,19 @@ impl<'a> Twins<'a> {
             if seen[near] || !(takes_two(kind(near)) || is_theirs(kind(near))) {
                 continue;
             }
-            let mut out = false;
+            let (mut out, mut ours) = (false, false);
             let mut next = vec![near];
             while let Some(at) = next.pop() {
                 if !std::mem::replace(&mut seen[at], true) {
                     out |= self.exits.contains(&at);
+                    ours |= !is_at_provider(kind(at));
                     next.extend(self.graph.edges(at).iter().map(|e| e.to).filter(|&to| !seen[to]));
                 }
             }
-            parts[usize::from(!out)] += 1;
+            // What only stands at a provider is not lost, so there is nothing to keep.
+            if out || ours {
+                parts[usize::from(!out)] += 1;
+            }
         }
         let [with, without] = parts;
         // What is a way out by itself is one with a single part beside it too.

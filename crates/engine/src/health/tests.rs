@@ -245,8 +245,10 @@ fn single_points_match_failing_each_device_in_turn() {
         let ids: Vec<String> = (0..count).map(|i| format!("d{i:02}")).collect();
         let mut design = Design::new();
         for id in &ids {
-            let kinds = [Switch, Switch, Server, Router, Firewall, Isp, Camera, AccessPoint];
-            let kind = if round % 4 == 0 { Switch } else { kinds[random(8)].clone() };
+            let kinds =
+                [Switch, Switch, Server, Router, Firewall, Isp, Camera, AccessPoint, ManagedDb, NatGateway];
+            let alike = [Switch, Switch, Server, CloudSubnet];
+            let kind = if round % 4 == 0 { alike[random(4)].clone() } else { kinds[random(10)].clone() };
             design = design.device(kind, id, |_| {});
         }
         for _ in 0..random(count * 2) {
@@ -256,6 +258,8 @@ fn single_points_match_failing_each_device_in_turn() {
         let graph = Graph::new(&design.0);
         let exits = exits(graph.devices(), graph.all_edges());
         let parts = graph.components();
+        // What stands at a provider is joined like all else, and is never counted.
+        let ours: Vec<bool> = graph.devices().iter().map(|d| !is_at_provider(&d.device_type)).collect();
         let reached = |failed: Option<usize>| {
             let mut seen = vec![false; count];
             let mut stack: Vec<usize> = exits.iter().copied().filter(|e| Some(*e) != failed).collect();
@@ -272,18 +276,18 @@ fn single_points_match_failing_each_device_in_turn() {
             seen[failed] = true;
             let mut pieces = Vec::new();
             for start in (0..count).filter(|&i| parts[i] == parts[failed]) {
-                let (mut stack, mut size) = (vec![start], 0);
+                let (mut stack, mut size) = (vec![start], 0usize);
                 while let Some(device) = stack.pop() {
                     if !std::mem::replace(&mut seen[device], true) {
-                        size += 1;
+                        size += usize::from(ours[device]);
                         stack.extend(graph.neighbours(device));
                     }
                 }
                 pieces.push(size);
             }
-            pieces.retain(|size| *size > 0);
+            let all = parts.iter().filter(|part| **part == parts[failed]).count() - 1;
             match pieces.iter().max().copied().unwrap_or(0) {
-                1 if pieces.len() > 1 => pieces.len(),
+                1 if all > 1 => pieces.iter().sum::<usize>(),
                 most if most * 2 < pieces.iter().sum() => pieces.iter().sum::<usize>(),
                 most => pieces.iter().sum::<usize>() - most,
             }
@@ -292,7 +296,7 @@ fn single_points_match_failing_each_device_in_turn() {
             .map(|failed| {
                 let after = reached(Some(failed));
                 let isolates = if !exits.is_empty() {
-                    (0..count).filter(|&i| i != failed && before[i] && !after[i]).count()
+                    (0..count).filter(|&i| i != failed && ours[i] && before[i] && !after[i]).count()
                 } else {
                     outside_largest(failed)
                 };

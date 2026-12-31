@@ -745,6 +745,34 @@ fn a_router_without_a_line_says_that_the_internet_is_not_drawn() {
     assert!(!said("a").contains("internet"), "{}", said("a"));
 }
 
+/// An internet gateway is the way there by itself, also where no line is drawn.
+#[test]
+fn behind_an_internet_gateway_it_is_known_who_loses_the_internet() {
+    let mut document = typed("r: router\ng: server\ns: switch\na: server\nb: server");
+    link(&mut document, &[("g", "r"), ("r", "s"), ("s", "a"), ("s", "b")]);
+    for kind in [DeviceType::InternetGateway, DeviceType::Modem] {
+        let id = document.devices.iter().find(|d| d.name == "g").unwrap().id.clone();
+        document.devices.update(id.as_str(), |d| d.device_type = kind);
+        let design = Design::new(&document);
+        let ask = Ask::new(&design, &[key(&design, "r")]).unwrap();
+        assert_eq!(ask.sentence(&design), "Nothing stops, but 3 devices lose the way out of the network.");
+    }
+}
+
+/// What runs on a cloud goes on when our line fails, and nobody here reaches it. The cloud is none of
+/// our devices.
+#[test]
+fn what_runs_on_a_cloud_goes_on_out_of_reach() {
+    let mut document = typed("Internet\nr: router\nc: cloud\n  Mail: service\na: server");
+    for cloud in ["Internet", "r"] {
+        link(&mut document, &[("Internet", "r"), (cloud, "c"), ("r", "a")]);
+        let design = Design::new(&document);
+        let ask = Ask::new(&design, &[key(&design, "Internet")]).unwrap();
+        assert_eq!(ask.sentence(&design), "Nothing stops, but 2 devices are without internet.");
+        assert_eq!(ask.notes(&design), ["Mail runs, but nobody here reaches it."]);
+    }
+}
+
 /// Where the network falls apart, that tells who has lost whom, also when it was the only router.
 #[test]
 fn a_router_in_the_middle_is_told_by_the_parts_alone() {

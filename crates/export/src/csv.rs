@@ -240,7 +240,7 @@ pub fn rules(document: &Document) -> Export {
 }
 
 /// "cables", or "CR1-A cables" for one rack.
-fn suffix(document: &Document, scope: RackScope, what: &str) -> String {
+pub fn suffix(document: &Document, scope: RackScope, what: &str) -> String {
     let rack = match scope {
         RackScope::Rack(id) => document.racks.get(id).map(|r| r.name.clone()),
         RackScope::Area(id) => Some(nexmap_rack::areas::name(document, id.map(Id::from).as_ref())),
@@ -364,7 +364,7 @@ const PRICE: usize = 6;
 /// A parts list for ordering, one row for each make and model, with a total, and one for
 /// each kind of module and cable.
 pub fn bill_of_materials(document: &Document, scope: RackScope, unit: LengthUnit) -> Export {
-    let materials = schedules::bill_of_materials(document, scope);
+    let materials = schedules::bill_of_materials(document, scope, unit);
     let number = |n: f64| if n > 0. { format!("{}", (n * 100.).round() / 100.) } else { String::new() };
     let mut rows: Vec<Vec<String>> = materials
         .rows
@@ -374,7 +374,8 @@ pub fn bill_of_materials(document: &Document, scope: RackScope, unit: LengthUnit
                 r.quantity.to_string(),
                 r.vendor.clone(),
                 r.model.clone(),
-                r.kind.clone(),
+                // Without a model this is all there is to order by.
+                if r.model.is_empty() { r.known_as.clone() } else { r.kind.clone() },
                 number(r.watts),
                 number(r.weight_kg),
                 r.price_usd.map(number).unwrap_or_default(),
@@ -390,7 +391,7 @@ pub fn bill_of_materials(document: &Document, scope: RackScope, unit: LengthUnit
     rows.extend(materials.modules.iter().map(|(name, n)| small(*n, name, "Module", String::new())));
     rows.extend(materials.cables.iter().map(|c| {
         let length = c.length_ft.map(|feet| unit.number(feet)).unwrap_or_default();
-        small(c.count, &c.name, "Cable", length)
+        small(c.count, &c.name, if c.planned { "Cable, planned, not drawn yet" } else { "Cable" }, length)
     }));
     let total = match (materials.priced, materials.quantity) {
         (p, q) if (p == q || p == 0) && rows.len() == gear => "Total".to_owned(),
@@ -417,7 +418,10 @@ pub fn bill_of_materials(document: &Document, scope: RackScope, unit: LengthUnit
             row.remove(PRICE);
         }
     }
-    file(document, &suffix(document, scope, "bill of materials"), table(&titles, borrow(&rows)))
+    let mut made =
+        file(document, &suffix(document, scope, "bill of materials"), table(&titles, borrow(&rows)));
+    made.notes = materials.not_cabled().into_iter().collect();
+    made
 }
 
 #[cfg(test)]
@@ -511,6 +515,22 @@ mod tests {
         assert!(!bom.contains("price"), "a column nothing fills: {bom}");
         let cells = |line: &str| line.split(',').count();
         assert!(bom.lines().last().unwrap().contains("Total") && bom.lines().next().map(cells) == Some(7));
+    }
+
+    /// The person who buys reads the type where there is no model, and sees which cords nobody drew.
+    #[test]
+    fn a_parts_list_can_be_ordered_from() {
+        let mut d = Document::new("Shop");
+        d.racks.insert(nexmap_model::Rack { id: "r1".into(), ..nexmap_model::Rack::new("Rack 1", 24) });
+        for (i, key) in ["cable-mgr", "blank", "sw-48", "pdu-1u"].iter().enumerate() {
+            let gear = nexmap_rack::catalogue::gear(key).unwrap();
+            nexmap_rack::placement::mount_new(&mut d, gear, "r1", &gear.slot(1 + i as i32, 1)).unwrap();
+        }
+        let bom = text(bill_of_materials(&d, RackScope::Rack("r1"), LengthUnit::Metres));
+        for want in ["1,,,Cable manager (1U),", "1,,,Blanking panel (1U),", "1,,,48-port switch,"] {
+            assert!(bom.contains(want), "{want}: {bom}");
+        }
+        assert!(bom.contains("\"Cable, planned, not drawn yet\"") && !bom.contains("Node"), "{bom}");
     }
 
     #[test]

@@ -1711,9 +1711,12 @@ impl Plan {
         let open = self.is_open("unsaid");
         let title = format!("Not known, {}", ask.unknown.len() + ask.perhaps.len());
         Some(self.section("unsaid", title, cx).when(open, |el| {
-            el.child(Self::quiet("They may stop or go on. Something about them is not written down.", cx))
-                .children(rows)
-                .children(more)
+            el.child(Self::quiet(
+                "They may stop, be cut off or go on. Something about them is not written down.",
+                cx,
+            ))
+            .children(rows)
+            .children(more)
         }))
     }
 
@@ -2340,7 +2343,8 @@ impl Plan {
                 let lost = match missed.as_slice() {
                     _ if before => "Could not go on before that either.".to_owned(),
                     [] if ask.cut_at(*i).is_some() => {
-                        if ask.cut.is_empty() { "Is without internet." } else { "Is cut off." }.to_owned()
+                        let is_offline = ask.cut.is_empty() && !ask.offline.is_empty();
+                        if is_offline { "Is without internet." } else { "Is cut off." }.to_owned()
                     }
                     [] => "Cannot go on.".to_owned(),
                     [one] => format!("Without {one}."),
@@ -2415,23 +2419,35 @@ impl Plan {
             window,
             cx,
         );
-        let (title, words) = match ask.way {
-            Some(Way::Out) => {
-                ("Lose the way out", "They run, and the way out of the network is gone for them.")
-            }
-            Some(Way::Router) => ("Reach no router", "They run, and no router is left in their network."),
-            Some(Way::Firewall) => {
-                ("Reach no firewall", "They run, and no firewall is left in their network.")
-            }
-            Some(Way::LoadBalancer) => {
-                ("Reach no load balancer", "They run, and no load balancer is left in their network.")
-            }
-            None => (
-                "Lose the rest of the network",
-                "They run, and most of the others are out of reach for them.",
-            ),
-        };
-        let strays = self.lost(("strays", title), words, ask.told_strays(), window, cx);
+        let mut strays = Vec::new();
+        for (way, all) in ask.strays_by_way() {
+            let (name, title, words) = match way {
+                Some(Way::Out) => (
+                    "strays-out",
+                    "Lose the way out",
+                    "They run, and the way out of the network is gone for them.",
+                ),
+                Some(Way::Router) => {
+                    ("strays-router", "Reach no router", "They run, and no router is in reach for them.")
+                }
+                Some(Way::Firewall) => (
+                    "strays-firewall",
+                    "Reach no firewall",
+                    "They run, and no firewall is in reach for them.",
+                ),
+                Some(Way::LoadBalancer) => (
+                    "strays-balancer",
+                    "Reach no load balancer",
+                    "They run, and no load balancer is in reach for them.",
+                ),
+                None => (
+                    "strays",
+                    "Lose the rest of the network",
+                    "They run, and most of the others are out of reach for them.",
+                ),
+            };
+            strays.extend(self.lost((name, title), words, &all, window, cx));
+        }
         let parts = self.parts(ask, window, cx);
         let unsaid = self.unsaid(ask, window, cx);
         let notes = ask.notes(&design);

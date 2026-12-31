@@ -156,7 +156,7 @@ These are in **Health**. [The soundness score](health-and-tests.md#the-soundness
 
 ### A single point of failure
 
-*SW-1 is a single point of failure. Losing it cuts off 5 devices.* Warning. Those devices have no other way out. Add a second path, or choose **Add a backup**. For a small network it may be a risk you accept.
+*SW-1 is a single point of failure. Losing it cuts off 5 devices.* Warning. Those devices have no other way out. If the racks have cables that the diagram lacks, it adds *as drawn on the diagram*. Add a second path, or choose **Add a backup**. For a small network it may be a risk you accept.
 
 ### The network is in pieces
 

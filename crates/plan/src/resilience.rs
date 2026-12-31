@@ -130,13 +130,15 @@ mod tests {
     #[test]
     fn the_list_agrees_with_failing_each_device_in_turn() {
         let mut random = Random(7);
-        let types = ["switch", "switch", "server", "router", "firewall", "camera", "isp", "cloud"];
+        let types =
+            ["switch", "switch", "server", "router", "firewall", "camera", "isp", "cloud", "managed-db"];
         for case in 0..200 {
             let mut doc = Document::new("Random");
             let n = 2 + random.below(14);
             for i in 0..n {
                 // Some designs draw no way out.
-                let kind = if case % 3 == 0 { "switch" } else { *random.pick(&types) };
+                let alike = ["switch", "switch", "cloud-subnet"];
+                let kind = if case % 3 == 0 { *random.pick(&alike) } else { *random.pick(&types) };
                 add(&mut doc, kind.into(), &format!("d{i:02}"));
             }
             for l in 0..random.below(n * 2) {

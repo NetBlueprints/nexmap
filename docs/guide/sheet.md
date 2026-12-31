@@ -49,7 +49,7 @@ A home with a handful of devices fills the page with large type. The more there 
 - Click anything to see what it needs, what needs it, and where it is drawn. On the keyboard, use the arrows and <kbd>Enter</kbd>.
 - **Find anything here** (<kbd>Ctrl</kbd>+<kbd>F</kbd>) takes a name or an address. <kbd>Enter</kbd> goes to the next one found.
 - Hold <kbd>Ctrl</kbd> and scroll to go closer, or press <kbd>+</kbd> and <kbd>-</kbd>. <kbd>F</kbd> makes it as wide as the window.
-- **What stops without it?** (<kbd>W</kbd>) marks it on the same page. What stops is red and struck through. What still runs but cannot be reached is red only. **Put it back**, or <kbd>Esc</kbd>, ends it.
+- **What stops without it?** (<kbd>W</kbd>) marks it on the same page. What stops is red and struck through. What still runs but cannot be reached is red only. The line on top says it in words, also if the network [falls into parts](what-stops.md#cut-off-without-internet-and-in-parts). **Put it back**, or <kbd>Esc</kbd>, ends it.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/sheetstops-dark.webp"><img src="images/sheetstops-light.webp" alt="The same sheet without the file server: it and nine services are red and struck through, and a line on top says what to start first afterwards"></picture>
 

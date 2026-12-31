@@ -7,6 +7,7 @@ use std::{
 
 use nexmap_engine::fit::Plugged;
 use nexmap_engine::fit::check_link_among;
+use nexmap_engine::port_order;
 use nexmap_model::{
     CanvasObject, Care, Device, DeviceType, Document, Face, Found, Id, Interface, Layer, Link, LinkMode,
     MAX_COORD, PortRef, RackCable, Subnet, Vlan, clear, hidden, is_secret_name, secrets, secrets_in, without,
@@ -87,6 +88,10 @@ pub enum Edit {
         device: Id,
         port: Id,
         values: PortValues,
+    },
+    /// The ports on the front by the numbers in their names.
+    OrderPorts {
+        device: Id,
     },
     AddLink(Box<Link>),
     SetLink {
@@ -526,12 +531,21 @@ impl Preview {
             })
             .collect();
         let mut made = vec![false; chosen.len()];
+        // How many ports each device had. What a paste adds goes in beside those it comes after.
+        let mut had: HashMap<&Id, usize> = HashMap::new();
+        let is_pasted = matches!(self.source, Source::Output(_));
         let mut plugged = None;
         // Links last, once the devices at both ends are there.
         for links in [false, true] {
             for (own, made) in edits.iter().zip(&mut made) {
                 for edit in own {
                     let edit = &**edit;
+                    if let Edit::AddPort { device, .. } = edit
+                        && is_pasted
+                        && let Some(own) = document.devices.get(device.as_str())
+                    {
+                        had.entry(device).or_insert(own.interfaces.len());
+                    }
                     if let Edit::AddCable(cable) = edit
                         && links
                     {
@@ -542,6 +556,14 @@ impl Preview {
                     }
                 }
             }
+        }
+        for edit in edits.iter().flatten() {
+            if let Edit::OrderPorts { device } = &**edit {
+                had.insert(device, 0);
+            }
+        }
+        for (device, settled) in had {
+            document.devices.update(device.as_str(), |own| order_ports(own, settled));
         }
         applied.changes = made.iter().filter(|m| **m).count();
         applied.updates = chosen.iter().zip(&made).filter(|(c, made)| **made && !c.adds()).count();
@@ -615,6 +637,7 @@ fn found_in(edit: &Edit) -> Vec<Found> {
         },
         Edit::AddPort { port, .. } => secrets_in(&**port, care),
         Edit::SetPort { values, .. } => secrets_in(values, care),
+        Edit::OrderPorts { .. } => Vec::new(),
         Edit::AddLink(own) => secrets_in(&**own, care),
         Edit::AddVlan(own) => secrets_in(own, care),
         Edit::RenameVlan { name, .. } => text("name", name),
@@ -649,6 +672,7 @@ fn cleared(edit: &Edit, keep: impl Fn(&Found) -> bool) -> Option<Edit> {
         Edit::AddPort { device, port } => {
             Edit::AddPort { device: device.clone(), port: Box::new(clear(&**port, care, keep)?) }
         }
+        Edit::OrderPorts { .. } => return None,
         Edit::SetPort { device, port, values } => {
             Edit::SetPort { device: device.clone(), port: port.clone(), values: clear(values, care, keep)? }
         }
@@ -742,6 +766,18 @@ fn add_cable(
     true
 }
 
+/// Puts the ports on the front in order, and leaves the first `settled` as they are among each other.
+/// Those at the back come after them, as they were.
+fn order_ports(device: &mut Device, settled: usize) {
+    let all = std::mem::take(&mut device.interfaces);
+    let is_front = |p: &Interface| p.side != Some(Face::Rear);
+    let settled = all.iter().take(settled).filter(|p| is_front(p)).count();
+    let (front, back): (Vec<Interface>, Vec<Interface>) = all.into_iter().partition(is_front);
+    let names: Vec<&str> = front.iter().map(|p| p.name.as_str()).collect();
+    let order = port_order::in_order(&names, settled);
+    device.interfaces = order.into_iter().map(|i| front[i].clone()).chain(back).collect();
+}
+
 fn apply_edit(document: &mut Document, edit: &Edit, layer: &Id, applied: &mut Applied) -> bool {
     match edit {
         Edit::AddDevice(device) => {
@@ -783,6 +819,8 @@ fn apply_edit(document: &mut Document, edit: &Edit, layer: &Id, applied: &mut Ap
                 port.map(|port| values.clone().replace(port)).is_some()
             })
             .unwrap_or(false),
+        // Once all of them are there.
+        Edit::OrderPorts { device } => document.devices.contains(device.as_str()),
         Edit::AddLink(link) => {
             let ends = [&link.source_id, &link.target_id];
             if document.links.contains(link.id.as_str())

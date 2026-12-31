@@ -51,8 +51,41 @@ Where everything stands: your floor plans, with your devices and racks on them.
 
 ### Lifelines: what stops
 
-Some answers to "What stops?" were wrong. Look at yours again if you rely on them.
+Some answers to "What stops if…?" in 0.7.3 were wrong. If you rely on yours, ask again.
 
+These were wrong, and are right now:
+
+- **Devices that only lose the internet** were called cut off, although they still reached each other. Now they are
+  **Without internet**, and **Cut off** is only what has also lost most of the others.
+- **When the network falls into parts**, only the smaller part was told of, as cut off. Now NexMap says into how many parts it
+  falls, how large they are, and which devices are in each.
+- **When the only router fails and no internet line is drawn**, everything behind it was called cut off. Now it says that
+  these devices no longer reach a router, and that nobody can know what that means for the internet.
+- **Devices and cords that are only planned** counted as if they were there already, so a second switch that you had not
+  bought yet kept everything going. Now they keep nothing going, and are not counted as stopping either.
+- **A service whose needs have no machine yet** was said to go on, whatever failed. Now it says that this is not known.
+- **A UPS without a size** got one that NexMap had guessed, and showed minutes that nobody had measured. Now it says that the
+  time is not known.
+- **A device whose watts are not written down** counted as drawing nothing, so a battery seemed to last longer than it does.
+  Now NexMap says "at most", or that the time is not known.
+- **A UPS or a power strip that gets too much to carry** when another one fails went on in the answer. Now it gives out, and
+  what hangs on it stops.
+- **A cloud and all else that stands at a provider** was counted among your devices that are cut off. Now it is not, and
+  NexMap says which services run there and are out of reach.
+- **Cables that are only in the racks** were left out when it said who is cut off. Now they count. Health still goes by the
+  diagram, and says so beside its number if your racks have more.
+- **Health and the stress test counted what stands at a provider**, such as a managed database or a cloud subnet, as cut off
+  when something of yours failed. It runs on there, so now they count as Lifelines does. The score of a design with such
+  things can change: the ready-made **Office and cloud** goes from 62 to 67.
+- **The order after a power cut** did not say that some services need each other all round if one of them had gone on.
+
+And this is new:
+
+- **Not known** is an answer of its own. It names what is missing, such as a cable, a machine or a number of watts, and leads
+  to the place where you fill it in. What a device draws can now be written down in Lifelines too.
+- **The Plan, the Sheet, Rooms and what you print give the same answer.**
+- **Large designs answer quickly.** The list of what carries the most takes about a second for 5,000 devices, does not hold up
+  your work, and an export can be stopped while it is made.
 - **A need stays when what filled it is deleted.** It went without a word before, unless its kind was known, and after that
   nothing depended on it. Now it says "Licence server (gone)", with **Choose another** and **It no longer needs it**.
 - **A machine keeps its other cords when you plug one in elsewhere.** One that was on a UPS and in the wall was on the new
@@ -93,6 +126,26 @@ Some answers to "What stops?" were wrong. Look at yours again if you rely on the
 - **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
   cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
   before, and lists the notes that it leaves out.
+- **The handoff package and the lists for a spreadsheet leave out lines that look like passwords**, in every file. The
+  export window says which, and **Keep them in this export** keeps them. Your project stays as it is.
+- **The ports of a switch that you paste stand in the order of their numbers**, whatever the output names first. With
+  neighbours in it, the ports that lead to them came first, so the picture had them in the wrong holes. Each unit of a
+  stack has its uplinks after its copper. Cables and links were always at the right port by name, only the place drawn
+  was wrong, and with it the estimated length. For a switch that you have already, paste its output again: **Order of the
+  ports** puts them right if you tick it, and no cable changes its port. Then estimate the lengths anew.
+- **The parts list leaves less out, and names what it lists.** Power cords that are planned and not drawn yet have lines of
+  their own. Gear has a name that can be ordered, such as "Cable manager (1U)" and "48-port PoE switch, 4 uplinks", where
+  it said "Node" and "Switch", and two different things are never in one line. The provider is no part any more. Links on
+  the diagram without a cable are not counted, and the list says how many there are. A project without racks has the list too.
+- **A list of one rack or room says how much is not in it**, and **Include everything** takes all of the project. The file
+  name of the devices, ports and links says which rack it is, and "Parts" in the install packet says it as well.
+- **A direct-attach cable that gets too long for one says that it is an active optical cable now**, when it happens and in
+  the lists. A kind that you import stays what the list said.
+- **The install packet has each power cord in one list**, so it is ticked once, with its label and length there. "Cables"
+  tells those between gear in racks from those to things outside the racks.
+- **Small things that were not so**: things on a wall take 0U in a rack, the documentation is called as-built only when no
+  device is planned any more, a UPS without a feed or a rating is among the power strips and says what is missing, and a
+  weight is rounded in the same way everywhere.
 - **A switch that is on means the same everywhere in the export window**: it is in the file. For lines that look like
   passwords it was the other way round, and says **Keep them in this export** now.
 - **A cable can go from a rack to something outside it**, such as a phone or a camera: the cable tool finds it by name,
