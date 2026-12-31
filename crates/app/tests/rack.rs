@@ -1575,7 +1575,17 @@ fn a_phone_goes_to_the_back_of_a_panel_and_to_the_front_when_somebody_says_so(cx
     assert_eq!(cables(&session, cx), [(port("one", 0), port("panel", 0))]);
     session.update(cx, |s, cx| s.undo(cx));
     settle(cx);
-    // Another phone finds the back taken, and may have the front.
+    // Another phone finds the back taken, and may have the front. The port says so before it is pressed.
+    let tip = |i: usize, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.taken_behind(&port("panel", i)).unwrap_or_default())
+    };
+    assert_eq!(tip(0, cx), "", "nothing is in the hand");
+    view.update(cx, |v, cx| v.begin_outside(&"two".into(), cx));
+    settle(cx);
+    let taken = "Free in front. At the back it has a cable already, to Phone one LAN.";
+    assert_eq!((tip(0, cx), tip(1, cx)), (taken.into(), String::new()));
+    cx.simulate_keystrokes("escape");
+    settle(cx);
     view.update(cx, |v, cx| v.connect(port("two", 0), port("panel", 0), cx));
     settle(cx);
     let said = view.read_with(cx, |v, _| v.notice_words()).unwrap_or_default();

@@ -1497,7 +1497,8 @@ impl RackDesigner {
                 };
                 let misfit = self.cable_from.as_ref().filter(|from| *from != port);
                 let misfit = misfit.and_then(|from| fit::check_ports(self.document(), from, port).err());
-                facts.push(misfit.map_or_else(|| state.to_owned(), |misfit| misfit.to_string()));
+                let state = || self.taken_behind(port).unwrap_or_else(|| state.to_owned());
+                facts.push(misfit.map_or_else(state, |misfit| misfit.to_string()));
                 (format!("{device} {name}"), facts)
             }
             Hit::Device(id) => {

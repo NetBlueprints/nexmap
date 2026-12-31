@@ -208,7 +208,8 @@ And this is new:
 - **A patch panel is wired front to back from the start.** If you joined a phone to a panel port with its patch in front,
   NexMap said that it "already has a cable". Now a cable from a phone, a camera or anything else outside the racks goes to
   the back of the port, where the cables from the rooms end, whether the front has its patch yet or not. **Put it in
-  front** is in the message for whoever wants that. Between gear in racks a cable goes to the side you choose, and to the
+  front** is in the message for whoever wants that. A port that looks free, and has a room's cable at the back, says so
+  under the pointer while you hold such a cable. Between gear in racks a cable goes to the side you choose, and to the
   other one when that is taken. Cables that you have stay where they are. Panels that you have stay as they are: **Wire all
   24 front to back** is beside their ports, and in the message when a cable needs it. A port and its back count as one
   port. A run that stops at a panel says why, and the same at both of its ends.

@@ -19,7 +19,7 @@ use nexmap_rack::{
     Side,
     cabling::{
         COLOURS, ConnectError, Plug, first_free, first_free_behind, following, is_from_a_room, left_without,
-        move_end, settle_move, used_ports,
+        move_end, settle_ends, settle_move, used_ports,
     },
     placement::{Slot, belongs_in_a_rack},
     power::nearest_outlet,
@@ -419,6 +419,26 @@ impl RackDesigner {
         let plug = if cable.a_end == *port { Plug::A } else { Plug::B };
         let far = plug.of(cable).1.clone();
         Some((Moving { cable: cable.id.clone(), plug, origin: port.clone() }, far))
+    }
+
+    /// What to say of a port that looks free, where the cable in the hand would go to its back and that
+    /// has one already.
+    pub fn taken_behind(&self, port: &PortRef) -> Option<String> {
+        let from = self.cable_from.as_ref().filter(|from| *from != port)?;
+        if !is_from_a_room(self.document(), from) {
+            return None;
+        }
+        let document = self.fitted_out([from, port]);
+        let settled = match &self.moving {
+            Some(m) => settle_move(&document, m.cable.as_str(), m.plug, port.clone()).map(drop),
+            None => settle_ends(&document, from.clone(), port.clone()).map(drop),
+        };
+        match settled {
+            Err(ConnectError::Behind { back, .. }) => {
+                Some(format!("Free in front. At the back it has a cable already, to {back}."))
+            }
+            _ => None,
+        }
     }
 
     /// Whether what is in the hand may end at a port.
