@@ -456,6 +456,23 @@ fn a_device_without_a_cable_leads_to_where_it_gets_one(cx: &mut TestAppContext) 
     assert_eq!(floors.read_with(cx, |f, _| f.picked().to_vec()), [spot]);
 }
 
+/// A picture is only lined up with rooms where there are some.
+#[gpui_kit::test]
+fn lining_up_with_the_rooms_needs_rooms(cx: &mut TestAppContext) {
+    let mut design = samples::drawn();
+    design.room_outlines.retain(|_| false);
+    let (bench, cx) = open(cx, design);
+    assert!(bounds(cx, "floor-crop").is_some());
+    assert!(bounds(cx, "picture-line-up").is_none());
+    press(cx, "secondary-k");
+    type_in(cx, "Line up the picture with the rooms");
+    press(cx, "enter");
+    let floors = bench.floors(cx);
+    assert_eq!(floors.read_with(cx, |f, _| f.tool()), Tool::Select);
+    let said = floors.read_with(cx, |f, _| f.words()).unwrap();
+    assert!(said.contains("no rooms yet"), "{said}");
+}
+
 /// A drawing of another shape is lined up, said to lie right, put off, or not taken at all.
 #[gpui_kit::test]
 fn a_new_drawing_of_another_shape_never_lies_wrong_in_silence(cx: &mut TestAppContext) {
