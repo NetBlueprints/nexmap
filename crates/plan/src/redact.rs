@@ -1675,4 +1675,33 @@ mod tests {
         assert!(is_medium("Fibre") && is_medium("cat6a") && !is_medium("lc sc") && !is_medium("leeds"));
         assert!(is_channel("Po1") && is_channel("port-channel 12") && !is_channel("po acme"));
     }
+
+    /// By chance a range could stay as it was, or become another of the design: with only one in
+    /// 192.168 that was so in one copy of 256. Those that find no other are left out.
+    #[test]
+    fn no_range_of_the_design_comes_out_even_where_it_uses_many() {
+        let of = |count: usize| {
+            let mut d = Document::new("Home");
+            for i in 0..count {
+                d.subnets.insert(Subnet::new(format!("192.168.{}.0/24", i * 7)));
+            }
+            d
+        };
+        let kept = |d: &Document| {
+            let copy = redact(d, RedactOptions::default()).document;
+            copy.subnets.iter().filter(|s| d.subnets.iter().any(|own| own.cidr == s.cidr)).count()
+        };
+        let (few, many) = (of(3), of(37));
+        assert_eq!((0..2000).map(|_| kept(&few)).sum::<usize>(), 0);
+        assert_eq!((0..50).map(|_| kept(&many)).sum::<usize>(), 0);
+        // One range for all of it is the same for everybody, and is not drawn for.
+        let mut all = Document::new("Home");
+        all.subnets.insert(Subnet::new("192.168.0.0/16"));
+        assert!(Real::of(&all).ranges.is_empty());
+        // An address alone has a range as well, also as the name of a port.
+        let mut named = secret();
+        let id = named.devices.at(0).unwrap().id.clone();
+        named.devices.update(id.as_str(), |x| x.interfaces[0].name = "lan 172.20.9.4".into());
+        assert!(Real::of(&named).hosts.contains(&"172.20.9.4".parse().unwrap()));
+    }
 }

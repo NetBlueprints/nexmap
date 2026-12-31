@@ -372,4 +372,75 @@ mod tests {
         assert!(!page.contains("SER-SECRET") && !page.contains("under the mat"));
         assert!(page.contains("data-target=\"wh-sw\""));
     }
+
+    #[test]
+    fn without_names_a_click_says_what_kind_a_device_is_and_nothing_of_whose() {
+        let mut d = office();
+        d.project.name = "Wren Quarry".into();
+        for id in d.devices.ids().cloned().collect::<Vec<Id>>() {
+            d.devices.update(id.as_str(), |x| {
+                x.name = format!("wren-{}", x.name);
+                x.management_ip = Some("10.77.41.7".into());
+                (x.role, x.location) = (Some("Wren core".into()), Some("Wren cellar".into()));
+                (x.vendor, x.model) = (Some("Wren".into()), Some("Wren 77".into()));
+                x.interfaces.iter_mut().for_each(|p| p.name = "wren port".into());
+            });
+        }
+        for id in d.links.ids().cloned().collect::<Vec<Id>>() {
+            d.links.update(id.as_str(), |l| {
+                l.name = Some("Wren line".into());
+                (l.source_interface, l.target_interface) = (Some("wren a".into()), Some("wren b".into()));
+            });
+        }
+        let rule = nexmap_engine::rules::make_rule(nexmap_model::RuleKind::Naming, "server", "WREN-#", 0);
+        d.custom_rules.insert(rule);
+        assert!(text(&d).contains("wren-core-01"));
+        let bare = DiagramOptions { labels: false, ..Default::default() };
+        let made = html(&d, &bare);
+        let page = String::from_utf8(made.bytes).unwrap();
+        let found = page.to_lowercase().find("wren").map(|at| &page[at.saturating_sub(80)..at + 40]);
+        assert_eq!(found, None);
+        assert!(!page.contains("10.77.41.7") && made.file_name == "Interactive page.html");
+        assert_eq!(page.matches("<article").count(), 20);
+        assert!(page.contains("<h2>Switch 1</h2>") && page.contains(">Switch 2</button>"));
+        assert!(made.notes.iter().any(|n| n.contains("rules name things")), "{:?}", made.notes);
+    }
+
+    /// Tidying puts a place that is only written in words into the id of the zone round it.
+    #[test]
+    fn without_names_ids_are_numbers_and_a_click_still_finds_its_device() {
+        let mut d = office();
+        for id in d.devices.ids().take(6).cloned().collect::<Vec<Id>>() {
+            d.devices.update(id.as_str(), |x| x.location = Some("Wren Pier, Wren floor".into()));
+        }
+        let plan = nexmap_plan::sites::Plan { level: nexmap_plan::sites::Level::Site, zones: true };
+        let d = nexmap_plan::sites::arrange(&d, plan, Device::bounds, || true).unwrap().document;
+        assert!(text(&d).contains("data-id=\"site-zone:text:wren pier"));
+        let options = DiagramOptions { labels: false, ..Default::default() };
+        let page = String::from_utf8(html(&d, &options).bytes).unwrap();
+        assert!(!page.to_lowercase().contains("wren"));
+        let of = |name: &str| -> Vec<&str> {
+            page.split(&format!(" {name}=\"")).skip(1).filter_map(|s| s.split('"').next()).collect()
+        };
+        let (drawn, details, targets) = (of("data-id"), of("data-for"), of("data-target"));
+        assert_eq!(details.len(), 20);
+        let is_number = |id: &str| {
+            id.trim_start_matches("site-zone:").strip_prefix('n').is_some_and(|n| n.parse::<usize>().is_ok())
+        };
+        assert!(drawn.iter().all(|id| is_number(id)), "{drawn:?}");
+        assert!(!targets.is_empty() && targets.iter().all(|id| details.contains(id)), "{targets:?}");
+        // The thing that is clicked is the one that its details are of.
+        let named = text(&d);
+        let ids = |page: &str| -> Vec<String> {
+            let all = page.split("<article data-for=\"").skip(1);
+            all.map(|s| s.split('"').next().unwrap().to_owned()).collect()
+        };
+        let place = |page: &str, id: &str| {
+            let own = page.split(&format!("data-id=\"{id}\"")).find_map(|s| s.strip_prefix("><use "));
+            own.map(|s| s.split("/>").next().unwrap().to_owned())
+        };
+        for (new, old) in ids(&page).iter().zip(ids(&named)) {
+            assert!(place(&page, new).is_some() && place(&page, new) == place(&named, &old), "{old}");
+        }
+    }
 }

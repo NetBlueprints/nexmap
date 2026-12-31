@@ -1636,6 +1636,8 @@ fn packet_pages(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nexmap_model::{DeviceType, Location, LocationKind};
+
     use crate::cables::THROUGH;
     use crate::testing::office;
 
@@ -2099,5 +2101,125 @@ mod tests {
         let by_kind = Some(nexmap_rack::joining::usual_colours());
         let kinds = ElevationOptions { by_kind, ..ElevationOptions::default() };
         assert_ne!(one(&d, &kinds).items, one(&d, &ElevationOptions::default()).items);
+    }
+
+    /// Two racks in each of two rooms, one room in each of two sites, with cables between them all,
+    /// and words of its own in every field.
+    fn wrens() -> Document {
+        let mut d = Document::new("Wren Quarry");
+        let mut ports = Vec::new();
+        for site in ["Wren North", "Wren South"] {
+            let place = |name: &str, kind, up: Option<&Id>| Location {
+                parent_id: up.cloned(),
+                notes: Some("wren notes".into()),
+                code: Some("wren-code".into()),
+                ..Location::new(name, kind)
+            };
+            let top = place(site, LocationKind::Site, None);
+            let room = place("Wren cellar", LocationKind::Room, Some(&top.id));
+            for n in 1..3 {
+                let rack = Rack {
+                    location_id: Some(room.id.clone()),
+                    site: Some("Wren yard".into()),
+                    notes: Some("wren notes".into()),
+                    ..Rack::new(format!("Wren rack {n}"), 12)
+                };
+                let mut device = Device::new(DeviceType::Switch, 0., 0., Id::from("layer"));
+                (device.name, device.rack_id) = ("wren-core".into(), Some(rack.id.clone()));
+                (device.ru, device.ru_span) = (Some(3), Some(1));
+                let own = |text: &str| Some(format!("wren {text}"));
+                (device.hostname, device.owner, device.role) = (own("host"), own("owner"), own("role"));
+                (device.vendor, device.model, device.serial) = (own("maker"), own("model"), own("serial"));
+                (device.notes, device.location, device.asset_tag) = (own("notes"), own("place"), own("tag"));
+                (device.management_ip, device.system) = (Some("10.77.41.7".into()), own("system"));
+                for name in ["wren port", "lan 10.77.41.9", "02:4b:1d:77:19:2b", "Gi1/0/7"] {
+                    let port = nexmap_model::Interface {
+                        notes: own("port notes"),
+                        ip: Some("10.77.41.8/24".into()),
+                        ..nexmap_model::Interface::new(name)
+                    };
+                    ports.push(PortRef { device_id: device.id.clone(), iface_id: port.id.clone() });
+                    device.interfaces.push(port);
+                }
+                let role = Some("title-block".into());
+                let mut block = CanvasObject::text(700., 100., "Wren title", Id::from("layer"));
+                if let ObjectContent::Text { role: own, rack_scope, .. } = &mut block.content {
+                    (*own, *rack_scope) = (role, Some(rack.id.clone()));
+                }
+                d.objects.insert(block);
+                d.devices.insert(device);
+                d.racks.insert(rack);
+            }
+            d.locations.extend([top, room]);
+        }
+        // Ports 0 to 3 are of the first rack, and so on.
+        for (a, b) in [(0, 4), (1, 8), (2, 9), (3, 12), (5, 13), (10, 14), (11, 7)] {
+            let mut cable = nexmap_model::RackCable::new(ports[a].clone(), ports[b].clone(), "#2563eb");
+            cable.label = Some("WREN-C1".into());
+            d.rack_cables.insert(cable);
+        }
+        d
+    }
+
+    #[test]
+    fn without_names_no_drawing_of_racks_says_one() {
+        let d = wrens();
+        let pages = |scope, options: &ElevationOptions| {
+            taken(&d, scope, options, |d, fronts, scope, options| {
+                elevation_pages(d, fronts, scope, options, Paper::A4)
+            })
+        };
+        let tells = |text: &str| {
+            let low = text.to_lowercase();
+            low.contains("wren") || low.contains("10.77") || low.contains("02:4b")
+        };
+        let all = ElevationOptions::default();
+        let bare = ElevationOptions { names: false, ..all.clone() };
+        let room = d.racks.at(0).and_then(|r| r.location_id.clone());
+        let rack = d.racks.at(3).map(|r| r.id.clone()).unwrap();
+        for scope in [Scope::All, Scope::Area(room.as_ref().map(Id::as_str)), Scope::Rack(rack.as_str())] {
+            let said = |options: &ElevationOptions| -> Vec<String> {
+                let mut drawings = pages(scope, options);
+                drawings.push(elevation(&d, scope, options));
+                let own = drawings.iter().flat_map(|p| words(p).into_iter().chain([p.title.as_str()]));
+                own.map(str::to_owned).collect()
+            };
+            assert!(said(&all).iter().any(|t| tells(t)));
+            let said = said(&bare);
+            let found: Vec<&String> = said.iter().filter(|t| tells(t)).collect();
+            assert!(found.is_empty(), "{scope:?} {found:?}");
+            assert!(said.iter().any(|t| t.starts_with("Rack ")), "{said:?}");
+            for made in [elevation_svg(&d, scope, &bare), elevation_pdf(&d, scope, &bare, Paper::A4)] {
+                assert!(!tells(&made.file_name) && !tells(&String::from_utf8_lossy(&made.bytes)));
+            }
+        }
+        // The list of cables between the rooms says the same of a thing each time.
+        let pages = pages(Scope::All, &bare);
+        let first = words(&pages[0]);
+        for text in ["Room A", "Room B", "Rack 1 U3", "Rack 4 U3"] {
+            assert!(first.contains(&text), "{text} {first:?}");
+        }
+    }
+
+    #[test]
+    fn fronts_look_the_same_without_names() {
+        let mut d = school();
+        d.rack_cables.retain(|_| false);
+        let boxes = |names| {
+            let options = ElevationOptions { names, cables: false, ..Default::default() };
+            let items = taken(&d, Scope::All, &options, |document, fronts, _, _| {
+                let fleet = Fleet::new(document);
+                let on = |rack: &&Rack| cabinet(&fleet, fronts, rack, Side::Front, &Cables::default(), true);
+                fleet.racks().iter().flat_map(on).collect()
+            });
+            let text = svg::write(&Drawing { items, ..Drawing::default() }, Fonts::Named);
+            // The ids are other ones.
+            let parts = text.split(" data-id=\"");
+            parts
+                .enumerate()
+                .map(|(i, p)| if i == 0 { p } else { p.split_once('"').unwrap().1 }.to_owned())
+                .collect::<String>()
+        };
+        assert!(boxes(true) == boxes(false));
     }
 }

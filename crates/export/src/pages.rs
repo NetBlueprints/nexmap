@@ -1168,4 +1168,53 @@ mod tests {
             std::fs::write(std::path::Path::new(&folder).join(format!("{name}.png")), shown.png).unwrap();
         }
     }
+
+    /// Every text on the pages, and what the export window says of them.
+    fn said(built: &Built) -> String {
+        let mut out = String::new();
+        for page in &built.pages {
+            out.push_str(&page.title);
+            page.each_text(&mut |t| out.push_str(&format!("\n{}", t.text)));
+        }
+        built.infos.iter().for_each(|i| out.push_str(&format!("\n{}", i.title)));
+        built.notes.iter().for_each(|n| out.push_str(&format!("\n{n}")));
+        out
+    }
+
+    #[test]
+    fn without_names_no_page_for_a_place_says_one() {
+        let mut d = ten_sites();
+        d.project.name = "Wren Quarry".into();
+        // A zone says what somebody wrote on the drawing, which stays.
+        d.objects.retain(|_| false);
+        for id in d.devices.ids().cloned().collect::<Vec<Id>>() {
+            d.devices.update(id.as_str(), |x| x.name = format!("wren-{}", x.name));
+        }
+        for id in d.locations.ids().cloned().collect::<Vec<Id>>() {
+            d.locations.update(id.as_str(), |l| l.name = format!("Wren {}", l.name));
+        }
+        for id in d.links.ids().cloned().collect::<Vec<Id>>() {
+            d.links.update(id.as_str(), |l| {
+                (l.name, l.bandwidth) = (Some("Wren line".into()), Some("wren fast".into()));
+                l.vlan = Some("wren 7".into());
+            });
+        }
+        d.views.insert(nexmap_model::View::new("Wren view"));
+        d.invariants.push("wren-rule".into());
+        let wren = |text: &str| text.to_lowercase().contains("wren");
+        let bare = DiagramOptions { labels: false, ..Default::default() };
+        for pages in [Pages::Sites(Level::Site), Pages::Sites(Level::Room), Pages::Views, Pages::Areas] {
+            assert!(wren(&said(&build(&d, &DiagramOptions::default(), &landscape(pages)))));
+            let built = build(&d, &bare, &landscape(pages));
+            let said = said(&built);
+            let found: Vec<&str> = said.lines().filter(|line| wren(line)).take(5).collect();
+            assert!(found.is_empty(), "{pages:?} {found:?}");
+            assert!(built.notes.iter().any(|n| n.contains("rules name things")), "{:?}", built.notes);
+            if pages == Pages::Sites(Level::Site) {
+                assert_eq!(built.infos[1].title, "Site A");
+                assert!(said.contains("LINKS TO OTHER PAGES") && said.contains("\nto Firewall 1"), "{said}");
+            }
+        }
+        assert!(!wren(&pdf(&d, &bare, &landscape(Pages::One)).file_name));
+    }
 }

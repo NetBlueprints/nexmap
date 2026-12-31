@@ -47,7 +47,7 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **A floor plan can be your first project**: the questions of the first start offer one too.
 - **Take the tour** has one for the floors, on a small sample, and **Small office** among the ready-made designs has a floor
   with its plan.
-- **Older versions keep your floors.** NexMap 0.3.0 to 0.7.3 open a project that has some, say that a newer version saved
+- **Older versions keep your floors.** NexMap 0.3.0 to 0.7.4 open a project that has some, say that a newer version saved
   it, do not show them, and leave them in the file. A project without floors is saved as before.
 
 ### Lifelines: what stops
@@ -129,14 +129,7 @@ And this is new:
   the answer, in 2D, in 3D, in the details of a device, and above the power strips in the install packet. Lifelines leaves them out.
 - **The documentation and the interactive page say where a device is as the inventory does**: the place you set, and the
   words you typed or imported only where there is none. They always said the words, also after you had set a room.
-- **A safe copy replaces an address that is the name of a port too**, or that stands at the end of a cable, such as
-  "lan 10.0.0.1". A hardware address there goes, and so does anything in the VLAN field of a cable that is no list of VLANs.
-- **A drawing without names does not name a port by its address** either. It says "port 3". Ports with ordinary names, such
-  as Gi1/0/3, keep them.
-- **A PDF without names says no VLAN number.** The list of links between its areas had them, and now says "VLAN A", as the
-  legend does. What NexMap says beside a floor plan without names calls the floor "Floor plan 1".
-- **A safe copy keeps only makers and models that NexMap knows**, and lists the others, so that you choose which may be
-  seen. Anything can be written there, such as "NAS (Anna)". Parts that are built in go the same way.
+- **The list of links in a PDF without names says "VLAN A"**, as the legend does.
 - **A new address or name in a safe copy is never one that your project has**, not even by chance. The endings of
   IPv6 addresses are shuffled within each range, and the window says how many things on hidden layers are in the copy.
 - **A floor saved as a PDF or SVG has its page as a picture of what you see**, so what is covered or hidden on the page is
@@ -154,17 +147,13 @@ And this is new:
   which ones NexMap estimated. For cables from before it has to tell by the length itself, so one that you typed goes too
   if it is just what NexMap would have estimated in that room. If you moved racks to other rooms before, look at the cables **Between rooms** once.
 - **What you switch off in the export window is not in the file.** An interactive page without **Addresses** still told them
-  when you clicked a device, as the guide said and the window did not. Now none is in the file. Without **Names and
-  labels** no name is in it either: not in the details, the title, the key to the colours, the search or the suggested
-  file name. If you want a clean picture that tells names to whoever clicks, switch **Names when clicked** on. The same
-  goes for pictures, PDFs and rack drawings. If you export only a part, links and rules no longer name things outside it.
-  In the documentation and the handoff package the switches are about the drawings, as their lists are what they are
-  for, and the window says so. If you sent somebody an interactive page without addresses before, they are in that file.
-- **The handoff package and the PDF of the racks did not leave out all names either.** In the package, the drawings of the
-  racks and of the services had them, and the latter had the addresses too. In the PDF, the cables between two rooms
-  named the devices and ports at both ends. The Sheet in a package without addresses could still show one that somebody
-  had written in a role. If you sent somebody such a file from an older version, they are in it. **Rack-only gear**
-  leaves such gear off the diagram of a package now, as it says.
+  when you clicked a device, as the guide said and the window did not. Now none is in the file. **Addresses** is a switch of
+  its own there: if it is on, a click tells them also without **Names and labels**. If you want a clean picture that tells
+  names to whoever clicks, switch **Names when clicked** on. If you export only a part, links and rules no longer name
+  things outside it. If you sent somebody an interactive page without addresses before, they are in that file.
+- **The Sheet in a handoff package without addresses** could still show one that somebody had written in a role. If you sent
+  somebody such a file from an older version, it is in it. **Rack-only gear** leaves such gear off the diagram of a package
+  now, as it says.
 - **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
   cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
   before (in a small range one can still come out the same), and lists the notes that it leaves out.
@@ -254,8 +243,6 @@ And this is new:
   and "card reader" a card terminal. A new one is named by what you chose, so a card terminal is not called "Till".
 - Long names of ports are written out in the interactive page, and its search keeps a card in one piece. The overview of a
   PDF shows the whole name of a place. Without names, the name of a zone is not drawn where **Names when clicked** is on.
-- **A drawing without names** calls a room "Room A" and a site "Site A", lists them from A on, names several VLANs of one device by their letters alone, so
-  that these stay clear of what is beside them, and says "Without names" in the title block of a blueprint, not "Untitled".
 - Undoing **Add rack gear to the diagram** clears the selection and goes back to what you saw before.
 - The guide says how to start NexMap from the `.tar.gz`, and that a rule about workstations stands beside one about PCs.
 - **A file dropped right after a key was pressed** is taken now. Before, nothing happened until the pointer had moved.
@@ -285,6 +272,33 @@ And this is new:
 - **Rooms: the names of services cover less.** On a small screen, twelve of them could lie over the furniture and the UPS. They
   now go where there is room.
 - A card terminal is called one in Lifelines, and is no longer counted among the tills.
+
+## 0.7.4
+
+### Fixed
+
+- **A safe copy replaces an address that is the name of a port too**, or that stands at the end of a cable, such as
+  "lan 10.0.0.1". A hardware address there goes, and so does anything in the VLAN field of a cable that is no list of VLANs.
+- **A safe copy keeps only makers and models that NexMap knows**, and lists the others, so that you choose which may be
+  seen. Anything can be written there, such as "NAS (Anna)". Parts that are built in go the same way.
+- **A PDF with a page for each place lists links without names** if **Names and labels** is off. It says "Switch 3" and
+  "Site A", and "port" for a port that is not called something ordinary, such as Gi1/0/3. Until now it named the devices
+  and the places.
+- **An interactive page tells no names, ports or addresses on a click** if **Names and labels** is off. It says "Switch 3".
+  Until now a click told them all. Declared rules are left out of both files then, as rules name things.
+- **A rack drawing without Names says none**: "Rack 1" and "Room A" for racks and places, and "Switch 3" in the list of
+  cables between rooms. Until now it still named racks, places, the project and the labels of cables, and the PDF listed
+  devices and ports. Title blocks, legends, who drew it and the names of built-in parts are left out too.
+- **A diagram without Names and labels says none in its legend, title block or file name.** **Colour by** says "VLAN A",
+  "Subnet A", "Site A" and "Maker A". Until now it named VLANs, ranges, places with their codes, and makers. A blueprint
+  names neither the project nor who drew it, an SVG has another title, and title blocks that NexMap made are left out. What
+  you wrote on the drawing yourself stays: notes and zone names. The ids that an SVG and an interactive page tell things
+  apart by are only numbers then. Until now the id of a zone that **Tidy by site** drew could hold the name of a place.
+- **A handoff package without Names and labels** has the rack drawing and the plan of what runs without names too. The
+  lists, the documents and the project file have them either way, and the export window now says so.
+- **A safe copy no longer keeps one of your ranges by chance.** Of 256 copies of a design with one range in 192.168, about
+  one had it unchanged. NexMap now draws again until none is left. With more than about twenty ranges there, one can
+  still be.
 
 ## 0.7.3
 

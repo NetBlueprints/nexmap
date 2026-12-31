@@ -32,7 +32,9 @@ NexMap suggests a file name that says nothing, such as "Diagram.svg". Type anoth
 
 In an interactive page, a click says "Switch 3". For a clean picture that still tells names to whoever clicks, switch **Names when clicked** on. Then the file holds them.
 
-The logo and the name of whoever made the drawing are left out. So are the [rules](rules.md) in a PDF, as they name things.
+An SVG and an interactive page tell things apart by ids that nobody sees on the drawing. They are numbers that NexMap makes for that file, so they say nothing.
+
+The logo and the name of whoever made the drawing are left out, and so are title blocks and legends that NexMap put on it, also where you changed their words. So are the [rules](rules.md) in a PDF, as they name things.
 
 ## If a file has to be clean
 

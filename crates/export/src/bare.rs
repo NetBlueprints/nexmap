@@ -226,7 +226,10 @@ fn found_in(run: &str, glued: (bool, bool)) -> Vec<(usize, usize)> {
 
 #[cfg(test)]
 mod tests {
+    use nexmap_plan::sites::Level;
+
     use super::*;
+    use crate::pages::{Pages, PdfOptions, build};
 
     #[test]
     fn letters_stand_in_order_and_fit_beside_each_other() {
@@ -277,5 +280,17 @@ mod tests {
         ] {
             assert!(matches!(without_addresses(text), Cow::Borrowed(_)), "{text}");
         }
+    }
+
+    #[test]
+    fn a_place_is_called_the_same_on_its_page_and_in_the_legend() {
+        let design = nexmap_plan::sites::example::enterprise();
+        let bare = DiagramOptions { labels: false, colour_by: Some(ColourBy::Site), ..Default::default() };
+        let view = Taken::new(&design, &bare).found.view.unwrap();
+        let said: Vec<&str> = view.groups.iter().map(|g| g.label.as_str()).collect();
+        assert!(said.len() > 5 && said.starts_with(&["Site A", "Site B"]), "{said:?}");
+        let print = PdfOptions { pages: Pages::Sites(Level::Site), ..Default::default() };
+        let pages = build(&design, &bare, &print).infos;
+        assert!(said.iter().all(|name| pages.iter().any(|p| p.title == *name)), "{said:?}");
     }
 }
