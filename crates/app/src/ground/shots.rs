@@ -327,6 +327,14 @@ pub fn shots() -> Vec<Shot> {
         ("56-racks", office, WIDE, |f, w, cx| {
             f.begin_kind(Kind::from_key("rack"), Some(Place { x: 1000., y: 700. }), w, cx);
         }),
+        ("57-filling", office, WIDE, |f, w, cx| {
+            choose(f, "rack-1", cx);
+            f.begin_gear("rack-1".into(), w, cx);
+        }),
+        ("58-filled", office, SMALL, |f, _, cx| {
+            choose(f, "rack-1", cx);
+            f.mount(&"rack-1".into(), nexmap_rack::catalogue::gear("sw-24").unwrap(), cx);
+        }),
         ("53-listed", listed, WIDE, |f, w, cx| {
             f.use_tool(Tool::Room, cx);
             let corners = [(100., 100.), (900., 100.), (900., 620.), (100., 620.)];

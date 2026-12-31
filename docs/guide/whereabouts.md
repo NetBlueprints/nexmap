@@ -10,7 +10,7 @@ The diagram shows how things are joined, and the racks show what is in them. **W
 
 ## Begin
 
-In an open project, choose **Whereabouts** in the bar at the very top. The command is **Go to the floors** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>). Your design has devices already, so NexMap says how many there are to place.
+In an open project, choose **Whereabouts** in the bar at the very top. The command is **Go to the floors** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>). NexMap says how many devices there are to place.
 
 There are two ways to begin:
 
@@ -50,9 +50,11 @@ A room may be drawn in two parts, also on two floors. They belong together.
 
 Or double-click on the plan where it stands, or choose **Add a device here** in the menu of a right click. That adds one, and **Another** beside the message goes on with the same kind.
 
-For a **Rack**, NexMap asks how high it is, with the usual one on top, and says each height in units and in metres or feet. One unit, or 1U, is about 4.4 cm. It is a real rack, in [Racks](rack-designer.md) as well, in the room where you put it, or else on that floor.
+For a **Rack**, NexMap asks how high it is, with the usual one on top, in units (1U is about 4.4 cm) and in metres or feet. It is a real rack, in [Racks](rack-designer.md) as well, in the room where you put it, or else on that floor.
 
-It gets a name, which you change with a double-click, and belongs to the room it stands in. It is a device like any other, so it is on the diagram too.
+With a rack chosen, **Put something in it** at the right lists what waits for a rack, then every kind of gear. Heavy gear goes to the bottom, the rest to the top, and you move it in Racks. **Another** puts in one more.
+
+It gets a name, which you change with a double-click, and belongs to the room it stands in. It is on the diagram too.
 
 **Have a list? Import it** takes many at once: see [Bring in what you have](import.md).
 
@@ -62,12 +64,12 @@ At the left, under **Not placed yet**, is everything that is on no floor. What b
 
 - Drag one onto the plan.
 - Or click it, and click where it stands. The next one is in your hand at once, until you press <kbd>Esc</kbd>.
-- Or with the keyboard: <kbd>Enter</kbd> on one in the list, the arrow keys to move it, and <kbd>Enter</kbd> to put it down.
+- Or press <kbd>Enter</kbd> on one in the list, move it with the arrow keys, and press <kbd>Enter</kbd> again.
 - Or choose a room and **Put all of this room here** (<kbd>P</kbd>). Everything that is said to be in it is put there in rows, and you drag it to where it really is.
 
 If you put something in a room that is not written down as its room, NexMap offers to set that. It never moves something to another room by itself.
 
-The Internet line, cloud services and virtual machines are at the end of the list, under **Not on a floor**. They are not counted as missing, and can be placed all the same.
+The Internet line, cloud services and virtual machines are at the end, under **Not on a floor**, and are not counted as missing.
 
 What is mounted in a rack is not in the list, as it stands where its rack does.
 

@@ -30,6 +30,7 @@ use nexmap_model::{
     Document, FloorPlan, Id, Picture, Point as Place, Rect, RoomOutline, Spot, SpotKind, SpotThing,
 };
 use nexmap_plan::text::plural;
+use nexmap_rack::catalogue::Gear;
 
 use super::{
     adding::{Adding, Choosing, Paper},
@@ -123,6 +124,8 @@ pub(super) enum Then {
     PutAll,
     /// The wall that was measured leans, so the floor is turned until it does not.
     Straighten(Place, Place),
+    /// One more of the same kind goes into this rack.
+    Mount(Id, &'static Gear),
 }
 
 /// A picture that was replaced, while it can still be had back with one click.

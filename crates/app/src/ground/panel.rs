@@ -281,6 +281,11 @@ impl Floors {
             .when(count > 0, |el| {
                 el.child(quiet(names.join(", "), cx).debug_selector(|| "rack-holds".into()))
             })
+            .child({
+                let id = rack.id.clone();
+                button("rack-fill", Icon::Plus, "Put something in it")
+                    .on_click(cx.listener(move |this, _, window, cx| this.begin_gear(id.clone(), window, cx)))
+            })
             .child(div().h(px(1.)).bg(cx.theme().border))
             .child(self.standing(spot, cx).p_0())
     }

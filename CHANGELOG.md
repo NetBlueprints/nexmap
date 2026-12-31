@@ -57,6 +57,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
   stands there.
 - **The height of a rack is in plain words too**: 9U, 0.4 m inside. The list of racks says what a unit is, and cabinets come
   before open frames.
+- **Put a switch into a cabinet right on the plan**: choose the rack and **Put something in it**. What waits for a rack in your
+  project is on top, then every kind of gear, and **Another** puts in one more.
 - **A wall that leans is noticed as you set the scale**, and one button straightens the floor.
 - **Drawing a room says what to click next**, also after the first corner.
 - **It is another floor** is called **This plan shows another floor** now.

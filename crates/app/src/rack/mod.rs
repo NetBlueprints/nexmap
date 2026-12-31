@@ -50,6 +50,7 @@ pub use commands::*;
 #[cfg(feature = "frames")]
 pub use kind_shots::diagram as diagram_of_kinds;
 pub use kinds::Shown;
+pub(crate) use library::words as gear_words;
 pub use onto::{AddToDiagram, Added, Offer};
 pub(crate) use palette::hex;
 pub(crate) use space::letters;

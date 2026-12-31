@@ -421,6 +421,20 @@ pub fn place(document: &mut Document, device: &str, rack: &str, slot: &Slot) -> 
     Ok(())
 }
 
+/// From so many kilograms on, gear stands at the bottom of a rack.
+const HEAVY: f64 = 10.;
+
+/// Where gear goes in a rack when nobody says where: what is heavy as low as there is room, and
+/// the rest as high.
+pub fn free_place(document: &Document, rack: &str, shape: &Slot, weight_kg: Option<f64>) -> Option<Slot> {
+    let space = Space::in_document(document, rack)?;
+    let aim = if weight_kg.is_some_and(|kg| kg >= HEAVY) { 1 } else { space.height() };
+    match shape.fixing {
+        Fixing::Rail => space.nearest_free_rail(shape, aim, None),
+        _ => Some(Slot { ru: space.nearest_free(shape, aim, None)?, ..*shape }),
+    }
+}
+
 /// Adds a new unit from the catalogue and returns its id. A new strip takes the
 /// feed the rack has fewer of.
 pub fn mount_new(document: &mut Document, gear: &Gear, rack: &str, slot: &Slot) -> Result<Id, PlaceError> {
@@ -609,6 +623,22 @@ mod tests {
     }
     fn deep(slot: Slot, mm: f64) -> Slot {
         Slot { depth_mm: Some(mm), ..slot }
+    }
+
+    #[test]
+    fn gear_without_a_place_goes_where_there_is_room() {
+        let mut doc = document([rack("r1", 9)], [racked("top", Switch, 9, 1)], []);
+        let one = Slot::new(1, 1);
+        assert_eq!(free_place(&doc, "r1", &one, Some(4.)).unwrap().ru, 8, "under what is there");
+        assert_eq!(
+            free_place(&doc, "r1", &Slot::new(1, 2), Some(28.)).unwrap().ru,
+            1,
+            "heavy gear at the bottom"
+        );
+        assert_eq!(free_place(&doc, "r1", &Slot::new(1, 9), None), None);
+        doc.devices = Default::default();
+        let strip = Slot { fixing: Fixing::Rail, side: Side::Rear, ..Slot::new(1, 9) };
+        assert_eq!(free_place(&doc, "r1", &strip, None).unwrap().fixing, Fixing::Rail);
     }
 
     #[test]

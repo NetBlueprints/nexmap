@@ -1767,6 +1767,32 @@ fn a_rack_is_added_where_it_stands_and_is_in_racks(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn gear_goes_into_a_rack_right_on_the_plan(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, samples::office());
+    let before = bench.document(cx);
+    let spot = before.spot_of(&SpotThing::rack("rack-1".into())).unwrap().at();
+    bench.click_at(cx, spot.x, spot.y);
+    click(cx, "rack-fill");
+    type_in(cx, "24-port switch");
+    press(cx, "enter");
+    let held = |doc: &Document| {
+        doc.devices.iter().filter(|d| d.rack_id.as_ref().is_some_and(|r| r.as_str() == "rack-1")).count()
+    };
+    let had = held(&before);
+    let doc = bench.document(cx);
+    assert_eq!(held(&doc), had + 1);
+    let new = doc.devices.iter().find(|d| !before.devices.contains(d.id.as_str())).unwrap();
+    let rack = doc.racks.get("rack-1").unwrap();
+    assert!(new.ru.unwrap() > rack.ru_height / 2, "as high as there is room: {:?}", new.ru);
+    assert!(bench.words(cx).contains(&format!("{} is in Rack 1 now", new.name)), "{}", bench.words(cx));
+    click(cx, "floor-said-then");
+    assert_eq!(held(&bench.document(cx)), had + 2);
+    bench.undo(cx);
+    bench.undo(cx);
+    assert_eq!(bench.document(cx), before);
+}
+
+#[gpui_kit::test]
 fn a_device_is_added_where_it_stands(cx: &mut TestAppContext) {
     let mut design = Document::new("School");
     plans::begin(&mut design, (20., 12.)).unwrap();

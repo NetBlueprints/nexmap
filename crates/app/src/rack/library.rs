@@ -51,7 +51,8 @@ fn picture(gear: &'static Gear) -> Rc<Plan> {
     })
 }
 
-fn matches(gear: &Gear, wanted: &str) -> bool {
+/// Words that find a kind of gear, in small letters.
+pub fn words(gear: &Gear) -> String {
     let look = gear.look.and_then(|key| gear.device_type.look(key)).map_or("", |look| look.label);
     // What most people call one, flat in the rack or upright on its rail.
     let is_strip = *gear.device_type == DeviceType::Ups && gear.label.contains("PDU");
@@ -60,8 +61,11 @@ fn matches(gear: &Gear, wanted: &str) -> bool {
         (true, false) => "power strip",
         _ => "",
     };
-    let text = format!("{} {} {} {look} {also}", gear.label, gear.group.label(), gear.device_type.label());
-    let text = text.to_lowercase();
+    format!("{} {} {} {look} {also}", gear.label, gear.group.label(), gear.device_type.label()).to_lowercase()
+}
+
+fn matches(gear: &Gear, wanted: &str) -> bool {
+    let text = words(gear);
     wanted.split_whitespace().all(|word| text.contains(word))
 }
 

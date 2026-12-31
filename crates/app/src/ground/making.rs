@@ -191,7 +191,7 @@ impl Floors {
     }
 
     /// Opens a list where the thing is to stand, and goes on with what is picked.
-    fn pick_from(
+    pub(super) fn pick_from(
         &mut self,
         all: Vec<PickerChoice>,
         (title, empty): (&'static str, &'static str),

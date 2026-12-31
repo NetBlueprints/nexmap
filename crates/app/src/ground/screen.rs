@@ -298,7 +298,7 @@ impl Floors {
                 })
                 .children(said.then.clone().filter(|_| undo).map(|then| {
                     let words = match then {
-                        Then::Another(_) => "Another",
+                        Then::Another(_) | Then::Mount(..) => "Another",
                         Then::PutAll => "Put into it",
                         Then::Straighten(..) => "Straighten",
                     };
@@ -313,6 +313,7 @@ impl Floors {
                                 this.focus.focus(window, cx);
                                 this.put_all(cx);
                             }
+                            Then::Mount(rack, gear) => this.mount(rack, gear, cx),
                             Then::Straighten(a, b) => {
                                 this.focus.focus(window, cx);
                                 this.straighten(*a, *b, cx);
