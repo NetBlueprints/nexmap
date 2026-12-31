@@ -1008,7 +1008,7 @@ pub(crate) fn heaviest(document: &Document, most: usize) -> (Vec<Vec<String>>, u
         Some(target) => names.of(&target),
         None => design.things[thing].name.to_string(),
     };
-    let rows = weights.all.iter().filter(|own| own.services + own.dark + own.apart() > 1);
+    let rows = weights.all.iter().filter(|own| own.services + own.dark + own.lost > 1);
     let parts = |own: &Carries| {
         let ask = Ask::new(&design, &[design.things[own.thing].key.clone()]);
         ask.and_then(|ask| ask.falls.detail(named)).unwrap_or_default()
@@ -1019,7 +1019,7 @@ pub(crate) fn heaviest(document: &Document, most: usize) -> (Vec<Vec<String>>, u
             own.services.to_string(),
             own.people.to_string(),
             own.dark.to_string(),
-            own.apart().to_string(),
+            own.lost.to_string(),
             parts(own),
         ]
     };

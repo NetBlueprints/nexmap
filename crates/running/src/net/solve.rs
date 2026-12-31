@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use nexmap_engine::health::is_at_provider;
 use nexmap_model::DeviceType;
 
 use super::{Goal, Kind, Net, Status, Upset, Want};
@@ -209,6 +210,10 @@ fn passes(sort: Option<&DeviceType>) -> bool {
                 | InternetGateway
                 | NatGateway
                 | VpnGateway
+                | Vpc
+                | CloudSubnet
+                | RouteTable
+                | SecurityGroup
         )
     })
 }
@@ -273,10 +278,10 @@ impl Net {
         self.rest = self.solve(&Upset::default());
     }
 
-    /// Whether something is somebody else's cloud, beside the line that is drawn. In a design
-    /// without a line the cloud is the line.
-    pub(super) fn is_cloud(&self, node: usize) -> bool {
-        self.nodes[node].sort == Some(DeviceType::Cloud) && self.nodes[node].kind != Kind::Line
+    /// Whether something stands at a provider, such as a cloud, beside the line that is drawn. In a
+    /// design without a line a cloud is the line.
+    pub(crate) fn is_cloud(&self, node: usize) -> bool {
+        self.nodes[node].sort.as_ref().is_some_and(is_at_provider) && self.nodes[node].kind != Kind::Line
     }
 
     /// What has the internet by itself. A cloud that hangs on a device of ours has not: our way to

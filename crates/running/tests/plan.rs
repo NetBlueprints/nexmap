@@ -696,7 +696,7 @@ fn a_network_that_falls_apart_is_told_in_parts() {
     let ask = Ask::new(&design, &[key(&design, "middle")]).unwrap();
     assert_eq!(
         ask.sentence(&design),
-        "Nothing else stops, but the network falls into 2 parts that cannot reach each other: 4 and 3 devices."
+        "Nothing stops, but the network falls into 2 parts that cannot reach each other: 4 and 3 devices."
     );
     assert!(ask.cut.is_empty() && ask.offline.is_empty() && !ask.is_nothing(&design));
     let parts: Vec<Vec<&str>> =
@@ -724,7 +724,7 @@ fn parts_with_a_line_each_may_reach_each_other_over_the_internet() {
     let ask = Ask::new(&design, &[key(&design, "middle")]).unwrap();
     assert_eq!(
         ask.sentence(&design),
-        "Nothing else stops, but the network falls into 2 parts that cannot reach each other, unless over the internet: 2 and 2 devices."
+        "Nothing stops, but the network falls into 2 parts that cannot reach each other, unless over the internet: 2 and 2 devices."
     );
 }
 
@@ -736,9 +736,49 @@ fn a_router_without_a_line_says_that_the_internet_is_not_drawn() {
     let said = |name: &str| Ask::new(&design, &[key(&design, name)]).unwrap().sentence(&design);
     assert_eq!(
         said("r"),
-        "Nothing stops, but 3 devices lose the way out of the network. No internet line is drawn, so it cannot be said who loses the internet."
+        "Nothing else stops. 3 devices no longer reach a router. No internet line is drawn, so what that means for the internet is not known."
+    );
+    assert_eq!(
+        Ask::new(&design, &[key(&design, "r")]).unwrap().carries(&design).words(),
+        "3 reach no router"
     );
     assert!(!said("a").contains("internet"), "{}", said("a"));
+}
+
+/// Where the network falls apart, that tells who has lost whom, also when it was the only router.
+#[test]
+fn a_router_in_the_middle_is_told_by_the_parts_alone() {
+    let mut document = typed("r: router\ns: switch\na: server\nt: switch\nb: server");
+    link(&mut document, &[("r", "s"), ("s", "a"), ("r", "t"), ("t", "b")]);
+    let design = Design::new(&document);
+    let ask = Ask::new(&design, &[key(&design, "r")]).unwrap();
+    assert_eq!(
+        ask.sentence(&design),
+        "Nothing stops, but the network falls into 2 parts that cannot reach each other: 2 and 2 devices. No internet line is drawn, so who loses the internet cannot be said."
+    );
+}
+
+/// What is only planned may stop with something, and is told apart. It is never newly affected.
+#[test]
+fn what_is_only_planned_is_never_told_as_newly_affected() {
+    let mut document =
+        typed("s: switch\na: server\n  Web: service, needs Files\nb: server\nn: nas\n  Files: service");
+    link(&mut document, &[("s", "a"), ("s", "b"), ("s", "n")]);
+    let set = |document: &mut Document, name: &str| {
+        let mut device = document.devices.iter().find(|d| d.name == name).unwrap().clone();
+        device.status = Some(Lifecycle::Planned);
+        document.devices.insert(device);
+    };
+    ["a", "b"].iter().for_each(|name| set(&mut document, name));
+    let design = Design::new(&document);
+    for stops in ["s", "n"] {
+        let ask = Ask::new(&design, &[key(&design, stops)]).unwrap();
+        let is_planned = |i: &usize| ["a", "b", "Web"].contains(&&*design.things[*i].name);
+        let told = [&ask.cut, &ask.offline, &ask.strays].into_iter().flatten().filter(|i| is_planned(i));
+        assert_eq!((told.count(), ask.dark(&design)), (0, 0), "{stops}: {}", ask.sentence(&design));
+        // Files stops with the machine that it is on, and the planned service is not counted.
+        assert_eq!(ask.count(&design).0, usize::from(stops == "n"), "{}", ask.sentence(&design));
+    }
 }
 
 #[test]

@@ -10,12 +10,16 @@
 use nexmap_model::*;
 use nexmap_running::plan::{Ask, Design, Key};
 
+#[path = "life_views/away.rs"]
+mod away;
 #[path = "life_views/most.rs"]
 mod most;
 #[path = "life_paper/mod.rs"]
 mod paper;
 #[path = "life_views/rooms.rs"]
 mod rooms;
+#[path = "life_views/said.rs"]
+mod said;
 #[path = "life_views/strays.rs"]
 mod strays;
 #[path = "life_views/mod.rs"]
@@ -104,6 +108,9 @@ struct Broken {
     net: bool,
     dev: Vec<usize>,
     svc: Vec<usize>,
+    /// Cords and links that are pulled out, by their place in the plan. Only Rooms can do that.
+    cords: Vec<usize>,
+    links: Vec<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -146,6 +153,9 @@ const CLOUDS_BESIDE_COUNT: bool = false;
 
 const NEVER: f64 = f64::INFINITY;
 const LONG: f64 = 1e9;
+
+static NOTHING: Broken =
+    Broken { mains: false, net: false, dev: vec![], svc: vec![], cords: vec![], links: vec![] };
 
 fn is_ups(d: &Dev) -> bool {
     d.kind == DeviceType::Ups && !d.strip
@@ -205,6 +215,8 @@ struct Calc<'a> {
     lines: Vec<usize>,
     /// Which ways count in this world.
     ways: Vec<(usize, usize)>,
+    /// The cords that are out by now.
+    cords: &'a [usize],
     /// At rest: what runs, and what is joined.
     calm: Vec<bool>,
     calm_g: Vec<usize>,
@@ -282,8 +294,9 @@ impl<'a> Calc<'a> {
     fn new(p: &'a Plan, b: &'a Broken, w: World) -> Self {
         let lines =
             (0..p.devs.len()).filter(|i| is_line(p, *i) && Self::counts(w, p.devs[*i].status)).collect();
-        let ways = p.links.iter().filter(|l| w.links || !is_doubtful(p, l)).map(|l| (l.0, l.1)).collect();
-        let mut own = Self { p, w, b, lines, ways, calm: vec![], calm_g: vec![], outside: vec![] };
+        let ways = Self::ways(p, w, &[]);
+        let mut own =
+            Self { p, w, b, lines, ways, cords: &[], calm: vec![], calm_g: vec![], outside: vec![] };
         let none = vec![false; p.devs.len()];
         own.calm = own.power(&Broken::default(), &none);
         own.calm_g = own.groups(&own.calm);
@@ -299,7 +312,14 @@ impl<'a> Calc<'a> {
             }
         }
         own.outside = outside;
+        // All that was before is from before anything was pulled out.
+        (own.ways, own.cords) = (Self::ways(p, w, &b.links), &b.cords);
         own
+    }
+
+    fn ways(p: &Plan, w: World, without: &[usize]) -> Vec<(usize, usize)> {
+        let all = p.links.iter().enumerate().filter(|(i, _)| !without.contains(i));
+        all.filter(|(_, l)| w.links || !is_doubtful(p, l)).map(|(_, l)| (l.0, l.1)).collect()
     }
 
     /// Whether something still reaches the internet, over a line or a cloud that has it by itself.
@@ -314,7 +334,13 @@ impl<'a> Calc<'a> {
     }
 
     fn live(&self, d: usize, up: &[bool], mains: bool) -> Vec<Option<usize>> {
-        sources(self.p, d).into_iter().filter(|s| s.map_or(!mains, |s| up[s])).collect()
+        // One of two cords to the same place is as good as both.
+        let is_out = |s: &Option<usize>| {
+            let mut own = self.p.plugs.iter().enumerate().filter(|(_, c)| c.0 == d && c.1 == *s).peekable();
+            own.peek().is_some() && own.all(|(i, _)| self.cords.contains(&i))
+        };
+        let all = sources(self.p, d).into_iter().filter(|s| !is_out(s));
+        all.filter(|s| s.map_or(!mains, |s| up[s])).collect()
     }
 
     /// What has power, when these have given out.
@@ -658,6 +684,8 @@ struct Course {
     ends: [Vec<Option<f64>>; 5],
     /// Who is cut off at once, and has only lost the internet.
     offline: Vec<bool>,
+    /// Which services at somebody else's go on at once, and nobody here reaches them any more.
+    away: Vec<bool>,
     /// What is in parts at each moment, the first being at once.
     parts: Vec<(f64, Vec<Fallen>)>,
 }
@@ -676,17 +704,26 @@ struct Ends {
 
 /// When everything stops, in one world. `None` for what did not run before.
 fn when(p: &Plan, b: &Broken, w: World) -> Course {
-    let c = Calc::new(p, b, w);
+    in_turn(p, &[(0., b.clone())], w)
+}
+
+/// The same where one thing happens after another, each with the minute at which it does and all that
+/// is broken from then on.
+fn in_turn(p: &Plan, turns: &[(f64, Broken)], w: World) -> Course {
+    let mut turns = turns.iter();
+    let mut b = &turns.next().expect("something happens").1;
+    let mut c = Calc::new(p, b, w);
     let n = p.devs.len();
     let none = Broken::default();
-    let rest = Calc::new(p, &none, w).all(&none, &vec![false; n]);
-    let calm_loads = c.loads(&rest.dev, false);
+    let calm = Calc::new(p, &none, w);
+    let rest = calm.all(&none, &vec![false; n]);
+    let calm_loads = calm.loads(&rest.dev, false);
     let mut out = vec![false; n];
     let mut left: Vec<f64> = p.devs.iter().map(|d| d.wh.unwrap_or(0.)).collect();
     let mut ends: [Vec<Option<f64>>; 5] = [&rest.dev, &rest.svc, &rest.who, &rest.dev, &rest.who]
         .map(|r| r.iter().map(|up| up.then_some(NEVER)).collect());
     let mut clock = 0.;
-    let (mut offline, mut parts) = (None, Vec::new());
+    let (mut offline, mut away, mut parts) = (None, None, Vec::new());
     loop {
         // What cannot carry what it gets now gives out, all of those at once, and again.
         let (now, loads, used) = loop {
@@ -698,7 +735,7 @@ fn when(p: &Plan, b: &Broken, w: World) -> Course {
                 let Some(rated) = p.devs[i].rated.filter(|_| now.dev[i]) else { return false };
                 let more = loads[i].0 > calm_loads[i].0 + 1e-6 || used.contains(&i);
                 // More of an unknown load is on it: another device, or a bigger share.
-                let maybe = loads[i].1 && (more || c.gets_more(i, &rest.dev, &now.dev, b.mains));
+                let maybe = loads[i].1 && (more || c.gets_more(&calm, i, &rest.dev, &now.dev, b.mains));
                 more && loads[i].0 > rated + 1e-6 || maybe && !w.loads
             };
             let more: Vec<usize> = (0..n).filter(|i| !out[*i] && gives(*i)).collect();
@@ -726,6 +763,7 @@ fn when(p: &Plan, b: &Broken, w: World) -> Course {
         }
         parts.push((clock, now.parts));
         let offline = offline.get_or_insert(now.offline);
+        let away = away.get_or_insert_with(|| c.away(&rest.dev, &now.dev));
         let lasts = |u: usize| match (p.devs[u].wh, loads[u].1) {
             (Some(_), false) => left[u] / loads[u].0 * 60.,
             (held, _) if w.lasts[if held.is_some() { 1 } else { 2 * usize::from(loads[u].1) }] => {
@@ -733,8 +771,18 @@ fn when(p: &Plan, b: &Broken, w: World) -> Course {
             }
             _ => 0.,
         };
-        let Some(next) = used.iter().map(|u| lasts(*u)).reduce(f64::min) else {
-            return Course { ends, offline: offline.clone(), parts };
+        let next = used.iter().map(|u| lasts(*u)).reduce(f64::min);
+        if let Some((at, more)) = turns.as_slice().first().filter(|t| next.is_none_or(|n| clock + n > t.0)) {
+            for u in &used {
+                left[*u] -= loads[*u].0 * (at - clock) / 60.;
+            }
+            turns.next();
+            (clock, b) = (*at, more);
+            c = Calc::new(p, b, w);
+            continue;
+        }
+        let Some(next) = next else {
+            return Course { ends, offline: offline.clone(), away: away.clone(), parts };
         };
         let times: Vec<f64> = used.iter().map(|u| lasts(*u)).collect();
         clock += next;
@@ -746,8 +794,40 @@ fn when(p: &Plan, b: &Broken, w: World) -> Course {
 }
 
 impl Calc<'_> {
+    /// Services that run on nothing but the internet or a cloud, that go on, that some device here
+    /// reached before, and that none reaches now.
+    fn away(&self, before: &[bool], now: &[bool]) -> Vec<bool> {
+        let calm = Calc::new(self.p, &NOTHING, self.w);
+        let is_out = |place: &Place| match place {
+            Place::Net => true,
+            Place::Dev(d) => is_cloud(&self.p.devs[*d]) && !is_line(self.p, *d),
+            _ => false,
+        };
+        let reached = |c: &Calc, up: &[bool], places: &[Place]| {
+            let g = c.groups(up);
+            let here = |d: &usize| up[*d] && is_ours(self.p, *d);
+            (0..up.len()).filter(here).any(|d| places.iter().any(|a| c.joined(Place::Dev(d), *a, up, &g)))
+        };
+        let was = calm.services(before, &calm.groups(before));
+        let is = self.services(now, &self.groups(now));
+        // Where no line is drawn to anything here, who loses it cannot be said, and that is told.
+        let had_line = (0..now.len()).any(|d| before[d] && is_ours(self.p, d) && calm.had_line(d));
+        // One cloud that hangs on another is no matter of ours while there is internet here.
+        let g = self.groups(now);
+        let is_shut = !(0..now.len()).any(|d| now[d] && is_ours(self.p, d) && self.is_online(d, now, &g));
+        let away = |s: usize| {
+            had_line
+                && is_shut
+                && !is[s].is_empty()
+                && is[s].iter().all(is_out)
+                && reached(&calm, before, &was[s])
+                && !reached(self, now, &is[s])
+        };
+        (0..is.len()).map(away).collect()
+    }
+
     /// Whether more of a load that nobody knows hangs on something than before.
-    fn gets_more(&self, i: usize, before: &[bool], now: &[bool], mains: bool) -> bool {
+    fn gets_more(&self, calm: &Self, i: usize, before: &[bool], now: &[bool], mains: bool) -> bool {
         fn share(c: &Calc, d: usize, to: usize, up: &[bool], mains: bool) -> f64 {
             if d == to {
                 return 1.;
@@ -760,13 +840,13 @@ impl Calc<'_> {
             own.watts.is_none()
                 && !matches!(own.kind, DeviceType::Ups | DeviceType::Isp)
                 && now[d]
-                && share(self, d, i, now, mains) > share(self, d, i, before, false) + 1e-6
+                && share(self, d, i, now, mains) > share(calm, d, i, before, false) + 1e-6
         })
     }
 }
 
 /// What is certain of the parts, from what comes of it in each world.
-fn all_parts(p: &Plan, b: &Broken, worlds: &[Course]) -> Parts {
+fn all_parts(p: &Plan, b: &Broken, worlds: &[Course], only_now: bool) -> Parts {
     // One network is what is joined where every link counts.
     let nets = Calc::new(p, b, World::of(true, true, false)).calm_g;
     let mut all: Vec<(Split, Option<bool>)> = Vec::new();
@@ -783,7 +863,8 @@ fn all_parts(p: &Plan, b: &Broken, worlds: &[Course]) -> Parts {
                 out.parts.sort();
                 out
             };
-            let mut moments = w.parts.iter().enumerate().map(|(n, (t, all))| (n, *t, own(all)));
+            let moments = w.parts.iter().take(if only_now { 1 } else { usize::MAX });
+            let mut moments = moments.enumerate().map(|(n, (t, all))| (n, *t, own(all)));
             let (n, t, first) = moments.find(|m| !m.2.parts.is_empty())?;
             let more = moments.any(|m| m.2.parts.len() > first.parts.len());
             Some((n, t, first, more))
@@ -859,10 +940,14 @@ fn all_parts(p: &Plan, b: &Broken, worlds: &[Course]) -> Parts {
 }
 
 fn truth(p: &Plan, b: &Broken) -> Ends {
+    truth_in_turn(p, &[(0., b.clone())])
+}
+
+fn truth_in_turn(p: &Plan, turns: &[(f64, Broken)]) -> Ends {
     // Planned things are asked about in a world where they are there, all others in one without.
     let worlds = |planned: bool| -> Vec<Course> {
         [(true, true), (true, false), (false, true), (false, false)]
-            .map(|(kind, lasts)| when(p, b, World::of(kind, lasts, planned)))
+            .map(|(kind, lasts)| in_turn(p, turns, World::of(kind, lasts, planned)))
             .into()
     };
     let (used, planned) = (worlds(false), worlds(true));
@@ -889,7 +974,7 @@ fn truth(p: &Plan, b: &Broken) -> Ends {
     };
     Ends {
         offline: (0..p.devs.len()).map(word).collect(),
-        parts: all_parts(p, b, &used),
+        parts: all_parts(p, &turns[0].1, &used, false),
         dev: (0..p.devs.len()).map(|i| join(0, i, p.devs[i].status)).collect(),
         svc: (0..p.svcs.len()).map(|i| join(1, i, p.svcs[i].status)).collect(),
         who: (0..p.who.len()).map(|i| join(2, i, Status::Used)).collect(),
@@ -1047,12 +1132,9 @@ fn keys(b: &Broken) -> Vec<Key> {
 }
 
 /// The parts as the app gives them. The one place to change when it does.
-fn said_parts(ask: &Ask, design: &Design) -> Parts {
+fn said_parts(falls: &nexmap_running::falls::Falls, id_of: &dyn Fn(usize) -> Id) -> Parts {
     use nexmap_running::falls::When;
-    let place = |thing: &usize| {
-        let id = design.things[*thing].key.device().expect("a device");
-        id.as_str()[1..].parse::<usize>().expect("a number")
-    };
+    let place = |thing: &usize| id_of(*thing).as_str()[1..].parse::<usize>().expect("a number");
     let part = |part: &Vec<usize>| {
         let mut own: Vec<usize> = part.iter().map(place).collect();
         own.sort_unstable();
@@ -1080,7 +1162,6 @@ fn said_parts(ask: &Ask, design: &Design) -> Parts {
             })
             .collect(),
     };
-    let falls = &ask.falls;
     Parts {
         first: falls.first.iter().map(split).collect(),
         more: if falls.is_none() { Some(false) } else { falls.more },
@@ -1127,7 +1208,7 @@ fn app(p: &Plan, design: &Design, b: &Broken) -> Option<Ends> {
     };
     Some(Ends {
         offline: (0..p.devs.len()).map(word).collect(),
-        parts: said_parts(&ask, design),
+        parts: said_parts(&ask.falls, &|t| design.things[t].key.device().expect("a device").clone()),
         dev: (0..p.devs.len()).map(|i| end(Key::Device(id('d', i)))).collect(),
         svc: (0..p.svcs.len()).map(|i| end(Key::Service(id('s', i)))).collect(),
         who: (0..p.who.len()).map(|i| end(Key::Person(id('p', i)))).collect(),
@@ -1884,7 +1965,6 @@ fn three_answers() {
 
 /// The same with everything that stands for something at a provider.
 #[test]
-#[ignore = "until a VPC, a cloud subnet, an internet gateway and the like follow the rules for a cloud"]
 fn at_a_provider() {
     in_every_group(true);
 }
@@ -2682,7 +2762,6 @@ fn a_cloud_is_not_cut_off_by_our_line() {
 
 /// The internet is no device, so a service out there takes none with it.
 #[test]
-#[ignore = "the internet counts as a device that stops with the last service on it (dark in plan/ask.rs)"]
 fn the_internet_is_no_device_that_stops() {
     let p = Plan {
         devs: vec![own(DeviceType::Nas)],

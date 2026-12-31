@@ -17,7 +17,7 @@ use nexmap_model::{
 use nexmap_running::{
     lasts::SOMETIME,
     net::Doubt,
-    plan::{self, Ask, Carries, Is, Key, Need, advice},
+    plan::{self, Ask, Carries, Is, Key, Need, Way, advice},
 };
 use nexmap_services::{Group, find};
 
@@ -1750,7 +1750,9 @@ impl Plan {
         let more = self.rest(name, all.len() - shown, cx);
         let open = self.is_open(name);
         Some(self.section(name, format!("{title}, {}", all.len()), cx).gap_0p5().when(open, |el| {
-            el.child(div().pb_1().child(Self::quiet(words, cx))).children(rows).children(more)
+            el.when(!words.is_empty(), |el| el.child(div().pb_1().child(Self::quiet(words, cx))))
+                .children(rows)
+                .children(more)
         }))
     }
 
@@ -1766,7 +1768,9 @@ impl Plan {
                 true => format!("Network {}, part {part}", net + 1),
                 false => format!("Part {part}"),
             };
-            let words = "They reach each other, and none of the other parts.";
+            // Said once for all of them.
+            let first = out.is_empty().then_some("They reach each other, and none of the other parts.");
+            let words = first.unwrap_or_default();
             out.extend(self.few((name, &title), words, (own, 3), window, cx));
         }
         if let Some(last) = out.pop() {
@@ -2402,18 +2406,30 @@ impl Plan {
         );
         let offline = self.lost(
             ("offline", "Without internet"),
-            "They run and still reach each other. The internet is gone for them.",
+            // Where the network is in parts, or may be, they do not all reach each other.
+            match ask.falls.is_none() {
+                true => "They run and still reach each other. The internet is gone for them.",
+                false => "They run, and the internet is gone for them.",
+            },
             &ask.offline,
             window,
             cx,
         );
-        let (title, words) = if ask.is_way_out {
-            (
-                "Lose the way out",
-                "They run and still reach each other. The way out of the network is gone for them.",
-            )
-        } else {
-            ("Lose the rest of the network", "They run, and most of the others are out of reach for them.")
+        let (title, words) = match ask.way {
+            Some(Way::Out) => {
+                ("Lose the way out", "They run, and the way out of the network is gone for them.")
+            }
+            Some(Way::Router) => ("Reach no router", "They run, and no router is left in their network."),
+            Some(Way::Firewall) => {
+                ("Reach no firewall", "They run, and no firewall is left in their network.")
+            }
+            Some(Way::LoadBalancer) => {
+                ("Reach no load balancer", "They run, and no load balancer is left in their network.")
+            }
+            None => (
+                "Lose the rest of the network",
+                "They run, and most of the others are out of reach for them.",
+            ),
         };
         let strays = self.lost(("strays", title), words, ask.told_strays(), window, cx);
         let parts = self.parts(ask, window, cx);

@@ -6,9 +6,8 @@ use nexmap_running::plan::{Is, Weights};
 use super::*;
 
 /// What a line of the list says: services, devices that stop, devices that are lost as Health counts
-/// them, devices that are cut off or without internet, those that have only lost the internet, and
-/// people.
-type Line = [usize; 6];
+/// them, those that have only lost the internet, and people.
+type Line = [usize; 5];
 
 fn gone(e: End) -> bool {
     matches!(e, End::Stops(_) | End::Later)
@@ -30,10 +29,9 @@ fn right(p: &Plan, b: &Broken) -> (Line, Ends) {
     let exits = strays::exits(p);
     let is_cut = |i: usize| t.offline[i].is_some_and(|is_only_offline| is_only_offline || !exits[i]);
     let lost = others().filter(|i| is_cut(*i) || strays[*i]).count();
-    let cut = others().filter(|i| t.offline[*i].is_some()).count();
     let offline = others().filter(|i| t.offline[*i] == Some(true)).count();
     let people = t.notice.iter().filter(|e| gone(**e)).count();
-    ([services, dark, lost, cut, offline, people], t)
+    ([services, dark, lost, offline, people], t)
 }
 
 /// What differs, and how many lines there are.
@@ -78,25 +76,18 @@ fn differs(p: &Plan) -> (usize, Vec<(String, String)>) {
             }
         }
     }
-    list.sort_by_key(|(at, [services, dark, lost, cut, _, people])| {
-        (std::cmp::Reverse((*services, *dark.max(lost).max(cut), *people)), *at)
+    list.sort_by_key(|(at, [services, dark, lost, _, people])| {
+        (std::cmp::Reverse((*services, *dark.max(lost), *people)), *at)
     });
     let mut said: Vec<(usize, Line)> = weights
         .all
         .iter()
-        .map(|w| (w.thing, [w.services, w.dark, w.lost, w.cut, w.offline, w.people as usize]))
+        .map(|w| (w.thing, [w.services, w.dark, w.lost, w.offline, w.people as usize]))
         .collect();
     let name = |at: usize| &design.things[at].name;
     for (at, line) in &list {
         let own = said.iter().find(|s| s.0 == *at).map(|s| s.1).unwrap_or_default();
-        let parts = [
-            "services",
-            "devices that stop",
-            "devices lost",
-            "devices cut off",
-            "without internet",
-            "people",
-        ];
+        let parts = ["services", "devices that stop", "devices lost", "without internet", "people"];
         for (i, what) in parts.into_iter().enumerate().filter(|(i, _)| own[*i] != line[*i]) {
             out.push((what.into(), format!("{}: list {}, right is {}", name(*at), own[i], line[i])));
         }
@@ -196,9 +187,9 @@ fn one_by_one(design: &Design) -> usize {
         up.iter().for_each(|i| _ = down[*i].insert(at));
         assert_eq!(weights.up(at), Some(&up), "with {}", thing.name);
         let own = ask.map(|ask| ask.carries(design)).unwrap_or_default();
-        let count = [own.services, own.dark, own.lost, own.cut, own.people as usize];
-        if count != [0; 5] {
-            let much = count[1].max(count[2]).max(count[3]);
+        let count = [own.services, own.dark, own.lost, own.people as usize];
+        if count != [0; 4] {
+            let much = count[1].max(count[2]);
             all.push((std::cmp::Reverse((own.services, much, own.people)), at, own));
         }
     }
@@ -252,7 +243,6 @@ fn what_stops_the_most_is_right() {
 }
 
 #[test]
-#[ignore = "the internet and what is only planned are counted as devices that stop (dark in plan/ask.rs)"]
 fn what_stops_the_most_is_right_everywhere() {
     assert_eq!(all(&groups(), &|_| ()), 0);
 }

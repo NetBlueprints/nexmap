@@ -18,6 +18,46 @@ use crate::{
     what_if::{Fate, Outcome, what_if},
 };
 
+/// The way out of a network, as Health has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// A line to the internet, or a cloud that stands for it.
+    Out,
+    Router,
+    Firewall,
+    LoadBalancer,
+}
+
+impl Way {
+    fn of(kind: &DeviceType) -> Self {
+        match kind {
+            DeviceType::Router | DeviceType::SdwanEdge | DeviceType::CellularRouter => Self::Router,
+            DeviceType::Firewall => Self::Firewall,
+            DeviceType::LoadBalancer => Self::LoadBalancer,
+            _ => Self::Out,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Out => "way out",
+            Self::Router => "router",
+            Self::Firewall => "firewall",
+            Self::LoadBalancer => "load balancer",
+        }
+    }
+}
+
+/// "208 reach no router", for devices that have lost the way out, or the rest of the network.
+pub fn stray_words(n: usize, way: Option<Way>) -> String {
+    let (lose, reach) = if n == 1 { ("loses", "reaches") } else { ("lose", "reach") };
+    match way {
+        None => format!("{n} {lose} the network"),
+        Some(Way::Out) => format!("{n} {lose} the way out"),
+        Some(way) => format!("{n} {reach} no {}", way.name()),
+    }
+}
+
 /// What is asked: what stops with these, seen so many minutes later.
 #[derive(Clone, Debug)]
 pub struct Ask {
@@ -49,11 +89,12 @@ pub struct Ask {
     /// How many Health counts as lost. A way out that is left alone is cut off, and is not lost: it
     /// is still there.
     pub lost: usize,
-    /// They have lost the way out, such as the router.
-    pub is_way_out: bool,
+    /// What they have lost, where that is the way out of the network: a router, for one.
+    pub way: Option<Way>,
     /// What goes on and is cut off, or not, with what is not written down about it.
     pub perhaps: Vec<(usize, Doubt)>,
-    /// Services out on the internet that go on, and that nobody here reaches any more.
+    /// Services out on the internet, or on a cloud beside the line, that go on and that nobody here
+    /// reaches any more.
     pub away: Vec<usize>,
     /// What may stop, or not, with what is not written down about it.
     pub unknown: Vec<(usize, Doubt)>,
@@ -121,6 +162,13 @@ fn ends_of(design: &Design, outcome: &Outcome) -> Vec<f32> {
     ends
 }
 
+/// Whether something is counted as a device that stops. The internet is none, and neither is what is
+/// only planned.
+fn is_device(design: &Design, thing: usize) -> bool {
+    let own = &design.things[thing];
+    matches!(own.is, Is::Machine(_)) && own.key != Key::Internet && !design.is_planned(thing)
+}
+
 impl Ask {
     /// Works out what stops with these things. `None` when none of them is there any more.
     pub fn new(design: &Design, broken: &[Key]) -> Option<Self> {
@@ -177,7 +225,7 @@ impl Ask {
             falls: outcome.falls.clone().map(|n| design.thing_of(n)),
             strays: Vec::new(),
             lost: 0,
-            is_way_out: outcome.is_way_out,
+            way: None,
             perhaps: Vec::new(),
             away: Vec::new(),
         };
@@ -214,6 +262,8 @@ impl Ask {
         }
         let strays = outcome.strays.iter().filter_map(|n| design.thing_of(*n));
         self.strays = strays.filter(|i| !self.cut.contains(i) && !self.offline.contains(i)).collect();
+        let first = self.strays.first().and_then(|i| design.node(*i)).filter(|_| outcome.is_way_out);
+        self.way = first.and_then(|n| design.net.way_out_of(n)).map(Way::of);
         let is_way_out = |i: &&usize| design.node(**i).is_some_and(|n| design.net.is_way_out(n));
         let left = self.cut.iter().filter(is_way_out).count();
         self.lost = self.cut.len() - left + self.offline.len() + self.strays.len();
@@ -224,22 +274,20 @@ impl Ask {
         if outcome.is_shut {
             let is_there = |i: &usize| {
                 let thing = &design.things[*i];
-                thing.is == Is::Service && design.things[design.machine(*i)].key == Key::Internet
+                let on = design.machine(*i);
+                let is_out = design.things[on].key == Key::Internet
+                    || design.node(on).is_some_and(|n| design.net.is_cloud(n));
+                thing.is == Is::Service && is_out
             };
             let goes_on = |i: &usize| !design.is_off(*i) && !self.end(*i).is_finite();
             self.away = (0..design.things.len()).filter(|i| is_there(i) && goes_on(i)).collect();
         }
     }
 
-    /// Those of [`Self::strays`] that are told by themselves. Those in other parts than the largest
-    /// are told with the parts.
+    /// Those of [`Self::strays`] that are told by themselves. Where the network is in parts, that
+    /// tells who has lost whom.
     pub fn told_strays(&self) -> &[usize] {
-        if self.is_way_out || self.falls.at_once().next().is_none() { &self.strays } else { &[] }
-    }
-
-    /// What they have lost.
-    pub fn stray_from(&self) -> &'static str {
-        if self.is_way_out { "way out of the network" } else { "rest of the network" }
+        if self.falls.at_once().next().is_none() { &self.strays } else { &[] }
     }
 
     /// Whether something about it is not known: that it goes on, or that it is not cut off.
@@ -260,7 +308,7 @@ impl Ask {
     /// Devices that stop as well, sooner or later.
     pub fn dark(&self, design: &Design) -> usize {
         let all = design.things.iter().enumerate().filter(|(i, _)| !self.is_broken(*i));
-        all.filter(|(i, t)| matches!(t.is, Is::Machine(_)) && self.end(*i).is_finite()).count()
+        all.filter(|(i, _)| is_device(design, *i) && self.end(*i).is_finite()).count()
     }
 
     /// Everybody who notices, by how many they are.
@@ -290,11 +338,11 @@ impl Ask {
         };
         match self.falls.words() {
             Some(falls) if said == NOTHING => {
-                said = format!("Nothing else stops, but {}", first_lower(&falls));
+                said = format!("Nothing stops, but {}", first_lower(&falls));
             }
             falls => said.extend(falls.map(|falls| format!(" {falls}"))),
         }
-        let more = [self.no_line_words(design), open, design.missing()];
+        let more = [self.way_words(), self.no_line_words(design), open, design.missing()];
         more.into_iter().flatten().for_each(|words| said += &format!(" {words}"));
         said
     }
@@ -332,8 +380,24 @@ impl Ask {
             matches!(sort, Some(Router | Firewall | SdwanEdge | CellularRouter)) && !design.is_off(*i)
         };
         let is_drawn = design.things.iter().any(|t| t.is == Is::Line);
-        (!is_drawn && self.at.iter().any(is_way))
-            .then(|| "No internet line is drawn, so it cannot be said who loses the internet.".into())
+        let what = match self.told_strays() {
+            [] => "who loses the internet cannot be said",
+            _ => "what that means for the internet is not known",
+        };
+        (!is_drawn && self.at.iter().any(is_way)).then(|| format!("No internet line is drawn, so {what}."))
+    }
+
+    /// "208 devices no longer reach a router."
+    fn way_words(&self) -> Option<String> {
+        let way = self.way.filter(|w| *w != Way::Out)?;
+        let more = !self.cut.is_empty() || !self.offline.is_empty();
+        Some(match (self.told_strays().len(), more) {
+            (0, _) => return None,
+            (1, false) => format!("One device no longer reaches a {}.", way.name()),
+            (1, true) => format!("One more no longer reaches a {}.", way.name()),
+            (n, false) => format!("{n} devices no longer reach a {}.", way.name()),
+            (n, true) => format!("{n} more no longer reach a {}.", way.name()),
+        })
     }
 
     fn certain(&self, design: &Design) -> String {
@@ -364,7 +428,12 @@ impl Ask {
                 if cut > 0 { n.replace(" devices", " more").replace("one device", "one more") } else { n };
             format!("{n} {} without internet", is(offline))
         }));
-        let strays = self.told_strays().len();
+        // Those that have lost the router are told in a sentence of their own.
+        let from = match self.way {
+            None => Some("rest"),
+            Some(way) => (way == Way::Out).then_some("way out"),
+        };
+        let strays = from.map_or(0, |_| self.told_strays().len());
         lost.extend(some(strays, "device").map(|n| {
             let n = if cut + offline > 0 {
                 n.replace(" devices", " more").replace("one device", "one more")
@@ -372,7 +441,7 @@ impl Ask {
                 n
             };
             let verb = if strays == 1 { "loses" } else { "lose" };
-            format!("{n} {verb} the {}", self.stray_from())
+            format!("{n} {verb} the {} of the network", from.unwrap_or_default())
         }));
         let nothing_yet = parts.is_empty() && lost.is_empty();
         lost.extend(some(cut_later, "device").map(|n| {
@@ -413,16 +482,26 @@ impl Ask {
         let services = self.unknown.iter().filter(|u| *is(u.0) == Is::Service).copied().collect();
         let stop = if self.unsure(design) > 0 { services } else { self.unknown.clone() };
         let cut = self.perhaps.iter().filter(|u| !matches!(is(u.0), Is::People(_))).copied().collect();
-        let open = |own: Vec<(usize, Doubt)>, one: &str, many: &str| {
+        // "More" than those that were named before.
+        let (now, later, _) = self.count(design);
+        let is_dark = self.dark(design) > 0;
+        let is_cut = [&self.cut, &self.offline].iter().any(|all| !all.is_empty())
+            || !self.cut_later.is_empty()
+            || !self.told_strays().is_empty();
+        let open = |own: Vec<(usize, Doubt)>, (one, many): (&str, &str), is_more: bool| {
+            let more_of = |n: usize, what: &str| match is_more {
+                true => format!("{n} more {what}"),
+                false => format!("{n} {what}"),
+            };
             let what = match own.as_slice() {
                 [] => return None,
                 [one] => design.things[one.0].name.to_string(),
                 [a, b] => format!("{} and {}", design.things[a.0].name, design.things[b.0].name),
-                more if *is(more[0].0) == Is::Service => format!("{} more services", more.len()),
+                more if *is(more[0].0) == Is::Service => more_of(more.len(), "services"),
                 more if more.iter().all(|u| matches!(is(u.0), Is::Machine(_))) => {
-                    format!("{} more devices", more.len())
+                    more_of(more.len(), "devices")
                 }
-                more => format!("{} more", more.len()),
+                more => more_of(more.len(), "devices and people"),
             };
             let verb = if own.len() == 1 { one } else { many };
             let why = match unsaid(design, own.iter()).as_slice() {
@@ -431,7 +510,10 @@ impl Ask {
             };
             Some(format!("Whether {what} {verb} is not known: {}", lower_first(&why)))
         };
-        let said = [open(stop, "goes on", "go on"), open(cut, "is cut off", "are cut off")];
+        let said = [
+            open(stop, ("goes on", "go on"), now + later > 0 || is_dark),
+            open(cut, ("is cut off", "are cut off"), is_cut),
+        ];
         let said: Vec<String> = said.into_iter().flatten().collect();
         (!said.is_empty()).then(|| said.join(" "))
     }
@@ -541,9 +623,8 @@ impl Ask {
             services: now + later,
             dark: self.dark(design),
             lost: self.lost,
-            cut: self.cut.len() + self.offline.len(),
             strays: self.strays.len(),
-            is_way_out: self.is_way_out,
+            way: self.way,
             offline: self.offline.len(),
             people: self.noticing(design),
         }
@@ -576,14 +657,14 @@ impl Ask {
         times
             .into_iter()
             .map(|minute| {
-                let count = |want: &dyn Fn(&Is) -> bool| {
-                    let all = design.things.iter().enumerate();
-                    all.filter(|(i, t)| self.end(*i) == minute && !self.is_broken(*i) && want(&t.is)).count()
+                let count = |want: &dyn Fn(usize) -> bool| {
+                    let all = 0..design.things.len();
+                    all.filter(|i| self.end(*i) == minute && !self.is_broken(*i) && want(*i)).count()
                 };
                 Moment {
                     minute,
-                    services: count(&|is| *is == Is::Service),
-                    machines: count(&|is| matches!(is, Is::Machine(_))),
+                    services: count(&|i| design.things[i].is == Is::Service),
+                    machines: count(&|i| is_device(design, i)),
                 }
             })
             .filter(|m| m.minute == 0. || m.services + m.machines > 0)
@@ -708,12 +789,11 @@ pub struct Carries {
     pub dark: usize,
     /// Devices that lose their way out or each other, counted as Health does.
     pub lost: usize,
-    /// How many are told as cut off or without internet.
-    pub cut: usize,
     /// Those of [`Self::lost`] that are not cut off, and have lost the greater part of the network.
     pub strays: usize,
     /// What those have lost is the way out.
-    pub is_way_out: bool,
+    /// What they have lost, where that is the way out of the network.
+    pub way: Option<Way>,
     /// Those of them that have only lost the internet.
     pub offline: usize,
     /// How many people notice.
@@ -722,18 +802,12 @@ pub struct Carries {
 
 impl Carries {
     pub fn is_none(&self) -> bool {
-        self.services + self.dark + self.apart() == 0 && self.people == 0
-    }
-
-    /// Devices that run on, and have lost something or somebody. A way out that is left alone is not
-    /// lost for Health, and is told where nothing else is.
-    pub fn apart(&self) -> usize {
-        self.lost.max(self.cut)
+        self.services + self.dark + self.lost == 0 && self.people == 0
     }
 
     /// What stops the most comes first: services, then devices, then who notices.
     pub fn rank(&self) -> impl Ord + use<> {
-        std::cmp::Reverse((self.services, self.dark.max(self.apart()), self.people))
+        std::cmp::Reverse((self.services, self.dark.max(self.lost), self.people))
     }
 
     /// "7 stop, 8 cut off". Where no service stops, the devices that do are counted, and where
@@ -742,17 +816,16 @@ impl Carries {
         let stop = if self.services > 0 { self.services } else { self.dark };
         // Those that are cut off have no internet either.
         let lost = match (self.strays, self.offline) {
-            (0, 0) => "cut off",
-            (0, _) => "without internet",
+            (0, 0) => format!("{} cut off", self.lost),
+            (0, _) => format!("{} without internet", self.lost),
             // Whoever is cut off has lost that as well.
-            _ if self.is_way_out => "lose the way out",
-            _ => "lose the network",
+            _ => stray_words(self.lost, self.way),
         };
-        match (stop, self.apart()) {
+        match (stop, self.lost) {
             (0, 0) if self.people > 0 => format!("{} notice", self.people),
             (n, 0) => format!("{n} stop"),
-            (0, n) => format!("{n} {lost}"),
-            (n, lose) => format!("{n} stop, {lose} {lost}"),
+            (0, _) => lost,
+            (n, _) => format!("{n} stop, {lost}"),
         }
     }
 }

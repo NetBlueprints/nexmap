@@ -332,3 +332,16 @@ fn a_load_balancer_is_a_way_out_only_where_there_is_no_other() {
     assert_eq!((points[0].device.as_str(), points[0].isolates), ("fw", 3));
     assert_eq!((points[1].device.as_str(), points[1].isolates), ("lb", 2));
 }
+
+/// The number goes by the drawing, so it says so where the racks join more than that.
+#[test]
+fn a_cable_that_is_only_in_the_racks_is_not_counted_and_that_is_said() {
+    let ports = |d: &mut Device| d.interfaces = vec![crate::testing::port("1", None)];
+    let chain = |design: Design| design.links(&[("a", "b"), ("b", "c")]);
+    let new = || ["a", "b", "c"].iter().fold(Design::new(), |d, id| d.device(DeviceType::Switch, id, ports));
+    let said = |design: Design| analyze_health(&design.0).issues[0].message.clone();
+    let plain = "b is a single point of failure. Losing it cuts off 2 devices";
+    assert_eq!(said(chain(new().cable(("a", "1"), ("b", "1")))), format!("{plain}."));
+    let more = said(chain(new().cable(("a", "1"), ("c", "1"))));
+    assert_eq!(more, format!("{plain}, as drawn on the diagram."));
+}

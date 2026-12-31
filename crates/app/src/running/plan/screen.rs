@@ -13,7 +13,7 @@ use gpui_kit::{
 use nexmap_art::Icon;
 use nexmap_running::{
     examples::Example,
-    plan::{Arranged, Is},
+    plan::{Arranged, Is, stray_words},
 };
 
 use super::{
@@ -337,8 +337,7 @@ impl Plan {
         }
         parts.extend(some(ask.cut.len(), "cut off", "cut off"));
         parts.extend(some(ask.offline.len(), "without internet", "without internet"));
-        let from = if ask.is_way_out { "lose the way out" } else { "lose the network" };
-        parts.extend(some(ask.told_strays().len(), from, from));
+        parts.extend(Some(ask.told_strays().len()).filter(|n| *n > 0).map(|n| stray_words(n, ask.way)));
         parts.extend(ask.falls.short());
         parts.extend(some(ask.unknown.len() + ask.perhaps.len(), "not known", "not known"));
         if parts.is_empty() {

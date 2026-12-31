@@ -542,7 +542,7 @@ fn one_number_for_one_device() {
             let said = toll.count_words();
             assert_eq!(said.contains("stop"), now + later + dark > 0 || toll.how.lost == 0, "{name}: {said}");
             assert_eq!(
-                ["cut off", "internet", "lose"].iter().any(|w| said.contains(w)),
+                ["cut off", "internet", "lose", "reach"].iter().any(|w| said.contains(w)),
                 toll.how.lost > 0,
                 "{name}: {said}"
             );
