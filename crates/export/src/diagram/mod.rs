@@ -15,7 +15,7 @@ use nexmap_model::{Device, Document, Id, Link, Point, Projection, Rect, ShapeKin
 use nexmap_plan::colour::{ColourBy, ColourView, DARK_COLOURS, LIGHT_COLOURS, LinePattern, Tag, colour_view};
 
 use crate::{
-    Export, ExportError,
+    Export, ExportError, bare,
     colour::{self, lightness, mix},
     draw::{Affine, Anchor, Drawing, Item, Paint, Seg, Text},
     fonts::{self, Font},
@@ -36,7 +36,7 @@ pub enum Scope {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramOptions {
     pub scope: Scope,
-    /// Names, ports, speeds and VLANs.
+    /// Names, ports, speeds and VLANs. Without them nothing in the file says a name.
     pub labels: bool,
     /// The address of each device under its name. Without names there are none.
     pub addresses: bool,
@@ -413,19 +413,20 @@ fn in_scope(scope: &Scope, id: &Id) -> bool {
 
 /// Draws the diagram, with the project's logo under it or in its title block.
 pub fn draw(document: &Document, options: &DiagramOptions) -> Drawing {
-    signed(document, options).drawing
+    signed(document, options).0
 }
 
-/// The diagram as a picture by itself.
-fn signed<'a>(document: &'a Document, options: &DiagramOptions) -> Scene<'a> {
+/// The diagram as a picture by itself, and what to say about it.
+fn signed(document: &Document, options: &DiagramOptions) -> (Drawing, Vec<String>) {
+    let (document, options) = &bare::drawn(document, options);
     let mut scene = compose(document, options, true);
     if options.projection != Projection::Blueprint {
         logo::sign(&mut scene.drawing, document);
     }
-    scene
+    (scene.drawing, scene.notes)
 }
 
-/// The diagram for a page that has the logo already.
+/// The diagram for a page that has the logo already, of what [`bare::drawn`] gives.
 pub(crate) fn scene<'a>(document: &'a Document, options: &DiagramOptions) -> Scene<'a> {
     compose(document, options, false)
 }
@@ -435,7 +436,10 @@ fn compose<'a>(document: &'a Document, options: &DiagramOptions, with_logo: bool
     let floor = if options.projection == Projection::Iso { Floor::Iso } else { Floor::Flat };
     let devices = shown(document, &options.scope);
     let health = options.risks.then(|| analyze_health(document));
-    let view = options.colour_by.map(|by| colour_view(document, by, None));
+    let mut view = options.colour_by.map(|by| colour_view(document, by, None));
+    if let Some(view) = view.as_mut().filter(|_| !options.labels) {
+        bare::legend(view, document);
+    }
 
     let gap = match (view.is_some(), options.risks) {
         (true, _) => 16.,
@@ -576,7 +580,7 @@ fn compose<'a>(document: &'a Document, options: &DiagramOptions, with_logo: bool
     let spots =
         placed.iter().map(|p| (&p.device.id, p.name.map_or(p.bounds, |n| n.union(&p.bounds)))).collect();
     let drawing = Drawing {
-        title: document.project.name.clone(),
+        title: if options.labels { document.project.name.clone() } else { bare::TITLE.into() },
         view: frame,
         ground,
         symbols,
@@ -660,31 +664,32 @@ fn floor_shape(kind: &ShapeKind, r: Rect, floor: Floor, paint: Paint) -> Item {
     Item::Path { segs, paint }
 }
 
-fn stem(document: &Document) -> &str {
-    &document.project.name
+/// What the file is called. Without names it does not say whose it is.
+fn called(document: &Document, options: &DiagramOptions, ext: &str) -> String {
+    names::file_name(if options.labels { &document.project.name } else { "Diagram" }, ext)
 }
 
 /// The diagram as an SVG file that carries its own fonts.
 pub fn svg(document: &Document, options: &DiagramOptions) -> Export {
-    let scene = signed(document, options);
+    let (drawing, notes) = signed(document, options);
     Export {
-        file_name: names::file_name(stem(document), "svg"),
+        file_name: called(document, options, "svg"),
         media_type: "image/svg+xml",
-        bytes: svg::write(&scene.drawing, Fonts::Embedded).into_bytes(),
-        notes: scene.notes,
+        bytes: svg::write(&drawing, Fonts::Embedded).into_bytes(),
+        notes,
     }
 }
 
 /// The diagram as a PNG, `scale` pixels to a unit of the drawing. A very large one
 /// is made smaller, and the notes say so.
 pub fn png(document: &Document, options: &DiagramOptions, scale: f64) -> Result<Export, ExportError> {
-    let scene = signed(document, options);
-    let (bytes, plan) = raster::png(&scene.drawing, scale)?;
+    let (drawing, notes) = signed(document, options);
+    let (bytes, plan) = raster::png(&drawing, scale)?;
     Ok(Export {
-        file_name: names::file_name(stem(document), "png"),
+        file_name: called(document, options, "png"),
         media_type: "image/png",
         bytes,
-        notes: plan.note(scale).into_iter().chain(scene.notes).collect(),
+        notes: plan.note(scale).into_iter().chain(notes).collect(),
     })
 }
 
@@ -695,13 +700,13 @@ pub fn jpg(
     scale: f64,
     quality: u8,
 ) -> Result<Export, ExportError> {
-    let scene = signed(document, options);
-    let (bytes, plan) = raster::jpg(&scene.drawing, scale, quality)?;
+    let (drawing, notes) = signed(document, options);
+    let (bytes, plan) = raster::jpg(&drawing, scale, quality)?;
     Ok(Export {
-        file_name: names::file_name(stem(document), "jpg"),
+        file_name: called(document, options, "jpg"),
         media_type: "image/jpeg",
         bytes,
-        notes: plan.note(scale).into_iter().chain(scene.notes).collect(),
+        notes: plan.note(scale).into_iter().chain(notes).collect(),
     })
 }
 

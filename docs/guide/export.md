@@ -23,7 +23,7 @@ A picture for a document, chat or slide.
 | **Style** | Flat, 3D or Blueprint |
 | **Background** | White, Dark or None. JPG has no see-through ground. |
 | **Colour by** | The same as [on the screen](views-and-colours.md#colour-by-what-matters) |
-| **Names and labels** | On or off |
+| **Names and labels** | On or off. See [Without names](#without-names). |
 | **Addresses** | On or off: the address of each device under its name. See [Addresses on a drawing](#addresses-on-a-drawing). |
 | **Weak points** | Marks single points of failure |
 | **Size** | 1 to 4 times, for PNG and JPG |
@@ -36,9 +36,22 @@ Hidden layers are left out. A picture is at most 16,384 pixels on a side. If you
 
 It is about the drawing only. An interactive page with **Names and labels** on tells a device's address when you click it, and the documentation, the lists and the project file have the addresses too. For someone who must not see them, use a [safe copy](passwords.md#save-a-safe-copy).
 
+#### Without names
+
+With **Names and labels** off there is no name, address or number of a VLAN on the drawing, and the file is not called after your project. That goes for the picture, the PDF, the blueprint and the interactive page.
+
+- The legend of **Colour by** says "VLAN A", "Subnet A", "Site A" or "Maker A". It has letters, as a number could be taken for a real one.
+- A blueprint names neither the project nor who drew it, and pages do not say who made them.
+- Title blocks and legends that NexMap put on the drawing are left out, also where you changed their words.
+- What you wrote on the drawing yourself stays: notes and zone names. Look them over, as an address in a note goes along.
+
+An SVG and an interactive page tell things apart by ids that nobody sees on the drawing. NexMap makes them at random, so they say nothing. In a design that came from another program they can be words.
+
+In the documentation and the handoff package the switch is about the drawings. The lists, the documents and the project file have names, addresses and all gear either way.
+
 ### Rack drawing
 
-Every rack from the front and the back, as PDF, PNG or SVG. **The back**, **Patch cables** and **Names** can be left out. Without **Names** the drawing says "Rack 1", "Room A" and "Switch 3", and leaves out the labels of cables, title blocks and legends. What you wrote in a note stays. A key names the [kinds of cable](rack-cabling.md#kinds-of-cable) that are drawn. With names, notes, title blocks and legends come along. A cable that goes from the front of one device to the back of another is on both sides, and ends in a ring where it goes through. Cables between racks are left out of the drawing. They are in the cable list. Racks on a wall hang at their height when there are several, and one drawn alone hangs nearer the floor, so that it is larger. Racks in rooms come [room by room](rack-areas.md#print-it). **Include** takes one room or one rack only.
+Every rack from the front and the back, as PDF, PNG or SVG. **The back**, **Patch cables** and **Names** can be left out. Without **Names** the drawing says "Rack 1", "Room A" and "Switch 3", and leaves out the labels of cables, the names of built-in parts, title blocks, legends and who drew it. What you wrote in a note stays. A key names the [kinds of cable](rack-cabling.md#kinds-of-cable) that are drawn. With names, notes, title blocks and legends come along. A cable that goes from the front of one device to the back of another is on both sides, and ends in a ring where it goes through. Cables between racks are left out of the drawing. They are in the cable list. Racks on a wall hang at their height when there are several, and one drawn alone hangs nearer the floor, so that it is larger. Racks in rooms come [room by room](rack-areas.md#print-it). **Include** takes one room or one rack only.
 
 ### Lifelines
 
@@ -76,7 +89,7 @@ For printing or sending. Choose the **Paper** (A4, A3 or Letter), **Landscape** 
 - **Overview and a page for each site**. If you have buildings, floors or rooms, you can choose those too.
 - **Overview and a page for each saved view**. A device that is in several [views](views-and-colours.md#keep-a-view) goes on the page of the closest one. A view does not say how large its window was, so NexMap goes by a usual one.
 
-The preview shows each page. Turn them with the arrows below it, or with <kbd>Left</kbd> and <kbd>Right</kbd> once an arrow has the keyboard. Under the title it says how large names will be on paper. Under 6 points they are too small to read. NexMap then says so, and **Show it** goes to such a page. Larger paper helps, and so does splitting more finely.
+The preview shows each page. Turn them with the arrows below it, or with <kbd>Left</kbd> and <kbd>Right</kbd> once an arrow has the keyboard. Under the title it says how large names will be on paper. Under 6 points they are too small to read. It says neither without **Names and labels**. NexMap then says so, and **Show it** goes to such a page. Larger paper helps, and so does splitting more finely.
 
 Names in Latin and Cyrillic letters are text in the file, so they can be searched and copied. Greek, Arabic, Hebrew, Chinese, Japanese, Korean and other scripts are drawn as shapes, and so are names with emoji in them. They look right, but most readers cannot find or copy them. That goes for every PDF that NexMap makes.
 
@@ -88,7 +101,7 @@ The first page is the overview: a card for each site with its page number, and t
 
 A blue number beside a device marks links that lead to another page. The list on the page, or on the next, says for each number where the link goes and on which page.
 
-Without **Names and labels** the pages and the list say "Site A" and "Switch 3". A zone keeps the name that is written on it.
+Without **Names and labels** the pages and the list say "Site A" and "Switch 3". A zone keeps the name that you gave it, and one that NexMap drew round a site says "Site A" too.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/pages-dark.webp"><img src="images/pages-light.webp" alt="The export window with the page of one site: its drawing, blue numbers beside devices, and the text that names print at 6 points"></picture>
 
@@ -96,7 +109,7 @@ If your design has [rules](rules.md), they follow with whether each is met, brok
 
 ### Interactive page
 
-One web page that anyone can open, pan, zoom and search, without NexMap and without a connection. Click a device to see its address, model and links. Switch **Names and labels** off, and a click says "Switch 3" and what it is linked to, without names, ports or addresses. What somebody wrote on the drawing stays, and so do the names in a legend of **Colour by** and the title block of a blueprint. Serial numbers, notes and prices are not in it, and neither is what to do [if something goes wrong](sheet.md#if-something-goes-wrong): the page is made to be passed around, and telephone numbers are not.
+One web page that anyone can open, pan, zoom and search, without NexMap and without a connection. Click a device to see its address, model and links. Switch **Names and labels** off, and a click says "Switch 3" and what it is linked to, without names, ports or addresses. What somebody wrote on the drawing stays: see [Without names](#without-names). Serial numbers, notes and prices are not in it, and neither is what to do [if something goes wrong](sheet.md#if-something-goes-wrong): the page is made to be passed around, and telephone numbers are not.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/phone-dark.webp"><img src="images/phone-light.webp" alt="The page on a phone, three times: the top of the sheet, a search that finds a service and the machine it runs on, and a list where ten services are struck through because the file server is off"></picture>
 

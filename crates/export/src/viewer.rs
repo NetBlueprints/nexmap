@@ -138,10 +138,8 @@ fn rules_panel(document: &Document, out: &mut String) {
 /// The diagram as a page that opens in any browser and needs nothing else.
 pub fn html(document: &Document, options: &DiagramOptions) -> Export {
     let options = DiagramOptions { ground: options.ground.or(Some(WHITE)), ..options.clone() };
-    let mut scene = diagram::scene(document, &options);
-    if !options.labels {
-        scene.drawing.title = bare::TITLE.into();
-    }
+    let (document, options) = &bare::drawn(document, &options);
+    let scene = diagram::scene(document, options);
     let drawing = &scene.drawing;
     let mut links: HashMap<&Id, Vec<&nexmap_model::Link>> = HashMap::new();
     for l in document.links.iter() {

@@ -17,7 +17,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   Until now a click told them all. Declared rules are left out of both files then, as rules name things.
 - **A rack drawing without Names says none**: "Rack 1" and "Room A" for racks and places, and "Switch 3" in the list of
   cables between rooms. Until now it still named racks, places, the project and the labels of cables, and the PDF listed
-  devices and ports. Title blocks and legends are left out too.
+  devices and ports. Title blocks, legends, who drew it and the names of built-in parts are left out too.
+- **A diagram without Names and labels says none in its legend, title block or file name.** **Colour by** says "VLAN A",
+  "Subnet A", "Site A" and "Maker A". Until now it named VLANs, ranges, places with their codes, and makers. A blueprint
+  names neither the project nor who drew it, an SVG has another title, and title blocks that NexMap made are left out. What
+  you wrote on the drawing yourself stays: notes and zone names.
+- **A handoff package without Names and labels** has the rack drawing and the plan of what runs without names too. The
+  lists, the documents and the project file have them either way, and the export window now says so.
 - **A safe copy no longer keeps one of your ranges by chance.** Of 256 copies of a design with one range in 192.168, about
   one had it unchanged. NexMap now draws again until none is left. With more than about twenty ranges there, one can
   still be.

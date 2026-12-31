@@ -560,7 +560,7 @@ fn rules_pages(document: &Document, page: Page, head: &Head) -> Vec<Drawing> {
 pub struct PageInfo {
     pub title: String,
     /// The size that names print at, in points. `None` for pages that are only a list,
-    /// which is always large enough.
+    /// which is always large enough, and where there are no names.
     pub points: Option<f64>,
 }
 
@@ -592,13 +592,10 @@ fn as_viewed(document: &Document) -> Document {
 pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOptions) -> Built {
     let by_view = print.pages == Pages::Views && !document.views.is_empty();
     let shown = by_view.then(|| as_viewed(document));
-    let document = shown.as_ref().unwrap_or(document);
+    let (document, options) = &bare::drawn(shown.as_ref().unwrap_or(document), options);
     let whole = diagram::scene(document, options);
     let mut notes = whole.notes;
-    let mut head = Head::of(document);
-    if !options.labels {
-        head.project.clear();
-    }
+    let head = Head::of(document);
     let body = print.page.body();
     let view = whole.drawing.view;
     let devices: Vec<&Device> =
@@ -607,14 +604,9 @@ pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOp
         let drawn: HashSet<&Id> = devices.iter().map(|d| &d.id).collect();
         let mut split = sites::split_where(document, level, |d| drawn.contains(&d.id));
         if !options.labels {
-            let word = match level {
-                Level::Site => "Site",
-                Level::Building => "Building",
-                Level::Floor => "Floor",
-                Level::Room => "Room",
-            };
-            for (i, group) in split.groups.iter_mut().enumerate().filter(|(_, g)| g.has_place()) {
-                group.name = format!("{word} {}", letters(i));
+            let places = bare::Places::of(document);
+            for group in split.groups.iter_mut().filter(|g| g.has_place()) {
+                group.name = places.said(&group.key);
             }
         }
         split
@@ -679,7 +671,10 @@ pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOp
         sheet::heading(&mut page, title, &head);
         page
     };
-    let info = |title: &str, points: Option<f64>| PageInfo { title: title.to_owned(), points };
+    let info = |title: &str, points: Option<f64>| PageInfo {
+        title: title.to_owned(),
+        points: points.filter(|_| options.labels),
+    };
     match (way, split) {
         (Pages::Areas, Some((cut, areas))) => {
             // A list may take a third of its page; the rest follows on pages of its own.
@@ -697,7 +692,10 @@ pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOp
                 .iter()
                 .map(|area| {
                     parts.next();
-                    let part = DiagramOptions { scope: Scope::Only(area.ids.clone()), ..options.clone() };
+                    let part = DiagramOptions {
+                        scope: Scope::Only(area.ids.clone()),
+                        ..DiagramOptions::clone(options)
+                    };
                     let scene = diagram::scene(document, &part);
                     let view = crop(scene.drawing.view);
                     let size = |rows: usize| {

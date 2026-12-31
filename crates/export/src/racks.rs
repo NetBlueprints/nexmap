@@ -983,7 +983,8 @@ fn elevation_pages(
     if pages.is_empty() {
         pages.push(nothing(paper, &head));
     }
-    let stamp = Stamp { date: names::today(), author: options.author.clone() };
+    let author = if options.names { options.author.clone() } else { String::new() };
+    let stamp = Stamp { date: names::today(), author };
     sheet::number(&mut pages, &stamp, &head, 0);
     pages
 }

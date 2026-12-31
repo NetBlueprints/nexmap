@@ -186,6 +186,7 @@ impl ExportWindow {
             Some((points, false)) => (Tone::Good, format!("Names print at {}", size(points))),
             None => (Tone::Neutral, "Text prints at 8 pt".into()),
         };
+        let named = self.choices.labels;
         let small = pages.iter().filter(|p| p.is_too_small()).count();
         let others = (small > 0 && count > 1).then(|| {
             let what = if small == 1 { "One page is".to_owned() } else { format!("{small} pages are") };
@@ -234,8 +235,8 @@ impl ExportWindow {
                     .gap_3()
                     .px_4()
                     .pb_2()
-                    .child(
-                        div().flex_1().min_w_0().child(div().text_sm().truncate().child(title)).child(
+                    .child(div().flex_1().min_w_0().child(div().text_sm().truncate().child(title)).children(
+                        named.then(|| {
                             div()
                                 .id("pdf-size")
                                 .role(Role::Status)
@@ -244,9 +245,9 @@ impl ExportWindow {
                                 .items_center()
                                 .gap_1p5()
                                 .child(div().flex_none().size(px(6.)).rounded_full().bg(tone.colour(cx)))
-                                .child(quiet(words, cx)),
-                        ),
-                    )
+                                .child(quiet(words, cx))
+                        }),
+                    ))
                     .when(count > 1, |el| {
                         el.child(
                             div()

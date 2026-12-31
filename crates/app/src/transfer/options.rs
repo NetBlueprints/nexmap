@@ -189,6 +189,7 @@ impl ExportWindow {
         if drawn {
             self.diagram_options(&mut out, cx);
             out.extend(self.rack_gear(cx));
+            out.extend(self.lists_have_all().map(|words| quiet(words, cx).into_any_element()));
         }
         if kind == Kind::Plan {
             self.plan_options(&mut out, cx);
@@ -392,7 +393,9 @@ impl ExportWindow {
             return Some(switch.into_any_element());
         }
         let words = match self.choices.logo && !self.choices.labels {
-            true => "Names are off, so the diagram has no logo. The project file in the package keeps it.",
+            true => {
+                "Names are off, so the drawings have no logo. The documents and the project file in the package keep it."
+            }
             false => "The project file in the package keeps its logo.",
         };
         Some(div().flex().flex_col().gap_1().child(switch).child(quiet(words, cx)).into_any_element())
@@ -463,10 +466,26 @@ impl ExportWindow {
                 .gap_1p5()
                 .child(eyebrow("Show", cx))
                 .child(toggle("names", "Names and labels", c.labels, cx, Self::pick(cx, |c, v| c.labels = v)))
+                .when(!c.labels, |el| {
+                    el.child(quiet("What you wrote on the drawing yourself stays: notes and zone names.", cx))
+                })
                 .children(self.address_option(cx))
                 .child(toggle("risks", "Weak points", c.risks, cx, Self::pick(cx, |c, v| c.risks = v)))
                 .into_any_element(),
         );
+    }
+
+    /// Says that these switches are about the drawings alone, where lists beside them have everything.
+    fn lists_have_all(&self) -> Option<&'static str> {
+        match self.choices.kind {
+            Kind::Package => Some(
+                "These are about the drawings. The lists, the documents and the project file have names, addresses and all gear either way. The racks and the services are drawn with all gear.",
+            ),
+            Kind::Documentation => {
+                Some("These are about the drawing. The lists have names, addresses and all gear either way.")
+            }
+            _ => None,
+        }
     }
 
     /// The switch for addresses, where a device has one. What was chosen is remembered.

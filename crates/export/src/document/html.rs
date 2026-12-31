@@ -164,14 +164,16 @@ pub(super) fn write(outline: &Outline, document: &Document, options: &DiagramOpt
     let mut drawn = String::new();
     let mut used = Used::default();
     let (drawing, label) = if only_racks {
-        let options = crate::racks::ElevationOptions::default();
+        let options = crate::racks::ElevationOptions { names: options.labels, ..Default::default() };
         (
             crate::racks::plain_elevation(document, nexmap_rack::schedules::Scope::All, &options),
             "Rack drawing",
         )
     } else {
         let ground = options.ground.or(Some(WHITE));
-        (diagram::scene(document, &DiagramOptions { ground, ..options.clone() }).drawing, "Network diagram")
+        let options = DiagramOptions { ground, ..options.clone() };
+        let (document, options) = &crate::bare::drawn(document, &options);
+        (diagram::scene(document, options).drawing, "Network diagram")
     };
     // All of it on one page comes first, for whoever has never seen the design.
     if !only_racks && options.labels && !document.devices.is_empty() {

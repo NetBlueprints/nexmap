@@ -269,7 +269,11 @@ pub(super) fn title_block(
         items.push(Item::Text(value.fit(room - 20.)));
     };
     let name = names::short(&document.project.name, 80);
-    let name = if name.is_empty() { "Untitled".to_owned() } else { name };
+    let name = match (name.is_empty(), options.labels) {
+        (false, _) => name,
+        (true, true) => "Untitled".to_owned(),
+        (true, false) => "Without names".to_owned(),
+    };
     let author = names::short(&options.author, 80);
     let signed = if author.is_empty() { 0. } else { 132. };
     cell(x, y, "Network diagram", name, 15., TITLE_WIDTH - signed);

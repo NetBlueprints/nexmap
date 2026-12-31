@@ -21,8 +21,8 @@ use crate::{
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PackageOptions {
-    /// How the diagram is drawn. Its scope is ignored: a package is always the
-    /// whole project.
+    /// How the diagram is drawn, and whether any drawing says names. Its scope is ignored: a
+    /// package is always the whole project.
     pub diagram: DiagramOptions,
     /// Pixels to a unit of the drawing in the PNG.
     pub scale: f64,
@@ -123,7 +123,7 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
         notes.extend(export.notes);
         files.push((name.to_owned(), export.bytes));
     };
-    // A diagram without names does not say whose it is either, as when it is saved alone.
+    // A drawing without names does not say whose it is either, as when it is saved alone.
     let unsigned = (!diagram.labels && document.has_logo()).then(|| document.without_logo());
     let drawn = unsigned.as_ref().unwrap_or(document);
     let page = Page { paper: options.paper, landscape: true };
@@ -167,14 +167,15 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
     }
     if !document.services.is_empty() {
         let plan = PlanOptions {
+            names: diagram.labels,
             paper: options.paper,
             date: diagram.date.clone(),
             author: diagram.author.clone(),
             ..PlanOptions::default()
         };
         add("services.csv", services::table(document));
-        add("services.svg", services::svg(document, &plan));
-        add("services.pdf", services::pdf(document, &plan));
+        add("services.svg", services::svg(drawn, &plan));
+        add("services.pdf", services::pdf(drawn, &plan));
     }
     if !document.invariants.is_empty() || !document.custom_rules.is_empty() {
         add("rules.csv", csv::rules(document));
@@ -186,7 +187,8 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
             "racks/install-packet.pdf",
             racks::install_packet(document, all, options.paper, diagram.stamp(), options.unit),
         );
-        add("racks/elevation.svg", racks::elevation_svg(document, all, &racks::ElevationOptions::default()));
+        let elevation = racks::ElevationOptions { names: diagram.labels, ..Default::default() };
+        add("racks/elevation.svg", racks::elevation_svg(drawn, all, &elevation));
         add("racks/cables.csv", csv::cable_schedule(document, all, options.unit));
         if document.racks.iter().any(|r| r.location_id.is_some()) {
             add("racks/rooms.csv", csv::areas(document));
