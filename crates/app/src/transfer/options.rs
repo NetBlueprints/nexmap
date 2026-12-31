@@ -560,6 +560,11 @@ impl ExportWindow {
             .children(switches)
             .when(!all.is_empty(), |el| {
                 el.child(quiet(format!("{} columns in the file: {all}.", headings.len()), cx))
+            })
+            // Two columns say where something is, and only one of them holds.
+            .when(self.choices.kind == Kind::Inventory, |el| {
+                let words = "Where a device stands is in the column place. The column location has the words that somebody typed, which can be older.";
+                el.child(quiet(words, cx))
             });
         out.push(field("Columns", own, cx).into_any_element());
     }
@@ -862,10 +867,14 @@ impl ExportWindow {
         let racks = here.iter().filter(|s| s.what.kind == SpotKind::Rack).count();
         let stands: HashSet<&Id> =
             here.iter().filter(|s| s.what.kind == SpotKind::Device).map(|s| &s.what.id).collect();
-        let gone = here.iter().filter(|s| !self.is_wanted(&s.what)).count();
+        let without = |rack: bool| {
+            let own = here.iter().filter(|s| (s.what.kind == SpotKind::Rack) == rack);
+            own.filter(|s| !self.is_wanted(&s.what)).count()
+        };
+        let gone = (without(false), without(true));
         let (which, menu) = self.only_option(&stands, racks, cx);
         out.extend(menu);
-        if self.floors_as_last && gone > 0 {
+        if self.floors_as_last && gone != (0, 0) {
             out.insert(top, self.as_last_time(&which, gone, cx));
         }
         let choose = Self::pick(cx, |c, v| c.floor_racks = v);
@@ -900,7 +909,7 @@ impl ExportWindow {
                     el.child(remark(Tone::Warning, words, cx))
                 }
             })
-            .when(pictures && c.floor_picture && gone > 0, |el| {
+            .when(pictures && c.floor_picture && gone != (0, 0), |el| {
                 let words = quiet("What is drawn in the plan itself stays.", cx);
                 el.child(div().debug_selector(|| "drawn-stays".into()).child(words))
             });
@@ -963,7 +972,7 @@ impl ExportWindow {
 
     /// Says that a choice of the last time still holds, before a floor goes to somebody who needs all
     /// of it, with one click for that.
-    fn as_last_time(&self, which: &str, gone: usize, cx: &Context<Self>) -> AnyElement {
+    fn as_last_time(&self, which: &str, gone: (usize, usize), cx: &Context<Self>) -> AnyElement {
         let all = Self::pick(cx, |c, ()| {
             c.floor_leave_out.clear();
             c.floor_racks = true;
@@ -1519,9 +1528,15 @@ fn rack_gear_name(design: &Document) -> &'static str {
     if design.racks.is_empty() { "Gear made for racks" } else { "Rack-only gear" }
 }
 
-/// What a floor has from the last time it went out.
-fn last_time_words(which: &str, gone: usize, choices: &Choices) -> String {
-    let gone = count(gone, "thing is left out", "things are left out");
+/// What a floor has from the last time it went out. `gone` is how many devices and racks are left out.
+fn last_time_words(which: &str, gone: (usize, usize), choices: &Choices) -> String {
+    let gone = match gone {
+        (n, 0) => count(n, "device is left out", "devices are left out"),
+        (0, n) => count(n, "rack is left out", "racks are left out"),
+        (a, b) => {
+            format!("{} and {} are left out", count(a, "device", "devices"), count(b, "rack", "racks"))
+        }
+    };
     let ratio = choices.floor_ratio.map(|r| floors::say_ratio(r, choices.unit));
     let scale = ratio.map(|r| format!(" The scale is {r}.")).unwrap_or_default();
     format!("{which}, as last time. {gone}.{scale}")
@@ -1549,10 +1564,15 @@ mod tests {
 
     #[test]
     fn what_is_as_the_last_time_has_the_scale_too() {
-        let said =
-            |floor_ratio| last_time_words("No cameras", 2, &Choices { floor_ratio, ..Choices::default() });
-        assert_eq!(said(None), "No cameras, as last time. 2 things are left out.");
-        assert_eq!(said(Some(200)), "No cameras, as last time. 2 things are left out. The scale is 1:200.");
+        let said = |gone, floor_ratio| {
+            last_time_words("No cameras", gone, &Choices { floor_ratio, ..Choices::default() })
+        };
+        assert_eq!(said((2, 0), None), "No cameras, as last time. 2 devices are left out.");
+        assert_eq!(said((27, 1), None), "No cameras, as last time. 27 devices and 1 rack are left out.");
+        assert_eq!(
+            said((0, 1), Some(200)),
+            "No cameras, as last time. 1 rack is left out. The scale is 1:200."
+        );
     }
 
     #[test]

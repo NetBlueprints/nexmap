@@ -1133,6 +1133,11 @@ impl RackDesigner {
     }
 
     pub(super) fn disarm(&mut self, cx: &mut Context<Self>) {
+        // What to do next with the cable goes with it.
+        let next = self.next_words().map(|words| format!("{words}."));
+        if next.is_some_and(|next| self.notice.as_ref().is_some_and(|n| n.text.as_ref() == next)) {
+            self.notice = None;
+        }
         self.moving = None;
         if self.placing.take().is_some() | self.cable_from.take().is_some() {
             cx.notify();

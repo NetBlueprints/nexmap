@@ -130,21 +130,24 @@ impl Health {
     pub fn new(gear: &[&Device], budget: &RackBudget, power: &RackPower, cables: Cables) -> Self {
         let part = |part, (score, note): (f64, String)| PartScore { part, score, note };
         let mut parts = vec![part(Part::Capacity, capacity(budget))];
-        if power.weighed {
-            parts.push(part(Part::Redundancy, redundancy(gear, power)));
+        // What fails is a question of what is there today.
+        let today = power.today();
+        let weighed = power.weighed && today.weighed;
+        if weighed {
+            parts.push(part(Part::Redundancy, redundancy(gear, today)));
         }
         parts.push(part(Part::Cabling, cabling(cables)));
         let faultless = parts.iter().all(|p| p.score >= 1.);
         let score = if faultless { 1. } else { parts.iter().map(|p| p.score).sum::<f64>() / 3. };
         // What is dark takes from the whole, so that every device with power again is seen.
         let dark = power.dark_now().len();
-        let score = score * (1. - DARK * (dark as f64 / power.powered().max(1) as f64).min(1.));
+        let score = score * (1. - DARK * (dark as f64 / today.powered().max(dark).max(1) as f64).min(1.));
         Self {
-            score: power.weighed.then(|| whole(score)),
+            score: weighed.then(|| whole(score)),
             dark: (dark > 0).then(|| no_power(dark)),
             parts,
             untagged: untagged(gear),
-            open_feed: power.undrawn_feed().filter(|_| power.weighed).map(|(feed, cords)| {
+            open_feed: power.undrawn_feed().filter(|_| weighed).map(|(feed, cords)| {
                 let count = if cords == 1 {
                     "The one there counts".into()
                 } else {
@@ -152,13 +155,13 @@ impl Health {
                 };
                 format!("No cord is drawn on feed {feed} yet. {count} as plugged in.")
             }),
-            unsure: doubts(gear, power).filter(|_| power.weighed),
+            unsure: doubts(gear, power).filter(|_| weighed),
         }
     }
 }
 
 /// Said in place of a score.
-pub const NOT_WEIGHED: &str = "Not weighed yet: no power strip is in this rack.";
+pub const NOT_WEIGHED: &str = "Not weighed yet: no power strip is in use in this rack.";
 
 /// How much of the score goes when everything in the rack is without power.
 const DARK: f64 = 0.5;

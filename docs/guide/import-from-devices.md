@@ -27,7 +27,7 @@ You can paste several commands, and several devices, in one go. A saved session 
 | Hosts and their addresses | `show ip arp`, or `arp -a` on a computer |
 | All of it | `show running-config` |
 
-The layouts it knows best are those of Cisco IOS, IOS-XE and NX-OS, and Arista EOS. From a configuration it takes the host name, VLANs, and the description, address, speed, mode and VLANs of each port, with the voice VLAN and those a trunk allows. A trunk that names none carries all of them, and NexMap leaves its VLANs open.
+The layouts it knows best are those of Cisco IOS, IOS-XE and NX-OS, and Arista EOS. From a configuration it takes the host name, VLANs, and the description, address, speed, mode and VLANs of each port, with the voice VLAN and those a trunk allows. A trunk that names none carries all of them, and NexMap leaves its VLANs open. That a port is a trunk is kept with its link. If there is no link at that port yet, NexMap says so: bring in the neighbours, then paste the configuration again.
 
 > [!TIP]
 > Turn off paging first, such as with `terminal length 0`. Otherwise the output has gaps. Left-over `--More--` marks do no harm.

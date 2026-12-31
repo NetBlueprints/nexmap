@@ -56,14 +56,15 @@ pub fn analyse(document: &Document, focus: Focus) -> Analysis {
     let comparison = compare(&fleet, circuits);
     let lanes = Lanes::new(&fleet);
     let counts = CableCounts::new(&fleet, &cabling, &comparison);
-    let leads = crate::power::leads(document);
+    let power = crate::power::of_racks(document);
 
     let racks: Vec<RackReport> = fleet
         .racks()
         .iter()
-        .map(|rack| {
+        .zip(power)
+        .map(|(rack, power)| {
             let gear = fleet.gear_in(rack.id.as_str());
-            let (budget, power) = (rack_budget(rack, gear), RackPower::with_leads(rack, gear, &leads));
+            let budget = rack_budget(rack, gear);
             let health = Health::new(gear, &budget, &power, counts.of(&rack.id));
             RackReport { rack: rack.id.clone(), budget, power, health }
         })
@@ -77,12 +78,7 @@ pub fn analyse(document: &Document, focus: Focus) -> Analysis {
 /// The gear that has no power even now, rack by rack. It is the same that the score and the test
 /// of a feed find, for whoever does not look at the racks.
 pub fn without_power(document: &Document) -> Vec<Id> {
-    let (fleet, leads) = (Fleet::new(document), crate::power::leads(document));
-    let dark = fleet.racks().iter().flat_map(|rack| {
-        let power = RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads);
-        power.dark_now()
-    });
-    dark.collect()
+    crate::power::of_racks(document).iter().flat_map(RackPower::dark_now).collect()
 }
 
 /// What there is to say about the cables of each rack. A run or a link between two racks

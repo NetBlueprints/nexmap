@@ -53,7 +53,7 @@ A VLAN field of a cable stays if it holds only numbers with commas and ranges, s
 
 **Keep makers and models** is on at first, because a vendor may need them. What is built in, such as disks and memory, goes along too: its kind, how many there are, and its size. They also say which known faults your gear has. Turn it off for a public place.
 
-Anything can be written in these fields, such as "NAS (Anna)". So only names that NexMap has in its own lists stay by themselves. The others are listed under **Words about your gear**, each with a switch that is off. If one seems to hold an address, a serial number or a name, NexMap may say so, but it does not find everything. Read the list yourself, and switch on only what others may see.
+Anything can be written in these fields, such as "NAS (Anna)". So only names that NexMap has in its own lists stay by themselves. The others are listed under **Words about your gear**, each with a switch that is off. If one seems to hold an address, a serial or circuit number, or the name of a person, a device or a place, NexMap may say so, but it does not find everything. Read the list yourself, and switch on only what others may see.
 
 Under **Show**, each kind of thing has a switch, and what is on is in the copy. **Cameras** is always there if you have some. They are in the copy until you switch them off, and the window says how many. **More kinds** shows the rest if there are many. Kinds that are off are gone from everything in the file: the diagram, the racks, the cables, what runs on them, and the floors if those are in it. Their VLAN number and range stay, without a name. The window says how many. A camera that is drawn on the picture of a floor stays there, so leave that picture out as well.
 

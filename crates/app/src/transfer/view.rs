@@ -812,11 +812,14 @@ impl ExportWindow {
         let replaced = vec![
             "The project's name".to_owned(),
             "Names of devices, racks, places and zones".to_owned(),
+            "Names of ports that say more than which one it is, such as \u{201c}Till Anna\u{201d}: they become \u{201c}port 3\u{201d}".to_owned(),
             "Every address, its last number too (in a small range it can come out the same), also as the name of a port. What shared a subnet still does"
                 .to_owned(),
         ];
-        let mut stays =
-            vec!["The layout and the cabling".to_owned(), "Port names, VLAN numbers and speeds".to_owned()];
+        let mut stays = vec![
+            "The layout and the cabling".to_owned(),
+            "Usual port names, VLAN numbers and speeds".to_owned(),
+        ];
         if self.choices.keep_hardware {
             stays.push("Makers and models that NexMap knows, and what kinds of parts are built in".into());
         }

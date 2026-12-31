@@ -25,10 +25,10 @@ use nexmap_plan::{
     sites::{Level, split},
 };
 use nexmap_rack::{
-    Feed, Fleet,
+    Feed,
     cabling::used_ports,
     joining::link_ports,
-    power::{RackPower, leads},
+    power::{RackPower, of_racks},
 };
 
 use crate::{Change, Line, Tried, Trouble, network::LEAST_KEPT, words};
@@ -137,12 +137,8 @@ pub(crate) fn unpowered(power: &RackPower) -> HashSet<Id> {
 
 /// The power of every rack in a design.
 fn powered(document: &Document) -> Vec<Powered> {
-    let (fleet, leads) = (Fleet::new(document), leads(document));
-    let of = |rack: &&nexmap_model::Rack| {
-        let power = RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads);
-        Powered { rack: rack.id.clone(), dark: dark(&power), power }
-    };
-    fleet.racks().iter().map(of).collect()
+    let of = |power: RackPower| Powered { rack: power.rack.clone(), dark: dark(&power), power };
+    of_racks(document).into_iter().map(of).collect()
 }
 
 /// Everything that is dark in the racks when each feed fails, also what has no power today.

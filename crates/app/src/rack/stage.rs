@@ -1275,7 +1275,7 @@ impl RackDesigner {
         let (feed, _) = self.failure?;
         let failure = &self.work.as_ref()?.analysis.failures[usize::from(feed == nexmap_rack::Feed::B)];
         let words = without_heading(&failure.summary());
-        Some(match failure.not_in_use.words() {
+        Some(match failure.not_in_use() {
             Some(counted) => format!("{words}. {counted}"),
             None => words,
         })
@@ -1535,7 +1535,7 @@ impl RackDesigner {
                     let rack = device.rack_id.as_ref().and_then(|r| work.analysis.rack(r.as_str()));
                     if let Some((rack, fate)) = rack.and_then(|r| Some((r, r.power.fate(id, failure)?))) {
                         facts.push(fate.text);
-                        facts.extend(rack.power.not_in_use.words());
+                        facts.extend(rack.power.not_in_use_words());
                     }
                 }
                 (device.name.clone(), facts)

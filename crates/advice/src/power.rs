@@ -12,12 +12,12 @@ use nexmap_engine::{
     fit::{Connector, Flow, connector},
     topology::display_name,
 };
-use nexmap_model::{Device, Document, Id, PartKind};
+use nexmap_model::{Device, Id, PartKind};
 use nexmap_rack::{
     Feed,
-    gear::{feed_of_source, feeds_of, has_slot, is_pdu, is_rack_ups, is_transfer_switch, needs_power_cord},
+    gear::{feed_of_source, feeds_of, is_pdu, is_rack_ups, is_transfer_switch, needs_power_cord},
     parts::supplies_of,
-    power::{RackPower, leads},
+    power::of_rack,
 };
 
 use crate::{
@@ -75,7 +75,7 @@ fn wake(sums: &Sums, at: usize, found: &mut Vec<Tried>) -> Vec<Feed> {
         let change = Change::Strip { rack: rack.rack.clone(), feed, devices: Vec::new() };
         let mut document = sums.document.clone();
         change.apply(&mut document, LengthUnit::default());
-        let Some(power) = power_of(&document, &rack.rack) else { continue };
+        let Some(power) = of_rack(&document, &rack.rack) else { continue };
         let (left, dark) = (unpowered(&power), dark(&power));
         // It has to stay on when the other feed fails, or a strip that trips would be no answer.
         let falls = &dark[feed.other() as usize];
@@ -136,7 +136,7 @@ fn in_rack(sums: &Sums, at: usize, woken: &[Feed], found: &mut Vec<Tried>) {
     let gain = |change: &Change| {
         let mut document = sums.document.clone();
         change.apply(&mut document, LengthUnit::default());
-        let power = power_of(&document, &rack.rack)?;
+        let power = of_rack(&document, &rack.rack)?;
         // Gear that lost its power altogether does not go dark any more, and is no better.
         if !unpowered(&power).is_subset(&sums.unpowered) {
             return None;
@@ -263,12 +263,4 @@ pub(crate) fn without_another_feed(sums: &Sums) -> usize {
         Feed::BOTH.into_iter().filter(|f| !has_feed(sums, at, *f)).map(waits).sum::<usize>()
     };
     racks.filter(|(_, rack)| rack.power.strips.is_empty()).map(of).sum()
-}
-
-fn power_of(document: &Document, rack: &Id) -> Option<RackPower> {
-    let own = document.racks.get(rack.as_str())?;
-    // What [`nexmap_rack::Fleet`] has for one rack, without going through all the others.
-    let gear: Vec<&Device> =
-        document.devices.iter().filter(|d| has_slot(d) && d.rack_id.as_ref() == Some(rack)).collect();
-    Some(RackPower::with_leads(own, &gear, &leads(document)))
 }

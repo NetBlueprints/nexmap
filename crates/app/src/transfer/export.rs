@@ -184,6 +184,7 @@ pub struct ExportWindow {
     pub(super) own: Vec<Entity<InputState>>,
     pub(super) focus: FocusHandle,
     rail: FocusHandle,
+    rail_scroll: ScrollHandle,
     pub(super) sheet_focus: FocusHandle,
     pub(super) list: UniformListScrollHandle,
     pub(super) lines: UniformListScrollHandle,
@@ -293,6 +294,7 @@ impl ExportWindow {
             own: Vec::new(),
             focus: cx.focus_handle(),
             rail: cx.focus_handle().tab_stop(true),
+            rail_scroll: ScrollHandle::new(),
             sheet_focus: cx.focus_handle().tab_stop(true),
             list: UniformListScrollHandle::new(),
             lines: UniformListScrollHandle::new(),
@@ -521,6 +523,11 @@ impl ExportWindow {
             self.over = None;
             // Whoever kept them in one kind of file has not said so for another.
             self.set(cx, |c| (c.kind, c.keep_secrets) = (kind, false));
+            // A button on another page leads to one that may be out of sight in the list. The mark is
+            // the first in it.
+            if let Some(at) = GROUPS.iter().position(|(_, kinds)| kinds.contains(&kind)) {
+                self.rail_scroll.scroll_to_item(at + 1);
+            }
         }
     }
 
@@ -729,8 +736,13 @@ impl ExportWindow {
     }
 
     /// Moves along the list of kinds.
+    /// Whether a kind is in the list: also the one that is shown, wherever somebody came from.
+    fn is_listed(&self, kind: Kind) -> bool {
+        kind == self.choices.kind || kind.is_for(&self.design)
+    }
+
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
-        let all: Vec<Kind> = Kind::all().filter(|k| k.is_for(&self.design)).collect();
+        let all: Vec<Kind> = Kind::all().filter(|k| self.is_listed(*k)).collect();
         let here = all.iter().position(|k| *k == self.choices.kind).unwrap_or(0);
         self.choose(all[here.saturating_add_signed(by).min(all.len() - 1)], cx);
     }
@@ -838,6 +850,7 @@ impl ExportWindow {
             let on = kind == self.choices.kind;
             div()
                 .id(key("export", kind.name()))
+                .debug_selector(move || format!("export-row-{}", kind.name()))
                 .relative()
                 .child(crate::tour::mark(format!("export-{}", kind.name())))
                 .role(Role::Tab)
@@ -873,7 +886,7 @@ impl ExportWindow {
                 .flex_col()
                 .gap(px(1.))
                 .child(div().px_2().pt_3().pb_1().child(eyebrow(*name, cx)))
-                .children(kinds.iter().filter(|kind| kind.is_for(&self.design)).map(|kind| row(*kind)))
+                .children(kinds.iter().filter(|kind| self.is_listed(**kind)).map(|kind| row(*kind)))
         });
         let (state, tone) = match self.protected {
             Some(true) => ("Password on", Tone::Good),
@@ -898,6 +911,7 @@ impl ExportWindow {
                     .px_2()
                     .pb_3()
                     .overflow_y_scroll()
+                    .track_scroll(&self.rail_scroll)
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                         let by = match event.keystroke.key.as_str() {
                             "up" => -1,

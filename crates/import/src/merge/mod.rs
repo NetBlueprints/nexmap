@@ -24,7 +24,7 @@ use crate::{
     text::Notes,
 };
 use devices::{Landing, lay_out, plan_existing, plan_new, plan_vlans};
-use links::plan_links;
+use links::{plan_links, plan_trunks};
 
 /// One device that command output talks about.
 #[derive(Clone, Debug)]
@@ -388,6 +388,7 @@ impl Output {
         let mut landings: HashMap<&Id, Landing> = HashMap::new();
         let mut taken: HashSet<&Id> = HashSet::new();
         let mut used = Vec::new();
+        let mut said = Vec::new();
         for (pasted, found) in self.devices.iter().zip(&matches) {
             let landing = match &found.target {
                 Target::LeaveOut => {
@@ -412,6 +413,9 @@ impl Output {
                 Target::New => plan_new(pasted, &mut plan.changes),
             };
             used.push(pasted);
+            if let Some(facts) = pasted.facts.as_ref().filter(|_| !landing.trunks.is_empty()) {
+                said.push((landing.id.clone(), landing.name.clone(), facts));
+            }
             if let Some(seen) = &pasted.seen {
                 landings.insert(&seen.id, landing);
             }
@@ -419,6 +423,7 @@ impl Output {
         lay_out(&mut plan.changes);
         plan_vlans(&used, document, &mut plan.changes);
         plan_links(&self.links, &mut landings, document, &mut plan.changes);
+        plan_trunks(&said, document, &mut plan);
         plan
     }
 }

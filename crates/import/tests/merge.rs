@@ -369,6 +369,34 @@ fn a_trunk_port_makes_a_trunk_link_and_no_access_vlan() {
     assert_eq!(port(named(&doc, "sw1"), "Gi1/0/24").vlan, None);
 }
 
+/// The configuration and the neighbours in two pastes, in either order.
+#[test]
+fn a_trunk_is_kept_when_a_switch_is_pasted_in_two_parts() {
+    let config = |held: &str| {
+        format!("hostname sw1\ninterface GigabitEthernet1/0/24\n switchport mode trunk\n{held}end\n")
+    };
+    let run = |text: &str, document: &Document| {
+        let preview = read_text(text, document).unwrap();
+        let mut after = document.clone();
+        preview.apply(&mut after);
+        (after, preview.left_out.join("\n"))
+    };
+    let modes = |d: &Document| d.links.iter().map(|l| l.mode.clone()).collect::<Vec<_>>();
+
+    let (linked, _) = run(CDP, &Document::new("d"));
+    assert_eq!(modes(&linked), [None]);
+    let (after, left_out) = run(&config(""), &linked);
+    assert_eq!((modes(&after), left_out.as_str()), (vec![Some(LinkMode::Trunk)], ""));
+    assert!(read_text(&config(""), &after).unwrap().changes.is_empty());
+
+    // Its VLANs are on the port, so the link knows. Without them it is said that this is left out.
+    let (alone, left_out) = run(&config(""), &Document::new("d"));
+    assert!(left_out.contains("sw1: Gi1/0/24 is a trunk."), "{left_out}");
+    assert_eq!(modes(&run(CDP, &alone).0), [None]);
+    let (alone, _) = run(&config(" switchport trunk allowed vlan 10,20\n"), &Document::new("d"));
+    assert_eq!(modes(&run(CDP, &alone).0), [Some(LinkMode::Trunk)]);
+}
+
 #[test]
 fn an_arp_table_and_a_mac_table_find_the_port_a_host_is_on() {
     let paste = "core#show ip arp

@@ -45,6 +45,10 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Number many cables at once** by a pattern such as `{panel}-{port}`. You see every label before it is written, and which
   would be there twice. Cables that have a label keep it, unless you tick them.
 - **Estimate many lengths anew** after a clean-up. Lengths that somebody typed are named and stay, unless you tick them.
+- **The test of a feed goes by what is in use.** What is planned or out of use is left out, and it says how many. The score,
+  the suggestions and **What helps most** go by the same. Loads, watts and weight still count what is planned.
+- **A strip that trips takes along what is in it through a transfer switch**, in the test of a feed too. A strip that has
+  too much on it already is no longer said to trip because of a feed that nothing hangs on.
 - **Choose several cables** in the list or in the racks with Ctrl or Shift, to change or delete them together.
 - **Prices, stock and buying notes stay with you.** The handoff package leaves them out unless you switch them on, and a
   copied change log leaves out prices.
@@ -73,6 +77,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Change where devices are in a spreadsheet**: export the list of devices, change its column `place`, and bring it in
   again. You see where each one was and where it goes, and nothing moves unless you tick it.
 - **The voice VLAN and the VLANs of a trunk** are read from the configuration of a switch.
+- **A trunk is kept when you paste a switch in two parts**, first its neighbours and then its configuration. Where there is
+  no link at a trunk port yet, NexMap says that this was left out, and when to paste it again.
 - **Choose the sheet** of a workbook, or a second table further down on it. A cell that spans several rows counts for each.
 
 ### And more
@@ -83,6 +89,9 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **A cable to a phone in another room counts as one that leaves the room**, in **Cables out** and in the list **Between
   rooms**, and the list of cables names the room of the phone. Until now only cables from rack to rack did.
 - **A safe copy says when the last one had the floor plans** and this one does not, and what a floor without rooms shows.
+- **A safe copy warns of more in the words about your gear**: names of your devices, racks and places, and circuit numbers
+  by their right name. It says that names of ports that say more than which one it is become "port 3".
+- **The export window says which column of the list of devices holds**: `place`, and not the older words in `location`.
 - **An exported floor says the scale it still has from the last time.** That a photo may be off is easier to read on paper.
 - **A project you have clicked has an Open button** right where it is, besides the one at the bottom.
 - **Gear that is cabled in a rack and has no link on the diagram** has a button in its details that draws it.

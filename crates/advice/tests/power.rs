@@ -285,7 +285,10 @@ fn agree(document: &Document, what: &str) {
             for (feed, failure) in Feed::BOTH.into_iter().zip(&all.failures) {
                 let goes = !both && !report.power.is_open() && !on[feed.other() as usize];
                 let goes = goes && (on[feed as usize] || dark.contains(&device.id));
-                assert_eq!(failure.dark.contains_key(&device.id), goes, "{what}: {}", device.name);
+                // It also goes where the strip it is plugged into trips.
+                let taken = !goes && failure.dark.get(&device.id) == Some(&DarkReason::StripTrips);
+                assert!(!taken || !failure.tripped.is_empty(), "{what}: {}", device.name);
+                assert_eq!(failure.dark.contains_key(&device.id), goes || taken, "{what}: {}", device.name);
                 let fate = report.power.fate(&device.id, failure).unwrap();
                 assert!(!goes || fate.loses_power, "{what}: {} {}", device.name, fate.text);
                 assert!(!goes || report.health.score != Some(100), "{what}: the score");
@@ -371,6 +374,7 @@ fn agree(document: &Document, what: &str) {
                     && (is_pdu(d) && !is_transfer_switch(d) || is_rack_ups(d))
                     && feed_of_source(d) == feed
             };
+            let failures = &all.failures;
             let recorded = leads(document);
             let switched = |d: &nexmap_model::Device| {
                 let inputs = recorded.inputs_of(&d.id);
@@ -378,6 +382,12 @@ fn agree(document: &Document, what: &str) {
             };
             let all: Vec<_> = document.devices.iter().filter(gives).collect();
             let is_known = !all.is_empty() && all.iter().all(|d| switched(d));
+            // With nothing on this feed the other one has it all already, and a strip that trips then is
+            // on nobody's sheet as this feed.
+            let trips = all.is_empty() && !failures[feed as usize].tripped.is_empty();
+            if goes > 0 && trips {
+                continue;
+            }
             assert!(goes == 0 || is_known, "{what}: nothing on the sheet about feed {feed}, {goes} go dark");
             let is_one = |t: usize| all.iter().any(|d| facts.design.things[t].key.device() == Some(&d.id));
             let told = tolls.all.iter().any(|t| is_one(t.thing) && t.how.dark >= goes);
@@ -389,13 +399,10 @@ fn agree(document: &Document, what: &str) {
         // Where nothing is on a feed it says that, and not that all of it has the other one.
         let nothing = both && said.fine.contains("Nothing hangs on it yet");
         let is_well = both && goes == 0 && open.is_empty() && dark.is_empty();
-        // What is in a transfer switch goes down with the strip that this makes trip, which the racks
-        // do not follow. Of that only the sheet knows.
-        let trips = !all.failures[feed as usize].tripped.is_empty() && said.dark > 0;
-        if let Some(asked) = said_of(&facts, said).filter(|_| trips && goes == 0) {
+        if let Some(asked) = said_of(&facts, said) {
             assert_eq!(said.dark, asked, "{what}: feed {feed} beside the Plan");
         }
-        assert_eq!(well || nothing, is_well && !trips, "{what}: {}", said.fine);
+        assert_eq!(well || nothing, is_well, "{what}: {} {feed} {goes} {:?}", said.fine, all.failures);
         // A transfer switch with one inlet hangs on the feed of that one, as far as anybody has said,
         // and with nothing on it, it is no more than a strip that nothing is on.
         let on = |p: &nexmap_rack::power::RackPower| {

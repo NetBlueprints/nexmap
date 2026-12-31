@@ -538,7 +538,7 @@ fn the_feed_test_keeps_between_the_panels(cx: &mut TestAppContext) {
     }
 }
 
-/// What the test of a feed counts and is not in use is said with the answer, flat and in 3D, and in the
+/// What the test of a feed leaves out is said with the answer, flat and in 3D, and in the
 /// details of what is chosen. The longer line still leaves the button in sight.
 #[gpui_kit::test]
 fn the_feed_test_says_what_is_not_in_use(cx: &mut TestAppContext) {
@@ -560,8 +560,8 @@ fn the_feed_test_says_what_is_not_in_use(cx: &mut TestAppContext) {
             let said = view.read_with(cx, |v, _| v.feed_words()).unwrap();
             let want = match status {
                 None => None,
-                Some(Planned) => Some(". 1 planned device counts here as if it were in use."),
-                Some(_) => Some(". 1 device that is out of use counts here as if it were in use."),
+                Some(Planned) => Some(". 1 planned device is not counted."),
+                Some(_) => Some(". 1 device that is out of use is not counted."),
             };
             match want {
                 Some(want) => assert!(said.ends_with(want), "{said}"),

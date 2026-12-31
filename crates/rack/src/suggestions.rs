@@ -798,7 +798,7 @@ fn feeds(list: &mut List, fleet: &Fleet, reports: &[RackReport]) {
     // The score beside it is of one rack, and this is of all of them, so it says how many.
     let (mut single_in, mut few_in) = (BTreeSet::new(), BTreeSet::new());
     for (i, report) in reports.iter().enumerate() {
-        let full = report.power.full_switches();
+        let full = report.power.today().full_switches();
         let mut without: Vec<Id> = Vec::new();
         for (device, reason) in report.power.at_risk() {
             // It would be in the switch, if that had an outlet left.
@@ -829,6 +829,19 @@ fn feeds(list: &mut List, fleet: &Fleet, reports: &[RackReport]) {
             );
             (s.count, s.rack, s.objects) = (without.len(), Some(report.rack.clone()), without);
         }
+    }
+    let waiting: Vec<Id> = reports.iter().flat_map(|r| r.power.until_built()).collect();
+    if !waiting.is_empty() {
+        let hangs = if waiting.len() == 1 { "hangs" } else { "hang" };
+        let s = list.add(
+            Severity::Warn,
+            Topic::Power,
+            "not-in-use".into(),
+            format!("{} {hangs} on power that is not in use", plural(waiting.len(), "device")),
+            "What is planned or out of use gives no power. Until it is in use, this gear is off, or a failure can stop it.".into(),
+            format!("Plug {} into something that is in use", called(fleet, &waiting, "devices")),
+        );
+        (s.count, s.objects) = (waiting.len(), waiting);
     }
     let several = reports.len() > 1;
     let of = |n: usize, racks: &BTreeSet<usize>| match (racks.len(), racks.first()) {

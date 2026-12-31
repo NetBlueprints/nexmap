@@ -1502,6 +1502,11 @@ fn a_package_with_a_password_says_first_that_whole_pages_go_along(cx: &mut TestA
     assert!(said.bottom() < save.top(), "{said:?} and {save:?}");
     click(cx, "package-safe-copy");
     assert_eq!(bench.exporting(cx).read_with(cx, |v, _| v.choices().kind), Kind::SafeCopy);
+    // The list at the left goes there too, and shows it.
+    settle(cx);
+    let foot = cx.debug_bounds("export-password").unwrap();
+    let row = cx.debug_bounds("export-row-Safe copy").unwrap();
+    assert!(row.bottom() <= foot.top(), "{row:?} and {foot:?}");
 }
 
 /// Takes one file out of a ZIP.

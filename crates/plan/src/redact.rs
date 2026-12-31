@@ -143,6 +143,17 @@ impl Real {
             let words = name.split(|c: char| !c.is_alphanumeric());
             it.owners.extend(words.map(|own| (word(own), "a name")));
         }
+        // A host is known by the first part of its name too.
+        let hosts = doc.devices.iter().flat_map(|d| [Some(&d.name), d.hostname.as_ref()]).flatten();
+        let first = |name: &String| name.split_once('.').map(|(first, _)| first.to_owned());
+        it.owners.extend(
+            hosts
+                .flat_map(|n| [Some(n.clone()), first(n)])
+                .flatten()
+                .map(|n| (word(&n), "the name of a device")),
+        );
+        let places = doc.locations.iter().map(|l| &l.name).chain(doc.racks.iter().map(|r| &r.name));
+        it.owners.extend(places.map(|name| (word(name), "the name of a place")));
         it.owners.retain(|(own, _)| own.chars().count() > 2);
         it
     }
@@ -156,8 +167,10 @@ impl Real {
                     self.add(ip, prefix);
                 }
                 let what = match field {
-                    "serial" | "assetTag" | "circuitId" => Some("a serial number"),
-                    "owner" | "hostname" | "organisation" | "contact" => Some("a name"),
+                    "serial" => Some("a serial number"),
+                    "assetTag" => Some("an asset tag"),
+                    "circuitId" => Some("a circuit number"),
+                    "owner" | "organisation" | "contact" => Some("a name"),
                     _ => None,
                 };
                 self.owners.extend(what.map(|what| (word(text), what)));
@@ -1447,8 +1460,24 @@ mod tests {
     fn what_words_about_gear_hold_is_told_where_it_can_be() {
         let mut doc = Document::new("Harbour House");
         doc.people.insert(Person::new("Anna Field", PersonKind::Person));
+        let layer = doc.layers.at(0).unwrap().id.clone();
+        let switch = Device {
+            name: "Qxcore".into(),
+            hostname: Some("qxhost.example.net".into()),
+            asset_tag: Some("INV-77".into()),
+            ..Device::new(DeviceType::Switch, 0., 0., layer.clone())
+        };
+        let line = Link::new(switch.id.clone(), switch.id.clone(), layer);
+        doc.links.insert(Link { circuit_id: Some("LINE-88".into()), ..line });
+        doc.devices.insert(switch);
+        doc.locations.insert(Location::new("Qxnorth Depot", LocationKind::Site));
         let real = Real::of(&doc);
         for (text, what) in [
+            ("Qxcore Switch", "the name of a device"),
+            ("T7 qxhost", "the name of a device"),
+            ("LaserJet Qxnorth Depot", "the name of a place"),
+            ("Box INV-77", "an asset tag"),
+            ("Router LINE-88", "a circuit number"),
             ("Router (10.1.2.3)", "an address"),
             ("NIC 00-11-22-33-44-55", "an address"),
             ("from it@example.net", "an e-mail address"),

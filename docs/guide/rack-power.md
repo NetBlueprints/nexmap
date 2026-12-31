@@ -14,13 +14,13 @@ What goes dark is marked, and the line at the top counts it, with the reasons. *
 
 A rack that has no power strip yet gives no answer. The line then says how many units are *not known*, whether they have one cord or two. Add a strip, and you know.
 
-The test counts strips, UPS units and gear that are planned or out of use as if they were in use. Where there are some, it says how many right beside the answer, such as **1 planned device counts here as if it were in use.** [Lifelines](what-stops.md) leaves them out, so it can say that something stops where this test says that it stays on.
+The test goes by what is in use. Strips, UPS units and gear that are planned or out of use are left out, and the line says how many: **1 planned device is not counted.** Gear that is plugged into one of them has no power, and NexMap says so. A rack in which nothing is in use yet is tested as it will be, and the line says that too.
 
-The test does not follow one thing with a [transfer switch](#a-transfer-switch). When the switch goes over to a strip that then has too much to carry, the line says that this strip trips, but still counts the gear in the switch as up. That gear loses its power too. Lifelines follows it, so look there if a strip under a transfer switch trips.
+If a strip has too much to carry when the other feed fails, it trips, and all that hangs on it goes dark, also what gets its power through a [transfer switch](#a-transfer-switch) in it.
 
-The score, the loads, the watts and the weight of a rack count planned gear on purpose, because they are for planning: they show whether the rack can take it.
+The loads, the watts and the weight of a rack count planned gear on purpose, because they are for planning: they show whether the rack can take it.
 
-The list of [power strips](#lists) and the install packet say the same sentence above the loads. The CSV file has no place for it: its column `load_if_other_feed_fails` counts planned gear and gear out of use as if it were in use.
+The list of [power strips](#lists) and the install packet say above the loads what they count that is not in use. The CSV file has no place for it: its column `load_if_other_feed_fails` counts planned gear and gear out of use as if it were in use.
 
 ## Say which feed gear is on
 

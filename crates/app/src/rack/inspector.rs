@@ -1487,7 +1487,7 @@ impl RackDesigner {
                 );
             }
         }
-        if let Some(words) = report.power.not_in_use.words().filter(|_| answered) {
+        if let Some(words) = report.power.not_in_use_words().filter(|_| answered) {
             let muted = cx.theme().muted_foreground;
             let words = div().text_xs().text_color(muted).child(words);
             out = out.child(words.debug_selector(|| "rack-not-in-use".into()));

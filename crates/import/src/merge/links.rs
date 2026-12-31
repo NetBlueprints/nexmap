@@ -6,7 +6,10 @@ use nexmap_engine::iface;
 use nexmap_model::{Document, Id, Interface, Link, LinkMode};
 
 use super::devices::{Landing, NEIGHBOUR_OUTPUT};
-use crate::preview::{Change, Edit, Group, LinkValues};
+use crate::{
+    cli::facts::DeviceFacts,
+    preview::{Change, Edit, Group, LinkValues, Plan},
+};
 
 /// A link of the design with the ports at its ends, by key.
 struct Drawn<'a> {
@@ -84,7 +87,9 @@ pub(super) fn plan_links(
             continue;
         }
         let (id_a, id_b) = (a.id.clone(), b.id.clone());
-        let trunk = a.trunks.contains(&port_a) || b.trunks.contains(&port_b);
+        let is_trunk =
+            |end: &Landing, port: &str| end.trunks.contains(port) || is_drawn_trunk(document, &end.id, port);
+        let trunk = is_trunk(a, &port_a) || is_trunk(b, &port_b);
         let needs: Vec<String> = [&a.needs, &b.needs].into_iter().flatten().cloned().collect();
         let (name_a, name_b) = (a.name.clone(), b.name.clone());
 
@@ -189,6 +194,83 @@ pub(super) fn plan_links(
             needs,
             edits,
         });
+    }
+}
+
+/// Whether the design has several VLANs with tags on a port, as a trunk has. A phone has one.
+fn is_drawn_trunk(document: &Document, device: &Id, port: &str) -> bool {
+    let ports = document.devices.get(device.as_str()).into_iter().flat_map(|d| &d.interfaces);
+    ports.filter(|p| p.tagged_vlans.len() > 1).any(|p| iface::key(&p.name) == port)
+}
+
+/// That a port is a trunk is kept with its link. So links that are drawn already are told, and
+/// where there is none yet, that is said.
+pub(super) fn plan_trunks(said: &[(Id, String, &DeviceFacts)], document: &Document, plan: &mut Plan) {
+    let edits = || plan.changes.iter().flat_map(|c| &c.edits);
+    let mut told: HashSet<Id> = edits()
+        .filter_map(|edit| match edit {
+            Edit::SetLink { id, values } if values.trunk => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    let new: Vec<Link> = edits()
+        .filter_map(|edit| match edit {
+            Edit::AddLink(link) => Some(link.as_ref().clone()),
+            _ => None,
+        })
+        .collect();
+    for (device, name, facts) in said {
+        let mut without: Vec<&str> = Vec::new();
+        for port in facts.ports.iter().filter(|p| p.trunk && !iface::is_virtual(&p.name)) {
+            let is_at = |link: &&Link| {
+                let ends = [
+                    (&link.source_id, &link.source_iface_id, &link.source_interface),
+                    (&link.target_id, &link.target_iface_id, &link.target_interface),
+                ];
+                ends.into_iter().any(|(on, id, label)| {
+                    let drawn =
+                        id.as_ref().and_then(|id| document.devices.get(on.as_str())?.interface(id.as_str()));
+                    let text = drawn.map(|p| p.name.as_str()).or(label.as_deref());
+                    on == device && text.is_some_and(|text| iface::key(text) == port.key)
+                })
+            };
+            let have: Vec<&Link> = document.links.iter().filter(is_at).collect();
+            if have.is_empty() && !port.member && !new.iter().any(|link| is_at(&link)) {
+                without.push(&port.name);
+            }
+            for link in have.into_iter().filter(|l| l.mode.is_none()) {
+                if !told.insert(link.id.clone()) {
+                    continue;
+                }
+                let other = if link.source_id == *device { &link.target_id } else { &link.source_id };
+                let other = document.devices.get(other.as_str()).map_or("another device", |d| &d.name);
+                plan.changes.push(Change::new(
+                    format!("trunk|{}", link.id),
+                    Group::New,
+                    "Links",
+                    format!("{name} {} ↔ {other}", port.name),
+                    "trunk".into(),
+                    Edit::SetLink {
+                        id: link.id.clone(),
+                        values: LinkValues { trunk: true, ..LinkValues::default() },
+                    },
+                ));
+            }
+        }
+        let shown = without.iter().take(6).copied().collect::<Vec<_>>().join(", ");
+        let more = match without.len().saturating_sub(6) {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        match without.len() {
+            0 => {}
+            1 => plan.left_out.add(format!(
+                "{name}: {shown} is a trunk. NexMap keeps that with a link, and there is none at this port yet. Paste this again once there is."
+            )),
+            _ => plan.left_out.add(format!(
+                "{name}: {shown}{more} are trunks. NexMap keeps that with the links, and there are none at these ports yet. Paste this again once there are."
+            )),
+        }
     }
 }
 

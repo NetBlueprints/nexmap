@@ -17,7 +17,7 @@ use super::{
 };
 use crate::ui::Tone;
 
-/// Whether something that somebody noted is in this file. The documentation has the notes of the
+/// Whether something that somebody noted is in this file, beside what the project says of itself. The documentation has the notes of the
 /// project, of rooms and of services, and as a page the drawing and the Sheet with what they say. A
 /// package has those of ports, racks and cables too, and its project file has them all, where it can be
 /// opened.
@@ -26,11 +26,8 @@ fn has_notes(design: &Document, choices: &Choices) -> bool {
     let in_needs = |needs: &[Need]| needs.iter().any(|n| is(&n.notes));
     let in_ports = |ports: &[Interface]| ports.iter().any(|p| is(&p.notes));
     let package = choices.kind == Kind::Package;
-    let words = || {
-        !design.project.description.trim().is_empty()
-            || design.locations.iter().any(|l| is(&l.notes))
-            || design.services.iter().any(|s| is(&s.notes))
-    };
+    let words =
+        || design.locations.iter().any(|l| is(&l.notes)) || design.services.iter().any(|s| is(&s.notes));
     let drawn = || {
         design.devices.iter().any(|d| is(&d.notes))
             || design.vlans.iter().any(|v| is(&v.notes))
@@ -60,6 +57,11 @@ fn has_notes(design: &Document, choices: &Choices) -> bool {
         || package && (listed() || kept() && !matches!(choices.sealed, Sealed::Protected(_)))
 }
 
+/// Whether the project says something of itself, which any of these files has.
+fn is_described(design: &Document) -> bool {
+    !design.project.description.trim().is_empty()
+}
+
 /// Whether it is a note on a drawing, and not a block that is made from the design.
 fn is_written(content: &ObjectContent) -> bool {
     let ObjectContent::Text { blocks, role: None, .. } = content else { return false };
@@ -79,7 +81,10 @@ fn goes_along(design: &Document, choices: &Choices) -> Option<String> {
     let watching = design.devices.iter().filter(|d| kind_of(d) == cameras()).count();
     let floors = choices.kind == Kind::Package && !design.floor_plans.is_empty();
     let all = [
-        has_notes(design, choices).then(|| "your notes".to_owned()),
+        match (has_notes(design, choices), is_described(design)) {
+            (true, _) => Some("your notes".to_owned()),
+            (false, described) => described.then(|| "the description of the project".to_owned()),
+        },
         (watching > 0).then(|| count(watching, "camera", "cameras")),
         floors.then(|| match design.floor_plans.len() {
             1 => "the floor plan".to_owned(),
@@ -88,7 +93,8 @@ fn goes_along(design: &Document, choices: &Choices) -> Option<String> {
     ];
     let all: Vec<String> = all.into_iter().flatten().collect();
     let (last, rest) = all.split_last()?;
-    let single = rest.is_empty() && (watching == 1 || floors && design.floor_plans.len() == 1);
+    let single = rest.is_empty()
+        && (watching == 1 || floors && design.floor_plans.len() == 1 || last.starts_with("the description"));
     let what = if rest.is_empty() { last.clone() } else { format!("{} and {last}", rest.join(", ")) };
     let (go, them) = if single { ("goes", "it") } else { ("go", "them") };
     let what = what[..1].to_uppercase() + &what[1..];
@@ -157,7 +163,7 @@ mod tests {
     use nexmap_model::{Device, DeviceType, FloorPlan, to_json};
     use serde_json::Value;
 
-    use super::{super::truth::words, Choices, Document, Kind, Sealed, goes_along, has_notes};
+    use super::{super::truth::words, Choices, Document, Kind, Sealed, goes_along, has_notes, is_described};
     use crate::transfer::formats::make;
 
     fn of(kind: Kind, sealed: Sealed) -> Choices {
@@ -235,7 +241,11 @@ mod tests {
                 // The Sheet says those of networks where there is room for them.
                 let may_be = ["/vlans.notes", "/subnets.notes"].contains(&own.as_str()) && !choices.markdown;
                 let kind = (choices.kind, choices.markdown, choices.buying, &choices.sealed);
-                assert_eq!(has_notes(&one, &choices), is_in || may_be, "{kind:?} {own}");
+                assert_eq!(
+                    has_notes(&one, &choices) || is_described(&one),
+                    is_in || may_be,
+                    "{kind:?} {own}"
+                );
             }
         }
     }
@@ -245,6 +255,10 @@ mod tests {
         let mut d = Document::new("Finch Lane");
         let (package, papers) = (of(Kind::Package, Sealed::Plain), of(Kind::Documentation, Sealed::Plain));
         assert_eq!((goes_along(&d, &package), goes_along(&d, &papers)), (None, None));
+        d.project.description = "Moved in 2024".into();
+        let said = "The description of the project goes along too, and anyone who has the file can see it.";
+        assert_eq!(goes_along(&d, &papers).as_deref(), Some(said));
+        d.project.description.clear();
         let camera = || Device::new(DeviceType::Camera, 0., 0., "l".into());
         d.devices.insert(camera());
         let said = "1 camera goes along too, and anyone who has the file can see it.";
