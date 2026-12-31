@@ -155,8 +155,10 @@ fn passwords_in_every_field() {
 #[test]
 fn what_is_left_out_is_in_no_file() {
     let secret = "Kx7hunterQ2";
-    for field in FIELDS {
-        let doc = design(field, &format!("password: {secret}"));
+    // The latter two are what a line break lost makes of a note.
+    let forms = ["password: {}", "Old onepw: {}", "Sparesnmp-server community {} RO"];
+    for (field, form) in FIELDS.into_iter().flat_map(|field| forms.map(|form| (field, form))) {
+        let doc = design(field, &form.replace("{}", secret));
         assert!(!doc.secrets(Care::Strict).is_empty(), "{field}");
         let at: Vec<&str> = files(&doc).into_iter().filter(|f| f.1.contains(secret)).map(|f| f.0).collect();
         println!("{field}: {}", at.join(", "));

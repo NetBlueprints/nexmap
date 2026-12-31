@@ -41,7 +41,7 @@ use crate::{
     notes, secrets,
     store::{Changed, Store},
     theme::Signal,
-    ui::{Tone, badge, eyebrow},
+    ui::{Held, Tone, badge, eyebrow},
     watch,
 };
 
@@ -95,10 +95,12 @@ pub struct Drawer {
     logos: Option<Logos>,
     client: Entity<InputState>,
     notes: Entity<TextareaState>,
+    /// What those two held after they were filled or kept.
+    shown: [Held; 2],
     new_task: Entity<InputState>,
     new_milestone: Entity<InputState>,
     /// A task whose name is being changed.
-    renaming: Option<(Task, Entity<InputState>, Subscription)>,
+    renaming: Option<(Task, Entity<InputState>, Held, Subscription)>,
     /// Notes typed and not yet kept.
     typed: bool,
     pausing: Pause,
@@ -201,6 +203,7 @@ impl Drawer {
             state: State::Waiting,
             next: (Vec::new(), None),
             logos: None,
+            shown: [Held::in_field(&client, cx), Held::new(notes.read(cx).value())],
             client,
             notes,
             new_task,
@@ -333,13 +336,14 @@ impl Drawer {
             return;
         }
         let words = |text: SharedString| Some(text.trim().to_owned()).filter(|t| !t.is_empty());
-        let client = words(self.client.read(cx).value());
-        let notes = words(self.notes.read(cx).value());
+        let now = [self.client.read(cx).value(), self.notes.read(cx).value()];
+        let [client, notes] = [0, 1].map(|i| self.shown[i].changed(now[i].clone()).map(words));
+        self.shown = now.map(Held::new);
         let (home, id) = (self.home.clone(), self.project.id.clone());
         cx.defer(move |cx| {
             let _ = home.update(cx, |home, cx| {
                 let Some(project) = home.data.project(&id).cloned() else { return };
-                if project.client != client {
+                if let Some(client) = client.filter(|client| project.client != *client) {
                     let to = client.clone();
                     home.set_detail(
                         id.clone(),
@@ -349,7 +353,7 @@ impl Drawer {
                         cx,
                     );
                 }
-                if project.notes != notes {
+                if let Some(notes) = notes.filter(|notes| project.notes != *notes) {
                     let to = notes.clone();
                     home.set_detail(
                         id,
@@ -460,8 +464,8 @@ impl Drawer {
     }
 
     fn finish_renaming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((task, input, _)) = self.renaming.take() else { return };
-        let title = input.read(cx).value().trim().to_owned();
+        let Some((task, input, shown, _)) = self.renaming.take() else { return };
+        let title = shown.typed(&input, cx).map_or_else(|| task.title.clone(), |t| t.trim().to_owned());
         if !title.is_empty() && title != task.title {
             secrets::left_field(&title, cx);
             let after = Task { title, ..task.clone() };
@@ -475,13 +479,14 @@ impl Drawer {
     fn rename_task(&mut self, task: Task, window: &mut Window, cx: &mut Context<Self>) {
         secrets::came_to(&task.title, cx);
         let input = cx.new(|cx| InputState::new(window, cx).default_value(task.title.clone()));
+        let shown = Held::in_field(&input, cx);
         input.update(cx, |input, cx| input.focus(window, cx));
         let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 this.finish_renaming(window, cx);
             }
         });
-        self.renaming = Some((task, input, events));
+        self.renaming = Some((task, input, shown, events));
         cx.notify();
     }
 
@@ -919,7 +924,9 @@ impl Drawer {
                     .gap_4()
                     .child(half(field(
                         "Client or site",
-                        Input::new(&self.client).disabled(locked).aria_label("Client or site"),
+                        div()
+                            .debug_selector(|| "field-Client or site".into())
+                            .child(Input::new(&self.client).disabled(locked).aria_label("Client or site")),
                         cx,
                     )))
                     .child(half(field("Folder", folder, cx))),
@@ -945,6 +952,7 @@ impl Drawer {
                         )
                         .child(
                             div()
+                                .debug_selector(|| "field-Notes".into())
                                 .capture_action(|_: &keys_of::Paste, _, cx| secrets::pasted(cx))
                                 .child(Textarea::new(&self.notes).h(px(104.)).aria_label("Notes")),
                         )
@@ -1150,7 +1158,7 @@ impl Drawer {
         let late = !done && task.due.is_some_and(|d| d < clock.today);
         let id = task.id.clone();
         let (group, title) = (key("drawer-task", &id), task.title.clone());
-        let editing = self.renaming.as_ref().filter(|(t, ..)| t.id == id).map(|(_, input, _)| input.clone());
+        let editing = self.renaming.as_ref().filter(|(t, ..)| t.id == id).map(|(_, input, ..)| input.clone());
         let (ticked, named, dated) = (task.clone(), task.clone(), task.clone());
         let (over, up, down) = (id.clone(), id.clone(), id.clone());
         let more = {

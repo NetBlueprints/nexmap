@@ -41,7 +41,7 @@ use crate::{
     editor::{Event, Session, Viewport},
     overlay::{self, Dismissed},
     theme::{MONO, Signal},
-    ui::{Tone, eyebrow, name_field},
+    ui::{Held, Tone, eyebrow, name_field},
 };
 
 /// Pointer travel before a press becomes a drag.
@@ -142,6 +142,8 @@ struct Entry {
     field: Field,
     input: Entity<InputState>,
     known: String,
+    /// What the field held after it was filled or stored.
+    shown: Held,
     _events: Subscription,
 }
 
@@ -881,7 +883,8 @@ impl PartsEditor {
                         }
                         cx.notify();
                     });
-                    Entry { field, input, known, _events: events }
+                    let shown = Held::in_field(&input, cx);
+                    Entry { field, input, known, shown, _events: events }
                 })
                 .collect();
             return;
@@ -892,6 +895,7 @@ impl PartsEditor {
             if entry.known != now {
                 entry.known = now.clone();
                 entry.input.update(cx, |input, cx| input.set_value(now, window, cx));
+                entry.shown = Held::in_field(&entry.input, cx);
             }
         }
     }
@@ -913,14 +917,16 @@ impl PartsEditor {
             .iter()
             .enumerate()
             .filter(|(_, e)| e.field != Field::Layout)
-            .map(|(i, e)| (i, e.field, e.input.read(cx).value().trim().to_owned()))
+            .filter_map(|(i, e)| Some((i, e.field, e.shown.typed(&e.input, cx)?.trim().to_owned())))
             .filter(|(i, _, value)| *value != self.entries[*i].known.trim())
             .collect();
         if typed.is_empty() {
             return;
         }
         for (i, _, value) in &typed {
-            self.entries[*i].known.clone_from(value);
+            let entry = &mut self.entries[*i];
+            entry.known.clone_from(value);
+            entry.shown = Held::in_field(&entry.input, cx);
         }
         let target = self.fields_for.clone();
         for (field, value) in typed.into_iter().map(|(_, f, v)| (f, v)) {
@@ -1257,6 +1263,7 @@ impl PartsEditor {
         let label = label_of(field);
         Some(
             div()
+                .debug_selector(move || format!("field-{label}"))
                 .flex_1()
                 .min_w_0()
                 .flex()

@@ -27,7 +27,7 @@ use crate::{
     overlay::{self, Dismissed},
     pictures, sandbox,
     store::Store,
-    ui::{Tone, eyebrow, name_field, put_name},
+    ui::{Held, Tone, eyebrow, name_field, put_name},
 };
 
 /// Projects looked into for a logo to use here, those opened last first.
@@ -88,6 +88,8 @@ pub struct LogoView {
     whose: Whose,
     logos: Logos,
     organisation: Entity<InputState>,
+    /// What that field held after it was filled or taken over.
+    shown: Held,
     said: [Said; 2],
     /// Counts what was chosen for each side, so that a slow one does not replace a later.
     round: [u64; 2],
@@ -166,6 +168,7 @@ impl LogoView {
         Self {
             whose,
             logos,
+            shown: Held::in_field(&organisation, cx),
             organisation,
             said: [None, None],
             round: [0; 2],
@@ -237,6 +240,7 @@ impl LogoView {
         audio::play(if how == How::Redone { Sound::Place } else { Sound::Undo }, cx);
         let name = self.logos.organisation.clone();
         put_name(&self.organisation, name, window, cx);
+        self.shown = Held::in_field(&self.organisation, cx);
         cx.emit(LogoChanged { label, logos: self.logos.clone(), how });
         cx.notify();
     }
@@ -253,6 +257,7 @@ impl LogoView {
     /// Takes over the name that was typed.
     fn name(&mut self, cx: &mut Context<Self>) {
         let typed = self.typed(cx);
+        self.shown = Held::in_field(&self.organisation, cx);
         self.change(NAMED, LogoSide::Light, |logos| logos.organisation = typed, cx);
     }
 
@@ -266,7 +271,8 @@ impl LogoView {
     }
 
     fn typed(&self, cx: &App) -> String {
-        self.organisation.read(cx).value().trim().to_owned()
+        let typed = self.shown.typed(&self.organisation, cx);
+        typed.map_or_else(|| self.logos.organisation.clone(), |name| name.trim().to_owned())
     }
 
     /// Puts a name in the field, as if it were typed.
@@ -476,6 +482,7 @@ impl LogoView {
         let name = logos.organisation.clone();
         self.change("Logo of another project", LogoSide::Light, |own| *own = logos, cx);
         put_name(&self.organisation, name, window, cx);
+        self.shown = Held::in_field(&self.organisation, cx);
     }
 
     fn render_side(

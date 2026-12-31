@@ -133,6 +133,16 @@ And this is new:
 
 ### Fixed
 
+- **Racks could take the line breaks out of your notes.** In 0.7.x too, opening Racks and saving was enough: the line
+  breaks in the note of the device, rack or room that was chosen were gone from the file, and its lines ran into
+  each other. Now nothing is saved that you did not change, in Racks and everywhere else, and notes in Racks have several
+  lines. **Line breaks that are already lost do not come back.** If you had notes of several lines, look through them, above
+  all before you share a file or an export: two lines that ran together can hide a password.
+- **A line that looks like a password is found after a lost line break too**, such as "Old onepw: …" or
+  "Sparesnmp-server community …". Exports and safe copies leave it out unless you keep it. Not every one can be
+  recognised, a PIN without a colon for one, so look a file over before you share it.
+- **On floors, a power strip is called a power strip** and a transfer switch a transfer switch, no longer a UPS: in the
+  list at the left, the search, and the legend on paper. The rooms of a floor read "4 rooms, 149 m²".
 - **The test of a feed in the racks counts what is planned or out of use as if it were in use**, so it could say that
   nothing loses power because of a strip that is not there yet. It still counts them, and now says how many right beside
   the answer, in 2D, in 3D, in the details of a device, and above the power strips in the install packet. Lifelines leaves them out.

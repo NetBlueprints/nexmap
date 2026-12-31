@@ -11,7 +11,7 @@ pub enum Name {
     Weak,
 }
 
-const PASSWORD: &[&str] = &[
+pub const PASSWORD: &[&str] = &[
     "password",
     "passwd",
     "pwd",
@@ -53,7 +53,7 @@ const PASSWORD: &[&str] = &[
     "p/w",
 ];
 /// Those of more than one word, or of scripts that have no capitals.
-const ABROAD: &[&str] = &[
+pub const ABROAD: &[&str] = &[
     "mot de passe",
     "passord",
     "jelszó",
@@ -79,10 +79,10 @@ const ABROAD: &[&str] = &[
     "пароль",
 ];
 /// Compact names of settings.
-const JOINED: &[&str] =
+pub const JOINED: &[&str] =
     &["privatekey", "presharedkey", "secretkey", "accesskey", "sharedkey", "sharedsecret"];
 /// A key is a secret when such a word stands before it.
-const KEYS: &[&str] = &[
+pub const KEYS: &[&str] = &[
     "api",
     "private",
     "preshared",

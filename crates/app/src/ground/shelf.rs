@@ -27,13 +27,14 @@ use crate::{
     motion,
     theme::Signal,
     tour::{mark, marked},
-    ui::{Tone, eyebrow},
+    ui::{Held, Tone, eyebrow},
 };
 
 /// A floor that is getting another name, and the field for it.
 pub(super) struct FloorNaming {
     id: Id,
     input: Entity<InputState>,
+    shown: Held,
     _heard: Subscription,
 }
 
@@ -63,16 +64,17 @@ impl Floors {
             InputEvent::Blur => this.take_floor_name(cx),
             _ => {}
         });
+        let shown = Held::in_field(&input, cx);
         input.update(cx, |input, cx| input.focus(window, cx));
         motion::next_frame(window, |window, cx| window.dispatch_action(Box::new(SelectAll), cx));
-        self.floor_naming = Some(FloorNaming { id, input, _heard: heard });
+        self.floor_naming = Some(FloorNaming { id, input, shown, _heard: heard });
         cx.notify();
     }
 
     fn take_floor_name(&mut self, cx: &mut Context<Self>) {
-        let Some(FloorNaming { id, input, .. }) = self.floor_naming.take() else { return };
+        let Some(FloorNaming { id, input, shown, .. }) = self.floor_naming.take() else { return };
         cx.notify();
-        let name = input.read(cx).value().trim().to_owned();
+        let Some(name) = shown.typed(&input, cx).map(|name| name.trim().to_owned()) else { return };
         let was = self.doc.floor_plans.get(id.as_str()).map(|p| plans::name(&self.doc, p));
         if !name.is_empty() && was.is_some_and(|was| was != name) {
             self.change("Rename the floor", cx, |doc| plans::rename(doc, &id, &name));

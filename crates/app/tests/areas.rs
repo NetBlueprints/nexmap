@@ -506,6 +506,9 @@ fn what_was_said_of_a_change_goes_when_it_is_undone(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_room_is_deleted_and_its_racks_stay_move_or_go(cx: &mut TestAppContext) {
     let (session, view, _, cx) = open(office(), cx);
+    // High enough for the last button beside a room.
+    cx.simulate_resize(size(px(1440.), px(1000.)));
+    settle(cx);
     let before = document(&session, cx);
     // Up from the top of the menu is its last line, which deletes.
     use_tool(&view, "server", MORE, cx);

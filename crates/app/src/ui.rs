@@ -45,6 +45,31 @@ pub fn put_name(field: &Entity<InputState>, name: String, window: &mut Window, c
     });
 }
 
+/// What a field held right after it was filled. A field of one line drops line breaks and tabs, so
+/// it can hold something else than the design does. Only what somebody changes there is stored.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Held(SharedString);
+
+impl Held {
+    pub fn in_field(field: &Entity<InputState>, cx: &App) -> Self {
+        Self(field.read(cx).value())
+    }
+
+    pub fn new(value: SharedString) -> Self {
+        Self(value)
+    }
+
+    /// The text there now, or `None` if nobody has changed it.
+    pub fn changed(&self, now: SharedString) -> Option<SharedString> {
+        (now != self.0).then_some(now)
+    }
+
+    /// The same of a field.
+    pub fn typed(&self, field: &Entity<InputState>, cx: &App) -> Option<SharedString> {
+        self.changed(field.read(cx).value())
+    }
+}
+
 /// Words that began a line, for the middle of a sentence: "Add PDU on feed A" as "add PDU on feed
 /// A". What is written in capitals stays so.
 pub fn mid_sentence(text: &str) -> String {

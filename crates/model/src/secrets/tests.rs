@@ -566,3 +566,161 @@ fn what_is_shown_has_a_mark_in_its_place() {
     assert_eq!(hidden("nas, pw: Zq7mark"), "nas, …");
     assert_eq!(hidden("NAS upstairs"), "NAS upstairs");
 }
+
+/// Where a line break got lost, the word that announces a secret stands glued to the one before.
+#[test]
+fn a_word_glued_to_the_one_before_is_known() {
+    for (before, line) in [
+        ("Old one", "pw: Zq7mark"),
+        ("Spare", "snmp-server community Zq7mark RO"),
+        ("Spare", "snmp-server community zebrafinch RO"),
+        ("Core of 2019", "enable secret zebrafinch"),
+        ("Upstairs.", "enable secret 5 $1$Zq7mark$abc"),
+        ("Call Mia", "username robin password zebrafinch"),
+        ("Call Mia", "username robin privilege 15 secret 9 $9$Zq7mark"),
+        ("Call Mia", "admin password Zq7mark"),
+        ("Attic", "wifi key: Zq7mark"),
+        ("Lobby", "PIN: 4711"),
+        ("Lobby", "pin: 4711"),
+        ("Spare switch", " key 7 0822455D0AZq7mark"),
+        ("Rack 4", " key 7 0822455D0AZq7mark"),
+        ("Attic", "tacacs-server host 192.0.2.5 key 7 0822Zq7mark"),
+        ("Attic", "tacacs-server key zebrafinch"),
+        ("Attic", "neighbor 192.0.2.5 password zebrafinch"),
+        ("Attique", "mot de passe: Zq7mark"),
+        ("Attic", "密码: Zq7mark"),
+        ("Attic", "admin / Zq7mark"),
+        ("Attic", "login mira:Zq7mark"),
+        ("Old one", "gh¦p_abcdefghij0123456789Zq7mark"),
+        ("Old one", "$6$salt$Zq7mark"),
+    ] {
+        // The same goes as from the line by itself, and the word before it stays.
+        let line = real(line);
+        let own = left(&line, Care::Strict);
+        assert!(!holds(&own), "{line}");
+        let text = format!("{before}{}", line.trim_start());
+        assert_eq!(left(&text, Care::Strict).trim_end(), format!("{before}{}", own.trim()), "{text}");
+    }
+    // What plainly is one, also in what somebody typed.
+    assert_eq!(left("Old onepw: Zq7mark", Care::Plain), "Old one");
+}
+
+/// Every word that announces one, after a word, a figure and a full stop, with what follows it as
+/// it does when it stands alone.
+#[test]
+fn every_word_that_announces_one_is_known_at_the_end_of_another() {
+    let names = [names::PASSWORD, names::ABROAD, names::JOINED].into_iter().flatten();
+    let mut lines: Vec<String> = names.map(|w| format!("{w}: Zq7mark")).collect();
+    lines.extend(names::KEYWORDS.iter().map(|w| format!("{w} Zq7mark")));
+    lines.extend(names::KEYS.iter().map(|w| format!("{w} key: Zq7mark")));
+    lines.extend(names::KEYS.iter().map(|w| format!("{w}-key: Zq7mark")));
+    for line in [
+        "pass: Zq7mark",
+        "wpa: Zq7mark",
+        "wpa2: Zq7mark",
+        "wpa3: Zq7mark",
+        "luks: Zq7mark",
+        "snmp: Zq7mark",
+        "community: Zq7mark",
+        "snmp community Zq7mark",
+        "schlüssel: Zq7mark",
+        "wi-fi key: Zq7mark",
+        "pre-shared key: Zq7mark",
+        "password - Zq7mark",
+        "enable secret zebrafinch",
+        "enable password 7 0822Zq7mark",
+        "username robin password zebrafinch",
+        "username robin secret 5 $1$Zq7mark",
+        "snmp-server community zebrafinch RO",
+        "snmp-agent community read cipher zebrafinch",
+        "radius-server key zebrafinch",
+        "tacacs-server host 192.0.2.5 key zebrafinch",
+        "crypto isakmp key zebrafinch address 192.0.2.5",
+        "neighbor 192.0.2.5 password zebrafinch",
+        "vtp password zebrafinch",
+        "ntp authentication-key 1 md5 zebrafinch",
+        "standby 1 authentication md5 key-string zebrafinch",
+        "local-user robin password irreversible-cipher zebrafinch",
+        "key 7 0822455D0AZq7mark",
+        "admin / Zq7mark",
+        "root: Zq7mark",
+        "administrator / Zq7mark",
+        "login mira:Zq7mark",
+    ] {
+        lines.push(line.into());
+    }
+    let (mut alone, mut lost) = (Vec::new(), Vec::new());
+    for line in &lines {
+        // Some say it of themselves only with other words beside them, or in an indented line.
+        let is_known = !holds(&left(line, Care::Strict)) || line.starts_with("key ");
+        if !is_known {
+            alone.push(line.as_str());
+            continue;
+        }
+        let first = line.chars().next().unwrap();
+        let capital = format!("{}{}", first.to_uppercase(), &line[first.len_utf8()..]);
+        for before in ["Atti", "Old one", "Spare switch", "Shelf 3", "Call Mia.", "(attic)", "Büro", "ATTIC"]
+        {
+            for line in [
+                line,
+                &capital,
+                &line.to_uppercase().replace("ZQ7MARK", "Zq7mark").replace("ZEBRAFINCH", "zebrafinch"),
+            ] {
+                let text = format!("{before}{line}");
+                // "draws 4711" and "laws 2025" end like this one, so it counts after a figure and a
+                // sign, and in capitals after small letters.
+                let is_said = line.to_lowercase().starts_with("aws") && !before.ends_with(['3', '.', ')']);
+                if holds(&left(&text, Care::Strict)) && !is_said {
+                    lost.push(text);
+                }
+            }
+        }
+    }
+    assert_eq!((alone, lost), (vec![], vec![]));
+}
+
+/// Plain words that end like one, with what might follow them.
+#[test]
+fn plain_words_that_end_like_one_are_none() {
+    let words = "monkey turnkey hockey whiskey passkey hotkey bypass compass trespass underpass spin hairpin \
+                 8pin 24pin enclave autoclave laws draws paraphrase reenable online reset offset \
+                 casino ship beetroot sweep swept topspin KeePass LastPass multipass desk-01 disk-7";
+    for word in words.split_whitespace() {
+        for after in [
+            "",
+            " 7 12",
+            ": 4 left",
+            " Gi1/0/12",
+            " 4711",
+            " 7 a1b2c3d4",
+            ": A4-B7",
+            ": room 12b",
+            " community",
+            " password",
+        ] {
+            for text in [format!("{word}{after}"), format!("The {word}{after} upstairs")] {
+                for care in [Care::Strict, Care::Plain] {
+                    assert_eq!(secrets(&text, care), [], "{care:?}: {text}");
+                }
+            }
+        }
+    }
+    // Every ordinary line glued to every other.
+    let all = samples("ordinary");
+    let lines: Vec<&str> = all.lines().filter(|l| !l.trim().is_empty()).collect();
+    let (mut seen, mut wrong) = (0, Vec::new());
+    for (n, own) in lines.iter().enumerate() {
+        for before in ["Attic", "Shelf 3", "Call Mia.", lines[(n * 7 + 3) % lines.len()]] {
+            for text in [format!("{before}{own}"), format!("{before}{}", own.to_lowercase())] {
+                seen += 1;
+                if !secrets(&text, Care::Strict).is_empty() {
+                    wrong.push(text);
+                }
+            }
+        }
+    }
+    // Nearly all of these are none. "AtticPassword: Dan knows" is written like the name of a setting,
+    // and has been taken for one before words were looked for at the end of others: 204 of them. Those
+    // since then are three that count by themselves too, such as "pw: paderborn".
+    assert!(seen > 2_500 && wrong.len() <= 216, "{seen} {} {wrong:#?}", wrong.len());
+}

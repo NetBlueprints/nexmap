@@ -11,12 +11,13 @@ use nexmap_ground::placing;
 use nexmap_model::{Id, SpotKind};
 
 use super::view::Floors;
-use crate::motion;
+use crate::{motion, ui::Held};
 
 /// Something on the plan that is getting another name.
 pub(super) struct Calling {
     spot: Id,
     input: Entity<InputState>,
+    shown: Held,
     _heard: Subscription,
 }
 
@@ -45,18 +46,19 @@ impl Floors {
             InputEvent::Blur => this.take_name(cx),
             _ => {}
         });
+        let shown = Held::in_field(&input, cx);
         input.update(cx, |input, cx| input.focus(window, cx));
         motion::next_frame(window, |window, cx| window.dispatch_action(Box::new(SelectAll), cx));
-        self.calling = Some(Calling { spot, input, _heard: heard });
+        self.calling = Some(Calling { spot, input, shown, _heard: heard });
         self.follow = true;
         cx.notify();
     }
 
     fn take_name(&mut self, cx: &mut Context<Self>) {
-        let Some(Calling { spot, input, .. }) = self.calling.take() else { return };
+        let Some(Calling { spot, input, shown, .. }) = self.calling.take() else { return };
         cx.notify();
         let Some(what) = self.spot(&spot).map(|s| s.what.clone()) else { return };
-        let name = input.read(cx).value().trim().to_owned();
+        let Some(name) = shown.typed(&input, cx).map(|name| name.trim().to_owned()) else { return };
         if name.is_empty() {
             return;
         }

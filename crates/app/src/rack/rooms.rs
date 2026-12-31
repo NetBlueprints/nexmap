@@ -41,7 +41,7 @@ use crate::{
     audio::{self, Sound},
     overlay,
     theme::{MONO, Signal},
-    ui::{Tone, name_field},
+    ui::{Held, Tone, name_field},
 };
 
 /// More rooms than this are chosen from a list that can be searched, not from a menu.
@@ -75,6 +75,7 @@ pub(super) enum Named {
 pub(super) struct Renaming {
     pub what: Named,
     input: Entity<InputState>,
+    shown: Held,
     _events: Subscription,
 }
 
@@ -82,6 +83,7 @@ pub(super) struct Renaming {
 pub struct NameForm {
     pub(super) what: Named,
     input: Entity<InputState>,
+    shown: Held,
     _events: Subscription,
 }
 
@@ -941,6 +943,7 @@ impl RackDesigner {
     pub(super) fn start_naming(&mut self, what: Named, window: &mut Window, cx: &mut Context<Self>) {
         let value = self.name_of(&what);
         let input = cx.new(|cx| name_field(InputState::new(window, cx).default_value(value)));
+        let shown = Held::in_field(&input, cx);
         let in_place = self.dialog.is_none() && self.naming_place(&what).is_some();
         let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => this.finish_naming(true, window, cx),
@@ -949,10 +952,10 @@ impl RackDesigner {
         });
         if in_place {
             self.keep_fields(cx);
-            self.renaming = Some(Renaming { what, input: input.clone(), _events: events });
+            self.renaming = Some(Renaming { what, input: input.clone(), shown, _events: events });
         } else {
             self.open_dialog(
-                Dialog::Name(NameForm { what, input: input.clone(), _events: events }),
+                Dialog::Name(NameForm { what, input: input.clone(), shown, _events: events }),
                 window,
                 cx,
             );
@@ -966,9 +969,11 @@ impl RackDesigner {
 
     /// Stores the name that is typed, or leaves the old one.
     pub(super) fn finish_naming(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let (what, input, own) = match (self.renaming.take(), &self.dialog) {
-            (Some(renaming), _) => (renaming.what, renaming.input, false),
-            (None, Some(Dialog::Name(form))) => (form.what.clone(), form.input.clone(), true),
+        let (what, input, shown, own) = match (self.renaming.take(), &self.dialog) {
+            (Some(renaming), _) => (renaming.what, renaming.input, renaming.shown, false),
+            (None, Some(Dialog::Name(form))) => {
+                (form.what.clone(), form.input.clone(), form.shown.clone(), true)
+            }
             _ => return,
         };
         let text = input.read(cx).value().trim().to_owned();
@@ -986,6 +991,10 @@ impl RackDesigner {
         }
         if text.is_empty() {
             return self.refuse("It needs a name. The old one is kept.", cx);
+        }
+        // The name of a new row is only offered.
+        if shown.typed(&input, cx).is_none() && !matches!(what, Named::NewRow(_)) {
+            return;
         }
         match what {
             Named::Room(id) => self.name_place("Rename room", &id, &text, cx),
