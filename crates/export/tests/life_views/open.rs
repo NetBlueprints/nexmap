@@ -353,3 +353,399 @@ fn print_open() {
         println!("\n## {count} x {kind}\n   {what}");
     }
 }
+
+/// A design with many gaps: every group of designs, with whatever else can be missing put in at random.
+fn with_gaps(dice: &mut Dice, n: usize) -> (String, Plan, Document) {
+    if n.is_multiple_of(4) {
+        return any(dice, n / 2);
+    }
+    let all = groups();
+    let (name, has) = &all[n % all.len()];
+    let has = {
+        Has {
+            placed: false,
+            second: dice.one_in(2),
+            vpn: dice.one_in(4),
+            lineless: dice.one_in(4),
+            cables: has.cables || dice.one_in(3),
+            unknown_watts: has.unknown_watts || dice.one_in(3),
+            unknown_battery: has.unknown_battery || dice.one_in(3),
+            ratings: has.ratings || dice.one_in(3),
+            status: has.status || dice.one_in(3),
+            ..*has
+        }
+    };
+    let p = random(dice, has);
+    let doc = document(&p);
+    ((*name).to_owned(), p, doc)
+}
+
+/// A design with everything written down, and then one thing that is not: where a service runs, a link,
+/// some watts, or the cable of a link.
+fn with_one_gap(dice: &mut Dice, n: usize) -> (String, Plan, Document) {
+    let all = groups();
+    let (_, has) = &all[n % all.len()];
+    let has = Has {
+        placed: true,
+        gaps: false,
+        long: false,
+        sites: false,
+        unknown_watts: false,
+        unknown_battery: false,
+        through: dice.one_in(2),
+        second: dice.one_in(4),
+        status: dice.one_in(3),
+        ratings: true,
+        ..*has
+    };
+    let mut p = random(dice, has);
+    let name = match dice.roll(3) {
+        0 if !p.svcs.is_empty() => {
+            let s = dice.roll(p.svcs.len());
+            p.svcs[s].hosts.clear();
+            "a service has no place"
+        }
+        1 if !p.links.is_empty() => {
+            let l = dice.roll(p.links.len());
+            p.links.remove(l);
+            "a link is missing"
+        }
+        _ => {
+            let d = dice.roll(p.devs.len());
+            p.devs[d].watts = None;
+            "some watts are missing"
+        }
+    };
+    let doc = document(&p);
+    (name.into(), p, doc)
+}
+
+/// The place in the plan of what is called "d3" or "s3".
+fn index(kind: char, name: &str) -> Option<usize> {
+    name.strip_prefix(kind)?.parse().ok()
+}
+
+/// A sentence that says why something is not known, taken apart.
+#[derive(Clone, Debug, PartialEq)]
+enum Why {
+    NoCable(String),
+    Apart(String),
+    NoLine(String),
+    NoPlace(String),
+    Load(String),
+    Drawn(String, String),
+    Vague(String),
+}
+
+impl Why {
+    fn read(words: &str) -> Option<Self> {
+        let within = |a: &str, b: &str| Some(words.strip_prefix(a)?.strip_suffix(b)?.to_owned());
+        None.or_else(|| within("No cable is drawn to ", ".").map(Self::NoCable))
+            .or_else(|| within("", " is not joined to the rest of the design.").map(Self::Apart))
+            .or_else(|| within("How ", " reaches the internet is not drawn.").map(Self::NoLine))
+            .or_else(|| within("Nobody has said where ", " runs.").map(Self::NoPlace))
+            .or_else(|| {
+                within("What hangs on ", " has no watts written down, and may be too much for it.")
+                    .map(Self::Load)
+            })
+            .or_else(|| {
+                let both = within("", " are drawn as joined, but not cabled in the racks.")?;
+                both.split_once(" and ").map(|(a, b)| Self::Drawn(a.into(), b.into()))
+            })
+            .or_else(|| within("Something that ", " hangs on is not written down.").map(Self::Vague))
+    }
+
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::NoCable(_) => "1 no cable is drawn",
+            Self::Apart(_) => "2 not joined to the rest",
+            Self::NoLine(_) => "3 how it reaches the internet",
+            Self::NoPlace(_) => "4 nobody has said where",
+            Self::Load(_) => "5 a strip or UPS may give out",
+            Self::Drawn(..) => "6 drawn as joined, not cabled",
+            Self::Vague(_) => "7 something is not written down",
+        }
+    }
+
+    /// What is untrue about it, read in the plan alone but for the cords in a rack.
+    fn untrue(&self, p: &Plan, doc: &Document, design: &Design) -> Option<&'static str> {
+        // What is planned counts as built where it is about something planned.
+        let of = |name: &str| index('d', name).map(|d| p.devs[d].status);
+        let is_planned = matches!(self, Self::Apart(n) | Self::NoLine(n) if of(n) == Some(Status::Planned));
+        let calc = Calc::new(p, &NOTHING, World::of(true, true, is_planned));
+        let counts = |d: usize| Calc::counts(calc.w, p.devs[d].status);
+        let device = |name: &str| index('d', name).filter(|d| p.devs[*d].kind != DeviceType::Ups);
+        let is_linked = |d: usize| p.links.iter().any(|l| l.0 == d || l.1 == d);
+        match self {
+            Self::NoCable(name) => {
+                let Some(d) = device(name) else { return Some("it is no device") };
+                let own = id('d', d);
+                let is_cabled =
+                    doc.rack_cables.iter().any(|c| c.a_end.device_id == own || c.b_end.device_id == own);
+                (is_linked(d) || is_cabled).then_some("there is a cable")
+            }
+            Self::Apart(name) => {
+                let Some(d) = device(name) else { return Some("it is no device") };
+                let others = (0..p.devs.len()).filter(|o| *o != d && p.devs[*o].kind != DeviceType::Ups);
+                let others: Vec<usize> = others.filter(|o| counts(*o)).collect();
+                if !counts(d) {
+                    return Some("it is out of use, and that is why");
+                }
+                if !others.iter().any(|o| calc.calm[*o] && calc.calm_g[*o] != calc.calm_g[d]) {
+                    return Some("it is joined to all that is in use");
+                }
+                // On paper, whether or not everything between has power.
+                let used: Vec<bool> = (0..p.devs.len()).map(counts).collect();
+                let paper = calc.groups(&used);
+                (!others.iter().any(|o| paper[*o] != paper[d]))
+                    .then_some("it is joined, over what has no power")
+            }
+            Self::NoLine(name) => {
+                let Some(d) = device(name) else { return Some("it is no device") };
+                if !counts(d) {
+                    return Some("it is out of use, and that is why");
+                }
+                if calc.had_line(d) || is_cloud(&p.devs[d]) {
+                    return Some("it is drawn");
+                }
+                let paper = calc.groups(&(0..p.devs.len()).map(counts).collect::<Vec<_>>());
+                let is_joined = calc.lines.iter().any(|l| paper[*l] == paper[d]);
+                is_joined.then_some("it is drawn, over what has no power")
+            }
+            Self::NoPlace(name) => {
+                let Some(s) = index('s', name) else { return Some("it is no service") };
+                (!p.svcs[s].hosts.is_empty()).then_some("that is said")
+            }
+            Self::Load(name) => {
+                let Some(d) = index('d', name) else { return Some("it is no strip or UPS") };
+                if p.devs[d].rated.is_none() {
+                    return Some("nobody has said what it can carry");
+                }
+                let mut next = vec![design.net.of(&id('d', d)).unwrap()];
+                let mut seen = std::collections::BTreeSet::new();
+                let mut is_open = false;
+                while let Some(at) = next.pop() {
+                    for l in design.net.leads.iter().filter(|l| l.power && l.from == at) {
+                        let own = design.net.nodes[l.to].device.as_ref().and_then(|d| index('d', d.as_str()));
+                        let own = own.map(|o| &p.devs[o]);
+                        is_open |= own.is_some_and(|o| o.kind != DeviceType::Ups && o.watts.is_none());
+                        if seen.insert(l.to) {
+                            next.push(l.to);
+                        }
+                    }
+                }
+                (!is_open).then_some("all on it has its watts written down")
+            }
+            Self::Drawn(a, b) => {
+                let (Some(a), Some(b)) = (device(a), device(b)) else { return Some("they are no devices") };
+                let is_it = |l: &&(usize, usize, bool, How)| (l.0, l.1) == (a, b) || (l.0, l.1) == (b, a);
+                (!p.links.iter().filter(is_it).any(|l| is_doubtful(p, l))).then_some("they are cabled")
+            }
+            Self::Vague(_) => None,
+        }
+    }
+
+    /// The design with what the sentence misses written down.
+    fn repaired(&self, p: &Plan) -> Option<Plan> {
+        let mut out = p.clone();
+        let more = |kind| Dev { watts: Some(1.), ..own(kind) };
+        let new = p.devs.len();
+        match self {
+            Self::NoCable(name) | Self::Apart(name) => {
+                let d = index('d', name)?;
+                let is_there =
+                    |a: usize, b: usize| p.links.iter().any(|l| (l.0, l.1) == (a, b) || (l.0, l.1) == (b, a));
+                let all =
+                    (0..new).filter(|o| *o != d && p.devs[*o].kind != DeviceType::Ups && !is_there(d, *o));
+                out.links.extend(all.map(|o| (d, o, false, How::Both)));
+            }
+            Self::NoLine(name) => {
+                out.devs.push(more(DeviceType::Isp));
+                out.links.push((index('d', name)?, new, false, How::Both));
+            }
+            Self::NoPlace(name) => {
+                out.devs.push(more(DeviceType::Laptop));
+                out.svcs[index('s', name)?].hosts = vec![To::Dev(new)];
+                let all = (0..new).filter(|o| p.devs[*o].kind != DeviceType::Ups);
+                out.links.extend(all.map(|o| (new, o, false, How::Both)));
+            }
+            Self::Drawn(a, b) => {
+                let (a, b) = (index('d', a)?, index('d', b)?);
+                let own = out.links.iter_mut().filter(|l| (l.0, l.1) == (a, b) || (l.0, l.1) == (b, a));
+                own.for_each(|l| l.3 = How::Both);
+            }
+            Self::Load(name) => out.devs[index('d', name)?].rated = None,
+            Self::Vague(_) => return None,
+        }
+        Some(out)
+    }
+}
+
+/// Every reason with what is wrong with it, by the thing that it is said of.
+fn reasons(p: &Plan, doc: &Document) -> Vec<(&'static str, Option<String>, String)> {
+    let design = Design::new(doc);
+    let mut out = Vec::new();
+    let is_plain = doc.rack_cables.iter().all(|c| !c.a_end.iface_id.as_str().starts_with("in "));
+    let mut asked = asked(p);
+    asked.push(keys(&Broken { net: true, ..Broken::default() }));
+    asked.extend((0..p.svcs.len()).map(|s| keys(&Broken { svc: vec![s], ..Broken::default() })));
+    for asked in asked {
+        let Some(ask) = Ask::new(&design, &asked) else { continue };
+        for own in ask.unsaid(&design) {
+            let of: Vec<&str> = own.which.iter().map(|t| &*design.things[*t].name).collect();
+            let line = format!("{of:?} without {asked:?}: {}", own.words);
+            let Some(why) = Why::read(&own.words) else {
+                out.push(("0 no sentence that is known", Some("read".to_owned()), line));
+                continue;
+            };
+            let mut wrong = why.untrue(p, doc, &design).map(str::to_owned);
+            // With that written down it has to be known, or open for something else.
+            if let Some(fixed) = why.repaired(p).filter(|_| wrong.is_none() && is_plain) {
+                let after = Design::new(&document(&fixed));
+                if let Some(again) = Ask::new(&after, &asked) {
+                    let names = |all: &[usize], d: &Design| -> Vec<String> {
+                        all.iter().map(|t| d.things[*t].name.to_string()).collect()
+                    };
+                    let had = names(&own.which, &design);
+                    let same = again.unsaid(&after).into_iter().find(|u| u.words == own.words);
+                    let still = same.map(|u| names(&u.which, &after)).unwrap_or_default();
+                    if had.iter().any(|h| still.contains(h)) {
+                        wrong = Some("the same is said once it is written down".into());
+                    }
+                }
+            }
+            out.push((why.kind(), wrong, line));
+        }
+    }
+    out
+}
+
+#[test]
+#[ignore = "prints"]
+fn print_reasons() {
+    let mut dice = Dice(seed());
+    let mut all: std::collections::BTreeMap<String, (usize, usize, String)> = Default::default();
+    for n in 0..rounds(300) {
+        let is_one = std::env::var("ONE").is_ok();
+        let (name, p, doc) = if is_one { with_one_gap(&mut dice, n) } else { with_gaps(&mut dice, n) };
+        for (kind, wrong, line) in reasons(&p, &doc) {
+            let is_shown = wrong.is_some() || kind.starts_with('7');
+            let size = p.devs.len() * 10 + p.links.len() + p.svcs.len() * 5 + p.who.len() * 3 + p.plugs.len();
+            for key in
+                [Some(kind.to_owned()), wrong.map(|w| format!("{kind}: UNTRUE, {w}"))].into_iter().flatten()
+            {
+                let e = all.entry(key).or_insert((0, usize::MAX, String::new()));
+                e.0 += 1;
+                if is_shown && size < e.1 {
+                    (e.1, e.2) = (size, format!("{name}: {line}\n   {}", tell(&p)));
+                }
+            }
+        }
+    }
+    for (kind, (count, _, what)) in all {
+        println!("\n## {count} x {kind}\n   {what}");
+    }
+}
+
+/// All answers without a reason, to hold two versions against each other.
+#[test]
+#[ignore = "prints"]
+fn print_answers() {
+    let mut dice = Dice(seed());
+    for n in 0..rounds(300) {
+        let (_, p, doc) = with_gaps(&mut dice, n);
+        let design = Design::new(&doc);
+        let mut said = Vec::new();
+        let mut asked = asked(&p);
+        asked.push(keys(&Broken { net: true, ..Broken::default() }));
+        asked.extend((0..p.svcs.len()).map(|s| keys(&Broken { svc: vec![s], ..Broken::default() })));
+        for asked in asked {
+            let Some(ask) = Ask::new(&design, &asked) else { continue };
+            let ends: Vec<String> = (0..design.things.len())
+                .map(|t| format!("{}{}{:?}", ask.end(t), design.is_off(t), ask.cut_at(t)))
+                .collect();
+            let (stop, cut) = ask.open(&design);
+            let open = |all: Vec<(usize, Doubt)>| all.into_iter().map(|o| o.0).collect::<Vec<_>>();
+            said.push(format!("{ends:?}{:?}{:?}{:?}", open(stop), open(cut), ask.carries(&design)));
+        }
+        let facts = Facts::read(&doc);
+        for f in &facts.feeds {
+            let fine = f.fine.split(" is not known").next().unwrap();
+            said.push(format!("{fine} {} {}", f.dark, f.is_open));
+        }
+        said.push(format!("{:?}", Tolls::new(&facts).alone_words()));
+        println!("@{n} {}", said.join("|"));
+    }
+}
+
+/// Each sentence that says why something is not known is true of the design. Two that are not are known,
+/// and in the tests below: what a service is opened through, and what is joined over something dark.
+#[test]
+fn why_it_is_not_known_is_true_of_the_design() {
+    let mut dice = Dice(17);
+    let mut kinds = std::collections::BTreeSet::new();
+    for n in 0..rounds(1500) {
+        let (name, p, doc) =
+            if n % 2 == 0 { with_gaps(&mut dice, n / 2) } else { with_one_gap(&mut dice, n) };
+        for (kind, wrong, line) in reasons(&p, &doc) {
+            kinds.insert(kind);
+            assert!(wrong.is_none(), "round {n}, {name}: {line} But {}.\n{}", wrong.unwrap(), tell(&p));
+        }
+    }
+    assert_eq!(kinds.len(), 7, "{kinds:?}");
+}
+
+/// What is wrong with the reasons for everything that can be asked about one design.
+fn untrue(p: &Plan) -> Vec<String> {
+    let all = reasons(p, &document(p));
+    assert!(!all.is_empty(), "nothing is open");
+    all.into_iter().filter_map(|(_, wrong, line)| Some(format!("{line} But {}.", wrong?))).collect()
+}
+
+fn used(kind: DeviceType) -> Dev {
+    Dev { watts: Some(10.), ..own(kind) }
+}
+
+/// Line, router, switch, server and laptop are all joined. What runs on the server is opened through
+/// something of which nobody has said where it runs, and that is all that is open.
+#[test]
+fn a_way_that_is_drawn_is_not_said_to_be_missing() {
+    use DeviceType::{Isp, Laptop, Router, Server, Switch};
+    let opened = Svc { hosts: vec![To::Dev(3)], through: Some(0), ..Svc::default() };
+    let p = Plan {
+        devs: [Isp, Router, Switch, Server, Laptop].map(used).to_vec(),
+        links: vec![link(0, 1), link(1, 2), link(2, 3), link(2, 4)],
+        svcs: vec![Svc::default(), opened],
+        who: vec![Who {
+            at: vec![4],
+            needs: vec![Want { any: vec![To::Svc(1)], least: 1, optional: false }],
+        }],
+        ..Plan::default()
+    };
+    let found = untrue(&p);
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+/// The switch between the laptop and the NAS finds no outlet: the only strip is on the other feed.
+#[test]
+fn what_is_joined_over_a_switch_without_power_is_not_said_to_be_apart() {
+    use DeviceType::{Isp, Laptop, Nas, Router, Switch};
+    let mut devs = [Isp, Router, Switch, Nas, Laptop].map(used).to_vec();
+    devs[2].rack = Some(1);
+    devs.push(power(true, 0));
+    let p = Plan {
+        devs,
+        links: vec![link(0, 1), link(1, 2), link(2, 3), link(1, 4)],
+        who: vec![Who {
+            at: vec![4],
+            needs: vec![Want { any: vec![To::Dev(3)], least: 1, optional: false }],
+        }],
+        ..Plan::default()
+    };
+    let found = untrue(&p);
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+fn power(strip: bool, rack: u8) -> Dev {
+    Dev { strip, rack: Some(rack), ..own(DeviceType::Ups) }
+}
