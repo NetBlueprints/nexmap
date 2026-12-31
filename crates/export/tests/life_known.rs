@@ -16,6 +16,8 @@ mod away;
 mod fast;
 #[path = "life_views/late.rs"]
 mod late;
+#[path = "life_views/mixed.rs"]
+mod mixed;
 #[path = "life_views/most.rs"]
 mod most;
 #[path = "life_paper/mod.rs"]
