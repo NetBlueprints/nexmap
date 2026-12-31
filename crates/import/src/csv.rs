@@ -1,7 +1,7 @@
 //! Tables: comma, semicolon or tab separated text, and what its columns mean.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -16,6 +16,7 @@ use nexmap_model::{
     RackAccessory, RackCable, Subnet, Vlan, is_secret_name, read_cell, secrets,
 };
 
+use nexmap_plan::places::{Located, Names};
 use nexmap_rack::parts_list::gear_named;
 
 use crate::{
@@ -27,7 +28,7 @@ use crate::{
         host_of,
     },
     names::{NameIndex, NameMatch, describe_ambiguous},
-    preview::{Change, Edit, Group, Plan, PortValues, grid, new_device},
+    preview::{Change, DeviceValue, Edit, Group, Plan, PortValues, grid, new_device},
     services,
     text::{count, long, same_text, short, thousands, tidy},
 };
@@ -53,6 +54,7 @@ pub enum Field {
     Model,
     Role,
     Location,
+    Place,
     ManagementIp,
     Notes,
     Look,
@@ -107,6 +109,7 @@ impl Field {
             Self::Model => "Model",
             Self::Role => "Role",
             Self::Location => "Location",
+            Self::Place => "Place",
             Self::ManagementIp => "Management IP",
             Self::Notes => "Notes",
             Self::Look => "Look",
@@ -201,6 +204,8 @@ const DEVICES: Headings = &[
     ),
     (Field::Role, &["role", "device_role", "function"]),
     (Field::Location, &["location", "site", "building", "floor", "room", "rack"]),
+    // As NexMap writes it: the path of a place of the project.
+    (Field::Place, &["place"]),
     (
         Field::ManagementIp,
         &[
@@ -865,28 +870,6 @@ impl Table {
         columns.filter(|(i, _)| !used.contains(i) && holds(*i)).map(|(_, h)| h.as_str()).collect()
     }
 
-    /// The column at the end of NexMap's own list of devices with the places that were set. The words
-    /// of `location` are read, and these are another thing.
-    fn own_places(&self) -> Option<usize> {
-        let keys: Vec<String> = self.headings.iter().map(|h| heading_key(h)).collect();
-        let is_own = self.kind == TableKind::Devices
-            && self.column(Field::Location).is_some()
-            && matches!(keys.as_slice(), [.., look, place] if look == "look" && place == "place");
-        is_own.then(|| keys.len() - 1)
-    }
-
-    /// Whether that column has something else than the design, so that somebody may wait for it.
-    fn says_other_places(&self, column: usize, document: &Document) -> bool {
-        let placed = nexmap_plan::places::placed(document);
-        let place = |id: &Id| placed.get(id).map_or("", String::as_str);
-        let known: HashSet<(&str, &str)> =
-            document.devices.iter().map(|d| (d.name.trim(), place(&d.id))).collect();
-        self.rows.iter().any(|row| {
-            let said = row.get(column).map_or("", |c| c.trim());
-            !said.is_empty() && !known.contains(&(self.cell(row, Field::Name).unwrap_or_default(), said))
-        })
-    }
-
     fn is_secret(&self, column: usize) -> bool {
         self.headings.get(column).is_some_and(|h| is_secret_name(h))
     }
@@ -1017,15 +1000,7 @@ impl Table {
             TableKind::Vlans => self.plan_vlans(document, &mut plan),
             TableKind::Services => services::plan(self, document, &mut plan),
         }
-        let mut unused = self.unused_columns();
-        if let Some(at) = self.own_places() {
-            unused.retain(|heading| *heading != self.headings[at]);
-            if self.says_other_places(at, document) {
-                plan.notes.add(
-                    "The column \"place\" says where NexMap had each device, and is not read. Set the place in NexMap.",
-                );
-            }
-        }
+        let unused = self.unused_columns();
         if !unused.is_empty() {
             let named = unused.iter().take(20).map(|h| format!("\"{h}\"")).collect::<Vec<_>>().join(", ");
             let (these, are) = if unused.len() == 1 { ("column", "is") } else { ("columns", "are") };
@@ -1035,6 +1010,7 @@ impl Table {
     }
 
     fn plan_devices(&self, document: &Document, plan: &mut Plan) {
+        let places = Names::of(document);
         for (i, row) in self.rows.iter().enumerate() {
             let n = self.number(i);
             // The rows beside a name that spans several of them are about one device.
@@ -1107,6 +1083,12 @@ impl Table {
                 ..new_device(kind, name)
             };
             device.set_look(look.as_deref().unwrap_or_default());
+            if let Some(said) = self.short(row, Field::Place) {
+                device.location_id = places.find(&said).cloned();
+                if device.location_id.is_none() {
+                    device.location.get_or_insert(said);
+                }
+            }
             // One of these has no type of its own.
             let words = self.cell(row, Field::Type).or(is_part.then_some(device.name.as_str()));
             let is_manager = words.and_then(gear_named).is_some_and(|gear| gear.cable_manager);
@@ -1147,6 +1129,76 @@ impl Table {
             }
         }
         say_doubles(document, plan);
+        self.plan_places(document, &places, plan);
+    }
+
+    /// Devices that are in the design, and that the table has in another place, and places that the
+    /// design does not have.
+    fn plan_places(&self, document: &Document, places: &Names, plan: &mut Plan) {
+        if self.column(Field::Place).is_none() {
+            return;
+        }
+        let mut own: HashMap<String, Vec<&Device>> = HashMap::new();
+        for device in document.devices.iter() {
+            own.entry(device.name.trim().to_lowercase()).or_default().push(device);
+        }
+        let mut rows: BTreeMap<String, Vec<(usize, String)>> = BTreeMap::new();
+        for (i, row) in self.rows.iter().enumerate() {
+            if let (Some(name), Some(said)) = (self.short(row, Field::Name), self.short(row, Field::Place)) {
+                rows.entry(name.to_lowercase()).or_default().push((i, said));
+            }
+        }
+        let located = Located::of(document);
+        let (mut unknown, mut moves) = (BTreeSet::new(), Vec::new());
+        for (name, rows) in rows {
+            let own = own.get(&name).map_or(&[][..], Vec::as_slice);
+            let is_there = |said: &String| own.iter().any(|d| located.put(&d.id) == Some(said));
+            if rows.iter().all(|(_, said)| is_there(said)) {
+                continue;
+            }
+            unknown.extend(rows.iter().filter(|(_, said)| places.find(said).is_none()).cloned());
+            let (device, (row, said)) = match (own, &rows[..]) {
+                ([], _) => continue,
+                ([device], [row]) => (*device, row),
+                _ => {
+                    plan.notes.add(format!(
+                        "{} is there more than once, so no place of it is changed.",
+                        own[0].name
+                    ));
+                    continue;
+                }
+            };
+            let Some(place) = places.find(said).filter(|id| device.location_id.as_ref() != Some(*id)) else {
+                continue;
+            };
+            if let Some(rack) = device.rack_id.as_ref().and_then(|r| document.racks.get(r.as_str())) {
+                plan.notes.add(format!(
+                    "{} is in the rack {}, and stays with it. To move it, change the place of the rack.",
+                    device.name, rack.name
+                ));
+                continue;
+            }
+            let from = located.put(&device.id).map(str::to_owned);
+            let group = if from.is_some() { Group::Conflict } else { Group::New };
+            let edit = Edit::SetDevice { id: device.id.clone(), value: DeviceValue::Place(place.clone()) };
+            let to = nexmap_plan::places::path(document, place);
+            let change = Change::new(format!("place|{}", device.id), group, "Places", &device.name, to, edit);
+            moves.push((*row, Change { from, ..change }));
+        }
+        moves.sort_by_key(|(row, _)| *row);
+        plan.changes.extend(moves.into_iter().map(|(_, change)| change));
+        let names: Vec<String> = unknown.into_iter().map(|(_, said)| said).collect();
+        let mut seen = HashSet::new();
+        for said in names.iter().filter(|said| seen.insert(said.as_str())) {
+            let said_here = tidy(said, 60);
+            plan.notes.add(if places.knows(said) {
+                format!("Several places are called \"{said_here}\", so no device is put there.")
+            } else {
+                format!(
+                    "\"{said_here}\" is not one of your Places. Make it first if devices are to be in it."
+                )
+            });
+        }
     }
 
     fn plan_links(&self, document: &Document, plan: &mut Plan) {

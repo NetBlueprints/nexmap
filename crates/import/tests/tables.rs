@@ -12,7 +12,7 @@ use common::*;
 use nexmap_import::{
     Field, Format, Group, ImportError, Preview, Source, Table, TableKind, limits, read, read_text,
 };
-use nexmap_model::{CableKind, Device, DeviceType, LinkMode, Subnet, Vlan};
+use nexmap_model::{CableKind, Device, DeviceType, LinkMode, Location, LocationKind, Rack, Subnet, Vlan};
 
 fn table(preview: &mut Preview) -> &mut Table {
     match &mut preview.source {
@@ -471,6 +471,50 @@ fn what_comes_in_goes_under_the_drawing_and_not_under_gear_that_is_only_in_a_rac
     let (doc, _) = import_file(b"name\nD1\nD2", "x.csv", &start);
     let at = ["D1", "D2"].map(|name| named(&doc, name)).map(|d| (d.x, d.y));
     assert!(at.iter().all(|(x, y)| (300. ..700.).contains(x) && (200. ..500.).contains(y)), "{at:?}");
+}
+
+#[test]
+fn a_table_puts_devices_in_places_that_are_there() {
+    let mut start = empty();
+    let site = Location::new("Harbour", LocationKind::Site);
+    let [lab, store] = ["Lab", "Store"]
+        .map(|name| Location { parent_id: Some(site.id.clone()), ..Location::new(name, LocationKind::Room) });
+    let rack = Rack { location_id: Some(lab.id.clone()), ..Rack::new("R1", 42) };
+    let mut own = |name: &str, place: Option<&Location>, rack: Option<&Rack>| {
+        let mut device = Device::new(DeviceType::Camera, 0., 0., "l".into());
+        device.name = name.into();
+        (device.location_id, device.rack_id) = (place.map(|p| p.id.clone()), rack.map(|r| r.id.clone()));
+        start.devices.insert(device);
+    };
+    own("nowhere", None, None);
+    own("lab", Some(&lab), None);
+    own("racked", None, Some(&rack));
+    own("twin", Some(&lab), None);
+    own("twin", Some(&store), None);
+    let ids = [lab.id.clone(), store.id.clone()];
+    start.locations.extend([site, lab, store]);
+    let [lab, store] = ids;
+    start.racks.insert(rack);
+    let csv = "Name,Place\nnew,Harbour/Store\nNowhere,harbour / store\nlab,Harbour/Store\nracked,Harbour/Store\n\
+        twin,Harbour\nother,Harbour/Attic\nlast,\n";
+    let preview = read(csv.as_bytes(), Some("x.csv"), &start).unwrap();
+    let places: Vec<_> = preview.changes.iter().filter(|c| c.section == "Places").collect();
+    let told: Vec<_> =
+        places.iter().map(|c| (c.label.as_str(), c.on, c.from.as_deref(), c.to.as_str())).collect();
+    let to = "Harbour/Store";
+    assert_eq!(told, [("nowhere", true, None, to), ("lab", false, Some("Harbour/Lab"), to)]);
+    for note in [
+        "racked is in the rack R1, and stays with it.",
+        "twin is there more than once",
+        "\"Harbour/Attic\" is not one of your Places.",
+    ] {
+        assert!(said(&preview, note), "{note}: {:?}", preview.notes);
+    }
+    let mut doc = start.clone();
+    preview.apply(&mut doc);
+    let at = |name: &str| named(&doc, name).location_id.clone();
+    assert_eq!([at("new"), at("nowhere"), at("lab")], [Some(store.clone()), Some(store), Some(lab)]);
+    assert_eq!((at("other"), named(&doc, "other").location.as_deref()), (None, Some("Harbour/Attic")));
 }
 
 #[test]

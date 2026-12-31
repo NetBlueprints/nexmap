@@ -132,7 +132,7 @@ These are CSV files. The preview shows only the first columns, so **Columns** na
 
 | List | Rows |
 | --- | --- |
-| **Devices** | Every device with all its details. `location` holds the words as typed, and `place` at the end the room that was set, or else the floor. An import reads only `location`. |
+| **Devices** | Every device with all its details. `location` holds the words as typed, and `place` at the end the room that was set, that of its rack, or else the floor. An [import](import-spreadsheets.md#places) reads both. |
 | **Links** | Every connection |
 | **Ports** | Every port with its device, connector, module, speed, VLAN, address, side and part. It can be [imported](import-spreadsheets.md#ports) again. |
 | **Rules** | Every rule, whether it holds or matches no device, and what breaks it |

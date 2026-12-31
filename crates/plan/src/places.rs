@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nexmap_model::{Device, Document, Entities, Id, Location, LocationKind, SpotKind};
+use nexmap_model::{Device, Document, Entities, Id, Location, LocationKind, Spot, SpotKind};
 
 use crate::{
     colour::{location_chain, location_path},
@@ -29,37 +29,48 @@ pub fn paths(doc: &Document) -> Vec<(Id, String)> {
 }
 
 /// What is said of where devices are, the same in the app and in every file made from it: the
-/// place that was set, and the words that were typed only where there is none.
+/// place that was set or that of its rack, the words that were typed only where there is none, and
+/// the floor it stands on where there are no words either.
 #[derive(Clone, Debug, Default)]
-pub struct Located(HashMap<Id, String>);
+pub struct Located {
+    /// By the id of the device: where it was put, and the floor of those that have no place.
+    places: HashMap<Id, String>,
+    floors: HashMap<Id, String>,
+}
 
 impl Located {
     pub fn of(doc: &Document) -> Self {
-        Self(doc.locations.ids().map(|id| (id.clone(), path(doc, id))).collect())
+        let paths: HashMap<&Id, String> = doc.locations.ids().map(|id| (id, path(doc, id))).collect();
+        let path = |id: &Option<Id>| paths.get(id.as_ref()?).map(|p| p.trim()).filter(|p| !p.is_empty());
+        let stands = |of: SpotKind| -> HashMap<&Id, &str> {
+            let spots = doc.spots.iter().filter(|s| s.what.kind == of);
+            let floor = |s: &Spot| path(&doc.floor_plans.get(s.floor_plan_id.as_str())?.location_id);
+            spots.filter_map(|s| Some((&s.what.id, floor(s)?))).collect()
+        };
+        let (devices, racks) = (stands(SpotKind::Device), stands(SpotKind::Rack));
+        let mut located = Self::default();
+        for d in doc.devices.iter() {
+            let rack = d.rack_id.as_ref().and_then(|r| doc.racks.get(r.as_str()));
+            if let Some(place) = path(&d.location_id).or_else(|| path(&rack?.location_id)) {
+                located.places.insert(d.id.clone(), place.to_owned());
+            } else if let Some(floor) = devices.get(&d.id).or_else(|| racks.get(&rack?.id)) {
+                located.floors.insert(d.id.clone(), (*floor).to_owned());
+            }
+        }
+        located
     }
 
-    /// Nothing if neither is known.
+    /// Nothing if nothing is known.
     pub fn say<'a>(&'a self, device: &'a Device) -> &'a str {
-        let place = device.location_id.as_ref().and_then(|id| self.0.get(id));
-        place
-            .map(|path| path.trim())
-            .filter(|path| !path.is_empty())
-            .unwrap_or_else(|| device.location.as_deref().unwrap_or_default().trim())
+        let words = || device.location.as_deref().map(str::trim).filter(|words| !words.is_empty());
+        let floor = || self.floors.get(&device.id).map(String::as_str);
+        self.places.get(&device.id).map(String::as_str).or_else(words).or_else(floor).unwrap_or_default()
     }
-}
 
-/// Where each device was put, whatever words were typed for it: its place, or the floor it stands on
-/// if it is in none. Those that are nowhere are not in it.
-pub fn placed(doc: &Document) -> HashMap<&Id, String> {
-    let Located(paths) = Located::of(doc);
-    let path = |id: &Option<Id>| paths.get(id.as_ref()?).map(|p| p.trim()).filter(|p| !p.is_empty());
-    let on_floors = doc.spots.iter().filter(|s| s.what.kind == SpotKind::Device);
-    let floors = on_floors.filter_map(|s| {
-        Some((&s.what.id, path(&doc.floor_plans.get(s.floor_plan_id.as_str())?.location_id)?))
-    });
-    let floors: HashMap<&Id, &str> = floors.collect();
-    let of = |d: &Device| path(&d.location_id).or_else(|| floors.get(&d.id).copied()).map(str::to_owned);
-    doc.devices.iter().filter_map(|d| Some((&d.id, of(d)?))).collect()
+    /// Where it was put, whatever words were typed for it.
+    pub fn put(&self, device: &Id) -> Option<&str> {
+        self.places.get(device).or_else(|| self.floors.get(device)).map(String::as_str)
+    }
 }
 
 /// One place in the tree as it is shown.
@@ -438,7 +449,7 @@ pub fn from_words(doc: &Document) -> FromWords {
 
 #[cfg(test)]
 mod tests {
-    use nexmap_model::{DeviceType, Rack};
+    use nexmap_model::{DeviceType, FloorPlan, Point, Rack, SpotThing};
 
     use super::*;
     use crate::testing::add_with;
@@ -556,6 +567,35 @@ mod tests {
         doc.devices.update("cam", |d| d.location_id = Some("gone".into()));
         assert_eq!(said(&doc), "Entrance");
         assert_eq!(Located::of(&doc).say(doc.devices.get("sw").unwrap()), "HQ/A");
+    }
+
+    #[test]
+    fn gear_is_where_its_rack_is() {
+        let mut doc = office();
+        let mut rack = Rack::new("R1", 42);
+        rack.location_id = Some("2".into());
+        add_with(&mut doc, DeviceType::Server, "srv", |d| {
+            (d.rack_id, d.location) = (Some(rack.id.clone()), Some("Closet".into()));
+        });
+        let said = |doc: &Document| Located::of(doc).say(doc.devices.get("srv").unwrap()).to_owned();
+        assert_eq!(said(&doc), "Closet");
+        let id = rack.id.clone();
+        doc.racks.insert(rack);
+        assert_eq!(said(&doc), "HQ/A/2");
+        // One with a place of its own is there.
+        doc.devices.update("srv", |d| d.location_id = Some("A".into()));
+        assert_eq!(said(&doc), "HQ/A");
+        // Where only the rack stands on a plan, it is on that floor, after the words.
+        doc.devices.update("srv", |d| d.location_id = None);
+        doc.racks.update(id.as_str(), |r| r.location_id = None);
+        let plan = FloorPlan::new(Some("1".into()), 90., 50.);
+        let what = SpotThing::rack(id);
+        doc.spots.insert(Spot::new(plan.id.clone(), what, Point { x: 9., y: 9. }));
+        doc.floor_plans.insert(plan);
+        assert_eq!(said(&doc), "Closet");
+        assert_eq!(Located::of(&doc).put(&"srv".into()), Some("HQ/A/1"));
+        doc.devices.update("srv", |d| d.location = None);
+        assert_eq!(said(&doc), "HQ/A/1");
     }
 
     #[test]

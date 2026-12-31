@@ -47,6 +47,7 @@ pub enum DeviceValue {
     Model(String),
     Serial(String),
     ManagementIp(String),
+    Place(Id),
 }
 
 /// A new value for one field of a service.
@@ -758,7 +759,7 @@ fn found_in(edit: &Edit) -> Vec<Found> {
             DeviceValue::Model(t) => text("model", t),
             DeviceValue::Serial(t) => text("serial", t),
             DeviceValue::ManagementIp(t) => text("address", t),
-            DeviceValue::Type(_) => Vec::new(),
+            DeviceValue::Type(_) | DeviceValue::Place(_) => Vec::new(),
         },
         Edit::AddPort { port, .. } => secrets_in(&**port, care),
         Edit::SetPort { values, .. } => secrets_in(values, care),
@@ -803,7 +804,7 @@ fn cleared(edit: &Edit, keep: impl Fn(&Found) -> bool) -> Option<Edit> {
                 DeviceValue::Model(t) => DeviceValue::Model(text("model", t)?),
                 DeviceValue::Serial(t) => DeviceValue::Serial(text("serial", t)?),
                 DeviceValue::ManagementIp(t) => DeviceValue::ManagementIp(text("address", t)?),
-                DeviceValue::Type(_) => return None,
+                DeviceValue::Type(_) | DeviceValue::Place(_) => return None,
             };
             Edit::SetDevice { id: id.clone(), value }
         }
@@ -987,6 +988,7 @@ fn apply_edit(document: &mut Document, edit: &Edit, layer: &Id, applied: &mut Ap
                 DeviceValue::Model(model) => device.model = Some(model),
                 DeviceValue::Serial(serial) => device.serial = Some(serial),
                 DeviceValue::ManagementIp(ip) => device.management_ip = Some(ip),
+                DeviceValue::Place(id) => device.location_id = Some(id),
             })
             .is_some(),
         Edit::AddPort { device, port } => document

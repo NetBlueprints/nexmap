@@ -37,6 +37,7 @@ yard-1,camera,Example,V2,cctv,Yard,10.20.30.11,Faces the gate,dome
 | **Model** | model, model number, model no, model name, make/model. From **Make/Model**, the first word becomes the vendor. |
 | **Role** | role, device role, function |
 | **Location** | location, site, building, floor, room, rack. With a column each for the building, the floor and the room, all of them go in, as "Head Office, First, Closet 1F". |
+| **Place** | place. One of your [places](places.md), by its name or its path, such as "Head office/First/Closet 1F". |
 | **Management IP** | management ip, mgmt ip, management address, mgmt address, ip, ip address, primary ip, IPv4, IP-Adresse, adresse ip. A column **Address** or **Host** too, if it holds IP addresses. The one for management comes first. |
 | **Notes** | notes, description, comment, remarks |
 | **Look** | look, form, form factor, variant |
@@ -57,6 +58,10 @@ Rows without a name are skipped. Notes count the rows as your sheet does, with t
 - **An address that is in your design already**, or **a name or an address that stands twice in the table**, is said in amber beside the row. The row stays ticked, as many sites use the same addresses. Untick what you don't want twice.
 
 Into an empty design, a list of a dozen devices or more comes in order: each site stands by itself with a zone round it, if the list says where things are. The line at the bottom says how many zones that will be. When the links come afterwards, everything is arranged in rows under the way in. What you have moved yourself by then stays where it is.
+
+### Places
+
+**Location** is only words. **Place** puts a device in one of the [places](places.md) of your project, and the list of devices that NexMap exports has it as its last column. So you can export that list, change `place` in a spreadsheet, and bring it in again. A device that is in no place yet goes there. For one that is somewhere else you see both places, and tick it if it is to move. What is in a rack stays with its rack. NexMap makes no places from a table: it names those that it does not know, and a new device keeps the words.
 
 ## Links
 

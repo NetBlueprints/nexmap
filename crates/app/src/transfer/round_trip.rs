@@ -251,10 +251,10 @@ fn what_is_open_in_the_list_of_services_stays_open() {
     assert!(open.needs.iter().any(|n| n.open_name() == Some("time server")), "{:?}", open.needs);
 }
 
-/// The last column of a list of devices changes nothing: the import says the same as without it. It is
-/// not taken for the words typed in `location`, and whoever has changed it is told.
+/// The last column of a list of devices is the place, and not the words typed in `location`. In a list
+/// that nobody changed it says nothing new. A device goes to another place only where somebody ticks it.
 #[test]
-fn the_places_in_a_list_of_devices_change_nothing() {
+fn the_places_in_a_list_of_devices_are_read_back() {
     let mut design = Document::new("Finch Lane");
     let site = Location { id: "site".into(), ..Location::new("=Finch Lane", LocationKind::Site) };
     let desk = Location { parent_id: Some("site".into()), ..Location::new("Reception", LocationKind::Room) };
@@ -280,12 +280,34 @@ fn the_places_in_a_list_of_devices_change_nothing() {
     let without = says(&bare);
     assert_eq!(says(&list), without);
     assert!(without.0.iter().all(|change| !change.0), "{:?}", without.0);
-    let notes = without.2;
     let moved = says(&list.replace("/Reception", "/Kitchen")).2;
-    assert_eq!((&moved[..notes.len()], moved.len()), (&notes[..], notes.len() + 1), "{moved:?}");
+    let note = "\"=Finch Lane/Kitchen\" is not one of your Places. Make it first if devices are to be in it.";
+    assert_eq!(moved.last().map(String::as_str), Some(note));
 
+    // Somebody has taken the first camera to the whole site.
+    let changed = list.replace("Finch Lane/Reception", "Finch Lane");
+    let mut preview = read(&changed, &design);
+    let own = preview.changes.iter_mut().find(|c| c.section == "Places").unwrap();
+    assert_eq!((own.label.as_str(), own.on, own.to.as_str()), ("CAM-1", false, "=Finch Lane"));
+    assert_eq!(own.from.as_deref(), Some("=Finch Lane/Reception"));
+    own.on = true;
+    let mut after = design.clone();
+    preview.apply(&mut after);
+    let first = after.devices.at(0).unwrap();
+    assert_eq!((after.devices.len(), &first.location_id), (2, &Some("site".into())));
+    assert_eq!(first.location.as_deref(), Some("Entrance"));
+
+    // In a project that has the places, and in one that has none.
+    let mut same = Document { devices: Default::default(), ..design.clone() };
     let mut fresh = Document::new("Another");
-    read(&list, &fresh).apply(&mut fresh);
-    let words: Vec<_> = fresh.devices.iter().map(|d| (d.location.as_deref(), &d.location_id)).collect();
-    assert_eq!(words, [(Some("Entrance"), &None), (None, &None)]);
+    for project in [&mut same, &mut fresh] {
+        read(&list, project).apply(project);
+    }
+    let of = |d: &Document| -> Vec<_> {
+        d.devices.iter().map(|d| (d.location.clone(), d.location_id.clone())).collect()
+    };
+    let words = |text: &str| Some(text.to_owned());
+    let (site, desk) = (design.locations.at(0).unwrap(), design.locations.at(1).unwrap());
+    assert_eq!(of(&same), [(words("Entrance"), Some(desk.id.clone())), (None, Some(site.id.clone()))]);
+    assert_eq!(of(&fresh), [(words("Entrance"), None), (words("=Finch Lane"), None)]);
 }

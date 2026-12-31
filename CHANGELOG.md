@@ -48,9 +48,13 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Choose several cables** in the list or in the racks with Ctrl or Shift, to change or delete them together.
 - **Prices, stock and buying notes stay with you.** The handoff package leaves them out unless you switch them on, and a
   copied change log leaves out prices.
+- **What is in a rack is listed where its rack is**, in the inventory, the documentation and the list of devices. Until now
+  it stood under "No location" if only the rack had a place.
 
 ### Import
 
+- **Change where devices are in a spreadsheet**: export the list of devices, change its column `place`, and bring it in
+  again. You see where each one was and where it goes, and nothing moves unless you tick it.
 - **The voice VLAN and the VLANs of a trunk** are read from the configuration of a switch.
 - **Choose the sheet** of a workbook, or a second table further down on it. A cell that spans several rows counts for each.
 
