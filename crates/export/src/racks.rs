@@ -897,6 +897,9 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions, frame:
             Text::new(240., 125., 15., "There are no racks to draw").colour(MUTED).anchor(Anchor::Middle);
         items = vec![Item::Text(text)];
     }
+    if !options.names {
+        bare::Ids::default().renew(&mut items);
+    }
     Drawing {
         title: match options.names {
             true => format!("{} racks", document_name(fleet.document)),

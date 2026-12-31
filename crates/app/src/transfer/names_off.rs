@@ -16,9 +16,8 @@ use super::formats::{Choices, Drawn, Kind, Picture, RackPicture, make};
 #[path = "../../../model/tests/support/maximal.rs"]
 mod maximal;
 
-/// The words that stay: what somebody wrote on the drawing, and the ids by which the files that can be
-/// clicked or styled tell things apart. A person never sees those, and NexMap makes them at random.
-const STAYS: [&str; 5] = ["objects.text", "objects.label", "objects.id", "devices.id", "links.id"];
+/// The words that stay: what somebody wrote on the drawing.
+const STAYS: [&str; 2] = ["objects.text", "objects.label"];
 
 /// What a package and a documentation say all of whatever the switch is, as the window tells.
 const LISTS: [&str; 9] = [
@@ -132,8 +131,9 @@ fn marked(letter: char) -> Marked {
     let mut words = BTreeMap::new();
     let mut said = BTreeMap::new();
     mark(&mut json, ("", ""), &mut |text, of| {
-        // The zone that tidying draws has the id of its place in its own.
-        let (before, text) = text.split_at(if text.starts_with(ZONE) { ZONE.len() } else { 0 });
+        // A zone that tidying draws has its place in its id, by id or in words.
+        let ours = ZONES.iter().find(|z| text.starts_with(**z)).map_or(0, |z| z.len());
+        let (before, text) = text.split_at(ours);
         let n = words.len() + 100;
         // What stays is the same for any letter too.
         let same = ids.contains(text) || STAYS.contains(&of) && !text.starts_with("Ours");
@@ -152,7 +152,7 @@ fn marked(letter: char) -> Marked {
     Marked { design, said }
 }
 
-const ZONE: &str = "site-zone:place:";
+const ZONES: [&str; 2] = ["site-zone:place:", "site-zone:text:"];
 
 fn spread(d: &mut Document) {
     for id in d.layers.ids().cloned().collect::<Vec<_>>() {
@@ -175,7 +175,7 @@ fn spread(d: &mut Document) {
             x.vendor = Some(format!("Maker {}", i % 3));
             // The place of their rack, but for some that only say one in words.
             x.location_id = None;
-            x.location = (i % 4 == 3).then(|| format!("Hall {}, corner", i % 3));
+            x.location = (i % 4 == 3).then(|| format!("hall {}, corner", i % 3));
             x.rack_id = (i % 4 < 3).then(|| format!("rack-{}", i % 4 + 1).as_str().into());
         });
     }
@@ -214,13 +214,16 @@ fn spread(d: &mut Document) {
     d.objects.remove("object-note");
     d.objects.remove("object-legend");
     d.objects.remove("object-sketch");
-    let mut zone =
-        d.objects.iter().find(|o| matches!(o.content, ObjectContent::Shape { .. })).unwrap().clone();
-    zone.id = format!("{ZONE}second-site").as_str().into();
-    if let ObjectContent::Shape { label, .. } = &mut zone.content {
-        *label = Some("Ours too".into());
+    let zone = d.objects.iter().find(|o| matches!(o.content, ObjectContent::Shape { .. })).unwrap().clone();
+    let written = d.devices.iter().find_map(|x| x.location.clone()).unwrap();
+    for (start, place) in ZONES.into_iter().zip(["second-site", &written]) {
+        let mut zone = zone.clone();
+        zone.id = format!("{start}{place}").as_str().into();
+        if let ObjectContent::Shape { label, .. } = &mut zone.content {
+            *label = Some(format!("Ours round {place}"));
+        }
+        d.objects.insert(zone);
     }
-    d.objects.insert(zone);
 }
 
 fn find_ids(value: &Value, ids: &mut BTreeSet<String>) {

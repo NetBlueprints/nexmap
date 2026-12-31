@@ -21,7 +21,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - **A diagram without Names and labels says none in its legend, title block or file name.** **Colour by** says "VLAN A",
   "Subnet A", "Site A" and "Maker A". Until now it named VLANs, ranges, places with their codes, and makers. A blueprint
   names neither the project nor who drew it, an SVG has another title, and title blocks that NexMap made are left out. What
-  you wrote on the drawing yourself stays: notes and zone names.
+  you wrote on the drawing yourself stays: notes and zone names. The ids that an SVG and an interactive page tell things
+  apart by are only numbers then. Until now the id of a zone that **Tidy by site** drew could hold the name of a place.
 - **A handoff package without Names and labels** has the rack drawing and the plan of what runs without names too. The
   lists, the documents and the project file have them either way, and the export window now says so.
 - **A safe copy no longer keeps one of your ranges by chance.** Of 256 copies of a design with one range in 192.168, about

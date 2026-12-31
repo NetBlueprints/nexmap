@@ -45,7 +45,7 @@ With **Names and labels** off there is no name, address or number of a VLAN on t
 - Title blocks and legends that NexMap put on the drawing are left out, also where you changed their words.
 - What you wrote on the drawing yourself stays: notes and zone names. Look them over, as an address in a note goes along.
 
-An SVG and an interactive page tell things apart by ids that nobody sees on the drawing. NexMap makes them at random, so they say nothing. In a design that came from another program they can be words.
+An SVG and an interactive page tell things apart by ids that nobody sees on the drawing. They are numbers that NexMap makes for that file, so they say nothing.
 
 In the documentation and the handoff package the switch is about the drawings. The lists, the documents and the project file have names, addresses and all gear either way.
 

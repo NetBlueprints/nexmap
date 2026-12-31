@@ -31,12 +31,13 @@ fn e(text: &str) -> String {
 
 /// What a click on a device shows. Serial numbers, notes and prices stay out: the
 /// page is made to be passed around. With `numbered`, which has another name for each
-/// device, it says only what kind of thing it is.
+/// device, it says only what kind of thing it is. `id_of` gives the ids that the drawing has.
 fn details(
     document: &Document,
     device: &Device,
     links: &[&nexmap_model::Link],
     numbered: Option<&HashMap<&Id, String>>,
+    id_of: &mut impl FnMut(&Id) -> String,
     out: &mut String,
 ) {
     let id = &device.id;
@@ -48,7 +49,7 @@ fn details(
     let _ = write!(
         out,
         "<article data-for=\"{}\" hidden><div class=\"own\"><p class=\"eyebrow\">{}</p><h2>{}</h2><dl>",
-        escape(id.as_str()),
+        escape(&id_of(id)),
         e(if named { nexmap_rack::gear::kind_label(device) } else { bare::kind(device) }),
         e(&called(device))
     );
@@ -89,7 +90,7 @@ fn details(
             "<li><span class=\"mono\">{}</span> <button type=\"button\" data-target=\"{}\">{}</button> \
              <span class=\"mono\">{}</span></li>",
             e(port),
-            escape(far.as_str()),
+            escape(&id_of(far)),
             e(&device.map_or("missing device".into(), called)),
             e(far_port),
         );
@@ -139,7 +140,12 @@ fn rules_panel(document: &Document, out: &mut String) {
 pub fn html(document: &Document, options: &DiagramOptions) -> Export {
     let options = DiagramOptions { ground: options.ground.or(Some(WHITE)), ..options.clone() };
     let (document, options) = &bare::drawn(document, &options);
-    let scene = diagram::scene(document, options);
+    let mut scene = diagram::scene(document, options);
+    let mut ids = scene.ids.take();
+    let mut id_of = |id: &Id| match &mut ids {
+        Some(ids) => ids.of(id.as_str()),
+        None => id.as_str().to_owned(),
+    };
     let drawing = &scene.drawing;
     let mut links: HashMap<&Id, Vec<&nexmap_model::Link>> = HashMap::new();
     for l in document.links.iter() {
@@ -154,7 +160,7 @@ pub fn html(document: &Document, options: &DiagramOptions) -> Export {
     for device in scene.spots.iter().filter_map(|(id, _)| document.devices.get(id.as_str())) {
         shown += 1;
         let links = links.get(&device.id).map_or(&[][..], Vec::as_slice);
-        details(document, device, links, numbered.as_ref(), &mut side);
+        details(document, device, links, numbered.as_ref(), &mut id_of, &mut side);
     }
     side.push_str("<p id=\"hint\" class=\"hint\">Click a device to see its details and links.</p>");
     let left_out = match options.labels {
@@ -329,6 +335,42 @@ mod tests {
         assert_eq!(page.matches("<article").count(), 20);
         assert!(page.contains("<h2>Switch 1</h2>") && page.contains(">Switch 2</button>"));
         assert!(made.notes.iter().any(|n| n.contains("rules name things")), "{:?}", made.notes);
+    }
+
+    /// Tidying puts a place that is only written in words into the id of the zone round it.
+    #[test]
+    fn without_names_ids_are_numbers_and_a_click_still_finds_its_device() {
+        let mut d = office();
+        for id in d.devices.ids().take(6).cloned().collect::<Vec<Id>>() {
+            d.devices.update(id.as_str(), |x| x.location = Some("Wren Pier, Wren floor".into()));
+        }
+        let plan = nexmap_plan::sites::Plan { level: nexmap_plan::sites::Level::Site, zones: true };
+        let d = nexmap_plan::sites::arrange(&d, plan, Device::bounds, || true).unwrap().document;
+        assert!(text(&d).contains("data-id=\"site-zone:text:wren pier"));
+        let options = DiagramOptions { labels: false, ..Default::default() };
+        let page = String::from_utf8(html(&d, &options).bytes).unwrap();
+        assert!(!page.to_lowercase().contains("wren"));
+        let of = |name: &str| -> Vec<&str> {
+            page.split(&format!(" {name}=\"")).skip(1).filter_map(|s| s.split('"').next()).collect()
+        };
+        let (drawn, details, targets) = (of("data-id"), of("data-for"), of("data-target"));
+        assert_eq!(details.len(), 20);
+        let is_number = |id: &str| id.strip_prefix('n').is_some_and(|n| n.parse::<usize>().is_ok());
+        assert!(drawn.iter().all(|id| is_number(id)), "{drawn:?}");
+        assert!(!targets.is_empty() && targets.iter().all(|id| details.contains(id)), "{targets:?}");
+        // The thing that is clicked is the one that its details are of.
+        let named = text(&d);
+        let ids = |page: &str| -> Vec<String> {
+            let all = page.split("<article data-for=\"").skip(1);
+            all.map(|s| s.split('"').next().unwrap().to_owned()).collect()
+        };
+        let place = |page: &str, id: &str| {
+            let own = page.split(&format!("data-id=\"{id}\"")).find_map(|s| s.strip_prefix("><use "));
+            own.map(|s| s.split("/>").next().unwrap().to_owned())
+        };
+        for (new, old) in ids(&page).iter().zip(ids(&named)) {
+            assert!(place(&page, new).is_some() && place(&page, new) == place(&named, &old), "{old}");
+        }
     }
 
     #[test]

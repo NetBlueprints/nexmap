@@ -15,7 +15,7 @@ use nexmap_plan::{
 };
 use nexmap_rack::Fleet;
 
-use crate::{diagram::DiagramOptions, names};
+use crate::{diagram::DiagramOptions, draw::Item, names};
 
 /// What a drawing is called that does not say whose it is.
 pub(crate) const TITLE: &str = "Network diagram";
@@ -37,6 +37,28 @@ pub(crate) fn numbered(document: &Document) -> HashMap<&Id, String> {
         format!("{} {count}", kind(d))
     };
     document.devices.iter().map(|d| (&d.id, name(d))).collect()
+}
+
+/// New ids for the things in one file. The own ones can hold words: a zone that tidying drew has a
+/// place in its id, and a design from another program has ids that somebody chose.
+#[derive(Default)]
+pub(crate) struct Ids(HashMap<String, String>);
+
+impl Ids {
+    /// The same for the same thing, whether it is drawn or only spoken of.
+    pub fn of(&mut self, id: &str) -> String {
+        let next = self.0.len() + 1;
+        self.0.entry(id.to_owned()).or_insert_with(|| format!("n{next}")).clone()
+    }
+
+    pub fn renew(&mut self, items: &mut [Item]) {
+        for item in items {
+            if let Item::Group(group) = item {
+                group.id = group.id.take().map(|id| self.of(&id));
+                self.renew(&mut group.items);
+            }
+        }
+    }
 }
 
 /// A, B … Z, AA, AB

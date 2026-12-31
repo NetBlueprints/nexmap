@@ -388,6 +388,8 @@ pub(crate) struct Scene<'a> {
     /// Where each device is, for splitting the drawing into pages.
     pub spots: Vec<(&'a Id, Rect)>,
     pub notes: Vec<String>,
+    /// What things are called in the file without names, for what stands beside the drawing.
+    pub ids: Option<bare::Ids>,
 }
 
 /// The devices a diagram shows: on a visible layer, in scope, and not waiting in
@@ -579,6 +581,10 @@ fn compose<'a>(document: &'a Document, options: &DiagramOptions, with_logo: bool
         kinds.into_iter().map(|art| (art.name(), Rc::new(symbol(art, detail, &look)))).collect();
     let spots =
         placed.iter().map(|p| (&p.device.id, p.name.map_or(p.bounds, |n| n.union(&p.bounds)))).collect();
+    let mut ids = (!options.labels).then(bare::Ids::default);
+    if let Some(ids) = &mut ids {
+        ids.renew(&mut items);
+    }
     let drawing = Drawing {
         title: if options.labels { document.project.name.clone() } else { bare::TITLE.into() },
         view: frame,
@@ -587,7 +593,7 @@ fn compose<'a>(document: &'a Document, options: &DiagramOptions, with_logo: bool
         items,
         ..Drawing::default()
     };
-    Scene { drawing, spots, notes }
+    Scene { drawing, spots, notes, ids }
 }
 
 /// Damaged coordinates must not make the page endless.
