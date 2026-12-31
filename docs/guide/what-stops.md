@@ -35,6 +35,14 @@ With nothing chosen, **What carries the most** lists what takes the most with it
 
 Only if none of this happens does it say **Nothing else stops**.
 
+### A second way to the internet
+
+- Where an internet line is drawn, a modem and an ONT are gear like any other. If you have a second line, draw it, with an **Internet provider** of its own, and it counts.
+- A satellite terminal and a cellular router count as a second way out by themselves, unless the line comes through them, directly or over boxes that only pass it on. The answer then says that *the line behind* them *is not drawn*, and that NexMap takes it that it works. If it is the internet itself that is gone, they do not help. If you draw no line at all, a modem, an ONT and a satellite terminal are where your network goes out.
+
+> [!TIP]
+> NexMap takes it that a link whose type is **VPN** still works when the internet line of one site fails, and says so. A VPN needs the internet line at both ends, so check the site whose line failed.
+
 The number beside a device in **What carries the most** and on the sheet counts as [Health](health-and-tests.md) does: where a network has a way out, such as an internet line, a cloud, a router or a firewall, it counts every device that no longer reaches one, and if the design has no way out at all, every device outside the largest group that is left, or all of them if that group is less than half. It looks at the cables in the racks as well, and Health only at the diagram. So if your racks have cables that the diagram does not show, the two numbers can differ, and Health then adds *as drawn on the diagram*.
 
 People notice as soon as the first thing they use is gone, whether it stops or is out of reach.

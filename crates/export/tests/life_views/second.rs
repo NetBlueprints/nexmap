@@ -392,7 +392,6 @@ fn health_the_stress_test_and_the_plan_agree() {
 /// The line is only planned, so a dish is all there is. The internet itself fails: nothing stops, and
 /// all of them are without internet all the same.
 #[test]
-#[ignore = "for 0.9.0: net/reach.rs takes it that nothing changed where nothing stopped"]
 fn the_internet_is_gone_where_only_a_dish_is_in_use() {
     let mut p = plan(&[Isp, SatelliteTerminal, Router, Laptop], &[(0, 2), (1, 2), (2, 3)]);
     p.devs[0].status = Status::Planned;
