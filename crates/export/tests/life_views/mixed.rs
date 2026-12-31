@@ -531,20 +531,21 @@ fn print_answers_with_nothing_planned() {
     }
 }
 
-/// What the rules find and is not repaired yet; each has its own test below.
-const KNOWN: [&str; 10] = [
-    "fewer go dark with a feed than without the plan",
-    "more go dark with a feed than without the plan",
-    "other words of a feed than without the plan",
-    "a planned battery that holds",
-    "in a power cut: # and # have no watts written down",
-    "in a power cut: # has no watts written down",
-    "planned and drawn as off before",
-    "planned after a power cut, column On",
-    // Planned things are named among what is not known. No rule forbids it.
-    "the page: planned in data-cut",
-    "whether it goes on is not known",
-];
+/// Two that are known, both only a wrong word.
+///
+/// "Whether d0 is cut off is not known: d0 and d3 are drawn as joined, but not cabled in the racks"
+/// with d0 in use, where d3 is only planned and no way at all. And a service whose other place is no
+/// device of ours: see `a_service_out_there_is_not_on_a_planned_server`.
+fn is_known(p: &Plan, (rule, said): &(String, String)) -> bool {
+    let is_ours = |own: &To| matches!(own, To::Dev(d) if p.devs[*d].status == USED);
+    let reason = said
+        .split_once(" not known: ")
+        .is_some_and(|(whose, _)| !names(whose).iter().any(|n| is_planned(p, n)));
+    let of = |n: &String| n.strip_prefix('s').and_then(|n| p.svcs.get(n.parse::<usize>().ok()?));
+    let on = rule == "planned after a power cut, column On"
+        && names(said).iter().filter_map(of).any(|s| !s.hosts.iter().any(is_ours));
+    reason || on
+}
 
 /// Statuses at random: all the rules, in every view.
 #[test]
@@ -553,7 +554,7 @@ fn planned_in_part_is_never_shown_as_stopped() {
     let (mut wrong, mut most) = (Vec::new(), 0);
     for (group, p) in plans(&mut dice, 6) {
         most = most.max(p.devs.iter().filter(|d| d.status == Status::Planned).count());
-        let found = broken_rules(&p).into_iter().filter(|f| !KNOWN.iter().any(|k| f.0.contains(k)));
+        let found = broken_rules(&p).into_iter().filter(|f| !is_known(&p, f));
         wrong.extend(found.map(|f| format!("{group} {}: {} in {}", f.0, f.1, tell(&p))));
     }
     assert!(most > 3, "hardly anything is planned");
@@ -630,4 +631,390 @@ fn no_watts_are_missed_of_what_is_planned() {
     let new = Dev { watts: None, ..gear(DeviceType::Server, Some(0), PLANNED) };
     let old = gear(DeviceType::Server, Some(0), USED);
     assert_kept(&only(vec![Dev { wh: None, ..ups(0, USED) }, new, old]));
+}
+
+/// Two strips or UPSes for each feed at most, gear on them, cords at random, and all of it in use,
+/// planned or out of use.
+fn fed(dice: &mut Dice, all_in_use: bool) -> Plan {
+    let mut p = only(vec![]);
+    let cords = !dice.one_in(3);
+    let status = |dice: &mut Dice| match dice.roll(6) {
+        _ if all_in_use => USED,
+        0 | 1 => PLANNED,
+        2 => Status::Out,
+        _ => USED,
+    };
+    for feed in 0..2 {
+        for _ in 0..dice.roll(3) {
+            let state = status(dice);
+            p.devs.push(if dice.one_in(3) { ups(feed, state) } else { strip(feed, state) });
+        }
+    }
+    if dice.one_in(4) {
+        p.devs.push(Dev { transfer: true, rack: None, ..strip(0, status(dice)) });
+    }
+    let power = p.devs.len();
+    for _ in 0..1 + dice.roll(4) {
+        let rack = (!dice.one_in(5)).then(|| dice.roll(3) as u8);
+        let kind = dice.pick(&[DeviceType::Server, DeviceType::Nas, DeviceType::Switch]);
+        p.devs.push(gear(kind, rack, status(dice)));
+    }
+    for d in (0..p.devs.len()).filter(|_| cords && power > 0) {
+        let most = if d < power { usize::from(dice.one_in(3)) } else { dice.roll(3) };
+        for _ in 0..most {
+            let into = dice.roll(power);
+            let into = (d >= power || into < d).then_some(into);
+            if into != Some(d) && !p.plugs.contains(&(d, into)) {
+                p.plugs.push((d, into));
+            }
+        }
+    }
+    for d in power..p.devs.len() {
+        if dice.one_in(4) {
+            p.svcs.push(Svc { hosts: vec![To::Dev(d)], status: status(dice), ..Svc::default() });
+        }
+    }
+    p
+}
+
+/// The same with its cords drawn as cables between an inlet and an outlet, as in a rack.
+fn in_cables(p: &Plan) -> Document {
+    let bare = Plan { plugs: vec![], ..p.clone() };
+    let mut doc = document(&bare);
+    for (n, (d, into)) in p.plugs.iter().enumerate() {
+        let Some(into) = into else { continue };
+        let mut plug = |d: usize, name: String| {
+            let port = Interface { kind: Some("power".into()), ..Interface::new(name) };
+            let end = PortRef { device_id: id('d', d), iface_id: port.id.clone() };
+            doc.devices.update(id('d', d).as_str(), |own| own.interfaces.push(port.clone()));
+            end
+        };
+        let (a, b) = (plug(*d, format!("PSU {n}")), plug(*into, format!("Outlet C{n}")));
+        doc.rack_cables.insert(RackCable::new(a, b, "#000000"));
+    }
+    doc
+}
+
+/// Where the Sheet says other things of a feed than the Plan does for all that gives it.
+fn feeds_apart(doc: &Document) -> Found {
+    let (design, facts) = (Design::new(doc), Facts::read(doc));
+    let mut out = Found::new();
+    let tolls = Tolls::new(&facts);
+    for feed in &facts.feeds {
+        let shown = tolls.wide.iter().find(|w| w.name == feed.name);
+        if shown.is_none() && std::env::var("SHOWN").is_ok() {
+            continue;
+        }
+        let is_source = |t: &usize| matches!(design.things[*t].is, Is::Power(_) | Is::Strip(_));
+        let own: Vec<usize> = feed.things.iter().copied().filter(is_source).collect();
+        let keys: Vec<Key> = own.iter().map(|t| design.things[*t].key.clone()).collect();
+        let Some(ask) = Ask::new(&design, &keys) else { continue };
+        let name = |i: usize| design.things[i].name.to_string();
+        let stops = |i: &usize| !design.is_planned(*i) && !ask.is_broken(*i) && ask.end(*i).is_finite();
+        let gone: Vec<String> = (0..design.things.len())
+            .filter(|i| matches!(design.things[*i].is, Is::Machine(_)) && !design.is_off(*i) && stops(i))
+            .map(name)
+            .collect();
+        let services = (0..design.things.len())
+            .filter(|i| design.things[*i].is == Is::Service && !design.is_off(*i) && stops(i))
+            .count();
+        let mut say = |rule: &str| {
+            let what = format!(
+                "{} at the foot {:?}, says {}: {:?} / {:?}; the Plan: {gone:?} and {services} services, {}",
+                feed.name,
+                shown.map(|w| format!("{}. {}", w.count_words(), w.words)),
+                feed.dark,
+                feed.fine,
+                feed.bad,
+                ask.sentence(&design)
+            );
+            out.push((rule.to_owned(), what));
+        };
+        if own.iter().any(|t| design.is_planned(*t)) {
+            say("a planned source of a feed");
+        }
+        let calm =
+            feed.fine.contains("Everything has the other feed") || feed.fine.contains("Nothing hangs on it");
+        if feed.dark == 0 && !gone.is_empty() {
+            say(if calm {
+                "all clear, and something stops"
+            } else {
+                "nothing goes dark, and something stops"
+            });
+        } else if feed.dark > 0 && gone.is_empty() {
+            say("goes dark, and nothing stops");
+        } else if feed.dark != gone.len() {
+            say(if feed.dark < gone.len() { "fewer go dark than stop" } else { "more go dark than stop" });
+        }
+        if feed.fine.contains("Nothing hangs on it") && services > 0 {
+            say("nothing hangs on it, and a service stops");
+        }
+        // What has its power from it, over whatever is between.
+        let net = &design.net;
+        let mut next: Vec<usize> = own.iter().filter_map(|t| design.node(*t)).collect();
+        let (mut seen, mut hangs) = (BTreeSet::new(), false);
+        while let Some(at) = next.pop() {
+            for l in net.leads.iter().filter(|l| l.power && l.from == at) {
+                let Some(t) = design.thing_of(l.to) else { continue };
+                if design.is_planned(t) || design.off_words(t).is_some_and(|w| w.contains("out of use")) {
+                    continue;
+                }
+                hangs |= matches!(design.things[t].is, Is::Machine(_));
+                if seen.insert(l.to) {
+                    next.push(l.to);
+                }
+            }
+        }
+        if feed.fine.contains("Nothing hangs on it") && hangs {
+            say("nothing hangs on it, and something does");
+        }
+        if feed.fine.contains("Everything has the other feed") && !hangs {
+            say("everything has the other feed, and nothing hangs on it");
+        }
+    }
+    out
+}
+
+/// What somebody misses is in use and gone, and all of it is told.
+fn missed_apart(doc: &Document, drawn: &Plan) -> Found {
+    let design = Design::new(doc);
+    let mut out = Found::new();
+    for b in questions(drawn, &mut Dice(5)) {
+        let keys = keys(&b);
+        let Some(ask) = Ask::new(&design, &keys) else { continue };
+        for (i, own) in design.things.iter().enumerate().filter(|t| matches!(t.1.is, Is::People(_))) {
+            if ask.is_broken(i) || design.is_off(i) || !ask.notices(i) {
+                continue;
+            }
+            let missed = ask.missed(&design, i);
+            let mut say = |rule: &str| {
+                let names: Vec<&str> = missed.iter().map(|m| &*design.things[*m].name).collect();
+                out.push((
+                    rule.to_owned(),
+                    format!(
+                        "{} misses {names:?}, end {} because {:?} with {keys:?}",
+                        own.name,
+                        ask.end(i),
+                        ask.because.get(i)
+                    ),
+                ));
+            };
+            let gone = |m: usize| ask.end(m).is_finite() || design.is_off(m);
+            for m in &missed {
+                if design.is_planned(*m) && !ask.is_broken(*m) {
+                    say("misses something planned");
+                }
+                if design.is_planned(*m) && ask.is_broken(*m) {
+                    say("misses something planned that is asked about");
+                }
+                if !gone(*m) && ask.cut_at(*m).is_none() {
+                    say("misses something that goes on");
+                }
+            }
+            if missed.is_empty() && ask.end(i).is_finite() {
+                say("cannot go on, and nothing is missed");
+            }
+            // All in use that a need lists, that is gone, where too few are left.
+            for need in own.needs.iter().filter(|n| !n.optional) {
+                let there: Vec<usize> = need.any.iter().copied().filter(|m| !design.is_planned(*m)).collect();
+                let left = there.iter().filter(|m| !gone(**m)).count();
+                let is_short = left < (need.least as usize).min(there.len());
+                if is_short && there.iter().any(|m| gone(*m) && !missed.contains(m)) {
+                    say("something missed is not told");
+                }
+                if left == 0 && there.is_empty() && !need.any.is_empty() {
+                    say("a need of which all is planned, and they went on before");
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+#[ignore = "prints"]
+fn print_feeds_apart() {
+    let mut dice = Dice(seed());
+    let used = std::env::var("USED").is_ok();
+    let mut kinds: std::collections::BTreeMap<String, (usize, Plan)> = Default::default();
+    let found = |p: &Plan| -> Found {
+        let mut out: Found =
+            feeds_apart(&document(p)).into_iter().map(|f| (format!("plugs: {}", f.0), f.1)).collect();
+        if p.plugs.iter().any(|c| c.1.is_some()) {
+            out.extend(feeds_apart(&in_cables(p)).into_iter().map(|f| (format!("cables: {}", f.0), f.1)));
+        }
+        out
+    };
+    let mut feeds = 0;
+    for _ in 0..rounds(300) {
+        let p = fed(&mut dice, used);
+        feeds += Facts::read(&document(&p)).feeds.len();
+        let own: BTreeSet<String> = found(&p).into_iter().map(|f| f.0).collect();
+        for kind in own {
+            let e = kinds.entry(kind).or_insert((0, p.clone()));
+            e.0 += 1;
+            if tell(&p).len() < tell(&e.1).len() {
+                e.1 = p.clone();
+            }
+        }
+    }
+    println!("{feeds} feeds");
+    for (kind, (count, p)) in kinds {
+        let small = smallest(&p, &|q: &Plan| !q.devs.is_empty() && found(q).iter().any(|f| f.0 == kind));
+        let what = found(&small).into_iter().find(|f| f.0 == kind).unwrap().1;
+        println!("\n## {count} x {kind}\n   {what}\n   {}", tell(&small));
+    }
+}
+
+#[test]
+#[ignore = "prints"]
+fn print_missed_apart() {
+    let mut dice = Dice(seed());
+    let mut kinds: std::collections::BTreeMap<String, (usize, Plan)> = Default::default();
+    for (_, p) in plans(&mut dice, 20) {
+        let own: BTreeSet<String> = missed_apart(&document(&p), &p).into_iter().map(|f| f.0).collect();
+        for kind in own {
+            let e = kinds.entry(kind).or_insert((0, p.clone()));
+            e.0 += 1;
+            if tell(&p).len() < tell(&e.1).len() {
+                e.1 = p.clone();
+            }
+        }
+    }
+    for (kind, (count, p)) in kinds {
+        let found = |q: &Plan| missed_apart(&document(q), q);
+        let small = smallest(&p, &|q: &Plan| !q.devs.is_empty() && found(q).iter().any(|f| f.0 == kind));
+        let what = found(&small).into_iter().find(|f| f.0 == kind).unwrap().1;
+        println!("\n## {count} x {kind}\n   {what}\n   {}", tell(&small));
+    }
+}
+
+/// What the Sheet says of each feed.
+fn told(doc: &Document) -> Vec<String> {
+    let facts = Facts::read(doc);
+    let foot = Tolls::new(&facts);
+    let foot = foot.wide.iter().map(|w| format!("foot {}: {}, {}", w.name, w.count_words(), w.words));
+    let own = facts.feeds.iter().map(|f| format!("{}: {} / {}", f.name, f.fine, f.bad));
+    own.chain(foot).collect()
+}
+
+#[test]
+#[ignore = "prints"]
+fn print_feeds() {
+    let mut dice = Dice(seed());
+    for _ in 0..rounds(300) {
+        let p = fed(&mut dice, true);
+        println!("## {}", tell(&p).replace('\n', ";"));
+        told(&document(&p)).iter().for_each(|w| println!("plugs {w}"));
+        told(&in_cables(&p)).iter().for_each(|w| println!("cables {w}"));
+    }
+}
+
+fn cord(d: usize, into: usize) -> (usize, Option<usize>) {
+    (d, Some(into))
+}
+
+/// Each feed at the foot of the Sheet: no all clear where the Plan says that something stops, and
+/// nothing said to go dark where the Plan says that nothing does.
+fn assert_feeds_agree(p: &Plan, doc: &Document) {
+    let wrong = feeds_apart(doc);
+    assert!(wrong.is_empty(), "{}: {} in {}", wrong[0].0, wrong[0].1, tell(p));
+}
+
+/// With drawn cords and all of it in use no feed is called clear that something stops with.
+#[test]
+fn no_false_all_clear_with_drawn_cords() {
+    let mut dice = Dice(seed());
+    for _ in 0..rounds(400) {
+        let p = fed(&mut dice, true);
+        let wrong = feeds_apart(&in_cables(&p));
+        let wrong = wrong.iter().find(|f| f.0.starts_with("all clear"));
+        assert!(wrong.is_none(), "{wrong:?} in {}", tell(&p));
+    }
+}
+
+/// What somebody misses is never only planned, and nothing that they need and lost is left out.
+#[test]
+fn nobody_misses_what_is_only_planned() {
+    let mut dice = Dice(seed());
+    for (_, p) in plans(&mut dice, 12) {
+        let wrong = missed_apart(&document(&p), &p);
+        let wrong = wrong.iter().find(|f| f.0.contains("planned") || f.0.contains("not told"));
+        assert!(wrong.is_none(), "{wrong:?} in {}", tell(&p));
+    }
+}
+
+/// Nobody has drawn a cord. The plan of the racks puts the strip of feed B on the planned UPS.
+#[test]
+#[ignore = "fails: the Sheet says that everything has the other feed, the Plan that the NAS stops"]
+fn a_planned_ups_on_the_other_feed() {
+    let nas = gear(DeviceType::Nas, Some(2), USED);
+    let p = only(vec![strip(0, USED), ups(1, PLANNED), strip(1, USED), nas]);
+    assert_feeds_agree(&p, &document(&p));
+}
+
+/// Nobody has drawn a cord. The plan of the racks puts the NAS on the strip that is only planned.
+#[test]
+#[ignore = "fails: by the Plan the NAS is off already, by the Sheet it goes dark with feed A"]
+fn a_second_strip_that_is_planned_turns_nothing_off() {
+    let nas = gear(DeviceType::Nas, Some(2), USED);
+    let p = only(vec![strip(0, USED), strip(0, PLANNED), nas]);
+    let design = Design::new(&document(&p));
+    let at = design.at(&Key::Device(id('d', 2))).unwrap();
+    assert!(!design.is_off(at), "{:?}", design.off_words(at));
+    assert_feeds_agree(&p, &document(&p));
+}
+
+/// All in use, and the NAS written down as plugged into the strip of feed A alone.
+#[test]
+#[ignore = "fails: the racks do not read what is written down as plugged in, the Plan does"]
+fn plugged_into_one_strip_has_no_other_feed() {
+    let nas = gear(DeviceType::Nas, Some(2), USED);
+    let p = Plan { plugs: vec![cord(2, 0)], ..only(vec![strip(0, USED), strip(1, USED), nas]) };
+    assert_feeds_agree(&p, &document(&p));
+}
+
+#[test]
+#[ignore = "fails: gear outside the racks is not counted: \"Nothing hangs on it yet.\""]
+fn gear_outside_the_rack_hangs_on_its_strip() {
+    let server = gear(DeviceType::Server, None, USED);
+    let p = Plan { plugs: vec![cord(1, 0)], ..only(vec![strip(0, USED), server]) };
+    assert_feeds_agree(&p, &document(&p));
+}
+
+/// Where the first service runs now that can run on a planned server or in `other`, and where
+/// another one that runs on it.
+fn places_now(other: To, lines: usize) -> Vec<String> {
+    let first = Svc { hosts: vec![To::Dev(0), other], ..Svc::default() };
+    let on_it = Svc { hosts: vec![To::Svc(0)], ..Svc::default() };
+    let mut devs = vec![gear(DeviceType::Server, None, PLANNED), gear(DeviceType::Server, None, USED)];
+    devs.extend((0..lines).map(|_| gear(DeviceType::Isp, None, USED)));
+    let design = Design::new(&document(&Plan { svcs: vec![first, on_it], ..only(devs) }));
+    let all = (0..design.things.len()).filter(|i| matches!(design.things[*i].is, Is::Service | Is::Host));
+    all.map(|i| design.things[design.runs_on(i)].name.to_string()).collect()
+}
+
+#[test]
+fn a_service_and_what_is_on_it_run_on_what_is_in_use() {
+    assert_eq!(places_now(To::Dev(1), 0), ["d1", "d1"]);
+}
+
+/// It can run on the planned server or out on the internet, so now it is out there.
+#[test]
+#[ignore = "fails: it is said to be on the planned server"]
+fn a_service_out_there_is_not_on_a_planned_server() {
+    let now = [places_now(To::Net, 1), places_now(To::Net, 0)];
+    assert!(!now.concat().contains(&"d0".to_owned()), "with a line and without: {now:?}");
+}
+
+/// They sit at a planned line and at a switch, and the switch fails.
+#[test]
+#[ignore = "fails: they cannot go on, and nothing is said to be missed"]
+fn somebody_misses_the_switch_that_they_sit_at() {
+    let devs = vec![gear(DeviceType::Switch, None, USED), gear(DeviceType::Isp, None, PLANNED)];
+    let p = Plan { who: vec![Who { at: vec![1, 0], needs: vec![] }], ..only(devs) };
+    let design = Design::new(&document(&p));
+    let ask = Ask::new(&design, &[Key::Device(id('d', 0))]).unwrap();
+    let person = design.things.iter().position(|t| matches!(t.is, Is::People(_))).unwrap();
+    assert!(!ask.end(person).is_finite() || !ask.missed(&design, person).is_empty());
 }
