@@ -428,6 +428,7 @@ fn the_sample_has_ports_that_do_not_go_together_and_several_kinds_of_cable() {
     assert!(tour::for_version("0.7.2").is_none(), "it would show nothing of 0.7.2");
     assert!(tour::for_version("0.7.3").is_none(), "it would show nothing of 0.7.3");
     assert_eq!(tour::for_version("0.8.0").unwrap().key, "news-0.8.0");
+    assert_eq!(tour::for_version("0.9.0").unwrap().key, "news-0.9.0");
 }
 
 #[gpui_kit::test]
@@ -603,14 +604,47 @@ fn the_first_questions_fit_a_small_screen(cx: &mut TestAppContext) {
     }
 }
 
+/// By hand, with the buttons of the racks themselves, and back again.
+#[gpui_kit::test]
+fn the_tour_of_moves_goes_on_with_what_somebody_does_in_the_racks(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    bench.take(&tour::MOVES, cx);
+    let done = |cx: &mut VisualTestContext| bench.card(cx).unwrap().read_with(cx, |c, _| c.is_done());
+    click(cx, "tour-next");
+    // Escape is for the question. The tour stays.
+    press(cx, "escape");
+    assert!(!shown(cx, "rack-matter") && shown(cx, "tour-card") && !done(cx));
+    click(cx, "tour-back");
+    click(cx, "tour-next");
+    click(cx, "rack-swap");
+    assert!(done(cx) && shown(cx, "rack-take-along"));
+    wait(cx, 5_000);
+    click(cx, "rack-take-along");
+    assert!(done(cx));
+    // Whoever goes back is asked again.
+    click(cx, "tour-back");
+    assert!(shown(cx, "rack-swap"));
+    click(cx, "tour-next");
+    assert!(shown(cx, "rack-take-along"));
+    click(cx, "tour-next");
+    assert!(!shown(cx, "rack-matter"));
+    click(cx, "rack-in-stock-0");
+    cx.simulate_input("3");
+    press(cx, "enter");
+    assert!(done(cx));
+    wait(cx, 6_000);
+    assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Services));
+    click(cx, "tour-back");
+    assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Racks));
+}
+
 /// Somebody who has the floors off is not taken to them, and is told how they come back.
 #[gpui_kit::test]
 fn what_is_new_shows_no_floors_to_whoever_has_them_off(cx: &mut TestAppContext) {
     let (bench, cx) = open_as(cx, false, |l| {
         l.set_setting("settings", &json!({ "floors": false })).unwrap();
     });
-    cx.update(|window, cx| window.dispatch_action(Box::new(nexmap_app::keys::TourNews), cx));
-    settle(cx);
+    bench.take(&tour::NEWS, cx);
     assert!(bench.card(cx).is_none() && shown(cx, "floors-on"));
     assert!(!cx.update(|_, cx| settings::get(cx).floors), "nothing is switched on unasked");
     // The other tours are as they were.

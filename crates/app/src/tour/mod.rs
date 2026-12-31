@@ -19,8 +19,8 @@ pub(crate) use run::Touring;
 #[cfg(feature = "frames")]
 pub use shots::shots;
 pub use steps::{
-    DIAGRAM, FLOORS, LATEST, MOTION, NEWS, PORTS, RACKS, SERVICES, TASKS, all, for_version, news_sample,
-    unlike_ports,
+    DIAGRAM, FLOORS, LATEST, MOTION, MOVES, NEWS, PORTS, RACKS, SERVICES, TASKS, all, for_version,
+    news_sample, ports_in_use, unlike_ports,
 };
 
 use gpui_kit::{Context, Window};
@@ -59,6 +59,13 @@ pub struct Facts {
     pub key_open: bool,
     /// The question what goes in between two ports is open.
     pub asking: bool,
+    /// Which port the ends of all cables are in, as one number.
+    pub plugs: u64,
+    /// A cable was let go on a port in use, or its new port is in another VLAN, and NexMap asks.
+    pub in_use: bool,
+    pub other_vlan: bool,
+    /// Lines of the materials that say how many are in stock.
+    pub in_stock: usize,
     /// Where one says what runs: what is chosen, how many services there are, whether it says
     /// what stops, whether it is by need, and whether it is shown as rooms.
     pub picked: usize,
@@ -129,7 +136,7 @@ pub struct Step {
 impl Step {
     /// Whether it is about something in Lifelines.
     pub fn is_of_lifelines(&self) -> bool {
-        self.at.iter().any(|id| ["running-faces", "sheet-more"].contains(id))
+        self.at.iter().any(|id| ["running-faces", "sheet-more", "plan-way-table"].contains(id))
     }
 
     /// The designer it is about.

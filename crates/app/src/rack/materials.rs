@@ -225,7 +225,8 @@ impl RackDesigner {
         };
         let theme = cx.theme();
         div()
-            .debug_selector(|| "rack-materials-bar".into())
+            .relative()
+            .child(crate::tour::mark("rack-materials-bar"))
             .flex()
             .flex_none()
             .items_center()

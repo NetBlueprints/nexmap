@@ -470,6 +470,7 @@ impl RackDesigner {
                 .border_t_1()
                 .border_color(border)
                 .bg(page)
+                .when(!short, |el| el.relative().child(crate::tour::mark("rack-list")))
                 .child(
                     div()
                         .flex()

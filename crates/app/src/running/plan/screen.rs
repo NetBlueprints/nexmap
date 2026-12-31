@@ -549,7 +549,8 @@ impl Plan {
         let way = |id: &'static str, glyph: Icon, title: &'static str, text: &'static str| {
             div()
                 .id(id)
-                .debug_selector(move || id.into())
+                .relative()
+                .child(mark(id))
                 .role(Role::Button)
                 .aria_label(format!("{title}. {text}"))
                 .tab_index(0)

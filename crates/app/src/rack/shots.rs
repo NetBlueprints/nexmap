@@ -82,7 +82,7 @@ fn half_labelled() -> Document {
     let ids: Vec<Id> = document.rack_cables.ids().cloned().collect();
     for (i, id) in ids.iter().enumerate() {
         document.rack_cables.update(id.as_str(), |c| {
-            c.label = (i % 9 == 4).then(|| format!("OLD-{:02}", i / 9 + 1));
+            c.label = (i % 9 == 4).then(|| format!("C-{:02}", i / 9 + 1));
             match i % 7 {
                 2 => c.give_length(Some(15.)),
                 0 | 3 => c.estimate(Some(35.)),

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use nexmap_model::{Device, DeviceType, Document, Id, Link, PortRef, Rack, Subnet};
+use nexmap_model::{Device, DeviceType, Document, Id, Interface, Link, PortRef, Rack, Subnet, Vlan};
 use nexmap_plan::templates;
 use nexmap_rack::{
     Side as Face,
@@ -631,12 +631,91 @@ fn to_place() -> Document {
     sample(Some(nexmap_ground::samples::to_try()))
 }
 
+/// What came with 0.9.0: cables that move safely, what is left to order, and a table of services.
+pub static MOVES: Tour = Tour {
+    key: "news-0.9.0",
+    name: "New in 0.9.0",
+    side: Side::Racks,
+    sample: moves_sample,
+    steps: &[
+        Step {
+            at: &["tour-plug"],
+            stands: Stands::Away,
+            title: "Move a cable to a port in use",
+            text: "This is a sample to play with, so nothing here touches your own designs.",
+            try_it: Some(Try {
+                words: "Drag the end in the ring to the port below it, which has a cable too.",
+                if_full: None,
+                done: |was, now| now.in_use && !was.in_use,
+                act: run::move_to_used,
+                reply: "Nothing has moved yet. First NexMap asks.",
+            }),
+            ready: Some(run::open_front),
+            in_parts: false,
+        },
+        Step {
+            at: &["rack-matter"],
+            stands: Stands::Beside,
+            title: "Swap the two, or send one elsewhere",
+            text: "The free ports are listed, with those in the same VLAN on top.",
+            try_it: Some(Try {
+                words: "Choose Swap the two.",
+                if_full: None,
+                done: |was, now| now.plugs != was.plugs,
+                act: run::swap_cables,
+                reply: "Both went in one step, each with the note of its port.",
+            }),
+            ready: Some(run::move_to_used),
+            in_parts: false,
+        },
+        Step {
+            at: &["rack-matter"],
+            stands: Stands::Beside,
+            title: "It asks, so no phone falls silent",
+            text: "Each cable is now on a port that is in another VLAN, where it may not reach what it needs.",
+            try_it: Some(Try {
+                words: "Take the VLANs along, or choose what you meant.",
+                if_full: None,
+                done: |was, now| was.other_vlan && !now.other_vlan,
+                act: run::take_vlan_along,
+                reply: "What you leave open waits in Suggestions. Set the real switch too.",
+            }),
+            ready: Some(run::ask_about_vlan),
+            in_parts: false,
+        },
+        Step {
+            at: &["rack-list", "rack-materials-bar"],
+            stands: Stands::Away,
+            title: "See what is left to order",
+            text: "The materials know what your design needs. You say what you have.",
+            try_it: Some(Try {
+                words: "Click a cell under In stock, type a number and press Enter.",
+                if_full: None,
+                done: |was, now| now.in_stock > was.in_stock,
+                act: run::fill_in_stock,
+                reply: "To order counts it at once. Spares, notes and lines of your own go in here too.",
+            }),
+            ready: Some(run::open_materials),
+            in_parts: false,
+        },
+        Step {
+            at: &["plan-way-table"],
+            stands: Stands::Beside,
+            title: "Bring in the list you have",
+            text: "This is Lifelines. A table from Excel will do: NexMap reads what runs where and what it needs, and asks where a name is not clear.",
+            try_it: None,
+            ready: Some(run::open_lifelines),
+            in_parts: false,
+        },
+    ],
+};
+
 /// The tour of what the newest version brought.
-pub static LATEST: &Tour = &NEWS;
+pub static LATEST: &Tour = &MOVES;
 
 /// Every tour there is.
-pub fn all() -> [&'static Tour; 8] {
-    [&DIAGRAM, &RACKS, &SERVICES, &FLOORS, &PORTS, &TASKS, &MOTION, &NEWS]
+pub fn all() -> [&'static Tour; 9] {
+    [&DIAGRAM, &RACKS, &SERVICES, &FLOORS, &PORTS, &TASKS, &MOTION, &NEWS, &MOVES]
 }
 
 /// The tour of what a version brought, if it has one. Fixes in between change nothing, unless a
@@ -645,7 +724,7 @@ pub fn for_version(version: &str) -> Option<&'static Tour> {
     if ["0.7.2", "0.7.3"].contains(&version) {
         return None;
     }
-    [("0.5.", &PORTS), ("0.6.", &TASKS), ("0.7.", &MOTION), ("0.8.", &NEWS)]
+    [("0.5.", &PORTS), ("0.6.", &TASKS), ("0.7.", &MOTION), ("0.8.", &NEWS), ("0.9.", &MOVES)]
         .into_iter()
         .find(|(its, _)| version.starts_with(its))
         .map(|(_, t)| t)
@@ -736,6 +815,38 @@ pub fn news_sample() -> Document {
     let all: Vec<Id> = document.rack_cables.ids().cloned().collect();
     joining::colour_by_kind(&mut document, &all, &joining::usual_colours());
     document
+}
+
+/// The same rack, where a till and a phone are on two ports in different VLANs.
+fn moves_sample() -> Document {
+    let mut document = news_sample();
+    document.vlans.extend([Vlan::new(10, "Tills"), Vlan::new(20, "Voice")]);
+    let switch = document.devices.iter().find(|d| d.name == "access-01").map(|d| d.id.clone());
+    document.devices.update(switch.unwrap_or_default().as_str(), |d| {
+        for (port, (vlan, note)) in d.interfaces.iter_mut().zip([
+            (10, "Till 1"),
+            (20, "Phone 3"),
+            (10, "Till 2"),
+            (20, "Phone 4"),
+            (10, ""),
+            (20, ""),
+        ]) {
+            (port.vlan, port.notes) = (Some(vlan), Some(note.to_owned()).filter(|n| !n.is_empty()));
+        }
+    });
+    document
+}
+
+/// Two ports of one switch that both have a cable, and are in different VLANs.
+pub fn ports_in_use(document: &Document) -> Option<(PortRef, PortRef)> {
+    let used = nexmap_rack::cabling::used_ports(document);
+    let switches = document.devices.iter().filter(|d| d.device_type == DeviceType::Switch);
+    switches.filter(|d| d.rack_id.is_some()).find_map(|d| {
+        let at = |p: &Interface| PortRef { device_id: d.id.clone(), iface_id: p.id.clone() };
+        let mut ports = d.interfaces.iter().filter(|p| p.vlan.is_some() && used.contains(&at(p)));
+        let first = ports.next()?;
+        Some((at(first), at(ports.find(|p| p.vlan != first.vlan)?)))
+    })
 }
 
 /// Two free ports on the front of different devices that take something in between, for the

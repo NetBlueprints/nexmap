@@ -1,7 +1,11 @@
 //! What the shell does for a tour: begins and ends it, keeps the design behind a sample, and
 //! knows how to do every step.
 
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::HashSet,
+    hash::{Hash as _, Hasher as _},
+    time::Duration,
+};
 
 use gpui_kit::{
     component::{
@@ -137,6 +141,10 @@ impl Shell {
             feed_failed: racks.is_some_and(|r| r.failed_feed().is_some()),
             key_open: racks.is_some_and(|r| r.key_is_open()),
             asking: racks.is_some_and(|r| r.is_asking()),
+            plugs: plugs(document),
+            in_use: racks.is_some_and(|r| r.asks_about_port()),
+            other_vlan: racks.is_some_and(|r| r.asks_about_vlan()),
+            in_stock: document.purchases.iter().filter(|p| p.have.is_some()).count(),
             picked: plan.map_or(0, |p| p.picked().len()),
             services: document.services.len(),
             asked: plan.is_some_and(|p| p.asked().is_some()),
@@ -353,6 +361,13 @@ fn tell_floors_are_off(tour: &'static Tour, window: &mut Window, cx: &mut Contex
     };
     let note = Notification::new().with_type(NotificationType::Info).id::<FloorsAreOff>().autohide(false);
     notes::tell_more(note, inside, window, cx);
+}
+
+/// Changes when the end of a cable goes to another port.
+fn plugs(document: &nexmap_model::Document) -> u64 {
+    let mut out = std::hash::DefaultHasher::new();
+    document.rack_cables.iter().for_each(|c| (&c.a_end, &c.b_end).hash(&mut out));
+    out.finish()
 }
 
 /// Whether the person is carrying something, or drawing.
@@ -759,6 +774,46 @@ pub(super) fn join_unlike_ports(shell: &mut Shell, _: &mut Window, cx: Cx) {
 
 pub(super) fn answer_question(shell: &mut Shell, window: &mut Window, cx: Cx) {
     racks(shell, cx, |racks, cx| racks.answer(window, cx));
+}
+
+/// The racks from the front, with nothing open over them.
+pub(super) fn open_front(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    shell.turn_to(Side::Racks, window, cx);
+    racks(shell, cx, |racks, cx| racks.tour_front(window, cx));
+}
+
+pub(super) fn move_to_used(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    open_front(shell, window, cx);
+    racks(shell, cx, |racks, cx| racks.tour_move(cx));
+}
+
+pub(super) fn swap_cables(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    racks(shell, cx, |racks, cx| racks.swap_cables(window, cx));
+}
+
+/// The question about the VLAN, for whoever has not got to it by moving a cable.
+pub(super) fn ask_about_vlan(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    // Swapped twice, both are where they were, and there is nothing to ask.
+    for _ in 0..2 {
+        if shell.racks().is_some_and(|r| r.read(cx).asks_about_vlan()) {
+            return;
+        }
+        move_to_used(shell, window, cx);
+        swap_cables(shell, window, cx);
+    }
+}
+
+pub(super) fn take_vlan_along(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    racks(shell, cx, |racks, cx| racks.take_along(window, cx));
+}
+
+pub(super) fn open_materials(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    open_front(shell, window, cx);
+    racks(shell, cx, |racks, cx| racks.tour_materials(cx));
+}
+
+pub(super) fn fill_in_stock(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    racks(shell, cx, |racks, cx| racks.tour_stock(cx));
 }
 
 pub(super) fn open_key(shell: &mut Shell, _: &mut Window, cx: Cx) {

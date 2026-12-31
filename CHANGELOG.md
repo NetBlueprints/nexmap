@@ -4,6 +4,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+Move cables without surprises, order what is missing, and bring in the list of services you have.
+
+- **Move a cable to a port that is in use**: swap the two, or send the other one to a free port. NexMap asks when something
+  would end up in another VLAN.
+- **The list of materials says what is left to order**, once you say what is there already and what is in stock.
+- **Bring a table of services into Lifelines**, from Excel, as CSV or copied. NexMap finds the columns, and asks where a name
+  is not clear.
+
 ### Lifelines
 
 - **Bring in a table of services**: from Excel, as CSV, or copied and pasted. NexMap finds the columns for the name, what

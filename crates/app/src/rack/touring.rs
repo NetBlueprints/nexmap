@@ -1,11 +1,20 @@
 //! What a tour needs of the rack designer: where things are, and a few things to open.
 
-use gpui_kit::{App, Bounds, Context, Div, point, px, size};
+use gpui_kit::{App, Bounds, Context, Div, Window, point, px, size};
 use nexmap_model::{DeviceType, Id, PortRef, Rect};
-use nexmap_rack::{catalogue::gear, placement::Space};
+use nexmap_rack::{
+    Side,
+    buying::{Typed, buying, write},
+    catalogue::gear,
+    placement::Space,
+    schedules::Scope,
+};
 
-use super::view::{Gesture, RackDesigner};
-use crate::tour::{mark_at, unlike_ports};
+use super::{
+    moves::Matter,
+    view::{Gesture, RackDesigner, Schedule},
+};
+use crate::tour::{mark_at, ports_in_use, unlike_ports};
 
 impl RackDesigner {
     /// Something is being carried or drawn, so nothing should be in the way.
@@ -61,6 +70,48 @@ impl RackDesigner {
         cx.notify();
     }
 
+    pub(crate) fn asks_about_port(&self) -> bool {
+        self.deciding.as_ref().is_some_and(|d| matches!(d.matter, Matter::InUse(_)))
+    }
+
+    pub(crate) fn asks_about_vlan(&self) -> bool {
+        self.deciding.as_ref().is_some_and(|d| matches!(d.matter, Matter::OtherVlan(_)))
+    }
+
+    pub(crate) fn tour_front(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_matter(window, cx);
+        self.show_schedule(None, cx);
+        self.show_side(Side::Front, cx);
+        self.cables = true;
+    }
+
+    /// Puts the end that the tour points at in the port beside it, which has a cable.
+    pub(crate) fn tour_move(&mut self, cx: &mut Context<Self>) {
+        if let Some((from, to)) = ports_in_use(self.document())
+            && let Some((moving, _)) = self.plug_in(&from)
+        {
+            self.move_plug(&moving, to, cx);
+        }
+    }
+
+    pub(crate) fn tour_materials(&mut self, cx: &mut Context<Self>) {
+        self.show_schedule(Some(Schedule::Materials), cx);
+        self.list_all_racks(cx);
+    }
+
+    /// Says that one is in stock of the first thing that has to be bought.
+    pub(crate) fn tour_stock(&mut self, cx: &mut Context<Self>) {
+        let there = self.session.read(cx).there.clone();
+        let list = buying(self.document(), Scope::All, &there, self.unit);
+        let unit = self.unit;
+        if let Some(line) = list.lines.iter().find(|l| l.to_order() > 0. && l.have.is_none()) {
+            self.edit("Set what is in stock", cx, |d| {
+                write(d, line, Typed::Have, "1", unit);
+            });
+            self.edited(cx);
+        }
+    }
+
     /// Marks on the drawing, in the coordinates of the stage.
     pub(super) fn tour_marks(&self, cx: &App) -> Vec<Div> {
         if self.space.on {
@@ -82,10 +133,12 @@ impl RackDesigner {
         let port =
             |at: &PortRef| super::paint::find_port(&self.floor, self.side, (self.only(), self.focused()), at);
         let unlike = unlike_ports(self.document()).and_then(|(cage, _)| port(&cage));
+        let used = ports_in_use(self.document()).and_then(|(from, _)| port(&from));
         vec![
             mark_at("tour-gear", gear.map(on_stage)),
             mark_at("tour-chosen", chosen.map(on_stage)),
             mark_at("tour-port", unlike.map(on_stage)),
+            mark_at("tour-plug", used.map(on_stage)),
         ]
     }
 }

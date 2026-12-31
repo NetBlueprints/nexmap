@@ -1,6 +1,6 @@
 use gpui_kit::{AnyView, App, AppContext as _, Window, component::ThemeMode};
 
-use super::{DIAGRAM, FLOORS, MOTION, PORTS, RACKS, SERVICES, TASKS, Tour};
+use super::{DIAGRAM, FLOORS, MOTION, MOVES, PORTS, RACKS, SERVICES, TASKS, Tour};
 use crate::{
     frames::Shot,
     settings::{self, TextSize},
@@ -54,6 +54,7 @@ pub fn shots() -> Vec<Shot> {
         ("tasks", &TASKS),
         ("motion", &MOTION),
         ("floors", &FLOORS),
+        ("moves", &MOVES),
     ] {
         for step in 0..tour.steps.len() {
             let name = format!("tour-{name}-{}", step + 1);

@@ -350,7 +350,8 @@ impl RackDesigner {
             keys: Self::matter_key,
             drop: Self::drop_matter,
         };
-        self.render_card(card, vec![body.into_any_element()], cx)
+        let mark = crate::tour::mark("rack-matter").into_any_element();
+        self.render_card(card, vec![mark, body.into_any_element()], cx)
     }
 
     /// A button with what it does below it.
