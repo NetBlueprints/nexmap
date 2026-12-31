@@ -40,8 +40,8 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **A floor to a round scale**, such as 1:50 or 1:100, if it fits on the paper. Names that have no room beside their thing
   stand a little away with a line to it, and if one fits nowhere, the window says whose.
 - **A safe copy leaves floor plans out** unless you want them in it, and their pictures unless you want those too. Then
-  only the part that a floor shows goes along, cut out and not just hidden. **Throw the rest away** does the same in
-  your own project.
+  what a floor shows goes along as a picture made anew, without what is covered or hidden on the page, and the window
+  shows it as it goes out. **Throw the rest away** takes what lies outside the part from your own project.
 - **Draw, measure and set a scale without a mouse**: on a floor, the arrow keys move a cross and Enter sets a point.
 - **A floor plan can be your first project**: the questions of the first start offer one too.
 - **Take the tour** has one for the floors, on a small sample, and **Small office** among the ready-made designs has a floor
@@ -105,6 +105,11 @@ And this is new:
 
 - **A safe copy replaces an address that is the name of a port too**, or that stands at the end of a cable, such as
   "lan 10.0.0.1". A hardware address there goes, and so does anything in the VLAN field of a cable that is no list of VLANs.
+- **A safe copy keeps only makers and models that NexMap knows**, and lists the others, so that you choose which may be
+  seen. Anything can be written there, such as "NAS (Anna)". Parts that are built in go the same way.
+- **A new address or name in a safe copy is never one that your project has**, not even by chance. The last numbers of
+  IPv6 addresses are shuffled for each subnet, and the window says how many things on hidden layers are in the copy.
+- **A floor saved as an SVG has its page as a picture**, so what is covered or hidden on the page is not in the file.
 - **Cable lengths go by where the port is.** They were taken from the lowest unit of each device, so a cord to the top of a
   tall power strip came out far too short, and one to the outlet beside it too long. The way is now measured from port to
   port, as the cable is drawn in 3D, plus slack, so the length of a new cable can differ from that of one like it that you

@@ -11,8 +11,9 @@ use nexmap_model::*;
 use nexmap_picture::{Lying, Part};
 use nexmap_plan::redact::{RedactOptions, redact};
 
-const PICTURES: RedactOptions =
-    RedactOptions { keep_hardware: false, keep_floor_plans: true, keep_floor_pictures: true };
+fn pictures() -> RedactOptions {
+    RedactOptions { keep_floor_plans: true, keep_floor_pictures: true, ..Default::default() }
+}
 
 fn cut(whole: &Partly) -> Option<Cut> {
     let bytes = nexmap_picture::embedded(&whole.picture.href)?;
@@ -89,10 +90,10 @@ fn picture_text(doc: &Document) -> String {
 fn a_safe_copy_has_only_the_part_of_a_page_that_is_shown() {
     let doc = cropped();
     // Whoever forgets to cut it gives nothing away.
-    let forgot = redact(&doc, PICTURES);
+    let forgot = redact(&doc, pictures());
     assert_eq!((forgot.dropped.floor_pictures, forgot.document.assets.len()), (1, 0));
 
-    let safe = redact(&part::only_shown(&doc, cut), PICTURES);
+    let safe = redact(&part::only_shown(&doc, cut), pictures());
     assert_eq!((safe.dropped.floor_pictures, safe.document.assets.len()), (0, 1));
     let safe = safe.document;
     assert!(apart(&seen(&doc), &seen(&safe)) < 20);
@@ -159,6 +160,6 @@ fn the_rest_of_a_page_is_thrown_away_in_one_step() {
 fn a_picture_beside_its_sheet_does_not_go_along() {
     let mut doc = cropped();
     doc.floor_plans.update("plan", |p| p.picture.as_mut().unwrap().x = 1e5);
-    let safe = redact(&part::only_shown(&doc, cut), PICTURES);
+    let safe = redact(&part::only_shown(&doc, cut), pictures());
     assert!(safe.document.assets.is_empty() && safe.document.floor_plans.at(0).unwrap().picture.is_none());
 }

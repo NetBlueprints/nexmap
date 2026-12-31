@@ -7,11 +7,14 @@
 //!
 //! Addresses stay consistent. Whatever shared a subnet still does, gateways still
 //! match and duplicates are still duplicates, so the copy checks like the original.
+//!
+//! What is made up is never what somebody really has, not even by chance: see [`Real`].
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     hash::{BuildHasher, RandomState},
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    sync::Arc,
 };
 
 use nexmap_engine::{
@@ -19,13 +22,20 @@ use nexmap_engine::{
     ip::{Cidr, CidrIndex, parse_ip, parse_ip_with_prefix},
 };
 use nexmap_model::*;
+use serde_json::Value;
 
 use crate::text::type_label;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RedactOptions {
-    /// Keep makers and models. They say what the gear is, but also which bugs it has.
+    /// Keep makers and models, and what is built in. They say what the gear is, but also which bugs
+    /// it has. Only words in one of the two lists below stay, as anything can be written there:
+    /// "NAS (Anna)" cannot be told from a model.
     pub keep_hardware: bool,
+    /// Names of makers and models that everybody knows, in small letters.
+    pub known: Arc<HashSet<String>>,
+    /// Others that somebody looked at and wants to keep, in small letters.
+    pub chosen: BTreeSet<String>,
     /// Keep plans of floors, without their pictures: the shape of the rooms, and where
     /// things stand. That shows where the cameras are, and where they are not.
     pub keep_floor_plans: bool,
@@ -51,6 +61,18 @@ pub struct Dropped {
     pub floor_plans: usize,
     /// Pictures of plans that stay without them.
     pub floor_pictures: usize,
+    /// Lists of VLANs in the words of whoever wrote them.
+    pub vlan_lists: usize,
+    /// Addresses in ranges so full that no other was left for them.
+    pub addresses: usize,
+}
+
+/// Words about the gear that are not in [`RedactOptions::known`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unknown {
+    pub text: String,
+    /// What it seems to hold, such as "an address".
+    pub tells: Option<&'static str>,
 }
 
 pub struct Redacted {
@@ -58,6 +80,179 @@ pub struct Redacted {
     /// New device names by their old ids, for showing what became what.
     pub names: HashMap<Id, String>,
     pub dropped: Dropped,
+    /// Each once, in their order, also those that were chosen.
+    pub unknown: Vec<Unknown>,
+}
+
+/// Ranges that hold all private addresses of a kind, or all that are for examples. Whoever writes
+/// one of them, or a wider one, says nothing about a network.
+const EVERYWHERE: [(IpAddr, u8); 9] = [
+    (IpAddr::V4(Ipv4Addr::new(10, 0, 0, 0)), 8),
+    (IpAddr::V4(Ipv4Addr::new(100, 64, 0, 0)), 10),
+    (IpAddr::V4(Ipv4Addr::new(127, 0, 0, 0)), 8),
+    (IpAddr::V4(Ipv4Addr::new(169, 254, 0, 0)), 16),
+    (IpAddr::V4(Ipv4Addr::new(172, 16, 0, 0)), 12),
+    (IpAddr::V4(Ipv4Addr::new(192, 168, 0, 0)), 16),
+    (IpAddr::V6(Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 0)), 8),
+    (IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0)), 64),
+    (IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0)), 32),
+];
+
+/// This machine, any machine, a first router: the same in every network, so they stay.
+fn means_the_same(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            ip.is_unspecified()
+                || ip == Ipv4Addr::LOCALHOST
+                || matches!(ip.octets(), [224, 0, 0, _] | [255, ..])
+        }
+        IpAddr::V6(ip) => {
+            ip.is_unspecified() || ip.is_loopback() || ip == Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1)
+        }
+    }
+}
+
+/// What the design really has, wherever it is written, notes included. Nothing that is made up for
+/// the copy may be one of it.
+#[derive(Default)]
+pub(crate) struct Real {
+    /// Every text, in small letters.
+    texts: HashSet<String>,
+    /// Those that say whose gear it is, and what they are.
+    owners: Vec<(String, &'static str)>,
+    hosts: HashSet<IpAddr>,
+    ranges: HashSet<Cidr>,
+}
+
+impl Real {
+    fn of(doc: &Document) -> Self {
+        let mut it = Self::default();
+        // Pictures are long, and are not read.
+        let mut doc = doc.clone();
+        doc.assets = Default::default();
+        if let Ok(all) = serde_json::to_value(&doc) {
+            it.read(&all, "");
+        }
+        let names = doc.people.iter().map(|p| &p.name).chain([&doc.project.name]);
+        it.owners.extend(names.map(|name| (word(name), "a name")));
+        it.owners.retain(|(own, _)| own.chars().count() > 2);
+        it
+    }
+
+    fn read(&mut self, value: &Value, field: &str) {
+        match value {
+            Value::Array(items) => items.iter().for_each(|v| self.read(v, field)),
+            Value::Object(map) => map.iter().for_each(|(field, v)| self.read(v, field)),
+            Value::String(text) if !text.starts_with("data:") => {
+                for (ip, prefix) in addresses(text) {
+                    self.add(ip, prefix);
+                }
+                let what = match field {
+                    "serial" | "assetTag" | "circuitId" => Some("a serial number"),
+                    "owner" | "hostname" | "organisation" | "contact" => Some("a name"),
+                    _ => None,
+                };
+                self.owners.extend(what.map(|what| (word(text), what)));
+                self.texts.insert(word(text));
+            }
+            _ => {}
+        }
+    }
+
+    fn add(&mut self, ip: IpAddr, prefix: Option<u8>) {
+        let range = prefix.and_then(|prefix| Cidr::new(ip, prefix));
+        if range.is_none_or(|r| r.network() != ip) && !means_the_same(ip) {
+            self.hosts.insert(ip);
+        }
+        let general =
+            |r: &Cidr| EVERYWHERE.iter().any(|(ip, prefix)| r.prefix() <= *prefix && r.contains(*ip));
+        self.ranges.extend(range.filter(|r| !general(r)));
+    }
+
+    /// Whether an address or a range is one that the design has.
+    fn has(&self, ip: IpAddr, prefix: Option<u8>) -> bool {
+        let range = prefix.and_then(|prefix| Cidr::new(ip, prefix));
+        range.is_some_and(|r| self.ranges.contains(&r))
+            || (range.is_none_or(|r| r.network() != ip) && self.hosts.contains(&ip))
+    }
+
+    /// What words about gear hold beside what gear it is, as far as that can be told.
+    fn tells(&self, text: &str) -> Option<&'static str> {
+        let lower = word(text);
+        let whole = |own: &str| {
+            let ends = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+            lower.match_indices(own).any(|(at, _)| {
+                ends(lower[..at].chars().last()) && ends(lower[at + own.len()..].chars().next())
+            })
+        };
+        let parts = || text.split_whitespace();
+        if addresses(text).next().is_some() || parts().any(is_hardware_address) {
+            Some("an address")
+        } else if text.contains('@') {
+            Some("an e-mail address")
+        } else if parts().any(is_page) {
+            Some("a web address")
+        } else if let Some((_, what)) = self.owners.iter().find(|(own, _)| whole(own)) {
+            Some(what)
+        } else {
+            has_long_number(text).then_some("a long number")
+        }
+    }
+}
+
+fn word(text: &str) -> String {
+    text.trim().to_lowercase()
+}
+
+/// Addresses and ranges in a text, wherever they stand in it.
+fn addresses(text: &str) -> impl Iterator<Item = (IpAddr, Option<u8>)> {
+    let part = |c: char| c.is_ascii_hexdigit() || matches!(c, '.' | ':' | '/');
+    text.split(move |c| !part(c)).filter(|t| t.contains(['.', ':'])).filter_map(|token| {
+        let read = |t: &str| {
+            parse_ip(t).map(|ip| (ip, None)).or_else(|| parse_ip_with_prefix(t).map(|(ip, n)| (ip, Some(n))))
+        };
+        let token = token.trim_end_matches(['.', '/']);
+        // "fe10.0.0.1" and "10.0.0.1:443" are one as well.
+        let own = token.trim_start_matches(|c: char| !c.is_ascii_digit());
+        let bare = own.split([':', '/']).next().unwrap_or(own);
+        read(token).or_else(|| read(token.trim_end_matches(':'))).or_else(|| read(own)).or_else(|| read(bare))
+    })
+}
+
+/// A MAC address in any of the ways to write one.
+fn is_hardware_address(text: &str) -> bool {
+    let text = text.trim_matches(|c: char| !c.is_ascii_hexdigit());
+    let parts: Vec<&str> = text.split([':', '-', '.']).collect();
+    let hex = |long: usize| parts.iter().all(|p| p.len() == long && p.bytes().all(|b| b.is_ascii_hexdigit()));
+    matches!(parts.len(), 6 | 8) && hex(2)
+        || matches!(parts.len(), 3 | 4) && hex(4)
+        || parts.len() == 1 && hex(12)
+}
+
+/// An address on the web or the name of a host.
+fn is_page(text: &str) -> bool {
+    let text = text.trim_matches(|c: char| !c.is_alphanumeric());
+    let host = text.split(['/', ':']).next().unwrap_or(text);
+    let named = host.rsplit_once('.').is_some_and(|(before, last)| {
+        before.ends_with(char::is_alphanumeric) && last.len() > 1 && last.chars().all(char::is_alphabetic)
+    });
+    text.contains("://") || named
+}
+
+/// A number to call or to order by, also with spaces or dashes in it. "C9300-48P" has none.
+fn has_long_number(text: &str) -> bool {
+    let (mut run, mut all, mut gap) = (0, 0, 0);
+    text.chars().any(|c| {
+        if c.is_ascii_digit() {
+            (run, all, gap) = (run + 1, all + 1, 0);
+        } else {
+            (run, gap) = (0, gap + 1);
+            if gap > 2 || !matches!(c, ' ' | '-' | '/' | '.' | '(' | ')') {
+                all = 0;
+            }
+        }
+        run > 5 || all > 7
+    })
 }
 
 /// Replaces addresses so that every "is inside this range" stays true.
@@ -74,6 +269,9 @@ pub struct AddressMapper {
     /// how many addresses they have. An address stays in the smallest range that it is in.
     small: HashMap<u32, Vec<(u32, u32)>>,
     small_v6: CidrIndex<()>,
+    /// What was settled about a bit so that nothing real is drawn: how many bits are before it,
+    /// and which.
+    settled: HashMap<(u32, u32), bool>,
 }
 
 impl AddressMapper {
@@ -94,7 +292,79 @@ impl AddressMapper {
                 _ => {}
             }
         }
-        Self { secret, octets: HashMap::new(), free, small, small_v6 }
+        Self { secret, octets: HashMap::new(), free, small, small_v6, settled: HashMap::new() }
+    }
+
+    /// Draws until nothing that the design has comes out. IPv4 takes care of itself, and there is
+    /// more than enough room in IPv6.
+    fn apart_from(doc: &Document, real: &Real) -> Self {
+        let mut it = Self::of(doc);
+        for _ in 0..50 {
+            it.keep_apart(real);
+            let hosts = real.hosts.iter().map(|ip| (*ip, None));
+            let mut all = hosts.chain(real.ranges.iter().map(|r| (r.network(), Some(r.prefix()))));
+            if !all.any(|(ip, prefix)| ip.is_ipv6() && real.has(it.map_ip(ip), prefix)) {
+                break;
+            }
+            it = Self::of(doc);
+        }
+        it
+    }
+
+    /// Settles the bits of private IPv4 so that no /24 becomes one that is in use, and no range
+    /// another one. All in such a range is new then. Where a range is too full, chance decides.
+    fn keep_apart(&mut self, real: &Real) {
+        // Every start of what is in use, and whether it is a range or a /24 itself.
+        let mut used: HashMap<(u32, u32), bool> = HashMap::new();
+        let mut kinds = HashSet::new();
+        let hosts = real.hosts.iter().map(|ip| (*ip, 24));
+        for (ip, prefix) in
+            hosts.chain(real.ranges.iter().map(|r| (r.network(), u32::from(r.prefix().min(24)))))
+        {
+            let IpAddr::V4(ip) = ip else { continue };
+            let bits = u32::from(ip);
+            match kept_bits(ip) {
+                0 => self.free.retain(|octet| *octet != ip.octets()[0]),
+                kept => {
+                    kinds.insert((kept, bits >> (32 - kept)));
+                    for n in kept..=prefix {
+                        *used.entry((n, bits >> (32 - n))).or_default() |= n == prefix && n > kept;
+                    }
+                }
+            }
+        }
+        for (kept, start) in kinds {
+            self.settle(&used, &mut HashSet::new(), kept, start, start);
+        }
+    }
+
+    /// Finds how what starts with `from` can become what starts with `to`, both `n` bits long.
+    fn settle(
+        &mut self,
+        used: &HashMap<(u32, u32), bool>,
+        hopeless: &mut HashSet<(u32, u32, u32)>,
+        n: u32,
+        from: u32,
+        to: u32,
+    ) -> bool {
+        let (Some(a), Some(b)) = (used.get(&(n, from)), used.get(&(n, to))) else { return true };
+        if (*a && *b) || hopeless.contains(&(n, from, to)) {
+            return false;
+        }
+        if n == 24 {
+            return true;
+        }
+        let first = self.turns(32, n, from.into());
+        for turn in [first, !first] {
+            let side = |bit: u32| (from << 1 | bit, to << 1 | (bit ^ u32::from(turn)));
+            let ([a, b], [c, d]) = (<[u32; 2]>::from(side(0)), <[u32; 2]>::from(side(1)));
+            if self.settle(used, hopeless, n + 1, a, b) && self.settle(used, hopeless, n + 1, c, d) {
+                self.settled.insert((n, from), turn);
+                return true;
+            }
+        }
+        hopeless.insert((n, from, to));
+        false
     }
 
     /// For the addresses of a design: its subnets, and what its ports say of theirs.
@@ -135,27 +405,28 @@ impl AddressMapper {
         (from..until).fold(value, |out, bit| {
             // The original's leading bits, so equal starts are treated equally.
             let before = value.checked_shr(width - bit).unwrap_or(0);
-            let flip = u128::from(self.secret.hash_one((width, bit, before)) & 1);
-            out ^ (flip << (width - 1 - bit))
+            out ^ (u128::from(self.turns(width, bit, before)) << (width - 1 - bit))
         })
     }
 
+    /// Whether the bit after these is turned over.
+    fn turns(&self, width: u32, bit: u32, before: u128) -> bool {
+        let settled = u32::try_from(before).ok().filter(|_| width == 32);
+        settled
+            .and_then(|before| self.settled.get(&(bit, before)).copied())
+            .unwrap_or_else(|| self.secret.hash_one((width, bit, before)) & 1 == 1)
+    }
+
     fn map_v4(&mut self, ip: Ipv4Addr) -> Ipv4Addr {
-        let [a, b, ..] = ip.octets();
-        let kept = match (a, b) {
-            (10, _) => 8,
-            (172, 16..32) => 12,
-            (192, 168) | (169, 254) => 16,
-            (100, 64..128) => 10,
-            // These mean the same everywhere.
-            (0 | 127 | 224.., _) => return ip,
-            _ => 0,
-        };
+        if means_the_same(ip.into()) {
+            return ip;
+        }
+        let kept = kept_bits(ip);
         let mapped = self.flip(u32::from(ip).into(), 32, kept.max(8), 24) as u32;
         let mut octets = Ipv4Addr::from(mapped).octets();
         octets[3] = self.last_octet(ip);
         if kept == 0 {
-            octets[0] = self.public_octet(a);
+            octets[0] = self.public_octet(octets[0]);
         }
         octets.into()
     }
@@ -184,27 +455,50 @@ impl AddressMapper {
         *self.octets.entry(octet).or_insert_with(|| self.free.pop().unwrap_or(octet))
     }
 
-    /// What to turn over in the last number of an address that was set by hand. It is never 0, which
-    /// means the range itself, and nothing in a very small range is touched.
-    fn short_end(&self, ip: Ipv6Addr) -> u128 {
-        let end = u128::from(ip) & 0xffff;
-        let small = self.small_v6.matches(ip.into()).next().is_some();
-        let turn = u128::from(self.secret.hash_one(("end", u128::from(ip) >> 16)) & 0xffff).max(1);
-        // The one that would become 0 stays.
-        if end == 0 || end == turn || small { 0 } else { turn }
+    /// Another last number for an address that was set by hand, drawn for each subnet, so that one that
+    /// is guessed tells nothing about the others. It is never 0, which means the range itself. In a very
+    /// small range it stays, and nothing else gets into one.
+    fn short_end(&self, ip: Ipv6Addr) -> Ipv6Addr {
+        let subnet = u128::from(ip) >> 16;
+        let at = |end: u16| Ipv6Addr::from(subnet << 16 | u128::from(end));
+        let stays = |end: u16| {
+            let ip = at(end).into();
+            end == 0 || means_the_same(ip) || self.small_v6.matches(ip).next().is_some()
+        };
+        // Mixes the two halves with each other, which never makes one of two.
+        let mix = |end: u16| {
+            (0..6).fold(end, |end, round| {
+                let [left, right] = end.to_be_bytes();
+                u16::from_be_bytes([right, left ^ self.secret.hash_one(("end", subnet, round, right)) as u8])
+            })
+        };
+        let mut end = u128::from(ip) as u16;
+        if !stays(end) {
+            end = mix(end);
+            while stays(end) {
+                end = mix(end);
+            }
+        }
+        at(end)
     }
 
     fn map_v6(&self, ip: Ipv6Addr) -> Ipv6Addr {
         let bits = u128::from(ip);
         let short = (bits >> 16) & 0xffff_ffff_ffff == 0;
         let link_local = ip.is_unicast_link_local();
-        if short && (link_local || ip.is_loopback() || ip.is_unspecified()) {
+        if means_the_same(ip.into()) {
             return ip;
         }
-        let bits = if short { bits ^ self.short_end(ip) } else { bits };
+        let bits = if short { self.short_end(ip).into() } else { bits };
+        // All of fe80::/64 starts the same for everybody.
+        let kept = match link_local {
+            true if (bits >> 64) & 0xffff_ffff_ffff == 0 => 64,
+            true => 16,
+            false => 8,
+        };
         let local = link_local || ip.is_unique_local();
         // A hardware address can hide in the lower half. A short one was set by hand.
-        let mapped = self.flip(bits, 128, if local { 16 } else { 0 }, if short { 64 } else { 128 });
+        let mapped = self.flip(bits, 128, if local { kept } else { 0 }, if short { 64 } else { 128 });
         if local {
             return mapped.into();
         }
@@ -213,15 +507,33 @@ impl AddressMapper {
     }
 }
 
-/// Numbers things of one kind: "Switch 1", "Switch 2".
-#[derive(Default)]
-struct Names(HashMap<String, usize>);
+/// How much of the start of an IPv4 address says only what kind it is. A public one is 0.
+fn kept_bits(ip: Ipv4Addr) -> u32 {
+    match ip.octets() {
+        [172, 16..32, ..] => 12,
+        [192, 168, ..] | [169, 254, ..] => 16,
+        [100, 64..128, ..] => 10,
+        [0 | 10 | 127 | 224.., ..] => 8,
+        _ => 0,
+    }
+}
 
-impl Names {
-    fn next(&mut self, word: &str) -> String {
-        let n = self.0.entry(word.to_owned()).or_insert(0);
-        *n += 1;
-        format!("{word} {n}")
+/// Numbers things of one kind, "Switch 1", "Switch 2", without a name that somebody gave.
+struct Names<'a> {
+    last: HashMap<String, usize>,
+    real: &'a Real,
+}
+
+impl Names<'_> {
+    fn next(&mut self, kind: &str) -> String {
+        let n = self.last.entry(kind.to_owned()).or_insert(0);
+        loop {
+            *n += 1;
+            let name = format!("{kind} {n}");
+            if !self.real.texts.contains(&word(&name)) {
+                return name;
+            }
+        }
     }
 }
 
@@ -256,8 +568,17 @@ impl Ids {
 
 /// Makes the safe copy.
 pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
-    let mut addresses = AddressMapper::of(doc);
-    copy(doc, options, &mut Ids::default(), |text| addresses.map(text.as_deref()?))
+    let real = Real::of(doc);
+    let mut addresses = AddressMapper::apart_from(doc, &real);
+    let mut lost = 0;
+    let mut out = copy(doc, options, &mut Ids::default(), &real, |text| {
+        let new = addresses.map(text.as_deref()?)?;
+        let is_real = self::addresses(&new).any(|(ip, prefix)| real.has(ip, prefix));
+        lost += usize::from(is_real);
+        (!is_real).then_some(new)
+    });
+    out.dropped.addresses = lost;
+    out
 }
 
 /// The copy itself, with what becomes of an address.
@@ -265,25 +586,27 @@ pub(crate) fn copy(
     doc: &Document,
     options: RedactOptions,
     ids: &mut Ids,
+    real: &Real,
     mut address: impl FnMut(&Option<String>) -> Option<String>,
 ) -> Redacted {
     let mut groups = Ids::default();
-    let mut names = Names::default();
-    let mut out = Document::new("Network design");
+    let mut names = Names { last: HashMap::new(), real };
+    let title = "Network design";
+    let mut out = Document::new(if real.texts.contains(&word(title)) { "Safe copy" } else { title });
+    let mut vlan_lists = 0;
 
     out.layers = doc
         .layers
         .iter()
-        .enumerate()
-        .map(|(i, l)| Layer {
+        .map(|l| Layer {
             id: ids.add(&l.id),
             visible: l.visible,
             locked: l.locked,
-            ..Layer::new(format!("Layer {}", i + 1), l.order)
+            ..Layer::new(names.next("Layer"), l.order)
         })
         .collect();
     if out.layers.is_empty() {
-        out.layers.insert(Layer::new("Layer 1", 0.));
+        out.layers.insert(Layer::new(names.next("Layer"), 0.));
     }
     let first_layer = out.layers.at(0).map(|l| l.id.clone()).unwrap_or_default();
     // Everything that can be pointed at, before anything that points.
@@ -326,6 +649,7 @@ pub(crate) fn copy(
     }
 
     let mut new_names = HashMap::new();
+    let mut unknown: BTreeMap<String, Unknown> = BTreeMap::new();
     for d in doc.devices.iter() {
         let device_type = known(&d.device_type, DeviceType::ALL).unwrap_or(DeviceType::Generic);
         let name = names.next(type_label(&device_type));
@@ -342,7 +666,7 @@ pub(crate) fn copy(
                 name: port_name(&p.name, &mut address).unwrap_or_else(|| format!("port {}", i + 1)),
                 kind: keep(&p.kind, is_medium),
                 speed: keep(&p.speed, is_speed),
-                vlan: p.vlan,
+                vlan: p.vlan.filter(|v| is_vlan((*v).into())),
                 side: p.side.as_ref().and_then(|v| known(v, Face::ALL)),
                 through_to: ids.opt(&p.through_to),
                 ip: address(&p.ip),
@@ -350,26 +674,34 @@ pub(crate) fn copy(
                 // Only one of our own, and never somebody's words.
                 module: p.module.as_deref().and_then(Module::find).map(|m| m.key.to_owned()),
                 part_id: part(&p.part_id),
-                tagged_vlans: p.tagged_vlans.clone(),
+                tagged_vlans: p.tagged_vlans.iter().copied().filter(|v| is_vlan((*v).into())).collect(),
                 other: Other::new(),
             })
             .collect();
-        let hardware = |text: &Option<String>| {
+        let mut hardware = |text: &Option<String>, instead: Option<&str>| {
             let text = text.as_deref().filter(|_| options.keep_hardware)?.trim();
-            (!text.is_empty()).then(|| text.chars().take(80).collect())
+            let own = word(text);
+            if own.is_empty() || options.known.contains(&own) {
+                return (!own.is_empty()).then(|| text.to_owned());
+            }
+            let stays = options.chosen.contains(&own);
+            unknown.entry(own).or_insert_with(|| Unknown { text: text.to_owned(), tells: real.tells(text) });
+            if stays { Some(text.to_owned()) } else { instead.map(str::to_owned) }
         };
-        // What is inside goes with the makers. The rest of what a machine says about itself is
-        // names, and what a network may reach is nobody else's business.
+        let (vendor, model) = (hardware(&d.vendor, Some("a maker")), hardware(&d.model, Some("a model")));
         let inside = d.hardware.iter().filter(|_| options.keep_hardware).filter_map(|h| {
+            let kind = known(&h.kind, HardwareKind::ALL)?;
+            let size = h.size.as_deref().filter(|size| is_size(size));
             Some(Hardware {
                 count: h.count,
-                size: hardware(&h.size),
+                size: size.map(str::to_owned).or_else(|| hardware(&h.size, None)),
                 ..Hardware::new(
-                    known(&h.kind, HardwareKind::ALL)?,
-                    hardware(&Some(h.name.clone())).unwrap_or_default(),
+                    kind.clone(),
+                    hardware(&Some(h.name.clone()), Some(built_in(&kind))).unwrap_or_default(),
                 )
             })
         });
+        let hardware = inside.collect();
         out.devices.insert(Device {
             id: ids.add(&d.id),
             name,
@@ -377,8 +709,8 @@ pub(crate) fn copy(
             look: d.look.as_deref().and_then(|look| device_type.look(look)).map(|look| look.key.to_owned()),
             width: d.width,
             height: d.height,
-            vendor: hardware(&d.vendor),
-            model: hardware(&d.model),
+            vendor,
+            model,
             location_id: ids.opt(&d.location_id),
             management_ip: address(&d.management_ip),
             icon_scale: d.icon_scale,
@@ -423,7 +755,7 @@ pub(crate) fn copy(
                 })
                 .collect(),
             redundancy: d.redundancy.as_ref().and_then(|v| known(v, Redundancy::ALL)),
-            hardware: inside.collect(),
+            hardware,
             interfaces,
             ..Device::new(device_type, d.x, d.y, layer(ids, &d.layer_id))
         });
@@ -431,6 +763,12 @@ pub(crate) fn copy(
 
     for l in doc.links.iter() {
         let (Some(source), Some(target)) = (ids.get(&l.source_id), ids.get(&l.target_id)) else { continue };
+        let mut vlans = |list: &Option<String>| {
+            let kept = keep(list, is_vlan_list);
+            vlan_lists +=
+                usize::from(kept.is_none() && list.as_deref().is_some_and(|l| !l.trim().is_empty()));
+            kept
+        };
         let mut port = |label: &Option<String>| {
             let label = label.as_deref().filter(|l| !l.trim().is_empty())?;
             Some(port_name(label, &mut address).unwrap_or_else(|| "port".into()))
@@ -453,8 +791,8 @@ pub(crate) fn copy(
             routing: l.routing.as_ref().and_then(|v| known(v, Routing::ALL)),
             split_vlans: l.split_vlans,
             label_at: l.label_at,
-            vlan: keep(&l.vlan, is_vlan_list),
-            native_vlan: keep(&l.native_vlan, is_vlan_list),
+            vlan: vlans(&l.vlan),
+            native_vlan: vlans(&l.native_vlan),
             lacp: keep(&l.lacp, is_channel),
             poe: l.poe,
             speed_down: keep(&l.speed_down, is_speed),
@@ -464,14 +802,18 @@ pub(crate) fn copy(
         });
     }
 
-    for v in doc.vlans.iter() {
+    for v in doc.vlans.iter().filter(|v| is_vlan(v.vlan_id)) {
         out.vlans.insert(Vlan { color: keep(&v.color, is_colour), ..Vlan::new(v.vlan_id, "") });
     }
     for s in doc.subnets.iter() {
         // Text that is not a range could say anything.
         if let Some(cidr) = address(&Some(s.cidr.clone())) {
             let gateway = address(&s.gateway);
-            out.subnets.insert(Subnet { gateway, vlan_id: s.vlan_id, ..Subnet::new(cidr) });
+            out.subnets.insert(Subnet {
+                gateway,
+                vlan_id: s.vlan_id.filter(|v| is_vlan(*v)),
+                ..Subnet::new(cidr)
+            });
         }
     }
     for c in doc.rack_cables.iter() {
@@ -490,11 +832,11 @@ pub(crate) fn copy(
             });
         }
     }
-    for (i, v) in doc.views.iter().enumerate() {
+    for v in doc.views.iter() {
         out.views.insert(View {
             hidden_layers: v.hidden_layers.iter().filter_map(|id| ids.get(id)).collect(),
             projection: v.projection.as_ref().and_then(|p| known(p, Projection::ALL)),
-            ..View::new(format!("View {}", i + 1))
+            ..View::new(names.next("View"))
         });
     }
 
@@ -505,6 +847,7 @@ pub(crate) fn copy(
         services: runs.services,
         hosts: runs.hosts,
         people: doc.people.len(),
+        vlan_lists,
         ..Dropped::default()
     };
     if options.keep_floor_plans {
@@ -533,7 +876,7 @@ pub(crate) fn copy(
             }
         }
     }
-    Redacted { document: out, names: new_names, dropped }
+    Redacted { document: out, names: new_names, dropped, unknown: unknown.into_values().collect() }
 }
 
 /// How many things have notes in their details. What runs here is counted as a whole.
@@ -602,14 +945,41 @@ fn keep(text: &Option<String>, allowed: fn(&str) -> bool) -> Option<String> {
 
 fn is_colour(text: &str) -> bool {
     text.strip_prefix('#')
-        .is_some_and(|hex| (3..=8).contains(&hex.len()) && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .is_some_and(|hex| matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn built_in(kind: &HardwareKind) -> &'static str {
+    match kind {
+        HardwareKind::Processor => "a processor",
+        HardwareKind::Memory => "memory",
+        HardwareKind::Disk => "a disk",
+        HardwareKind::Graphics => "a graphics card",
+        HardwareKind::Network => "a network card",
+        HardwareKind::Board => "a board",
+        HardwareKind::Other(_) => "a part",
+    }
+}
+
+/// How much something holds or how fast it is, such as "8 TB" or "2x 480 GB", and nothing else.
+fn is_size(text: &str) -> bool {
+    let text = text.to_lowercase().replace(' ', "");
+    let amount = |n: &str| {
+        let (whole, part) = n.split_once('.').unwrap_or((n, "0"));
+        is_digits(whole, 5) && is_digits(part, 2)
+    };
+    let unit = text.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | 'x'));
+    let numbers = &text[..text.len() - unit.len()];
+    let units = "kb mb gb tb pb kib mib gib tib pib k m g t gbe gbps gbit/s mhz ghz w cores threads";
+    numbers.split('x').count() < 3 && numbers.split('x').all(amount) && units.split(' ').any(|u| u == unit)
+}
+
+fn is_vlan(number: i64) -> bool {
+    (1..=4094).contains(&number)
 }
 
 /// Numbers of VLANs and nothing else, such as "10, 20-29". A telephone number is not one.
 fn is_vlan_list(text: &str) -> bool {
-    let number = |n: &str| {
-        is_digits(n, 4) && !n.starts_with('0') && n.parse::<u16>().is_ok_and(|n| (1..=4094).contains(&n))
-    };
+    let number = |n: &str| is_digits(n, 4) && !n.starts_with('0') && n.parse().is_ok_and(is_vlan);
     let entry = |entry: &str| match entry.split_once('-') {
         Some((from, to)) => number(from.trim()) && number(to.trim()),
         None => number(entry.trim()),
@@ -653,10 +1023,10 @@ fn is_speed(text: &str) -> bool {
         return false;
     }
     rest = &rest[count..];
-    for mark in ['.', 'x'] {
+    for (mark, most) in [('.', 2), ('x', 3)] {
         if let Some(after) = rest.strip_prefix(mark) {
             let count = digits(after);
-            if count == 0 || count > 4 {
+            if count == 0 || count > most {
                 return false;
             }
             rest = &after[count..];
@@ -871,7 +1241,10 @@ mod tests {
         assert_eq!(fw.rack_id.as_ref(), Some(&doc.racks.at(0).unwrap().id));
         assert_eq!(fw.group_id, doc.objects.at(0).unwrap().group_id);
         assert_eq!((doc.rack_cables.len(), doc.objects.len(), doc.subnets.len()), (1, 1, 1));
-        assert_eq!(r.dropped, Dropped { notes: 8, pictures: 1, unknown: 1, rules: 2, ..Dropped::default() });
+        assert_eq!(
+            r.dropped,
+            Dropped { notes: 8, pictures: 1, unknown: 1, rules: 2, vlan_lists: 2, ..Dropped::default() }
+        );
 
         let subnet = doc.subnets.at(0).unwrap();
         assert_eq!(subnet.gateway, fw.management_ip, "the gateway is still the firewall");
@@ -942,13 +1315,88 @@ mod tests {
         assert_eq!(all.picture(&lies.picture_id), Some(picture));
     }
 
+    /// Anything can be written there, so only what everybody knows stays by itself.
     #[test]
-    fn makers_and_models_stay_only_when_asked_for() {
-        let vendor = |keep_hardware| {
-            let copy = redact(&secret(), RedactOptions { keep_hardware, ..Default::default() }).document;
-            copy.devices.at(0).unwrap().vendor.clone()
+    fn words_about_gear_stay_only_if_they_are_known_or_chosen() {
+        let mut doc = Document::new("Harbour House");
+        let layer = doc.layers.at(0).unwrap().id.clone();
+        let part =
+            |kind, name: &str, size: &str| Hardware { size: Some(size.into()), ..Hardware::new(kind, name) };
+        doc.devices.insert(Device {
+            vendor: Some("Synology".into()),
+            model: Some("DS920+ (Anna)".into()),
+            serial: Some("X4Q-77".into()),
+            hardware: vec![
+                part(HardwareKind::Disk, "Disk X4Q-77", "8 TB"),
+                part(HardwareKind::Memory, "Next to 10.0.0.4", "for Anna"),
+            ],
+            ..Device::new(DeviceType::Nas, 0., 0., layer)
+        });
+        let copy = |options: RedactOptions| {
+            let made = redact(&doc, options);
+            let d = made.document.devices.at(0).unwrap().clone();
+            let words: Vec<_> = d.hardware.iter().map(|h| (h.name.clone(), h.size.clone())).collect();
+            (d.vendor, d.model, words, made.unknown)
         };
-        assert_eq!((vendor(true), vendor(false)), (Some(private("vendor")), None));
+        let some = |text: &str| Some(text.to_owned());
+        let known: Arc<HashSet<String>> = Arc::new(["synology".to_owned()].into());
+        let on = RedactOptions { keep_hardware: true, known, ..Default::default() };
+
+        let (vendor, model, inside, unknown) = copy(on.clone());
+        assert_eq!((vendor, model), (some("Synology"), some("a model")));
+        assert_eq!(inside, [("a disk".to_owned(), some("8 TB")), ("memory".to_owned(), None)]);
+        let told: Vec<_> = unknown.iter().map(|u| (u.text.as_str(), u.tells)).collect();
+        assert_eq!(
+            told,
+            [
+                ("Disk X4Q-77", Some("a serial number")),
+                ("DS920+ (Anna)", None),
+                ("for Anna", None),
+                ("Next to 10.0.0.4", Some("an address")),
+            ]
+        );
+        // Somebody looked at it. It is still in the list, so that it can be taken back.
+        let (_, model, _, unknown) =
+            copy(RedactOptions { chosen: ["ds920+ (anna)".into()].into(), ..on.clone() });
+        assert_eq!((model, unknown.len()), (some("DS920+ (Anna)"), 4));
+        let (vendor, model, inside, unknown) = copy(RedactOptions { keep_hardware: false, ..on });
+        assert_eq!((vendor, model, inside.len(), unknown.len()), (None, None, 0, 0));
+    }
+
+    #[test]
+    fn what_words_about_gear_hold_is_told_where_it_can_be() {
+        let mut doc = Document::new("Harbour House");
+        doc.people.insert(Person::new("Anna", PersonKind::Person));
+        let real = Real::of(&doc);
+        for (text, what) in [
+            ("Router (10.1.2.3)", "an address"),
+            ("NIC 00-11-22-33-44-55", "an address"),
+            ("from it@example.net", "an e-mail address"),
+            ("see https://example.net/x", "a web address"),
+            ("nas.example.net", "a web address"),
+            ("NAS (Anna)", "a name"),
+            ("harbour house switch", "a name"),
+            ("bought 2026-12-24", "a long number"),
+            ("0201 555 0123", "a long number"),
+        ] {
+            assert_eq!(real.tells(text), Some(what), "{text}");
+        }
+        for text in [
+            "Catalyst 9300-48P",
+            "DL380 Gen11",
+            "CCR2004-16G-2S+",
+            "Savannah 3",
+            "PowerEdge R750",
+            "ST12000NM0127",
+        ] {
+            assert_eq!(real.tells(text), None, "{text}");
+        }
+        for size in ["8 TB", "2x 480 GB", "1.92TB", "64 GiB", "3.2 GHz", "10G"] {
+            assert!(is_size(size), "{size}");
+        }
+        for not in ["", "8", "TB", "for Anna", "8 TB Anna", "10.20.30.4", "2x3x4 GB", "123456 GB"] {
+            assert!(!is_size(not), "{not}");
+        }
     }
 
     #[test]

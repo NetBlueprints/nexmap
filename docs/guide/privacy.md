@@ -61,6 +61,8 @@ An exported file goes where you put it, and says what it says. Before you send o
 - For someone who may not know whose network it is, use a [safe copy](passwords.md#save-a-safe-copy). Its addresses are others.
 - A [logo](logo.md) and the name of the organisation say whose design it is. Switch **Logo** off, or use a safe copy.
 
+An SVG file that you put on the diagram goes along with all that is in it, also what is covered or hidden. If that matters, use a PNG.
+
 Photographs you put in a design lose the note of where they were taken. [What happens to a picture](logo.md#what-happens-to-a-picture) says how logos are read.
 
 ## Passwords in a design

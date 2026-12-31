@@ -7,6 +7,7 @@ mod export;
 mod formats;
 mod import;
 mod kinds;
+mod known;
 mod options;
 mod password;
 mod review;

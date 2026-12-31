@@ -1,0 +1,1538 @@
+{
+ "schemaVersion": 14,
+ "minReader": 14,
+ "madeWith": "nexmap-desktop",
+ "appVersion": "Quokka005 appVersion",
+ "project": {
+  "id": "project-quokka",
+  "name": "Quokka006 project.name",
+  "createdAt": "2023-04-05T06:07:08Z",
+  "updatedAt": "2026-11-12T13:14:15Z",
+  "description": "Quokka007 project.description",
+  "units": "Quokka008 project.units",
+  "logo": {
+   "light": "sha256-aaaa",
+   "dark": null,
+   "organisation": "Quokka009 logo.organisation",
+   "zzLogo": "Quokka010 Logo.other",
+   "zzNestLogo": {
+    "deep": [
+     "Quokka011 Logo.other deep"
+    ]
+   }
+  },
+  "zzProject": "Quokka012 Project.other",
+  "zzNestProject": {
+   "deep": [
+    "Quokka013 Project.other deep"
+   ]
+  }
+ },
+ "layers": [
+  {
+   "id": "layer-quokka",
+   "name": "Quokka014 layer.name",
+   "visible": true,
+   "locked": false,
+   "order": 1,
+   "zzLayer": "Quokka015 Layer.other",
+   "zzNestLayer": {
+    "deep": [
+     "Quokka016 Layer.other deep"
+    ]
+   }
+  }
+ ],
+ "devices": [
+  {
+   "id": "dev-a",
+   "kind": "device",
+   "type": "switch",
+   "look": "tower",
+   "name": "Quokka017 device.name",
+   "x": 0,
+   "y": 100,
+   "width": 120,
+   "height": 80,
+   "layerId": "layer-quokka",
+   "vendor": "Quokka018 device.vendor",
+   "model": "Quokka019 device.model",
+   "role": "Quokka020 device.role",
+   "location": "Quokka021 device.location",
+   "locationId": "room-quokka",
+   "managementIp": "10.77.3.10",
+   "notes": "Quokka022 device.notes",
+   "descriptionHtml": "<p>Quokka023 device.descriptionHtml</p>",
+   "iconScale": 1,
+   "labelHeight": 20,
+   "fill": "#1a2b3c",
+   "rackId": "rack-quokka",
+   "ru": 5,
+   "ruSpan": 1,
+   "mount": "rack",
+   "side": "front",
+   "bay": "full",
+   "watts": 123,
+   "weightKg": 7.5,
+   "depthMm": 400,
+   "rackAccessory": "none",
+   "topologyRole": "both",
+   "priceUsd": 4321.5,
+   "airflow": "side",
+   "powerFeed": "A",
+   "ratedAmps": 16,
+   "ratedVolts": 230,
+   "ratedPhases": 1,
+   "ratedWatts": 3000,
+   "batteryWh": 600,
+   "status": "active",
+   "serial": "Quokka024 device.serial",
+   "assetTag": "Quokka025 device.assetTag",
+   "owner": "Quokka026 device.owner",
+   "warrantyExpiry": "2027-05-17",
+   "locked": false,
+   "z": 1,
+   "groupId": "group-quokka",
+   "redundancy": "n+1",
+   "hostname": "Quokka027 device.hostname",
+   "system": "Quokka028 device.system",
+   "parts": [
+    {
+     "id": "dev-a-part",
+     "kind": "ports",
+     "name": "Quokka029 part.name",
+     "side": "front",
+     "x": 1,
+     "y": 1,
+     "rows": 1,
+     "pattern": "Quokka030 part.pattern",
+     "watts": 100,
+     "feed": "A",
+     "empty": false,
+     "hotSwap": true,
+     "zzPart": "Quokka031 Part.other",
+     "zzNestPart": {
+      "deep": [
+       "Quokka032 Part.other deep"
+      ]
+     }
+    }
+   ],
+   "hardware": [
+    {
+     "id": "dev-a-hw",
+     "kind": "disk",
+     "name": "Quokka033 hardware.name",
+     "count": 2,
+     "size": "Quokka034 hardware.size",
+     "notes": "Quokka035 hardware.notes",
+     "zzHardware": "Quokka036 Hardware.other",
+     "zzNestHardware": {
+      "deep": [
+       "Quokka037 Hardware.other deep"
+      ]
+     }
+    }
+   ],
+   "pools": [
+    {
+     "id": "dev-a-pool",
+     "name": "Quokka038 pool.name",
+     "layout": "Quokka039 pool.layout",
+     "size": "Quokka040 pool.size",
+     "notes": "Quokka041 pool.notes",
+     "zzPool": "Quokka042 Pool.other",
+     "zzNestPool": {
+      "deep": [
+       "Quokka043 Pool.other deep"
+      ]
+     }
+    }
+   ],
+   "wifi": [
+    {
+     "id": "dev-a-wifi",
+     "name": "Quokka044 wifi.name",
+     "vlan": 3107,
+     "guests": true,
+     "notes": "Quokka045 wifi.notes",
+     "zzWifi": "Quokka046 Wifi.other",
+     "zzNestWifi": {
+      "deep": [
+       "Quokka047 Wifi.other deep"
+      ]
+     }
+    }
+   ],
+   "interfaces": [
+    {
+     "id": "dev-a-p1",
+     "name": "Quokka048 port.name",
+     "kind": "Quokka049 port.kind",
+     "speed": "Quokka050 port.speed",
+     "vlan": 3107,
+     "side": "front",
+     "ip": "10.77.3.21/24",
+     "notes": "Quokka051 port.notes",
+     "module": "Quokka052 port.module",
+     "taggedVlans": [
+      3107,
+      3208
+     ],
+     "zzPort": "Quokka053 Port.other",
+     "zzNestPort": {
+      "deep": [
+       "Quokka054 Port.other deep"
+      ]
+     },
+     "partId": "dev-a-part"
+    },
+    {
+     "id": "dev-a-p2",
+     "name": "Quokka055 port.name",
+     "kind": "Quokka056 port.kind",
+     "speed": "Quokka057 port.speed",
+     "vlan": 3107,
+     "side": "front",
+     "ip": "10.77.3.21/24",
+     "notes": "Quokka058 port.notes",
+     "module": "Quokka059 port.module",
+     "taggedVlans": [
+      3107,
+      3208
+     ],
+     "zzPort": "Quokka060 Port.other",
+     "zzNestPort": {
+      "deep": [
+       "Quokka061 Port.other deep"
+      ]
+     }
+    }
+   ],
+   "zzDevice": "Quokka062 Device.other",
+   "zzNestDevice": {
+    "deep": [
+     "Quokka063 Device.other deep"
+    ]
+   }
+  },
+  {
+   "id": "dev-b",
+   "kind": "device",
+   "type": "server",
+   "look": "tower",
+   "name": "Quokka064 device.name",
+   "x": 200,
+   "y": 100,
+   "width": 120,
+   "height": 80,
+   "layerId": "layer-quokka",
+   "vendor": "Quokka065 device.vendor",
+   "model": "Quokka066 device.model",
+   "role": "Quokka067 device.role",
+   "location": "Quokka068 device.location",
+   "locationId": "room-quokka",
+   "managementIp": "10.77.3.11",
+   "notes": "Quokka069 device.notes",
+   "descriptionHtml": "<p>Quokka070 device.descriptionHtml</p>",
+   "iconScale": 1,
+   "labelHeight": 20,
+   "fill": "#1a2b3c",
+   "rackId": "rack-quokka",
+   "ru": 6,
+   "ruSpan": 1,
+   "mount": "rack",
+   "side": "front",
+   "bay": "full",
+   "watts": 123,
+   "weightKg": 7.5,
+   "depthMm": 400,
+   "rackAccessory": "none",
+   "topologyRole": "both",
+   "priceUsd": 4321.5,
+   "airflow": "side",
+   "powerFeed": "A",
+   "ratedAmps": 16,
+   "ratedVolts": 230,
+   "ratedPhases": 1,
+   "ratedWatts": 3000,
+   "batteryWh": 600,
+   "status": "active",
+   "serial": "Quokka071 device.serial",
+   "assetTag": "Quokka072 device.assetTag",
+   "owner": "Quokka073 device.owner",
+   "warrantyExpiry": "2027-05-17",
+   "locked": false,
+   "z": 1,
+   "groupId": "group-quokka",
+   "redundancy": "n+1",
+   "hostname": "Quokka074 device.hostname",
+   "system": "Quokka075 device.system",
+   "parts": [
+    {
+     "id": "dev-b-part",
+     "kind": "ports",
+     "name": "Quokka076 part.name",
+     "side": "front",
+     "x": 1,
+     "y": 1,
+     "rows": 1,
+     "pattern": "Quokka077 part.pattern",
+     "watts": 100,
+     "feed": "A",
+     "empty": false,
+     "hotSwap": true,
+     "zzPart": "Quokka078 Part.other",
+     "zzNestPart": {
+      "deep": [
+       "Quokka079 Part.other deep"
+      ]
+     }
+    }
+   ],
+   "hardware": [
+    {
+     "id": "dev-b-hw",
+     "kind": "disk",
+     "name": "Quokka080 hardware.name",
+     "count": 2,
+     "size": "Quokka081 hardware.size",
+     "notes": "Quokka082 hardware.notes",
+     "zzHardware": "Quokka083 Hardware.other",
+     "zzNestHardware": {
+      "deep": [
+       "Quokka084 Hardware.other deep"
+      ]
+     }
+    }
+   ],
+   "pools": [
+    {
+     "id": "dev-b-pool",
+     "name": "Quokka085 pool.name",
+     "layout": "Quokka086 pool.layout",
+     "size": "Quokka087 pool.size",
+     "notes": "Quokka088 pool.notes",
+     "zzPool": "Quokka089 Pool.other",
+     "zzNestPool": {
+      "deep": [
+       "Quokka090 Pool.other deep"
+      ]
+     }
+    }
+   ],
+   "wifi": [
+    {
+     "id": "dev-b-wifi",
+     "name": "Quokka091 wifi.name",
+     "vlan": 3107,
+     "guests": true,
+     "notes": "Quokka092 wifi.notes",
+     "zzWifi": "Quokka093 Wifi.other",
+     "zzNestWifi": {
+      "deep": [
+       "Quokka094 Wifi.other deep"
+      ]
+     }
+    }
+   ],
+   "interfaces": [
+    {
+     "id": "dev-b-p1",
+     "name": "Quokka095 port.name",
+     "kind": "Quokka096 port.kind",
+     "speed": "Quokka097 port.speed",
+     "vlan": 3107,
+     "side": "front",
+     "ip": "10.77.3.21/24",
+     "notes": "Quokka098 port.notes",
+     "module": "Quokka099 port.module",
+     "taggedVlans": [
+      3107,
+      3208
+     ],
+     "zzPort": "Quokka100 Port.other",
+     "zzNestPort": {
+      "deep": [
+       "Quokka101 Port.other deep"
+      ]
+     },
+     "partId": "dev-b-part"
+    },
+    {
+     "id": "dev-b-p2",
+     "name": "Quokka102 port.name",
+     "kind": "Quokka103 port.kind",
+     "speed": "Quokka104 port.speed",
+     "vlan": 3107,
+     "side": "front",
+     "ip": "10.77.3.21/24",
+     "notes": "Quokka105 port.notes",
+     "module": "Quokka106 port.module",
+     "taggedVlans": [
+      3107,
+      3208
+     ],
+     "zzPort": "Quokka107 Port.other",
+     "zzNestPort": {
+      "deep": [
+       "Quokka108 Port.other deep"
+      ]
+     }
+    }
+   ],
+   "zzDevice": "Quokka109 Device.other",
+   "zzNestDevice": {
+    "deep": [
+     "Quokka110 Device.other deep"
+    ]
+   }
+  },
+  {
+   "id": "dev-c",
+   "kind": "device",
+   "type": "ups",
+   "look": "tower",
+   "name": "Quokka111 device.name",
+   "x": 400,
+   "y": 100,
+   "width": 120,
+   "height": 80,
+   "layerId": "layer-quokka",
+   "vendor": "Quokka112 device.vendor",
+   "model": "Quokka113 device.model",
+   "role": "Quokka114 device.role",
+   "location": "Quokka115 device.location",
+   "locationId": "room-quokka",
+   "managementIp": "10.77.3.12",
+   "notes": "Quokka116 device.notes",
+   "descriptionHtml": "<p>Quokka117 device.descriptionHtml</p>",
+   "iconScale": 1,
+   "labelHeight": 20,
+   "fill": "#1a2b3c",
+   "rackId": "rack-quokka",
+   "ru": 7,
+   "ruSpan": 1,
+   "mount": "rack",
+   "side": "front",
+   "bay": "full",
+   "watts": 123,
+   "weightKg": 7.5,
+   "depthMm": 400,
+   "rackAccessory": "none",
+   "topologyRole": "both",
+   "priceUsd": 4321.5,
+   "airflow": "side",
+   "powerFeed": "A",
+   "ratedAmps": 16,
+   "ratedVolts": 230,
+   "ratedPhases": 1,
+   "ratedWatts": 3000,
+   "batteryWh": 600,
+   "status": "active",
+   "serial": "Quokka118 device.serial",
+   "assetTag": "Quokka119 device.assetTag",
+   "owner": "Quokka120 device.owner",
+   "warrantyExpiry": "2027-05-17",
+   "locked": false,
+   "z": 1,
+   "groupId": "group-quokka",
+   "redundancy": "n+1",
+   "hostname": "Quokka121 device.hostname",
+   "system": "Quokka122 device.system",
+   "parts": [
+    {
+     "id": "dev-c-part",
+     "kind": "ports",
+     "name": "Quokka123 part.name",
+     "side": "front",
+     "x": 1,
+     "y": 1,
+     "rows": 1,
+     "pattern": "Quokka124 part.pattern",
+     "watts": 100,
+     "feed": "A",
+     "empty": false,
+     "hotSwap": true,
+     "zzPart": "Quokka125 Part.other",
+     "zzNestPart": {
+      "deep": [
+       "Quokka126 Part.other deep"
+      ]
+     }
+    }
+   ],
+   "hardware": [
+    {
+     "id": "dev-c-hw",
+     "kind": "disk",
+     "name": "Quokka127 hardware.name",
+     "count": 2,
+     "size": "Quokka128 hardware.size",
+     "notes": "Quokka129 hardware.notes",
+     "zzHardware": "Quokka130 Hardware.other",
+     "zzNestHardware": {
+      "deep": [
+       "Quokka131 Hardware.other deep"
+      ]
+     }
+    }
+   ],
+   "pools": [
+    {
+     "id": "dev-c-pool",
+     "name": "Quokka132 pool.name",
+     "layout": "Quokka133 pool.layout",
+     "size": "Quokka134 pool.size",
+     "notes": "Quokka135 pool.notes",
+     "zzPool": "Quokka136 Pool.other",
+     "zzNestPool": {
+      "deep": [
+       "Quokka137 Pool.other deep"
+      ]
+     }
+    }
+   ],
+   "wifi": [
+    {
+     "id": "dev-c-wifi",
+     "name": "Quokka138 wifi.name",
+     "vlan": 3107,
+     "guests": true,
+     "notes": "Quokka139 wifi.notes",
+     "zzWifi": "Quokka140 Wifi.other",
+     "zzNestWifi": {
+      "deep": [
+       "Quokka141 Wifi.other deep"
+      ]
+     }
+    }
+   ],
+   "interfaces": [
+    {
+     "id": "dev-c-p1",
+     "name": "Quokka142 port.name",
+     "kind": "Quokka143 port.kind",
+     "speed": "Quokka144 port.speed",
+     "vlan": 3107,
+     "side": "front",
+     "ip": "10.77.3.21/24",
+     "notes": "Quokka145 port.notes",
+     "module": "Quokka146 port.module",
+     "taggedVlans": [
+      3107,
+      3208
+     ],
+     "zzPort": "Quokka147 Port.other",
+     "zzNestPort": {
+      "deep": [
+       "Quokka148 Port.other deep"
+      ]
+     },
+     "partId": "dev-c-part"
+    },
+    {
+     "id": "dev-c-p2",
+     "name": "Quokka149 port.name",
+     "kind": "Quokka150 port.kind",
+     "speed": "Quokka151 port.speed",
+     "vlan": 3107,
+     "side": "front",
+     "ip": "10.77.3.21/24",
+     "notes": "Quokka152 port.notes",
+     "module": "Quokka153 port.module",
+     "taggedVlans": [
+      3107,
+      3208
+     ],
+     "zzPort": "Quokka154 Port.other",
+     "zzNestPort": {
+      "deep": [
+       "Quokka155 Port.other deep"
+      ]
+     }
+    }
+   ],
+   "zzDevice": "Quokka156 Device.other",
+   "zzNestDevice": {
+    "deep": [
+     "Quokka157 Device.other deep"
+    ]
+   }
+  },
+  {
+   "id": "dev-d",
+   "kind": "device",
+   "type": "camera",
+   "look": "tower",
+   "name": "Quokka158 device.name",
+   "x": 600,
+   "y": 100,
+   "width": 120,
+   "height": 80,
+   "layerId": "layer-quokka",
+   "vendor": "Quokka159 device.vendor",
+   "model": "Quokka160 device.model",
+   "role": "Quokka161 device.role",
+   "location": "Quokka162 device.location",
+   "locationId": "room-quokka",
+   "managementIp": "10.77.3.13",
+   "notes": "Quokka163 device.notes",
+   "descriptionHtml": "<p>Quokka164 device.descriptionHtml</p>",
+   "iconScale": 1,
+   "labelHeight": 20,
+   "fill": "#1a2b3c",
+   "rackId": "rack-quokka",
+   "ru": 8,
+   "ruSpan": 1,
+   "mount": "rack",
+   "side": "front",
+   "bay": "full",
+   "watts": 123,
+   "weightKg": 7.5,
+   "depthMm": 400,
+   "rackAccessory": "none",
+   "topologyRole": "both",
+   "priceUsd": 4321.5,
+   "airflow": "side",
+   "powerFeed": "A",
+   "ratedAmps": 16,
+   "ratedVolts": 230,
+   "ratedPhases": 1,
+   "ratedWatts": 3000,
+   "batteryWh": 600,
+   "status": "active",
+   "serial": "Quokka165 device.serial",
+   "assetTag": "Quokka166 device.assetTag",
+   "owner": "Quokka167 device.owner",
+   "warrantyExpiry": "2027-05-17",
+   "locked": false,
+   "z": 1,
+   "groupId": "group-quokka",
+   "redundancy": "n+1",
+   "hostname": "Quokka168 device.hostname",
+   "system": "Quokka169 device.system",
+   "parts": [
+    {
+     "id": "dev-d-part",
+     "kind": "ports",
+     "name": "Quokka170 part.name",
+     "side": "front",
+     "x": 1,
+     "y": 1,
+     "rows": 1,
+     "pattern": "Quokka171 part.pattern",
+     "watts": 100,
+     "feed": "A",
+     "empty": false,
+     "hotSwap": true,
+     "zzPart": "Quokka172 Part.other",
+     "zzNestPart": {
+      "deep": [
+       "Quokka173 Part.other deep"
+      ]
+     }
+    }
+   ],
+   "hardware": [
+    {
+     "id": "dev-d-hw",
+     "kind": "disk",
+     "name": "Quokka174 hardware.name",
+     "count": 2,
+     "size": "Quokka175 hardware.size",
+     "notes": "Quokka176 hardware.notes",
+     "zzHardware": "Quokka177 Hardware.other",
+     "zzNestHardware": {
+      "deep": [
+       "Quokka178 Hardware.other deep"
+      ]
+     }
+    }
+   ],
+   "pools": [
+    {
+     "id": "dev-d-pool",
+     "name": "Quokka179 pool.name",
+     "layout": "Quokka180 pool.layout",
+     "size": "Quokka181 pool.size",
+     "notes": "Quokka182 pool.notes",
+     "zzPool": "Quokka183 Pool.other",
+     "zzNestPool": {
+      "deep": [
+       "Quokka184 Pool.other deep"
+      ]
+     }
+    }
+   ],
+   "wifi": [
+    {
+     "id": "dev-d-wifi",
+     "name": "Quokka185 wifi.name",
+     "vlan": 3107,
+     "guests": true,
+     "notes": "Quokka186 wifi.notes",
+     "zzWifi": "Quokka187 Wifi.other",
+     "zzNestWifi": {
+      "deep": [
+       "Quokka188 Wifi.other deep"
+      ]
+     }
+    }
+   ],
+   "interfaces": [
+    {
+     "id": "dev-d-p1",
+     "name": "Quokka189 port.name",
+     "kind": "Quokka190 port.kind",
+     "speed": "Quokka191 port.speed",
+     "vlan": 3107,
+     "side": "front",
+     "ip": "10.77.3.21/24",
+     "notes": "Quokka192 port.notes",
+     "module": "Quokka193 port.module",
+     "taggedVlans": [
+      3107,
+      3208
+     ],
+     "zzPort": "Quokka194 Port.other",
+     "zzNestPort": {
+      "deep": [
+       "Quokka195 Port.other deep"
+      ]
+     },
+     "partId": "dev-d-part"
+    },
+    {
+     "id": "dev-d-p2",
+     "name": "Quokka196 port.name",
+     "kind": "Quokka197 port.kind",
+     "speed": "Quokka198 port.speed",
+     "vlan": 3107,
+     "side": "front",
+     "ip": "10.77.3.21/24",
+     "notes": "Quokka199 port.notes",
+     "module": "Quokka200 port.module",
+     "taggedVlans": [
+      3107,
+      3208
+     ],
+     "zzPort": "Quokka201 Port.other",
+     "zzNestPort": {
+      "deep": [
+       "Quokka202 Port.other deep"
+      ]
+     }
+    }
+   ],
+   "zzDevice": "Quokka203 Device.other",
+   "zzNestDevice": {
+    "deep": [
+     "Quokka204 Device.other deep"
+    ]
+   }
+  }
+ ],
+ "links": [
+  {
+   "id": "link-quokka",
+   "kind": "link",
+   "name": "Quokka205 link.name",
+   "sourceId": "dev-a",
+   "targetId": "dev-b",
+   "sourceIfaceId": "dev-a-p1",
+   "targetIfaceId": "dev-b-p1",
+   "sourceInterface": "Quokka206 link.sourceInterface",
+   "targetInterface": "Quokka207 link.targetInterface",
+   "linkType": "Quokka208 link.linkType",
+   "bandwidth": "Quokka209 link.bandwidth",
+   "mode": "trunk",
+   "inferred": false,
+   "layerId": "layer-quokka",
+   "waypoints": [
+    {
+     "x": 150,
+     "y": 151
+    }
+   ],
+   "arrow": "none",
+   "style": "solid",
+   "color": "#4d5e6f",
+   "width": 2,
+   "routing": "straight",
+   "splitVlans": false,
+   "labelAt": 0.5,
+   "vlan": "Quokka210 link.vlan",
+   "nativeVlan": "Quokka211 link.nativeVlan",
+   "lacp": "Quokka212 link.lacp",
+   "circuitId": "Quokka213 link.circuitId",
+   "poe": true,
+   "speedDown": "Quokka214 link.speedDown",
+   "speedUp": "Quokka215 link.speedUp",
+   "asIs": true,
+   "zzLink": "Quokka216 Link.other",
+   "zzNestLink": {
+    "deep": [
+     "Quokka217 Link.other deep"
+    ]
+   }
+  }
+ ],
+ "objects": [
+  {
+   "id": "text-quokka",
+   "x": 50,
+   "y": 400,
+   "width": 200,
+   "height": 80,
+   "layerId": "layer-quokka",
+   "z": 2,
+   "locked": false,
+   "groupId": "group-quokka",
+   "kind": "text",
+   "blocks": [
+    {
+     "kind": "heading",
+     "spans": [
+      {
+       "text": "Quokka001 text.heading",
+       "marks": [
+        "bold"
+       ]
+      }
+     ]
+    },
+    {
+     "kind": "paragraph",
+     "spans": [
+      {
+       "text": "Quokka002 text.paragraph",
+       "marks": [
+        "bold"
+       ]
+      }
+     ]
+    },
+    {
+     "kind": "bullets",
+     "items": [
+      [
+       {
+        "text": "Quokka003 text.bullet",
+        "marks": [
+         "bold"
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "kind": "code",
+     "text": "Quokka004 text.code"
+    }
+   ],
+   "fontSize": 12,
+   "color": "#101112",
+   "anchor": {
+    "type": "device",
+    "id": "dev-a"
+   },
+   "leader": {
+    "color": "#131415",
+    "dash": "solid",
+    "width": 1
+   },
+   "role": "Quokka218 text.role",
+   "zzObject": "Quokka219 Object.other",
+   "zzNestObject": {
+    "deep": [
+     "Quokka220 Object.other deep"
+    ]
+   }
+  },
+  {
+   "id": "racktext-quokka",
+   "x": 50,
+   "y": 400,
+   "width": 200,
+   "height": 80,
+   "layerId": "layer-quokka",
+   "z": 2,
+   "locked": false,
+   "groupId": "group-quokka",
+   "kind": "text",
+   "blocks": [
+    {
+     "kind": "code",
+     "text": "Quokka221 racktext.code"
+    }
+   ],
+   "rackScope": "rack-quokka",
+   "role": "Quokka222 text.role",
+   "zzObject": "Quokka223 Object.other",
+   "zzNestObject": {
+    "deep": [
+     "Quokka224 Object.other deep"
+    ]
+   }
+  },
+  {
+   "id": "shape-quokka",
+   "x": 50,
+   "y": 400,
+   "width": 200,
+   "height": 80,
+   "layerId": "layer-quokka",
+   "z": 2,
+   "locked": false,
+   "groupId": "group-quokka",
+   "kind": "shape",
+   "shape": "rect",
+   "label": "Quokka225 shape.label",
+   "fill": "#161718",
+   "stroke": "#191a1b",
+   "zzObject": "Quokka226 Object.other",
+   "zzNestObject": {
+    "deep": [
+     "Quokka227 Object.other deep"
+    ]
+   }
+  },
+  {
+   "id": "image-quokka",
+   "x": 50,
+   "y": 400,
+   "width": 200,
+   "height": 80,
+   "layerId": "layer-quokka",
+   "z": 2,
+   "locked": false,
+   "groupId": "group-quokka",
+   "kind": "image",
+   "href": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+   "opacity": 1,
+   "zzObject": "Quokka228 Object.other",
+   "zzNestObject": {
+    "deep": [
+     "Quokka229 Object.other deep"
+    ]
+   }
+  },
+  {
+   "id": "other-quokka",
+   "x": 50,
+   "y": 400,
+   "width": 200,
+   "height": 80,
+   "layerId": "layer-quokka",
+   "z": 2,
+   "locked": false,
+   "groupId": "group-quokka",
+   "kind": "Quokka230 object.kind",
+   "hidden": "Quokka231 object.unknown",
+   "zzObject": "Quokka232 Object.other",
+   "zzNestObject": {
+    "deep": [
+     "Quokka233 Object.other deep"
+    ]
+   }
+  }
+ ],
+ "vlans": [
+  {
+   "id": "vlan-a",
+   "vlanId": 3107,
+   "name": "Quokka234 vlan.name",
+   "color": "#1c1d1e",
+   "zone": "Quokka235 vlan.zone",
+   "notes": "Quokka236 vlan.notes",
+   "mayReach": [
+    {
+     "id": "mr-quokka",
+     "kind": "vlan",
+     "toId": "vlan-a",
+     "only": "Quokka237 mayreach.only",
+     "zzReach": "Quokka238 Reach.other",
+     "zzNestReach": {
+      "deep": [
+       "Quokka239 Reach.other deep"
+      ]
+     }
+    }
+   ],
+   "zzVlan": "Quokka240 Vlan.other",
+   "zzNestVlan": {
+    "deep": [
+     "Quokka241 Vlan.other deep"
+    ]
+   }
+  }
+ ],
+ "subnets": [
+  {
+   "id": "subnet-quokka",
+   "cidr": "10.77.3.0/24",
+   "name": "Quokka242 subnet.name",
+   "gateway": "10.77.3.1",
+   "vlanId": 3107,
+   "zone": "Quokka243 subnet.zone",
+   "notes": "Quokka244 subnet.notes",
+   "mayReach": [
+    {
+     "id": "mr-quokka",
+     "kind": "vlan",
+     "toId": "vlan-a",
+     "only": "Quokka245 mayreach.only",
+     "zzReach": "Quokka246 Reach.other",
+     "zzNestReach": {
+      "deep": [
+       "Quokka247 Reach.other deep"
+      ]
+     }
+    }
+   ],
+   "zzSubnet": "Quokka248 Subnet.other",
+   "zzNestSubnet": {
+    "deep": [
+     "Quokka249 Subnet.other deep"
+    ]
+   }
+  }
+ ],
+ "racks": [
+  {
+   "id": "rack-quokka",
+   "name": "Quokka250 rack.name",
+   "ruHeight": 42,
+   "site": "Quokka251 rack.site",
+   "locationId": "room-quokka",
+   "notes": "Quokka252 rack.notes",
+   "postType": "4-post",
+   "widthIn": 19,
+   "presetId": "Quokka253 rack.presetId",
+   "maxWatts": 5000,
+   "maxWeightKg": 900,
+   "depthMm": 1000,
+   "floorMm": 120,
+   "order": 1,
+   "hideFaceplateText": false,
+   "zzRack": "Quokka254 Rack.other",
+   "zzNestRack": {
+    "deep": [
+     "Quokka255 Rack.other deep"
+    ]
+   }
+  }
+ ],
+ "rackCables": [
+  {
+   "id": "cable-quokka",
+   "aEnd": {
+    "deviceId": "dev-a",
+    "ifaceId": "dev-a-p2"
+   },
+   "bEnd": {
+    "deviceId": "dev-b",
+    "ifaceId": "dev-b-p2"
+   },
+   "color": "#1f2021",
+   "label": "Quokka256 cable.label",
+   "lengthFt": 7,
+   "estimatedFt": 7,
+   "givenFt": 7,
+   "kind": "cat6",
+   "asIs": true,
+   "zzCable": "Quokka257 Cable.other",
+   "zzNestCable": {
+    "deep": [
+     "Quokka258 Cable.other deep"
+    ]
+   }
+  }
+ ],
+ "locations": [
+  {
+   "id": "site-quokka",
+   "name": "Quokka259 location.name",
+   "kind": "site",
+   "code": "Quokka260 location.code",
+   "notes": "Quokka261 location.notes",
+   "color": "#222324",
+   "zzLocation": "Quokka262 Location.other",
+   "zzNestLocation": {
+    "deep": [
+     "Quokka263 Location.other deep"
+    ]
+   }
+  },
+  {
+   "id": "floor-quokka",
+   "name": "Quokka264 location.name",
+   "kind": "floor",
+   "parentId": "site-quokka",
+   "code": "Quokka265 location.code",
+   "notes": "Quokka266 location.notes"
+  },
+  {
+   "id": "room-quokka",
+   "name": "Quokka267 location.name",
+   "kind": "room",
+   "parentId": "floor-quokka",
+   "code": "Quokka268 location.code",
+   "notes": "Quokka269 location.notes"
+  }
+ ],
+ "views": [
+  {
+   "id": "view-quokka",
+   "name": "Quokka270 view.name",
+   "hiddenLayers": [
+    "layer-quokka"
+   ],
+   "camera": {
+    "tx": 12.5,
+    "ty": 13.5,
+    "scale": 1.25
+   },
+   "projection": "flat",
+   "zzView": "Quokka271 View.other",
+   "zzNestView": {
+    "deep": [
+     "Quokka272 View.other deep"
+    ]
+   }
+  }
+ ],
+ "invariants": [
+  "Quokka273 invariants"
+ ],
+ "customRules": [
+  {
+   "id": "rule-quokka",
+   "kind": "min-paths",
+   "fromRole": "Quokka274 rule.fromRole",
+   "toRole": "Quokka275 rule.toRole",
+   "min": 1,
+   "subnet": "10.77.3.0/24",
+   "pattern": "Quokka276 rule.pattern",
+   "zzRule": "Quokka277 Rule.other",
+   "zzNestRule": {
+    "deep": [
+     "Quokka278 Rule.other deep"
+    ]
+   }
+  }
+ ],
+ "enforcedRules": [
+  "Quokka279 enforcedRules"
+ ],
+ "portLayouts": [
+  {
+   "id": "layout-quokka",
+   "name": "Quokka280 portLayout.name",
+   "type": "switch",
+   "ruSpan": 1,
+   "redundancy": "none",
+   "parts": [
+    {
+     "id": "pl-part",
+     "kind": "ports",
+     "name": "Quokka281 part.name",
+     "side": "front",
+     "x": 1,
+     "y": 1,
+     "rows": 1,
+     "pattern": "Quokka282 part.pattern",
+     "watts": 100,
+     "feed": "A",
+     "empty": false,
+     "hotSwap": true,
+     "zzPart": "Quokka283 Part.other",
+     "zzNestPart": {
+      "deep": [
+       "Quokka284 Part.other deep"
+      ]
+     }
+    }
+   ],
+   "interfaces": [
+    {
+     "id": "pl-p1",
+     "name": "Quokka285 port.name",
+     "kind": "Quokka286 port.kind",
+     "speed": "Quokka287 port.speed",
+     "vlan": 3107,
+     "side": "front",
+     "ip": "10.77.3.21/24",
+     "notes": "Quokka288 port.notes",
+     "module": "Quokka289 port.module",
+     "taggedVlans": [
+      3107,
+      3208
+     ],
+     "zzPort": "Quokka290 Port.other",
+     "zzNestPort": {
+      "deep": [
+       "Quokka291 Port.other deep"
+      ]
+     }
+    }
+   ],
+   "zzLayout": "Quokka292 Layout.other",
+   "zzNestLayout": {
+    "deep": [
+     "Quokka293 Layout.other deep"
+    ]
+   }
+  }
+ ],
+ "joinChoices": {
+  "Quokka294 joinChoices.key": "Quokka295 joinChoices.value"
+ },
+ "services": [
+  {
+   "id": "svc-a",
+   "name": "Quokka296 service.name",
+   "kind": "Quokka297 service.kind",
+   "group": "Quokka298 service.group",
+   "pictureId": "sha256-bbbb",
+   "runsOn": [
+    {
+     "kind": "device",
+     "id": "dev-b",
+     "zzTarget": "Quokka299 target.other"
+    }
+   ],
+   "deviceId": "dev-b",
+   "needs": [
+    {
+     "id": "need-quokka",
+     "anyOf": [
+      {
+       "kind": "device",
+       "id": "dev-a",
+       "zzTarget": "Quokka300 target.other"
+      },
+      {
+       "kind": "Quokka301 target.kind",
+       "id": "x-quokka"
+      }
+     ],
+     "atLeast": 1,
+     "optional": false,
+     "role": "Quokka302 need.role",
+     "notes": "Quokka303 need.notes",
+     "suggested": false,
+     "zzNeed": "Quokka304 Need.other",
+     "zzNestNeed": {
+      "deep": [
+       "Quokka305 Need.other deep"
+      ]
+     }
+    }
+   ],
+   "ports": [
+    {
+     "id": "sp-quokka",
+     "port": 8443,
+     "to": 8444,
+     "inside": 443,
+     "protocol": "tcp",
+     "name": "Quokka306 servicePort.name",
+     "suggested": false,
+     "zzServicePort": "Quokka307 ServicePort.other",
+     "zzNestServicePort": {
+      "deep": [
+       "Quokka308 ServicePort.other deep"
+      ]
+     }
+    }
+   ],
+   "address": "Quokka309 service.address",
+   "publicName": "Quokka310 service.publicName",
+   "reach": "open",
+   "throughId": "svc-b",
+   "poolId": "dev-b-pool",
+   "size": "Quokka311 service.size",
+   "network": "Quokka312 service.network",
+   "subnetId": "subnet-quokka",
+   "keepers": [
+    "person-a"
+   ],
+   "data": "Quokka313 service.data",
+   "dataOn": [
+    {
+     "kind": "device",
+     "id": "dev-b",
+     "zzTarget": "Quokka314 target.other"
+    }
+   ],
+   "backup": "Quokka315 service.backup",
+   "backupTo": [
+    {
+     "kind": "device",
+     "id": "dev-a",
+     "zzTarget": "Quokka316 target.other"
+    }
+   ],
+   "start": "Quokka317 service.start",
+   "notes": "Quokka318 service.notes",
+   "version": "Quokka319 service.version",
+   "image": "Quokka320 service.image",
+   "project": "Quokka321 service.project",
+   "container": "Quokka322 service.container",
+   "status": "active",
+   "suggested": [
+    "Quokka323 service.suggested"
+   ],
+   "order": 1,
+   "zzService": "Quokka324 Service.other",
+   "zzNestService": {
+    "deep": [
+     "Quokka325 Service.other deep"
+    ]
+   }
+  },
+  {
+   "id": "svc-b",
+   "name": "Quokka326 service.name",
+   "runsOn": [
+    {
+     "kind": "device",
+     "id": "dev-a",
+     "zzTarget": "Quokka327 target.other"
+    }
+   ],
+   "needs": []
+  }
+ ],
+ "people": [
+  {
+   "id": "person-a",
+   "name": "Quokka328 person.name",
+   "kind": "person",
+   "size": 17,
+   "role": "Quokka329 person.role",
+   "contact": "Quokka330 person.contact",
+   "devices": [
+    "dev-b"
+   ],
+   "teams": [
+    "team-quokka"
+   ],
+   "needs": [
+    {
+     "id": "need-q2",
+     "anyOf": [
+      {
+       "kind": "device",
+       "id": "dev-a",
+       "zzTarget": "Quokka331 target.other"
+      },
+      {
+       "kind": "Quokka332 target.kind",
+       "id": "x-quokka"
+      }
+     ],
+     "atLeast": 1,
+     "optional": false,
+     "role": "Quokka333 need.role",
+     "notes": "Quokka334 need.notes",
+     "suggested": false,
+     "zzNeed": "Quokka335 Need.other",
+     "zzNestNeed": {
+      "deep": [
+       "Quokka336 Need.other deep"
+      ]
+     }
+    }
+   ],
+   "locationId": "room-quokka",
+   "notes": "Quokka337 person.notes",
+   "order": 1,
+   "zzPerson": "Quokka338 Person.other",
+   "zzNestPerson": {
+    "deep": [
+     "Quokka339 Person.other deep"
+    ]
+   }
+  },
+  {
+   "id": "team-quokka",
+   "name": "Quokka340 person.name",
+   "kind": "team",
+   "size": 43
+  }
+ ],
+ "plugs": [
+  {
+   "id": "plug-quokka",
+   "deviceId": "dev-b",
+   "intoId": "dev-c",
+   "outletId": "dev-c-p1",
+   "supplyId": "dev-b-part",
+   "name": "Quokka341 plug.name",
+   "zzPlug": "Quokka342 Plug.other",
+   "zzNestPlug": {
+    "deep": [
+     "Quokka343 Plug.other deep"
+    ]
+   }
+  }
+ ],
+ "floorPlans": [
+  {
+   "id": "plan-quokka",
+   "locationId": "floor-quokka",
+   "width": 1000,
+   "height": 800,
+   "metresPerUnit": 0.0213,
+   "north": 37.5,
+   "picture": {
+    "pictureId": "sha256-cccc",
+    "x": 0,
+    "y": 0,
+    "scale": 1,
+    "turn": 0,
+    "strength": 0.8,
+    "unsure": false,
+    "zzPlanPicture": "Quokka344 PlanPicture.other",
+    "zzNestPlanPicture": {
+     "deep": [
+      "Quokka345 PlanPicture.other deep"
+     ]
+    }
+   },
+   "order": 1,
+   "zzFloorPlan": "Quokka346 FloorPlan.other",
+   "zzNestFloorPlan": {
+    "deep": [
+     "Quokka347 FloorPlan.other deep"
+    ]
+   }
+  }
+ ],
+ "roomOutlines": [
+  {
+   "id": "outline-quokka",
+   "floorPlanId": "plan-quokka",
+   "locationId": "room-quokka",
+   "corners": [
+    {
+     "x": 10.25,
+     "y": 11.5
+    },
+    {
+     "x": 310.25,
+     "y": 11.5
+    },
+    {
+     "x": 310.25,
+     "y": 211.5
+    },
+    {
+     "x": 10.25,
+     "y": 211.5
+    }
+   ],
+   "zzOutline": "Quokka348 Outline.other",
+   "zzNestOutline": {
+    "deep": [
+     "Quokka349 Outline.other deep"
+    ]
+   }
+  }
+ ],
+ "spots": [
+  {
+   "id": "spot-a",
+   "floorPlanId": "plan-quokka",
+   "what": {
+    "kind": "device",
+    "id": "dev-b",
+    "zzSpotThing": "Quokka350 SpotThing.other",
+    "zzNestSpotThing": {
+     "deep": [
+      "Quokka351 SpotThing.other deep"
+     ]
+    }
+   },
+   "x": 123.25,
+   "y": 77.75,
+   "turn": 13,
+   "zzSpot": "Quokka352 Spot.other",
+   "zzNestSpot": {
+    "deep": [
+     "Quokka353 Spot.other deep"
+    ]
+   }
+  },
+  {
+   "id": "spot-b",
+   "floorPlanId": "plan-quokka",
+   "what": {
+    "kind": "rack",
+    "id": "rack-quokka"
+   },
+   "x": 50,
+   "y": 60
+  }
+ ],
+ "interfaces": [
+  {
+   "id": "if-quokka",
+   "name": "Quokka354 interfaces list"
+  }
+ ],
+ "assets": [
+  {
+   "id": "sha256-aaaa",
+   "kind": "picture",
+   "href": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+   "width": 1,
+   "height": 1,
+   "name": "Quokka355 asset.name"
+  },
+  {
+   "id": "sha256-bbbb",
+   "kind": "picture",
+   "href": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+   "width": 1,
+   "height": 1,
+   "name": "Quokka356 asset.name"
+  },
+  {
+   "id": "sha256-cccc",
+   "kind": "picture",
+   "href": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+   "width": 1,
+   "height": 1,
+   "name": "Quokka357 asset.name"
+  },
+  {
+   "id": "asset-unknown",
+   "kind": "Quokka358 asset.kind",
+   "data": "Quokka359 asset.data"
+  }
+ ],
+ "customFields": [
+  {
+   "id": "cf-quokka",
+   "name": "Quokka360 customFields",
+   "values": {
+    "dev-a": "Quokka361 customFields.value"
+   }
+  }
+ ],
+ "settings": {
+  "author": "Quokka362 settings.author"
+ },
+ "tasks": [
+  {
+   "title": "Quokka363 tasks"
+  }
+ ],
+ "zzNewer": {
+  "Quokka364 root.other key": "Quokka365 root.other"
+ }
+}

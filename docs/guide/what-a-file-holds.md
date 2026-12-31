@@ -32,7 +32,7 @@ NexMap suggests a file name that says nothing, such as "Diagram.svg". Type anoth
 
 ## If a file has to be clean
 
-A [safe copy](passwords.md#save-a-safe-copy) replaces every name and address, and it can be exported in any way you like. Whichever file you send, look it over once: only you know which word gives something away.
+A [safe copy](passwords.md#save-a-safe-copy) replaces names and addresses, and it can be exported in any way you like. Whichever file you send, look it over once: only you know which word gives something away.
 
 ## Next
 

@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use nexmap_model::*;
 
 use crate::{
-    redact::{Ids, RedactOptions, copy},
+    redact::{Ids, Real, RedactOptions, copy},
     sites::{OUR_ZONE, is_site_zone},
     text::natural_cmp,
 };
@@ -47,7 +47,7 @@ impl Nameless {
 
     fn made(doc: &Document, options: RedactOptions) -> Self {
         let mut ids = Ids::numbered();
-        let mut document = copy(doc, options, &mut ids, Clone::clone).document;
+        let mut document = copy(doc, options, &mut ids, &Real::default(), Clone::clone).document;
         document.project.name = String::new();
         // In the order that people see them in.
         let mut names = (0..).map(|i| format!("Place {}", letters(i)));

@@ -13,10 +13,10 @@ use gpui_kit::{
 };
 use nexmap_art::{Icon, Scene};
 use nexmap_export::{document::Section, labels::Sheet, pages::PageInfo};
-use nexmap_plan::redact::Dropped;
+use nexmap_plan::redact::{Dropped, Unknown};
 
 use super::{
-    bits::{fitted, icon_button, key, mono, nothing, quiet, scrolls},
+    bits::{fitted, icon_button, key, mono, nothing, quiet, scrolls, toggle},
     export::ExportWindow,
     formats::{ConfigRow, Drawn, Ground, Kind, Shown, View, page_count},
     save::count,
@@ -158,8 +158,9 @@ impl ExportWindow {
             View::Labels { shown, pages, total, per_page, next_free } => {
                 self.render_labels(&shown, pages, total, per_page, next_free, window, cx).into_any_element()
             }
-            View::SafeCopy { became, dropped, devices } => {
-                self.render_safe(became, dropped, devices, cx).into_any_element()
+            View::SafeCopy { became, dropped, unknown, devices, pictures } => {
+                let floors = self.small_pictures(&pictures, window, cx);
+                self.render_safe(became, dropped, unknown, devices, floors, cx).into_any_element()
             }
             View::Nothing(title, hint) => nothing(Scene::EmptyCanvas, title, hint, cx).into_any_element(),
         }
@@ -769,8 +770,10 @@ impl ExportWindow {
         &self,
         became: Vec<(SharedString, SharedString)>,
         dropped: Dropped,
+        unknown: Vec<Unknown>,
         devices: usize,
-        cx: &App,
+        floors: Vec<AnyElement>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme();
         let logo = self.design.has_logo().then(|| "The logo and the name of the organisation".to_owned());
@@ -790,6 +793,12 @@ impl ExportWindow {
             (dropped.people, "person or team", "people and teams"),
             (dropped.floor_plans, "floor plan", "floor plans"),
             (dropped.floor_pictures, "picture of a floor", "pictures of floors"),
+            (
+                dropped.vlan_lists,
+                "VLAN field of a cable with other words in it",
+                "VLAN fields of cables with other words in them",
+            ),
+            (dropped.addresses, "address, as its range is full", "addresses, as their ranges are full"),
             (dropped.unknown, "object from a newer NexMap", "objects from a newer NexMap"),
         ] {
             if n > 0 {
@@ -797,7 +806,7 @@ impl ExportWindow {
             }
         }
         if !self.choices.keep_hardware {
-            left_out.push("Makers and models".into());
+            left_out.push("Makers and models, and what is built in".into());
         }
         let replaced = vec![
             "The project's name".to_owned(),
@@ -808,7 +817,7 @@ impl ExportWindow {
         let mut stays =
             vec!["The layout and the cabling".to_owned(), "Port names, VLAN numbers and speeds".to_owned()];
         if self.choices.keep_hardware {
-            stays.push("Makers and models".into());
+            stays.push("Makers and models that NexMap knows, and what kinds of parts are built in".into());
         }
         if self.choices.keep_floors {
             let of = |n: usize| {
@@ -858,6 +867,19 @@ impl ExportWindow {
                             .child(list("Left out", Icon::Minus, Tone::Warning, left_out))
                             .child(list("Stays", Icon::Check, Tone::Good, stays)),
                     )
+                    .when(!floors.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .debug_selector(|| "copy-floors".into())
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(eyebrow("Pictures of floors, as they go out", cx))
+                                .child(quiet("Whatever you can read here, others can too.", cx))
+                                .children(floors),
+                        )
+                    })
+                    .when(!unknown.is_empty(), |el| el.child(self.render_unknown(unknown, cx)))
                     .child(
                         div()
                             .flex()
@@ -889,6 +911,49 @@ impl ExportWindow {
                     ),
             ),
         )
+    }
+
+    /// Words about gear that could hold anything. A person looks at them and says which may go.
+    fn render_unknown(&self, unknown: Vec<Unknown>, cx: &Context<Self>) -> impl IntoElement {
+        let kept = &self.choices.keep_words;
+        let own = |u: &Unknown| u.text.to_lowercase();
+        let out = unknown.iter().filter(|u| !kept.contains(&own(u))).count();
+        let title = match out {
+            0 => "All makers, models and parts go along, also those that NexMap does not know.".to_owned(),
+            1 => "1 maker, model or part is not known to NexMap and is left out.".to_owned(),
+            n => format!("{n} makers, models and parts are not known to NexMap and are left out."),
+        };
+        let all: Vec<String> = unknown.iter().map(own).collect();
+        let every = Self::pick(cx, move |c, on: bool| {
+            c.keep_words = if on { all.iter().cloned().collect() } else { Default::default() };
+        });
+        let rows = unknown.into_iter().enumerate().map(|(i, u)| {
+            let word = own(&u);
+            let on = kept.contains(&word);
+            let choose = Self::pick(cx, move |c, on: bool| {
+                if on {
+                    c.keep_words.insert(word.clone())
+                } else {
+                    c.keep_words.remove(&word)
+                };
+            });
+            div()
+                .py_1()
+                .border_b_1()
+                .border_color(cx.theme().table_row_border)
+                .child(toggle(format!("keep-word-{i}"), u.text, on, cx, choose))
+                .children(u.tells.map(|what| quiet(format!("It seems to hold {what}."), cx)))
+        });
+        div()
+            .debug_selector(|| "unknown-gear".into())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(eyebrow("Words about your gear", cx))
+            .child(div().text_sm().child(title))
+            .child(quiet("Anything can be written there, such as a name. Switch on what may be seen.", cx))
+            .child(toggle("keep-words", "All of them", out == 0, cx, every))
+            .children(rows)
     }
 
     pub(super) fn config_index(&self, rows: &[ConfigRow]) -> usize {

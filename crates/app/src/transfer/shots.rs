@@ -258,6 +258,8 @@ pub fn shots() -> Vec<Shot> {
         open(Kind::SafeCopy, t, w, cx);
         choose(t, cx, |c| c.leave_out = ["Camera".to_owned(), "Printer".to_owned()].into());
     });
+    add("safe-copy-words", WIDE, own_words, Plain, |t, w, cx| open(Kind::SafeCopy, t, w, cx));
+    add("safe-copy-small", SMALL, harbour_hidden, Plain, |t, w, cx| open(Kind::SafeCopy, t, w, cx));
     let floors = nexmap_ground::samples::drawn as fn() -> Document;
     add("floor", WIDE, floors, Plain, |t, w, cx| open(Kind::Floor, t, w, cx));
     add("floor-only", WIDE, floors, Plain, |t, w, cx| {
@@ -483,6 +485,17 @@ fn harbour_hidden() -> Document {
 }
 
 /// The same, with the logo of an invented organisation.
+/// Gear whose model somebody has written themselves.
+fn own_words() -> Document {
+    let mut d = harbour();
+    let ids: Vec<Id> =
+        d.devices.iter().filter(|x| x.device_type == DeviceType::Server).map(|x| x.id.clone()).collect();
+    for (id, model) in ids.iter().zip(["DS920+ (Anna)", "Box 10.1.2.3", "N700"]) {
+        d.devices.update(id.as_str(), |x| x.model = Some(model.into()));
+    }
+    d
+}
+
 fn harbour_logo() -> Document {
     crate::logo::with_logo(harbour())
 }

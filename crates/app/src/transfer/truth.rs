@@ -634,6 +634,8 @@ fn nothing_new(choices: Choices) {
         floor_leave_out: _,
         floor_racks: _,
         keep_hardware: _,
+        // Tested where the safe copy is, in the tests of the window.
+        keep_words: _,
         keep_floors: _,
         keep_floor_pictures: _,
         configs: _,
@@ -782,8 +784,9 @@ fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
             words(&[&["qorganisation0x"], picture].concat())
         }
         Switch::FloorPicture => {
-            c.floor_picture = false;
-            words(&["scale 1:50"])
+            // Only its pixels go out, so no word on it can be looked for. The logo is a picture too.
+            (c.floor_picture, c.logo) = (false, false);
+            words(&["data:image/png", "/subtype /image"])
         }
         Switch::OneFloor => {
             c.floor = Some(d.floor_plans.at(0).unwrap().id.clone());
@@ -827,7 +830,7 @@ fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
         Switch::Floors => words(&["\"floorplans\":[{", "\"spots\":[{"]),
         Switch::FloorPictures => {
             c.keep_floors = true;
-            words(&["scale 1:50"])
+            words(&["data:image/png"])
         }
         Switch::Configs => {
             c.configs = false;
@@ -852,10 +855,16 @@ fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
 }
 
 /// The same with everything in it that the switch is about.
-fn before(switch: Switch, on: &Choices) -> Choices {
+fn before(full: &Full, switch: Switch, on: &Choices) -> Choices {
     let mut c = on.clone();
     match switch {
         Switch::Secrets => c.keep_secrets = true,
+        Switch::FloorPicture => c.logo = false,
+        // NexMap knows none of these words, so each has to be let through.
+        Switch::Hardware => {
+            let all = full.design.devices.iter();
+            c.keep_words = all.flat_map(|x| [x.vendor.clone(), x.model.clone()]).flatten().collect();
+        }
         Switch::Floors => c.keep_floors = true,
         Switch::FloorPictures => (c.keep_floors, c.keep_floor_pictures) = (true, true),
         _ => {}
@@ -962,9 +971,11 @@ fn wrong_in(full: &Full, kind: Kind) -> Vec<String> {
             // Labels of one kind may have nothing to say of a part.
             let Ok(text) = made(&off) else { continue };
             let had = match switch {
-                Switch::Secrets | Switch::Floors | Switch::FloorPictures => {
-                    made(&before(switch, &on)).unwrap()
-                }
+                Switch::Secrets
+                | Switch::Hardware
+                | Switch::Floors
+                | Switch::FloorPicture
+                | Switch::FloorPictures => made(&before(full, switch, &on)).unwrap(),
                 _ => whole.clone(),
             };
             for (file, had) in about(kind, switch, had) {
