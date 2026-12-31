@@ -49,6 +49,9 @@ pub struct FloorOptions {
     /// Floors that go without a page when all of them are taken, as nothing that is wanted stands
     /// there. At least one always has its page.
     pub skip: Vec<Id>,
+    /// Floors whose picture may be a photo, see [`plans::may_be_photo`]. It is asked of the design
+    /// itself: what is cut for a file is a drawing of the picture, and no longer tells.
+    pub photos: Vec<Id>,
     pub unit: LengthUnit,
     /// `YYYY-MM-DD`.
     pub date: String,
@@ -65,6 +68,7 @@ impl Default for FloorOptions {
             paper: Paper::A4,
             ratio: None,
             skip: Vec::new(),
+            photos: Vec::new(),
             unit: LengthUnit::default(),
             date: names::today(),
             author: String::new(),
@@ -83,6 +87,11 @@ const PADDING: f64 = 28.;
 const GAP: f64 = 18.;
 /// Said under the bar when the picture of a plan is on the paper.
 const FOREIGN: [&str; 2] = ["Measure with this bar. A scale written", "on the plan is for its own paper."];
+/// The same where the picture may be a photo, as the screen says it when somebody measures.
+const PHOTO: [&str; 2] = [
+    "If the plan is a photo taken at a slant, lengths by this bar",
+    "are off. A scale written on it is for its own paper.",
+];
 /// Said there while nobody has lined up a new picture.
 const UNSURE: [&str; 2] = ["The plan is not lined up with the rooms yet,", "so lengths in it are not true."];
 /// The part of the foot that says how large everything is.
@@ -420,7 +429,11 @@ impl Pen<'_> {
                     )
                 });
                 // A plan often names its scale, which only holds on paper of its own size.
-                let foreign = if unsure { UNSURE } else { FOREIGN };
+                let foreign = match unsure {
+                    true => UNSURE,
+                    false if self.options.photos.contains(&self.plan.id) => PHOTO,
+                    false => FOREIGN,
+                };
                 let foreign = if self.pictured { foreign.map(str::to_owned).to_vec() } else { Vec::new() };
                 for (n, words) in own.into_iter().chain(foreign).enumerate() {
                     let y = y + 40. + 12. * n as f64;
@@ -556,6 +569,18 @@ fn exact_page(
 /// The round scales at which every floor of a PDF fits its paper, the largest first. Floors that
 /// nobody has given a scale do not count.
 pub fn ratios(document: &Document, options: &FloorOptions) -> Vec<u32> {
+    let all: Vec<u32> =
+        if options.unit == LengthUnit::Feet { IN_FEET.map(|r| r.0).to_vec() } else { RATIOS.to_vec() };
+    fitting(document, options, all).into_iter().take(4).collect()
+}
+
+/// Whether every floor of a PDF fits its paper at this scale, also where it is not one of the first
+/// that are offered.
+pub fn has_room(document: &Document, options: &FloorOptions, ratio: u32) -> bool {
+    !fitting(document, options, vec![ratio]).is_empty()
+}
+
+fn fitting(document: &Document, options: &FloorOptions, all: Vec<u32>) -> Vec<u32> {
     let floors: Vec<(&FloorPlan, Rect, usize)> = wanted(document, options, true)
         .into_iter()
         .filter(|p| p.metres_per_unit.is_some_and(|m| m > 0.))
@@ -566,12 +591,10 @@ pub fn ratios(document: &Document, options: &FloorOptions) -> Vec<u32> {
     if floors.is_empty() {
         return Vec::new();
     }
-    let all: Vec<u32> =
-        if options.unit == LengthUnit::Feet { IN_FEET.map(|r| r.0).to_vec() } else { RATIOS.to_vec() };
     let fits = |ratio: &u32| {
         floors.iter().all(|(plan, all, kinds)| exact_page(*all, *kinds, plan, options, *ratio).is_some())
     };
-    all.into_iter().filter(fits).take(4).collect()
+    all.into_iter().filter(fits).collect()
 }
 
 /// How large a floor may come out.
@@ -590,8 +613,9 @@ enum Room {
 fn nameless(document: &Document, options: &FloorOptions) -> (Document, FloorOptions) {
     let bare = Nameless::with_floors(document);
     let floor = options.floor.as_ref().and_then(|id| bare.id(id));
-    let skip = options.skip.iter().filter_map(|id| bare.id(id)).collect();
-    let options = FloorOptions { floor, skip, author: String::new(), ..options.clone() };
+    let own = |ids: &[Id]| ids.iter().filter_map(|id| bare.id(id)).collect();
+    let (skip, photos) = (own(&options.skip), own(&options.photos));
+    let options = FloorOptions { floor, skip, photos, author: String::new(), ..options.clone() };
     let mut out = bare.document;
     let ids: Vec<Id> = out.devices.ids().cloned().collect();
     for id in &ids {
@@ -1109,6 +1133,24 @@ mod tests {
         assert!(has(&all, "Not to scale") && !all.iter().any(|t| t.contains("bar")), "{all:?}");
     }
 
+    /// The bar is only as true as the picture, and a photo is seldom taken straight from the front.
+    #[test]
+    fn a_plan_that_may_be_a_photo_says_so_beside_the_bar() {
+        let doc = samples::drawn();
+        let room = fonts::width(Font::Sans, PHOTO[0], 9.5).max(fonts::width(Font::Sans, PHOTO[1], 9.5));
+        assert!(room < RULER - 12., "{room} is beside the legend");
+        for names in [true, false] {
+            let options = FloorOptions { names, photos: vec!["plan".into()], ..Default::default() };
+            let (paper, _) = pages(&doc, &options);
+            for all in [words(&draw(&doc, &options)), words(&paper[0])] {
+                assert!(PHOTO.iter().all(|line| has(&all, line)), "{all:?}");
+                assert!(!has(&all, FOREIGN[0]), "{all:?}");
+            }
+            let bare = FloorOptions { picture: false, ..options };
+            assert!(!has(&words(&draw(&doc, &bare)), PHOTO[0]));
+        }
+    }
+
     #[test]
     fn a_floor_without_a_scale_says_so() {
         let mut doc = samples::office();
@@ -1322,6 +1364,10 @@ mod tests {
         assert!(notes[0].contains("is too large for 1:1 on A4, so it is as large as it fits."), "{notes:?}");
         let feet = ratios(&doc, &FloorOptions { unit: LengthUnit::Feet, ..options });
         assert!(feet.iter().all(|r| r % 12 == 0), "{feet:?}");
+        // One from another floor or in other units is not offered here, and fits all the same.
+        assert!(
+            has_room(&doc, &FloorOptions::default(), 5000) && !has_room(&doc, &FloorOptions::default(), 1)
+        );
         assert_eq!(say_ratio(48, LengthUnit::Feet), "1:48 (1/4 in = 1 ft)");
         assert_eq!(say_ratio(50, LengthUnit::Feet), "1:50");
     }

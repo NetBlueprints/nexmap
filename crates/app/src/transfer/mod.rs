@@ -2,6 +2,7 @@
 //! windows, the project's password, and the jobs that outlive them.
 
 pub(crate) mod addresses;
+mod along;
 pub(crate) mod bits;
 mod export;
 mod formats;

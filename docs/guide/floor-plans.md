@@ -16,7 +16,7 @@ You can also choose **Skip for now**. You can draw, place and find everything wi
 
 If you drop a file while a floor is open, NexMap asks whether it is a floor of its own or the picture under this one. Reading a large plan takes a few seconds, and you can cancel it.
 
-> A photo shows lengths right only if it was taken straight from the front. Taken at a slant, one side of the sheet is smaller than the other, and lengths are off there. **Straighten** turns the picture, but does not change that. If you can, use a scan or the PDF.
+> A photo shows lengths right only if it was taken straight from the front. Taken at a slant, one side of the sheet is smaller than the other, and lengths are off there. **Straighten** turns the picture, but does not change that. If you can, use a scan or the PDF. If the picture may be a photo, an exported floor says so beside its scale bar.
 
 If two floors have the same name, lists add their building, or **plan 1** and **plan 2**.
 
@@ -72,7 +72,7 @@ Choose **Export** on a floor. The kind [Floor plan](export.md#floor-plan) is cho
 
 What is off is not in the file, and the legend counts only what is there. Your project keeps everything. A camera that is drawn in the plan itself stays, unless **The plan under it** is off.
 
-A floor that has none of it gets no page, and the window says which floors are left out. The next export begins with the kinds you chose last, as long as NexMap is open.
+A floor that has none of it gets no page, and the window says which floors are left out. The next export begins with the kinds and the scale you chose last, as long as NexMap is open. If something is left out that way, the window says how many things, and **Show everything** brings them back.
 
 A name that has no room beside its thing stands a little away, with a line to it. If a name fits nowhere, the window names each thing that has none, and says which paper has room for more. A floor without a scale says **Not to scale** and has no bar.
 

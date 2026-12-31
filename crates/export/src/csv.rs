@@ -124,7 +124,10 @@ pub fn inventory(document: &Document, scope: &Scope) -> Export {
         "warranty_expiry",
         "notes",
         "look",
+        // Last, so that whoever counts the columns of this list finds the others where they were.
+        "place",
     ];
+    let placed = nexmap_plan::places::placed(document);
     let rows = document.devices.iter().filter(|d| covers(scope, &d.id)).map(|d| {
         vec![
             d.name.as_str(),
@@ -142,6 +145,7 @@ pub fn inventory(document: &Document, scope: &Scope) -> Export {
             own(&d.notes),
             // The usual look goes without saying. One from a newer version is kept as it is.
             d.known_look().map_or(d.look_word().unwrap_or_default(), |look| look.label),
+            placed.get(&d.id).map_or("", String::as_str),
         ]
     });
     file(document, "inventory", table(&titles, rows))
@@ -466,8 +470,8 @@ mod tests {
         let fewer = text(without(made(), &[Group::People, Group::Notes]));
         assert!(fewer.contains("SN-1") && !fewer.contains("Ada") && !fewer.contains("lines"));
         assert_eq!(fewer.lines().count(), 1 + d.devices.len());
-        assert!(fewer.lines().next().unwrap().ends_with("serial,asset_tag,warranty_expiry,look"));
-        assert_eq!(fewer.lines().nth(1).unwrap().split(',').count(), 12);
+        assert!(fewer.lines().next().unwrap().ends_with("serial,asset_tag,warranty_expiry,look,place"));
+        assert_eq!(fewer.lines().nth(1).unwrap().split(',').count(), 13);
     }
 
     #[test]
@@ -479,7 +483,7 @@ mod tests {
         assert!(all.contains("fw-01,Firewall,Juniper,SRX345,firewall,Harbour Street,10.20.99.2/24,active"));
         d.devices.update("core-01", |x| x.look = Some("chassis".into()));
         let looks = text(inventory(&d, &Scope::Whole));
-        assert!(looks.lines().any(|l| l.starts_with("core-01,") && l.ends_with(",Chassis")), "{looks}");
+        assert!(looks.lines().any(|l| l.starts_with("core-01,") && l.ends_with(",Chassis,HQ")), "{looks}");
         let some = Scope::Only(["fw-01".into(), "core-01".into()].into());
         assert_eq!(text(inventory(&d, &some)).lines().count(), 3);
         let links = text(links(&d, &some));

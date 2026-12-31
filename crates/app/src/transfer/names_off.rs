@@ -155,6 +155,41 @@ fn marked(letter: char) -> Marked {
     Marked { design, said }
 }
 
+/// The same before its texts are marked, with a note on whatever can have one.
+pub(super) fn with_every_note() -> Document {
+    let mut d = maximal::maximal("Harbour office");
+    spread(&mut d);
+    let note = || Some("x".to_owned());
+    macro_rules! each {
+        ($list:ident, $own:ident => $do:expr) => {
+            for id in d.$list.ids().cloned().collect::<Vec<_>>() {
+                d.$list.update(id.as_str(), |$own| $do);
+            }
+        };
+    }
+    d.project.description = "x".into();
+    each!(devices, x => {
+        (x.notes, x.description_html) = (note(), note());
+        x.interfaces.iter_mut().for_each(|p| p.notes = note());
+        x.hardware.iter_mut().for_each(|h| h.notes = note());
+        x.pools.iter_mut().for_each(|p| p.notes = note());
+        x.wifi.iter_mut().for_each(|w| w.notes = note());
+    });
+    each!(locations, x => x.notes = note());
+    each!(racks, x => x.notes = note());
+    each!(vlans, x => x.notes = note());
+    each!(subnets, x => x.notes = note());
+    each!(services, x => {
+        x.notes = note();
+        x.needs.iter_mut().for_each(|n| n.notes = note());
+    });
+    each!(people, x => {
+        x.notes = note();
+        x.needs.iter_mut().for_each(|n| n.notes = note());
+    });
+    d
+}
+
 const ZONES: [&str; 2] = ["site-zone:place:", "site-zone:text:"];
 
 fn spread(d: &mut Document) {

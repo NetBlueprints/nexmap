@@ -37,9 +37,12 @@ Where everything stands: your floor plans, with your devices and racks on them.
   has a page for each floor, and so has the handoff package. **Present** shows the floors too.
 - **A floor for the electrician**: choose **Only access points and cameras**, or any other kinds, and the file, its legend
   and its counts have only those. **Without cameras** is there too, and each kind and the racks have a switch. A floor
-  that has none of it gets no page.
+  that has none of it gets no page. The next export begins with the same, says how many things are left out, and has
+  one click for everything.
 - **A floor to a round scale**, such as 1:50 or 1:100, if it fits on the paper. Names that have no room beside their thing
-  stand a little away with a line to it, and if one fits nowhere, the window says whose.
+  stand a little away with a line to it, and if one fits nowhere, the window says whose. The next export has the same scale.
+- **A floor drawn over a photo says so on paper**: beside the scale bar it says that lengths are off if the photo was
+  taken at a slant.
 - **A safe copy leaves floor plans out** unless you want them in it, and their pictures unless you want those too. Then
   what a floor shows goes along as a picture made anew, without what is covered or hidden on the page, and the window
   shows it as it goes out. **Throw the rest away** takes what lies outside the part from your own project.
@@ -135,6 +138,8 @@ And this is new:
   the answer, in 2D, in 3D, in the details of a device, and above the power strips in the install packet. Lifelines leaves them out.
 - **The documentation and the interactive page say where a device is as the inventory does**: the place you set, and the
   words you typed or imported only where there is none. They always said the words, also after you had set a room.
+  The list of devices has the place in a column of its own at the end, `place`, or the floor a device stands on.
+  `location` still has the words.
 - **The list of links in a PDF without names says "VLAN A"**, as the legend does.
 - **A new address or name in a safe copy is never one that your project has**, not even by chance. The endings of
   IPv6 addresses are shuffled within each range, and the window says how many things on hidden layers are in the copy.
@@ -163,7 +168,10 @@ And this is new:
   now, as it says.
 - **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
   cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
-  before (in a small range one can still come out the same), and lists the notes that it leaves out.
+  before (in a small range one can still come out the same), and lists the notes that it leaves out. The next copy of the
+  same project leaves out the same kinds, and says so.
+- **The handoff package and the documentation say what goes along**: your notes, how many cameras, and the floor plans.
+  **Make a safe copy instead** is beside it.
 - **Every file you export leaves out lines that look like passwords**: the handoff package with all that is in it, the
   lists for a spreadsheet, the documentation, the interactive page, the Sheet, the install packet, the drawings and the
   typed list. The export window says which, and **Keep them in this export** keeps them. Your project stays as it is.

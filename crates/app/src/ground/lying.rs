@@ -229,10 +229,9 @@ impl Floors {
 
     /// Whether the picture is one that a camera may have made. A page of a PDF is flat.
     pub(super) fn is_photo(&self) -> bool {
-        let Some(lies) = self.open_plan().and_then(|p| p.picture.as_ref()) else { return false };
-        let picture = self.doc.picture_or_drawing(&lies.picture_id);
-        !self.papers.contains_key(&lies.picture_id)
-            && picture.is_some_and(|p| p.href.starts_with("data:image/jpeg"))
+        let Some(plan) = self.open_plan() else { return false };
+        let is_page = plan.picture.as_ref().is_some_and(|p| self.papers.contains_key(&p.picture_id));
+        !is_page && plans::may_be_photo(&self.doc, plan)
     }
 
     // ---- the scale --------------------------------------------------------------------

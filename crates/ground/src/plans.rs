@@ -459,6 +459,13 @@ pub fn is_unsure(plan: &FloorPlan) -> bool {
     plan.picture.as_ref().is_some_and(|lies| lies.unsure == Some(true))
 }
 
+/// Whether the picture under a floor is one that a camera may have made, so that nobody knows whether
+/// it was taken straight from the front.
+pub fn may_be_photo(doc: &Document, plan: &FloorPlan) -> bool {
+    let own = plan.picture.as_ref().and_then(|lies| doc.picture_or_drawing(&lies.picture_id));
+    own.is_some_and(|p| p.href.starts_with("data:image/jpeg"))
+}
+
 /// Says that the picture lies right as it is.
 pub fn lies_right(doc: &mut Document, id: &Id) -> Result<(), Refusal> {
     let sure = |p: &mut FloorPlan| p.picture.iter_mut().for_each(|lies| lies.unsure = None);

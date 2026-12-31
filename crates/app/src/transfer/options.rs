@@ -84,6 +84,7 @@ impl ExportWindow {
         if kind == Kind::Sheet {
             self.ensure_help(window, cx);
         }
+        out.extend(self.along_option(cx));
         let c = &self.choices;
         // From the racks one gets the racks. Whoever wants it all is told where that is.
         if matches!(kind, Kind::RackDrawing | Kind::InstallPacket)
@@ -126,7 +127,6 @@ impl ExportWindow {
                 );
             out.push(field("What is in it", own, cx).into_any_element());
         }
-        self.whole_pages(&mut out, cx);
         if self.is_example {
             let words = "The addresses in it are those of the example, and not yours.";
             let own = div()
@@ -383,6 +383,7 @@ impl ExportWindow {
             Kind::Labels => self.label_options(&mut out, cx),
             Kind::Configs => self.config_options(&mut out, cx),
             Kind::SafeCopy => {
+                out.extend(self.as_before(cx));
                 let kinds = self.kinds_option(|_| true, None, cx);
                 out.extend(kinds.map(|own| field("Show", own, cx).into_any_element()));
                 out.push(
@@ -800,6 +801,7 @@ impl ExportWindow {
     /// Which floor, and what is on it.
     fn one_floor_options(&self, out: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
         let c = &self.choices;
+        let top = out.len();
         let paper = c.rack_picture == RackPicture::Pdf;
         let floors = plans::in_order(&self.design);
         if floors.len() > 1 {
@@ -853,13 +855,17 @@ impl ExportWindow {
         let racks = here.iter().filter(|s| s.what.kind == SpotKind::Rack).count();
         let stands: HashSet<&Id> =
             here.iter().filter(|s| s.what.kind == SpotKind::Device).map(|s| &s.what.id).collect();
-        out.extend(self.only_option(&stands, racks, cx));
+        let gone = here.iter().filter(|s| !self.is_wanted(&s.what)).count();
+        let (which, menu) = self.only_option(&stands, racks, cx);
+        out.extend(menu);
+        if self.floors_as_last && gone > 0 {
+            out.insert(top, self.as_last_time(&which, gone, cx));
+        }
         let choose = Self::pick(cx, |c, v| c.floor_racks = v);
         let name = format!("Racks ({racks})");
         let switch =
             (racks > 0).then(|| toggle("floor-racks", name, c.floor_racks, cx, choose).into_any_element());
         let kinds = self.kinds_option(|d| stands.contains(&d.id), switch, cx);
-        let fewer = here.iter().any(|s| !self.is_wanted(&s.what));
         let pictures = self.design.floor_plans.iter().any(|p| p.picture.is_some());
         let shown = div()
             .flex()
@@ -887,7 +893,7 @@ impl ExportWindow {
                     el.child(remark(Tone::Warning, words, cx))
                 }
             })
-            .when(pictures && c.floor_picture && fewer, |el| {
+            .when(pictures && c.floor_picture && gone > 0, |el| {
                 let words = quiet("What is drawn in the plan itself stays.", cx);
                 el.child(div().debug_selector(|| "drawn-stays".into()).child(words))
             });
@@ -914,7 +920,9 @@ impl ExportWindow {
             picks.push((Some(*ratio), words.into()));
         }
         if let Some(gone) = c.floor_ratio.filter(|r| !all.contains(r)) {
-            let words = format!("{}, too large for this paper", floors::say_ratio(gone, c.unit));
+            let words = floors::say_ratio(gone, c.unit);
+            let fits = floors::has_room(&self.design, &options, gone);
+            let words = if fits { words } else { format!("{words}, too large for this paper") };
             picks.push((Some(gone), words.into()));
         }
         let choose = Self::pick(cx, |c, v| c.floor_ratio = v);
@@ -925,7 +933,10 @@ impl ExportWindow {
             .gap_1p5()
             .child(menu("floor-ratio", "Scale", &c.floor_ratio, picks, choose))
             .when(c.floor_ratio.is_some(), |el| {
-                let words = "Print it at 100 %, not fitted to the page, and a ruler is right on it.";
+                let words = match self.may_be_photo() {
+                    true => "Print it at 100 %, not fitted to the page. On a photo taken at a slant, a ruler is off.",
+                    false => "Print it at 100 %, not fitted to the page, and a ruler is right on it.",
+                };
                 el.child(quiet(words, cx))
             });
         out.push(field("Scale", own, cx).into_any_element());
@@ -943,13 +954,46 @@ impl ExportWindow {
         }
     }
 
+    /// Says that a choice of the last time still holds, before a floor goes to somebody who needs all
+    /// of it, with one click for that.
+    fn as_last_time(&self, which: &str, gone: usize, cx: &Context<Self>) -> AnyElement {
+        let gone = count(gone, "thing is left out", "things are left out");
+        let all = Self::pick(cx, |c, ()| {
+            c.floor_leave_out.clear();
+            c.floor_racks = true;
+        });
+        div()
+            .debug_selector(|| "floor-as-last".into())
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_1p5()
+            .child(remark(Tone::Info, format!("{which}, as last time. {gone}."), cx).w_full())
+            .child(
+                Button::new("floor-everything")
+                    .debug_selector(|| "floor-everything".into())
+                    .outline()
+                    .small()
+                    .label("Show everything")
+                    .on_click(move |_, window, cx| all((), window, cx)),
+            )
+            .into_any_element()
+    }
+
     /// One click for a floor with only some of its things, such as the cameras for an electrician.
-    fn only_option(&self, stands: &HashSet<&Id>, racks: usize, cx: &Context<Self>) -> Option<AnyElement> {
+    /// Beside it what is chosen now, in words.
+    fn only_option(
+        &self,
+        stands: &HashSet<&Id>,
+        racks: usize,
+        cx: &Context<Self>,
+    ) -> (SharedString, Option<AnyElement>) {
+        let own: SharedString = "Not everything".into();
         let c = &self.choices;
         let has_racks = racks > 0;
         let here = kinds::among(self.design.devices.iter().filter(|d| stands.contains(&d.id)));
         if here.len() + usize::from(has_racks) < 2 {
-            return None;
+            return (own, None);
         }
         // What is kept: kinds of devices, and whether racks are.
         type Kept = (Kinds, bool);
@@ -985,6 +1029,7 @@ impl ExportWindow {
             new
         });
         let now: Kept = (all.0.difference(&c.floor_leave_out).cloned().collect(), has_racks && c.floor_racks);
+        let which = picks.iter().find(|p| p.0 == now).map_or(own, |p| p.1.clone());
         if !seen.contains(&now) {
             picks.push((now.clone(), "Own choice".into()));
         }
@@ -1004,7 +1049,7 @@ impl ExportWindow {
         });
         let own = menu("floor-only", "What is on it", &now, picks, choose);
         let own = div().debug_selector(|| "floor-only".into()).child(own);
-        Some(field("What is on it", own, cx).into_any_element())
+        (which, Some(field("What is on it", own, cx).into_any_element()))
     }
 
     /// Whether one of the floors that are taken has no scale.
@@ -1012,6 +1057,13 @@ impl ExportWindow {
         let inside = floors::inside(&self.design, &self.choices.floors(), paper);
         let plans = inside.iter().filter_map(|id| self.design.floor_plans.get(id.as_str()));
         plans.into_iter().any(|p| p.metres_per_unit.is_none_or(|m| m <= 0.))
+    }
+
+    /// Whether a photo may lie under one of the floors that are taken.
+    fn may_be_photo(&self) -> bool {
+        let options = self.choices.floors_of(&self.design);
+        let inside = floors::inside(&self.design, &options, true);
+        options.picture && options.photos.iter().any(|id| inside.contains(id))
     }
 
     /// What floor plans give away, of the kinds that go along.
@@ -1029,6 +1081,23 @@ impl ExportWindow {
             (false, false) => "",
         };
         format!("The shape of the rooms, and where things stand.{too}")
+    }
+
+    /// What this copy goes without because copies before it did.
+    fn as_before(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let c = &self.choices;
+        let here = kinds::among(self.design.devices.iter()).into_iter().map(|(kind, _)| kind);
+        let still = here.filter(|k| self.before.kinds.contains(k) && c.leave_out.contains(k));
+        let name = |k: String| if k == kinds::cameras() { "Cameras".to_owned() } else { k };
+        let makers = (self.before.makers && !c.keep_hardware).then(|| "makers and models".to_owned());
+        let all: Vec<String> = still.map(name).chain(makers).collect();
+        (!all.is_empty()).then(|| {
+            let words = format!("Left out as before: {}.", all.join(", "));
+            div()
+                .debug_selector(|| "copy-as-before".into())
+                .child(remark(Tone::Info, words, cx))
+                .into_any_element()
+        })
     }
 
     /// Where things stand is left out of a safe copy unless somebody says otherwise.
@@ -1076,17 +1145,17 @@ impl ExportWindow {
             toggle("configs", "Starter configs", c.configs, cx, Self::pick(cx, |c, v| c.configs = v))
                 .into_any_element(),
         );
-        out.push(match &c.sealed {
-            Sealed::Plain => {
-                quiet("Anyone with the package can open everything in it.", cx).into_any_element()
-            }
+        out.extend(match &c.sealed {
+            Sealed::Plain => (!self.says_along())
+                .then(|| quiet("Anyone with the package can open everything in it.", cx).into_any_element()),
             Sealed::Protected(_) => remark(
                 Tone::Warning,
                 "Only the project file stays protected, as it was last saved. Anyone can read the pictures, lists and documents beside it.",
                 cx,
             )
-            .into_any_element(),
-            Sealed::Unread(why) => remark(Tone::Bad, why.clone(), cx).into_any_element(),
+            .into_any_element()
+            .into(),
+            Sealed::Unread(why) => Some(remark(Tone::Bad, why.clone(), cx).into_any_element()),
         });
         if !matches!(c.sealed, Sealed::Protected(_)) && self.has_pages() {
             let words = "Of the page under a floor, only the part that is shown goes along. What is covered or hidden on the page can be brought back from the project file.";
@@ -1094,33 +1163,8 @@ impl ExportWindow {
         }
     }
 
-    fn has_pages(&self) -> bool {
+    pub(super) fn has_pages(&self) -> bool {
         self.design.floor_plans.iter().any(|p| p.picture.is_some())
-    }
-
-    /// A project with a password goes along as it was saved, so nothing can be cut out of its pages.
-    fn whole_pages(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
-        let sealed = matches!(self.choices.sealed, Sealed::Protected(_));
-        if self.choices.kind != Kind::Package || !sealed || !self.has_pages() {
-            return;
-        }
-        let words = "Whoever has the password sees the whole pages of your floor plans, also what you cropped away, such as names and addresses.";
-        let own = div()
-            .debug_selector(|| "package-whole-pages".into())
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap_1p5()
-            .child(remark(Tone::Warning, words, cx).w_full())
-            .child(
-                Button::new("package-safe-copy")
-                    .debug_selector(|| "package-safe-copy".into())
-                    .outline()
-                    .small()
-                    .label("Make a safe copy instead")
-                    .on_click(cx.listener(|this, _, _, cx| this.choose(Kind::SafeCopy, cx))),
-            );
-        out.push(field("Floor plans", own, cx).into_any_element());
     }
 
     fn config_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {

@@ -124,6 +124,15 @@ fn two_floors() -> Document {
     doc
 }
 
+/// The same, with what somebody has noted about a thing.
+fn noted() -> Document {
+    let mut doc = two_floors();
+    if let Some(id) = doc.devices.at(0).map(|d| d.id.clone()) {
+        doc.devices.update(id.as_str(), |d| d.notes = Some("The key is with the caretaker".into()));
+    }
+    doc
+}
+
 /// Ten sites, each by itself.
 fn sites_tidy() -> Document {
     let mixed = sites::example::enterprise();
@@ -291,6 +300,40 @@ pub fn shots() -> Vec<Shot> {
     });
     add("package-floors", WIDE, floors, Protected, |t, w, cx| open(Kind::Package, t, w, cx));
     add("package-floors-small", SMALL, floors, Protected, |t, w, cx| open(Kind::Package, t, w, cx));
+    add("package-notes", WIDE, noted, Plain, |t, w, cx| open(Kind::Package, t, w, cx));
+    add("package-notes-small", SMALL, noted, Plain, |t, w, cx| open(Kind::Package, t, w, cx));
+    add("documentation-notes", WIDE, noted, Plain, |t, w, cx| open(Kind::Documentation, t, w, cx));
+    add("documentation-notes-small", SMALL, noted, Plain, |t, w, cx| open(Kind::Documentation, t, w, cx));
+    for (name, size) in [("safe-copy-as-before", WIDE), ("safe-copy-as-before-small", SMALL)] {
+        add(name, size, floors, Plain, |t, w, cx| {
+            open(Kind::SafeCopy, t, w, cx);
+            choose(t, cx, |c| c.leave_out = ["Camera".to_owned()].into());
+            if let Some(view) = t.export_window().cloned() {
+                view.update(cx, |view, cx| view.keep_without(cx));
+            }
+            open(Kind::SafeCopy, t, w, cx);
+        });
+    }
+    for (name, size) in [("floor-as-last", WIDE), ("floor-as-last-small", SMALL)] {
+        add(name, size, floors, Plain, |t, w, cx| {
+            open(Kind::Floor, t, w, cx);
+            choose(t, cx, |c| {
+                let all = ["PC", "Printer", "Door controller", "Sensor", "IP Phone"];
+                (c.floor_leave_out, c.floor_racks) = (all.map(String::from).into(), false);
+                c.floor_ratio = Some(200);
+            });
+            open(Kind::Floor, t, w, cx);
+        });
+    }
+    let photo = super::formats::photographed as fn() -> Document;
+    add("floor-photo", WIDE, photo, Plain, |t, w, cx| {
+        open(Kind::Floor, t, w, cx);
+        choose(t, cx, |c| c.floor_ratio = Some(200));
+    });
+    add("floor-photo-png", SMALL, photo, Plain, |t, w, cx| {
+        open(Kind::Floor, t, w, cx);
+        choose(t, cx, |c| c.rack_picture = super::formats::RackPicture::Png);
+    });
     add("sheet-floors", WIDE, floors, Plain, |t, w, cx| open(Kind::Sheet, t, w, cx));
     add("safe-copy-floors", WIDE, floors, Plain, |t, w, cx| open(Kind::SafeCopy, t, w, cx));
     add("safe-copy-pictures", WIDE, floors, Plain, |t, w, cx| {
