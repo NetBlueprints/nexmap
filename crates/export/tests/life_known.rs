@@ -77,6 +77,8 @@ enum How {
     /// A cable over a patch panel, with a link that says the same or without.
     Panel,
     PanelAndLink,
+    /// A link of the type VPN.
+    Vpn,
 }
 
 #[derive(Clone, Debug)]
@@ -174,8 +176,10 @@ fn is_ups(d: &Dev) -> bool {
 fn passes(d: &Dev) -> bool {
     use DeviceType::*;
     let kinds = [Vpc, CloudSubnet, InternetGateway, NatGateway, RouteTable, SecurityGroup];
+    let boxes = [Modem, Ont, MediaConverter, SatelliteTerminal, CellularRouter];
     matches!(d.kind, Switch | Router | Firewall | AccessPoint | LoadBalancer | Isp | Cloud)
         || kinds.contains(&d.kind)
+        || boxes.contains(&d.kind)
 }
 
 /// What only ever stands for something at a provider. All of them follow the rules for a cloud. What
@@ -233,6 +237,8 @@ struct Calc<'a> {
     /// What has the internet by itself: the lines, and the clouds that hang on one of them, or on
     /// such a cloud.
     outside: Vec<bool>,
+    /// What has a way of its own beside a line, for all that is joined to it without a VPN.
+    own_ways: Vec<bool>,
 }
 
 /// A place in the network: a device, the internet, or nobody has said.
@@ -246,12 +252,16 @@ enum Place {
 }
 
 fn has_cable(p: &Plan, d: usize) -> bool {
-    p.links.iter().any(|l| l.3 != How::Link && (l.0 == d || l.1 == d))
+    p.links.iter().any(|l| !matches!(l.3, How::Link | How::Vpn) && (l.0 == d || l.1 == d))
+}
+
+fn is_vpn(p: &Plan, a: usize, b: usize) -> bool {
+    p.links.iter().any(|l| l.3 == How::Vpn && ((l.0, l.1) == (a, b) || (l.0, l.1) == (b, a)))
 }
 
 /// A link that is drawn while both of its ends are cabled in the racks to something else.
 fn is_doubtful(p: &Plan, l: &(usize, usize, bool, How)) -> bool {
-    l.3 == How::Link && has_cable(p, l.0) && has_cable(p, l.1)
+    matches!(l.3, How::Link | How::Vpn) && has_cable(p, l.0) && has_cable(p, l.1)
 }
 
 /// What gear in the rack is fed by where nobody has drawn its cords: the strip of its feed, or
@@ -305,8 +315,18 @@ impl<'a> Calc<'a> {
         let lines =
             (0..p.devs.len()).filter(|i| is_line(p, *i) && Self::counts(w, p.devs[*i].status)).collect();
         let ways = Self::ways(p, w, &[]);
-        let mut own =
-            Self { p, w, b, lines, ways, cords: &[], calm: vec![], calm_g: vec![], outside: vec![] };
+        let mut own = Self {
+            p,
+            w,
+            b,
+            lines,
+            ways,
+            cords: &[],
+            calm: vec![],
+            calm_g: vec![],
+            outside: vec![],
+            own_ways: vec![],
+        };
         let none = vec![false; p.devs.len()];
         own.calm = own.power(&Broken::default(), &none);
         own.calm_g = own.groups(&own.calm);
@@ -321,9 +341,7 @@ impl<'a> Calc<'a> {
                 }
             }
         }
-        for (d, out) in outside.iter_mut().enumerate() {
-            *out |= own.calm[d] && second::has_own_way(p, d);
-        }
+        own.own_ways = (0..p.devs.len()).map(|d| own.calm[d] && second::has_own_way(p, d)).collect();
         own.outside = outside;
         // All that was before is from before anything was pulled out.
         (own.ways, own.cords) = (Self::ways(p, w, &b.links), &b.cords);
@@ -340,6 +358,17 @@ impl<'a> Calc<'a> {
     fn is_online(&self, d: usize, up: &[bool], g: &[usize]) -> bool {
         (0..up.len())
             .any(|o| self.outside[o] && up[o] && g[o] == g[d] && (!self.b.net || self.lines.contains(&o)))
+            || !self.b.net && self.is_near_a_way(d, up)
+    }
+
+    /// Whether something with a way of its own is joined to it, over no VPN.
+    fn is_near_a_way(&self, d: usize, up: &[bool]) -> bool {
+        let ways: Vec<usize> = (0..up.len()).filter(|o| self.own_ways[*o] && up[*o]).collect();
+        if ways.is_empty() {
+            return false;
+        }
+        let near = self.joined_by(up, &|a, b| !is_vpn(self.p, a, b));
+        ways.iter().any(|o| near[*o] == near[d])
     }
 
     fn counts(w: World, s: Status) -> bool {
@@ -380,11 +409,16 @@ impl<'a> Calc<'a> {
     }
 
     fn groups(&self, up: &[bool]) -> Vec<usize> {
+        self.joined_by(up, &|_, _| true)
+    }
+
+    /// The same over some of the ways.
+    fn joined_by(&self, up: &[bool], counts: &dyn Fn(usize, usize) -> bool) -> Vec<usize> {
         let mut g: Vec<usize> = (0..up.len()).collect();
         loop {
             let before = g.clone();
             for (a, b) in &self.ways {
-                if up[*a] && up[*b] {
+                if up[*a] && up[*b] && counts(*a, *b) {
                     let low = g[*a].min(g[*b]);
                     (g[*a], g[*b]) = (low, low);
                 }
@@ -450,9 +484,10 @@ impl<'a> Calc<'a> {
         others(&self.calm, &self.calm_g) && !others(up, g)
     }
 
-    /// Whether it is joined to a line at rest.
+    /// Whether it is joined to a line at rest, or to a way of its own beside one.
     fn had_line(&self, d: usize) -> bool {
         self.lines.iter().any(|l| self.calm[*l] && self.calm_g[*l] == self.calm_g[d])
+            || self.is_near_a_way(d, &self.calm)
     }
 
     /// Whether what runs on this device can use the internet now. A cloud is on it itself.
@@ -567,11 +602,9 @@ impl<'a> Calc<'a> {
             };
             !from.is_empty() && w.needs.iter().all(open)
         });
-        // Whether it had a way out.
-        let out = |up: &[bool], g: &[usize], d: usize| self.lines.iter().any(|l| up[*l] && g[*l] == g[d]);
         // Where no line was in reach, it is cut off when it had others to talk to and has none.
         let cut = (0..up.len())
-            .map(|d| match out(&self.calm, &self.calm_g, d) {
+            .map(|d| match self.had_line(d) {
                 // Somebody else's machine is not cut off when we are.
                 _ if is_cloud(&p.devs[d]) => false,
                 true => up[d] && !self.is_online(d, &up, &g),
@@ -1103,18 +1136,19 @@ fn document(p: &Plan) -> Document {
     let end =
         |d: usize, n: usize| PortRef { device_id: id('d', d), iface_id: format!("d{d}p{n}").as_str().into() };
     for (n, (a, b, poe, how)) in p.links.iter().enumerate() {
-        if matches!(how, How::Link | How::Both | How::PanelAndLink) {
+        if matches!(how, How::Link | How::Vpn | How::Both | How::PanelAndLink) {
             let mut link = Link::new(id('d', *a), id('d', *b), layer.clone());
             link.id = id('l', n);
             link.poe = poe.then_some(true);
-            if *how != How::Link {
+            link.link_type = (*how == How::Vpn).then(|| "VPN".into());
+            if !matches!(how, How::Link | How::Vpn) {
                 (link.source_iface_id, link.target_iface_id) =
                     (Some(end(*a, n).iface_id), Some(end(*b, n).iface_id));
             }
             doc.links.insert(link);
         }
         match how {
-            How::Link => {}
+            How::Link | How::Vpn => {}
             How::Cable | How::Both => {
                 drop(doc.rack_cables.insert(RackCable::new(end(*a, n), end(*b, n), "#000000")))
             }
@@ -1267,13 +1301,22 @@ fn app(p: &Plan, design: &Design, b: &Broken) -> Option<Ends> {
         _ => None,
     };
     let exits = strays::exits(p);
+    // With a second way and something that is not there, a network may count as one with a line or as
+    // one without. Which word is right hangs on that, and when it happens does not.
+    let own_way = |d: usize| second::has_own_way(&as_built(p), d);
+    let is_either = p.devs.iter().any(|d| d.status != Status::Used) && (0..p.devs.len()).any(own_way);
     let is_misplaced = |i: &usize| {
+        if is_either {
+            return false;
+        }
         let Some(at) = design.at(&Key::Device(id('d', *i))) else { return false };
         let is_told = ask.cut.contains(&at)
             || ask.offline.contains(&at)
             || ask.cut_later.iter().any(|own| own.1 == at)
             || is_perhaps(at);
-        if exits[*i] { is_told } else { alone(at).is_some() }
+        // Beside a line it has a way of its own as others have the line, and may lose it like them.
+        let is_lone = exits[*i] && !own_way(*i);
+        if is_lone { is_told } else { alone(at).is_some() }
     };
     Some(Ends {
         misplaced: (0..p.devs.len()).filter(is_misplaced).collect(),
@@ -1315,6 +1358,8 @@ struct Has {
     lineless: bool,
     /// Other ways to the internet: modems, ONTs, satellite terminals and cellular routers.
     second: bool,
+    /// Some of the links are a VPN.
+    vpn: bool,
     /// Everything has its place and its cable.
     placed: bool,
 }
@@ -1510,6 +1555,7 @@ fn random(dice: &mut Dice, has: Has) -> Plan {
                 2 | 3 if has.cables => How::Both,
                 4 if has.cables => How::Panel,
                 5 if has.cables => How::PanelAndLink,
+                6 | 7 if has.vpn => How::Vpn,
                 _ => How::Link,
             };
             // Only a link says that it carries power.
@@ -2059,6 +2105,7 @@ const PLAIN: Has = Has {
     long: false,
     lineless: false,
     second: false,
+    vpn: false,
     placed: true,
 };
 
@@ -2113,6 +2160,7 @@ fn groups() -> Vec<(&'static str, Has)> {
                 long: false,
                 lineless: false,
                 second: false,
+                vpn: false,
                 placed: false,
             },
         ),
@@ -2168,6 +2216,7 @@ fn groups() -> Vec<(&'static str, Has)> {
                 long: false,
                 lineless: false,
                 second: false,
+                vpn: false,
                 placed: false,
             },
         ),
