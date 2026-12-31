@@ -41,7 +41,14 @@ pub fn exits(p: &Plan) -> Vec<bool> {
         InternetGateway if !is_beside_a_line(d) => Some(0),
         // Where a line is drawn they are ordinary gear, unless they have a way of their own.
         _ if second::has_own_way(p, d) => Some(0),
-        Modem | Ont | SatelliteTerminal if !second::is_beside_a_line(p, d) => Some(0),
+        // Beside a line that is there they are gear, and beside what has a way of its own. One that is
+        // planned or out of use is no line.
+        Modem | Ont | SatelliteTerminal
+            if !(0..n)
+                .any(|l| net[l] == net[d] && is_there(l) && (is_line(p, l) || second::has_own_way(p, l))) =>
+        {
+            Some(0)
+        }
         Router | Firewall | NatGateway | CellularRouter => Some(2),
         LoadBalancer => Some(3),
         _ => None,

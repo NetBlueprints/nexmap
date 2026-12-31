@@ -8,17 +8,20 @@ type Found = Vec<(&'static str, String)>;
 
 /// Only the drawing: no power, no cables, no services, everything in use. An access point has its
 /// power from the switch, so nothing has that either.
-fn drawing(p: &Plan) -> Plan {
+pub fn drawing(p: &Plan) -> Plan {
     let keep: Vec<usize> = (0..p.devs.len()).filter(|d| p.devs[*d].kind != DeviceType::Ups).collect();
     let to = |d: usize| keep.iter().position(|k| *k == d);
-    let mut links: Vec<_> =
-        p.links.iter().filter_map(|l| Some((to(l.0)?, to(l.1)?, false, How::Link))).collect();
+    let mut links: Vec<_> = p
+        .links
+        .iter()
+        .filter_map(|l| Some((to(l.0)?, to(l.1)?, false, if l.3 == How::Vpn { l.3 } else { How::Link })))
+        .collect();
     links.sort_by_key(|l| (l.0, l.1));
     links.dedup_by_key(|l| (l.0.min(l.1), l.0.max(l.1)));
     Plan { devs: keep.iter().map(|d| own(p.devs[*d].kind.clone())).collect(), links, ..Plan::default() }
 }
 
-fn differ(p: &Plan) -> Found {
+pub fn differ(p: &Plan) -> Found {
     let doc = document(p);
     let design = Design::new(&doc);
     let test = StressTest::new(&doc);
@@ -123,13 +126,18 @@ fn told_of_power(p: &Plan) -> Found {
     out
 }
 
-fn all_kinds(plans: &mut dyn FnMut(&mut Dice, Has) -> Plan, differ: &dyn Fn(&Plan) -> Found) -> usize {
+pub fn all_kinds(
+    groups: &[(&str, Has)],
+    usual: usize,
+    plans: &mut dyn FnMut(&mut Dice, Has) -> Plan,
+    differ: &dyn Fn(&Plan) -> Found,
+) -> usize {
     let mut kinds = Kinds::new();
     let mut asked = 0;
-    for (_, has) in groups() {
+    for (_, has) in groups {
         let mut dice = Dice(seed());
-        for _ in 0..rounds(60) {
-            let p = plans(&mut dice, has);
+        for _ in 0..rounds(usual) {
+            let p = plans(&mut dice, *has);
             asked += p.devs.len();
             for (what, _) in differ(&p) {
                 let is_new = !kinds.contains_key(what);
@@ -152,7 +160,7 @@ fn all_kinds(plans: &mut dyn FnMut(&mut Dice, Has) -> Plan, differ: &dyn Fn(&Pla
 
 #[test]
 fn health_the_stress_test_and_the_plan() {
-    assert_eq!(all_kinds(&mut |dice, has| drawing(&random(dice, has)), &differ), 0);
+    assert_eq!(all_kinds(&groups(), 60, &mut |dice, has| drawing(&random(dice, has)), &differ), 0);
 }
 
 #[test]
@@ -166,7 +174,7 @@ fn why_it_is_off_and_what_is_plugged_in() {
         }
         p
     };
-    assert_eq!(all_kinds(&mut plans, &told_of_power), 0);
+    assert_eq!(all_kinds(&groups(), 60, &mut plans, &told_of_power), 0);
 }
 
 /// How many devices a sentence says are cut off, without internet, or without the rest, all together.
@@ -220,5 +228,5 @@ fn the_numbers_in_the_sentence() {
         }
         p
     };
-    assert_eq!(all_kinds(&mut plans, &sentence_and_list), 0);
+    assert_eq!(all_kinds(&groups(), 60, &mut plans, &sentence_and_list), 0);
 }

@@ -169,7 +169,7 @@ impl Net {
             whole: &self.calm_of(World { worst: false, ..upset.world }).groups,
             now: &now.groups,
             is_split: now.is_split,
-            is_calm: upset.pulled.is_empty() && state.up == calm.up,
+            is_calm: upset.pulled.is_empty() && !upset.no_internet && state.up == calm.up,
             is_there: (0..self.leads.len())
                 .filter(|l| self.tunnels.contains(l) && self.counts(*l, upset))
                 .collect(),

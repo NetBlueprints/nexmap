@@ -80,6 +80,15 @@ These were wrong, and are right now:
   when something of yours failed. It runs on there, so now they count as Lifelines does, and say "3 more at a provider are
   not counted" where some lose their path too. The score of a design with such things can change: the ready-made
   **Office and cloud** goes from 62 to 67.
+- **A modem behind the internet line** could keep everything online in the stress test when the line failed, and Health
+  counted on it too, where another box stood between the two. Now a modem and an ONT are gear like any other where a
+  line is drawn, in all three alike. A second line counts once you draw it.
+- **A satellite terminal or a cellular router beside the line** did not help in Lifelines, and did in the stress test.
+  Now it is a second way out in both, and in Health, unless the line comes through it. The answer and every list say
+  that the line behind it is not drawn, and that NexMap takes it that it works. The score of a design with such boxes
+  can change. None of the ready-made ones does.
+- **Two sites with a VPN between them**: when the line of one fails, NexMap still takes it that the VPN works, and now
+  it says so, and that a VPN needs the internet line at both ends.
 - **The order after a power cut** did not say that some services need each other all round if one of them had gone on.
 
 And this is new:

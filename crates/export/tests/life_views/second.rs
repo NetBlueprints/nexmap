@@ -46,7 +46,7 @@ fn reaches_a_line(p: &Plan, from: usize, passes: &dyn Fn(&DeviceType) -> bool) -
     false
 }
 
-pub fn is_beside_a_line(p: &Plan, d: usize) -> bool {
+fn is_beside_a_line(p: &Plan, d: usize) -> bool {
     reaches_a_line(p, d, &|_| true)
 }
 
@@ -300,25 +300,104 @@ fn a_vpn_is_no_way_to_the_internet_of_the_other_site() {
     }
 }
 
-/// Everything at random, against the calculation.
-#[test]
-#[ignore = "waits for the rule about a second way out"]
-fn at_random() {
+/// Second ways at random, with a VPN here and there.
+fn kinds() -> [(&'static str, Has); 6] {
     let second = Has { second: true, ..PLAIN };
-    in_these([
+    let open = Has { cables: true, status: true, unknown_watts: true, unknown_battery: true, ..second };
+    [
         ("second ways", second),
         ("second ways, loose ends", Has { sites: true, placed: false, ..second }),
-        (
-            "second ways, much open",
-            Has {
-                cables: true,
-                status: true,
-                unknown_watts: true,
-                unknown_battery: true,
-                placed: false,
-                ..second
-            },
-        ),
+        ("second ways, much open", Has { placed: false, ..open }),
         ("second ways, no line", Has { lineless: true, placed: false, ..second }),
-    ]);
+        ("second ways and a VPN", Has { vpn: true, sites: true, placed: false, ..second }),
+        ("second ways and a VPN, much open", Has { vpn: true, sites: true, placed: false, ..open }),
+    ]
+}
+
+/// Everything at random, against the calculation.
+#[test]
+fn at_random() {
+    in_these(kinds());
+}
+/// Whether somebody counts on a line that is not drawn at the first moment, and whether on a VPN after
+/// having had a way out without it.
+fn rests_on(p: &Plan, b: &Broken) -> (bool, bool) {
+    let w = World::of(true, true, false);
+    let c = Calc::new(p, b, w);
+    let first = when(p, b, w);
+    let n = p.devs.len();
+    let up: Vec<bool> = (0..n).map(|d| first.ends[0][d].is_some_and(|e| e > 0.)).collect();
+    let is_drawn = |d: usize, up: &[bool], g: &[usize]| {
+        (0..n).any(|l| c.outside[l] && up[l] && g[l] == g[d] && (!b.net || c.lines.contains(&l)))
+    };
+    let g = c.groups(&up);
+    let near = |up: &[bool]| c.joined_by(up, &|a, b| !is_vpn(p, a, b));
+    let (near_calm, near_now) = (near(&c.calm), near(&up));
+    let by_itself =
+        |d: usize, up: &[bool], g: &[usize]| is_drawn(d, up, g) || !b.net && c.is_near_a_way(d, up);
+    let ours = || (0..n).filter(|d| c.calm[*d] && up[*d] && is_ours(p, *d) && p.devs[*d].kind != Ups);
+    let undrawn = ours().any(|d| {
+        !c.own_ways[d] && is_drawn(d, &c.calm, &c.calm_g) && !is_drawn(d, &up, &g) && c.is_online(d, &up, &g)
+    });
+    let tunnel = ours().any(|d| {
+        by_itself(d, &c.calm, &near_calm) && !by_itself(d, &up, &near_now) && c.is_online(d, &up, &g)
+    });
+    (undrawn, tunnel)
+}
+
+/// Which of the two sentences is missing, or there without any reason for it.
+fn unsaid(p: &Plan) -> Vec<(&'static str, String)> {
+    let doc = document(p);
+    let p = &as_built(p);
+    let (design, facts) = (Design::new(&doc), Facts::read(&doc));
+    let is_plain = p.devs.iter().all(|d| d.kind != Ups && d.status == Status::Used)
+        && p.links.iter().all(|l| matches!(l.3, How::Link | How::Vpn) && !l.2);
+    let mut out = Vec::new();
+    for b in questions(p, &mut Dice(5)) {
+        let Some(ask) = Ask::new(&design, &keys(&b)) else { continue };
+        let (undrawn, tunnel) = rests_on(p, &b);
+        let mut said = vec![("the Plan", ask.sentence(&design))];
+        said.extend(Stops::new(&facts, &keys(&b)).map(|s| ("the Sheet", s.words(&facts).1)));
+        if let ([d], [], true, false) = (&b.dev[..], &b.svc[..], is_plain, b.net || b.mains) {
+            let blast = StressTest::new(&doc).fail([&id('d', *d)], &Target::AnyExit);
+            said.push(("the stress test", blast.verdict(&doc).sentence));
+        }
+        for (place, said) in said {
+            let (line, vpn) = (said.contains("not drawn. NexMap"), said.contains(OVER_A_VPN));
+            let what = match (undrawn && !line, tunnel && !vpn) {
+                (true, _) => "the line that is not drawn is left out",
+                (_, true) => "the VPN is left out",
+                _ if vpn && !p.links.iter().any(|l| l.3 == How::Vpn) => "a VPN where there is none",
+                _ if line && !(0..p.devs.len()).any(|d| has_own_way(p, d)) => "a line where there is none",
+                _ => continue,
+            };
+            out.push((what, format!("{place}, {:?}: {said}", keys(&b))));
+        }
+    }
+    out
+}
+
+#[test]
+fn whatever_an_answer_rests_on_is_said() {
+    assert_eq!(late::all_kinds(&kinds(), 60, &mut |dice, has| random(dice, has), &unsaid), 0);
+}
+
+/// Health, the stress test and the Plan beside each other in the same designs.
+#[test]
+fn health_the_stress_test_and_the_plan_agree() {
+    let mut plans = |dice: &mut Dice, has| late::drawing(&random(dice, has));
+    assert_eq!(late::all_kinds(&kinds(), 60, &mut plans, &late::differ), 0);
+}
+
+/// The line is only planned, so a dish is all there is. The internet itself fails: nothing stops, and
+/// all of them are without internet all the same.
+#[test]
+fn the_internet_is_gone_where_only_a_dish_is_in_use() {
+    let mut p = plan(&[Isp, SatelliteTerminal, Router, Laptop], &[(0, 2), (1, 2), (2, 3)]);
+    p.devs[0].status = Status::Planned;
+    let need = Want { any: vec![To::Net], least: 1, optional: true };
+    p.who.push(Who { at: vec![3], needs: vec![need] });
+    let design = Design::new(&document(&p));
+    let ask = Ask::new(&design, &[Key::Internet]).unwrap();
+    assert_eq!(ask.offline.len(), 3, "{}", ask.sentence(&design));
 }

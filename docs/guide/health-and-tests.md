@@ -17,7 +17,7 @@ Nothing in the design changes. The bar says what the failure does, such as *8 de
 
 **Reach to** decides what counts as connected:
 
-- **Any exit** is any way out of the network. That is the internet if you drew it, or else a carrier's cloud, or else your routers and firewalls. A load balancer counts only where there is none of those. If you drew none of all these, what counts is staying joined to the larger part of the network.
+- **Any exit** is any way out of the network. That is the internet if you drew it, or else a carrier's cloud, or else your routers and firewalls. A load balancer counts only where there is none of those. If you drew none of all these, what counts is staying joined to the larger part of the network. Where the internet is drawn, a modem and an ONT are no way out by themselves, and a satellite terminal or a cellular router [can be a second one](what-stops.md#a-second-way-to-the-internet). If an answer rests on that, or on a VPN, the bar and Health say so.
 - A device: whatever can still reach that one, such as a server.
 
 Under **Any exit**, what stands [at a provider](what-stops.md#cut-off-without-internet-and-in-parts), such as a managed database or a cloud subnet, is not counted as isolated. It runs on there, whatever fails at your end. If it loses its path to you, the bar says so beside the number: *3 more at a provider are not counted*. With **Reach to** a device, everything that no longer reaches it is counted.
