@@ -186,11 +186,19 @@ pub fn shots() -> Vec<Shot> {
     add("page", WIDE, sites_tidy, Plain, |t, w, cx| open(Kind::Viewer, t, w, cx));
     add("page-bare", WIDE, sites_tidy, Plain, |t, w, cx| {
         open(Kind::Viewer, t, w, cx);
-        choose(t, cx, |c| (c.labels, c.addresses) = (false, false));
+        choose(t, cx, |c| c.show_names(false));
     });
     add("page-bare-small", SMALL, sites_tidy, Plain, |t, w, cx| {
         open(Kind::Viewer, t, w, cx);
         choose(t, cx, |c| (c.labels, c.names_on_click) = (false, true));
+    });
+    add("page-bare-middle", (1000., 700.), sites_tidy, Plain, |t, w, cx| {
+        open(Kind::Viewer, t, w, cx);
+        choose(t, cx, |c| c.show_names(false));
+    });
+    add("page-bare-addresses", (1000., 700.), sites_tidy, Plain, |t, w, cx| {
+        open(Kind::Viewer, t, w, cx);
+        choose(t, cx, |c| (c.labels, c.bare_addresses) = (false, true));
     });
     add("racks-bare", WIDE, harbour, Plain, |t, w, cx| {
         t.export(from_racks(None, None), w, cx);

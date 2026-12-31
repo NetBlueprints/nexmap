@@ -1792,6 +1792,59 @@ fn addresses_are_exported_as_the_screen_shows_them_until_it_is_said_otherwise(cx
     assert_eq!(kept, r#"{"addresses":false}"#);
 }
 
+/// An address is as good as a name, so it goes with them, whatever was chosen before.
+#[gpui_kit::test]
+fn a_page_without_names_has_addresses_only_if_they_are_switched_on_again(cx: &mut TestAppContext) {
+    let address = office().devices.iter().find_map(|d| d.management_ip.clone()).unwrap();
+    let (bench, cx) = open(cx, office());
+    let page = |cx: &mut VisualTestContext| {
+        press(cx, "secondary-e");
+        let view = bench.choose(cx, Kind::Viewer);
+        settle(cx);
+        view
+    };
+    let tells = |cx: &mut VisualTestContext, view: &Entity<ExportWindow>| {
+        settle(cx);
+        let file = view.read_with(cx, |v, _| v.file().cloned()).expect("a file");
+        String::from_utf8(file.bytes.clone()).unwrap().contains(&address)
+    };
+    let kept = || -> String {
+        let list = rusqlite::Connection::open(bench.folder.path().join("data/catalogue.sqlite")).unwrap();
+        list.query_row("SELECT value FROM settings WHERE key = 'export'", [], |row| row.get(0)).unwrap()
+    };
+    // As 0.7.4 leaves it: on, and remembered.
+    let one = page(cx);
+    button(cx, "addresses");
+    button(cx, "addresses");
+    assert!(tells(cx, &one));
+    assert_eq!(kept(), r#"{"addresses":true}"#);
+    button(cx, "names");
+    assert!(!tells(cx, &one));
+    button(cx, "addresses");
+    assert!(tells(cx, &one), "somebody asked for them");
+    button(cx, "names");
+    assert!(tells(cx, &one));
+    button(cx, "names");
+    assert!(!tells(cx, &one), "off with the names each time");
+    button(cx, "addresses");
+    press(cx, "escape");
+    // Neither that nor what was remembered counts the next time.
+    let two = page(cx);
+    assert!(tells(cx, &two));
+    button(cx, "names");
+    assert!(!tells(cx, &two));
+    // With names it is as it was before, also if it was off.
+    button(cx, "names");
+    button(cx, "addresses");
+    button(cx, "names");
+    button(cx, "addresses");
+    assert!(tells(cx, &two));
+    button(cx, "names");
+    assert!(!tells(cx, &two));
+    settle(cx);
+    assert_eq!(kept(), r#"{"addresses":false}"#);
+}
+
 #[gpui_kit::test]
 fn a_design_without_addresses_is_not_asked_about_them(cx: &mut TestAppContext) {
     let mut design = office();

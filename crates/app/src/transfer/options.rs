@@ -669,7 +669,7 @@ impl ExportWindow {
                 .flex_col()
                 .gap_1p5()
                 .child(eyebrow("Show", cx))
-                .child(toggle("names", "Names and labels", c.labels, cx, Self::pick(cx, |c, v| c.labels = v)))
+                .child(toggle("names", "Names and labels", c.labels, cx, Self::pick(cx, Choices::show_names)))
                 .children(self.click_option(cx))
                 .when(!c.labels, |el| el.children(self.written_stays().map(|words| quiet(words, cx))))
                 .children(self.address_option(cx))
@@ -725,7 +725,8 @@ impl ExportWindow {
             .then(|| format!("{} on the drawing {}.", all.join(" and "), if one { "stays" } else { "stay" }))
     }
 
-    /// The switch for addresses, where a device has one. What was chosen is remembered.
+    /// The switch for addresses, where a device has one. What was chosen is remembered, but not
+    /// what was without names.
     fn address_option(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let filled = |text: &Option<String>| text.as_ref().is_some_and(|t| !t.trim().is_empty());
         let page = self.choices.kind == Kind::Viewer;
@@ -742,18 +743,24 @@ impl ExportWindow {
             // They stand under the names, so without those there is no place for them.
             return Some(resting("addresses", name, cx).into_any_element());
         }
-        let choose = Self::pick(cx, |c, v| c.addresses = v);
+        let names = self.choices.labels;
+        let choose = Self::pick(cx, |c, v| {
+            *(if c.labels { &mut c.addresses } else { &mut c.bare_addresses }) = v;
+        });
         let choose = move |on, window: &mut Window, cx: &mut App| {
-            super::addresses::keep(on, cx);
+            if names {
+                super::addresses::keep(on, cx);
+            }
             choose(on, window, cx);
         };
-        let on = self.choices.addresses;
+        let on = self.choices.has_addresses();
         let switch = toggle("addresses", name, on, cx, choose);
         if !page {
             return Some(switch.into_any_element());
         }
         let words = match on {
-            true => "They are in the details and the search too.",
+            true if names => "They are in the details and the search too.",
+            true => "They are in the details and the search, in this file only.",
             false => {
                 "No address is in the file, not in the details or in texts either. One in an unusual spelling or in a picture stays, and so does a name such as nas.example."
             }

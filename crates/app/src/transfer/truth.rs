@@ -617,6 +617,8 @@ fn nothing_new(choices: Choices) {
     let Choices {
         labels: _,
         addresses: _,
+        // Only a person who switches it on has them without names.
+        bare_addresses: _,
         risks: _,
         rack_gear: _,
         // Tested by itself below, as the design has to have some.

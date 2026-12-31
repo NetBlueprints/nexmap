@@ -30,7 +30,7 @@ The sheet, the install packet and the lists are there for their names, so they h
 
 NexMap suggests a file name that says nothing, such as "Diagram.svg". Type another if you like. A port that is named by an address says "port 3" instead, and ordinary port names such as Gi1/0/3 stay. In a PDF of several pages, the links between them say "VLAN A", as the legend does.
 
-In an interactive page, a click says "Switch 3". For a clean picture that still tells names to whoever clicks, switch **Names when clicked** on. Then the file holds them.
+In an interactive page, a click says "Switch 3". Switching **Names and labels** off switches **Addresses** off with it. You can switch them on again for this file, and NexMap does not remember that. For a clean picture that still tells names to whoever clicks, switch **Names when clicked** on. Then the file holds them.
 
 An SVG and an interactive page tell things apart by ids that nobody sees on the drawing. They are numbers that NexMap makes for that file, so they say nothing.
 

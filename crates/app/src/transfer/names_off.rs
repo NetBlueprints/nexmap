@@ -348,12 +348,7 @@ fn wrong_in(full: &Marked, kind: Kind) -> Vec<String> {
     let mut wrong = BTreeMap::new();
     let mut seen = BTreeSet::new();
     for on in files(kind) {
-        let off = Choices {
-            labels: false,
-            names: false,
-            addresses: on.addresses && on.kind != Kind::Viewer,
-            ..on.clone()
-        };
+        let off = Choices { labels: false, names: false, ..on.clone() };
         let made = [&on, &off].map(|c| make(&full.design, c).unwrap());
         let [with, without] = made.each_ref().map(|m| drawings(kind, &words(&m.bytes)));
         assert!(!without.is_empty());
@@ -420,12 +415,7 @@ fn without_names_no_drawing_has_a_logo() {
     signed.set_logos(&Logos { light: Some(light), dark: None, organisation: "Kestrel".into() });
     for kind in Kind::all().filter(|k| has_switch(*k)) {
         for on in files(kind).into_iter().take(2) {
-            let off = Choices {
-                labels: false,
-                names: false,
-                addresses: on.addresses && on.kind != Kind::Viewer,
-                ..on.clone()
-            };
+            let off = Choices { labels: false, names: false, ..on.clone() };
             // The page of a documentation has it above the drawing, as its lists have names.
             let of = |design: &Document, choices: &Choices| {
                 let mut all = drawings(kind, &words(&make(design, choices).unwrap().bytes));
@@ -448,12 +438,7 @@ fn a_picture_without_names_is_the_same_whatever_the_names_are() {
     let of_diagram = colours.map(|colour_by| Choices { colour_by, ..Choices::default() });
     let plain = |kind| Choices { kind, rack_picture: RackPicture::Png, scale: 1, ..Choices::default() };
     for on in of_diagram.into_iter().chain([Kind::RackDrawing, Kind::Plan, Kind::Floor].map(plain)) {
-        let off = Choices {
-            labels: false,
-            names: false,
-            addresses: on.addresses && on.kind != Kind::Viewer,
-            ..on.clone()
-        };
+        let off = Choices { labels: false, names: false, ..on.clone() };
         let same = |c: &Choices| make(&one, c).unwrap().bytes == make(&other, c).unwrap().bytes;
         assert!(same(&off) && !same(&on), "{:?} {:?}", on.kind, on.colour_by);
     }

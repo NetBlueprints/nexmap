@@ -395,8 +395,11 @@ pub struct Choices {
     pub labels: bool,
     /// Without names on the drawing, the interactive page still says them when something is clicked.
     pub names_on_click: bool,
-    /// The address of each device under its name. Off while names are.
+    /// The address of each device, while names are on.
     pub addresses: bool,
+    /// The same without names, for a page that tells them on a click. It begins off each time that
+    /// names are switched off, and is not remembered.
+    pub bare_addresses: bool,
     pub risks: bool,
     pub paper: Paper,
     pub landscape: bool,
@@ -470,6 +473,7 @@ impl Default for Choices {
             labels: true,
             names_on_click: false,
             addresses: false,
+            bare_addresses: false,
             risks: false,
             paper: Paper::A4,
             landscape: true,
@@ -585,7 +589,7 @@ impl Choices {
             scope: self.drawn_scope(design),
             labels: self.labels,
             names_on_click: self.kind == Kind::Viewer && self.names_on_click,
-            addresses: self.addresses,
+            addresses: self.has_addresses(),
             colour_by: self.colour_by,
             risks: self.risks,
             ground: match self.ground {
@@ -734,6 +738,16 @@ impl Choices {
             | Kind::Sheet => design.has_logo(),
             _ => false,
         }
+    }
+
+    /// Switches names on or off, and addresses go with them.
+    pub fn show_names(&mut self, on: bool) {
+        (self.labels, self.bare_addresses) = (on, false);
+    }
+
+    /// Whether addresses are in it. Only a page has a place for them without names.
+    pub fn has_addresses(&self) -> bool {
+        if self.labels { self.addresses } else { self.kind == Kind::Viewer && self.bare_addresses }
     }
 
     /// Whether names are left out of the drawing. Whose it is goes with them.
