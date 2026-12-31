@@ -163,6 +163,71 @@ fn health_the_stress_test_and_the_plan() {
     assert_eq!(all_kinds(&groups(), 60, &mut |dice, has| drawing(&random(dice, has)), &differ), 0);
 }
 
+/// What stands at a provider and loses its path too is said beside the number, in the stress test and in
+/// Health, and is counted here by walking the drawing.
+fn at_a_provider_too(p: &Plan) -> Found {
+    // Without a way out it goes by the larger part.
+    if !strays::exits(p).contains(&true) {
+        return Found::new();
+    }
+    let doc = document(p);
+    let (test, health) = (StressTest::new(&doc), nexmap_engine::analyze_health(&doc));
+    let mut out = Vec::new();
+    for d in 0..p.devs.len() {
+        let gone = id('d', d);
+        let blast = test.fail([&gone], &Target::AnyExit);
+        let exits: Vec<usize> =
+            (0..p.devs.len()).filter(|e| blast.destinations.contains(&id('d', *e))).collect();
+        let reached = |without: Option<usize>| {
+            let mut seen: Vec<bool> =
+                (0..p.devs.len()).map(|i| exits.contains(&i) && Some(i) != without).collect();
+            for _ in 0..p.devs.len() {
+                for (a, b, ..) in &p.links {
+                    if Some(*a) != without && Some(*b) != without {
+                        (seen[*a], seen[*b]) = (seen[*a] || seen[*b], seen[*a] || seen[*b]);
+                    }
+                }
+            }
+            seen
+        };
+        let (before, after) = (reached(None), reached(Some(d)));
+        let lost = |theirs: bool| {
+            let is_lost = |i: &usize| *i != d && before[*i] && !after[*i];
+            (0..p.devs.len()).filter(is_lost).filter(|i| is_cloud(&p.devs[*i]) == theirs).count()
+        };
+        let (ours, theirs) = (lost(false), lost(true));
+        let more = match theirs {
+            0 => String::new(),
+            1 => " 1 more at a provider is not counted.".into(),
+            n => format!(" {n} more at a provider are not counted."),
+        };
+        let said = blast.verdict(&doc).sentence;
+        let is_right = match (ours, theirs) {
+            _ if exits == [d] => said.starts_with("Every exit is down") && said.contains(&more),
+            (0, 0) => said.starts_with("Holding"),
+            (0, n) => {
+                said.starts_with("No device of yours") && said.contains(&format!("{n} at a provider did"))
+            }
+            _ => said.contains(" isolated") && said.contains(&more),
+        };
+        if !is_right || theirs == 0 && said.contains("at a provider") {
+            out.push(("the stress test about a provider", format!("d{d}, {ours} and {theirs}: {said}")));
+        }
+        let name = format!("d{d} is a single point of failure.");
+        let Some(issue) = health.issues.iter().find(|i| i.message.starts_with(&name)) else { continue };
+        if issue.message.contains("at a provider") != (theirs > 0) || !issue.message.ends_with(&more) {
+            out.push(("Health about a provider", format!("d{d}, {ours} and {theirs}: {}", issue.message)));
+        }
+    }
+    out
+}
+
+#[test]
+fn what_a_provider_has_is_said_beside_the_number() {
+    let mut plans = |dice: &mut Dice, has| drawing(&random(dice, has));
+    assert_eq!(all_kinds(&groups(), 60, &mut plans, &at_a_provider_too), 0);
+}
+
 #[test]
 fn why_it_is_off_and_what_is_plugged_in() {
     let mut plans = |dice: &mut Dice, has| {
