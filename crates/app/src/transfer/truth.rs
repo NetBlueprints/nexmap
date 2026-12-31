@@ -252,7 +252,7 @@ fn mark(
 }
 
 /// All text in a file: packed files and streams are unpacked, and the letters of a PDF read.
-fn words(bytes: &[u8]) -> String {
+pub(super) fn words(bytes: &[u8]) -> String {
     let mut out = String::new();
     if bytes.starts_with(b"PK") {
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
@@ -414,7 +414,7 @@ fn string(bytes: &[u8], from: usize) -> (Vec<u8>, usize) {
 }
 
 /// The words of a text that are marked.
-fn marks(text: &str) -> BTreeSet<String> {
+pub(super) fn marks(text: &str) -> BTreeSet<String> {
     let words = text.split(|c: char| !c.is_ascii_alphanumeric()).map(str::to_ascii_lowercase);
     words.filter(|w| w.starts_with('q') && w.ends_with('x') && w.len() > 3).collect()
 }
@@ -634,6 +634,8 @@ fn nothing_new(choices: Choices) {
         floor_leave_out: _,
         floor_racks: _,
         keep_hardware: _,
+        // Tested where the safe copy is, in the tests of the window.
+        keep_words: _,
         keep_floors: _,
         keep_floor_pictures: _,
         configs: _,
@@ -782,8 +784,9 @@ fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
             words(&[&["qorganisation0x"], picture].concat())
         }
         Switch::FloorPicture => {
-            c.floor_picture = false;
-            words(&["scale 1:50"])
+            // Only its pixels go out, so no word on it can be looked for. The logo is a picture too.
+            (c.floor_picture, c.logo) = (false, false);
+            words(&["data:image/png", "/subtype /image"])
         }
         Switch::OneFloor => {
             c.floor = Some(d.floor_plans.at(0).unwrap().id.clone());
@@ -827,7 +830,7 @@ fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
         Switch::Floors => words(&["\"floorplans\":[{", "\"spots\":[{"]),
         Switch::FloorPictures => {
             c.keep_floors = true;
-            words(&["scale 1:50"])
+            words(&["data:image/png"])
         }
         Switch::Configs => {
             c.configs = false;
@@ -852,10 +855,16 @@ fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
 }
 
 /// The same with everything in it that the switch is about.
-fn before(switch: Switch, on: &Choices) -> Choices {
+fn before(full: &Full, switch: Switch, on: &Choices) -> Choices {
     let mut c = on.clone();
     match switch {
         Switch::Secrets => c.keep_secrets = true,
+        Switch::FloorPicture => c.logo = false,
+        // NexMap knows none of these words, so each has to be let through.
+        Switch::Hardware => {
+            let all = full.design.devices.iter();
+            c.keep_words = all.flat_map(|x| [x.vendor.clone(), x.model.clone()]).flatten().collect();
+        }
         Switch::Floors => c.keep_floors = true,
         Switch::FloorPictures => (c.keep_floors, c.keep_floor_pictures) = (true, true),
         _ => {}
@@ -962,9 +971,11 @@ fn wrong_in(full: &Full, kind: Kind) -> Vec<String> {
             // Labels of one kind may have nothing to say of a part.
             let Ok(text) = made(&off) else { continue };
             let had = match switch {
-                Switch::Secrets | Switch::Floors | Switch::FloorPictures => {
-                    made(&before(switch, &on)).unwrap()
-                }
+                Switch::Secrets
+                | Switch::Hardware
+                | Switch::Floors
+                | Switch::FloorPicture
+                | Switch::FloorPictures => made(&before(full, switch, &on)).unwrap(),
                 _ => whole.clone(),
             };
             for (file, had) in about(kind, switch, had) {
@@ -1021,6 +1032,44 @@ fn without_names_no_container_is_named_in_any_file() {
     for kind in [Package, Services] {
         assert!(named(&Choices { kind, ..Default::default() }), "{kind:?}");
     }
+}
+
+/// Some people call a port by its address. Without names nobody looks for one in a drawing.
+#[test]
+fn without_names_no_port_is_named_by_an_address() {
+    const NAMED: [&str; 5] =
+        ["10.77.41.7", "lan 10.77.41.8/24", "2a02:4b1d:77::5", "024b.1d77.192a", "02:4b:1d:77:19:2b"];
+    const TELLS: [&str; 5] = ["10.77.41", "2a02:4b1d", "4b1d", "1d77", "4b:1d"];
+    let mut full = full();
+    let d = &mut full.design;
+    for (i, id) in d.devices.ids().cloned().collect::<Vec<Id>>().iter().enumerate() {
+        d.devices.update(id.as_str(), |x| {
+            for (j, port) in x.interfaces.iter_mut().enumerate() {
+                port.name = if j == 1 { "Gi1/0/77".into() } else { NAMED[(i + j) % 5].into() };
+            }
+        });
+    }
+    for (i, id) in d.links.ids().cloned().collect::<Vec<Id>>().iter().enumerate() {
+        d.links.update(id.as_str(), |l| {
+            l.source_interface = Some(NAMED[i % 5].into());
+            l.target_interface = Some("Gi1/0/77".into());
+        });
+    }
+    let (mut told, mut ordinary) = (0, 0);
+    for kind in Kind::all().filter(|k| decided(*k, Switch::Names).is_ok()) {
+        for on in files(kind) {
+            let mut off = on.clone();
+            turn(&full, Switch::Names, &mut off);
+            let text = |c| about(kind, Switch::Names, words(&make(&full.design, c).unwrap().bytes));
+            let tells = |text: &str| TELLS.iter().any(|t| text.contains(t));
+            told += text(&on).iter().filter(|(_, text)| tells(text)).count();
+            for (file, text) in text(&off) {
+                assert!(!tells(&text), "{kind:?} {file} {:?}", on.projection);
+                ordinary += usize::from(text.contains("Gi1/0/77"));
+            }
+        }
+    }
+    assert!(told > 0 && ordinary > 0, "{told} {ordinary}");
 }
 
 #[test]

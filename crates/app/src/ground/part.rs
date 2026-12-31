@@ -45,7 +45,7 @@ impl Floors {
                 "This floor keeps only the part that is shown. {} shows a part of the same page, so the whole page stays in the project for that.",
                 plans::told_apart(&self.doc, other)
             ),
-            None => "Only the part that is shown stays in the project. The rest of the page, with all that is written there, goes with the next save. Undo brings it back as long as the project is open, and versions saved before still have it.".to_owned(),
+            None => "Only the part that is shown stays in the project. What lies outside it goes with the next save. What is covered or hidden inside it stays: to be rid of that, take the page in as a JPEG or a screenshot. Undo brings it back as long as the project is open, and versions saved before still have it.".to_owned(),
         };
         let go = |this: &mut Self, cx: &mut Context<Self>| this.keep_only_the_part(cx);
         confirm("Throw the rest of the page away?".into(), words, "Throw it away", go, window, cx);

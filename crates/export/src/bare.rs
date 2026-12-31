@@ -66,6 +66,27 @@ impl<'a> Taken<'a> {
     pub fn scene(&self) -> Scene<'_> {
         diagram::scene(&self.document, &self.options, &self.found)
     }
+
+    /// What a list calls the VLANs that somebody typed on a link: without names by the letters that
+    /// the legend has for them, and `None` where the numbers may be said.
+    pub fn vlans(&self) -> Option<HashMap<Id, String>> {
+        if self.options.labels {
+            return None;
+        }
+        let is_shown = self.found.view.as_ref().is_some_and(|view| view.by == ColourBy::Vlan);
+        let mut own = Found::default();
+        if !is_shown {
+            own.view = Some(colour_view(&self.document, ColourBy::Vlan, None));
+            relabel(&mut own, &self.options, None);
+        }
+        let view = if is_shown { &self.found.view } else { &own.view };
+        let said = view.iter().flat_map(|view| &view.links).map(|(id, tag)| {
+            let all: Vec<&str> =
+                tag.marks.iter().map(|m| m.text.strip_prefix("VLAN ").unwrap_or(&m.text)).collect();
+            (id.clone(), format!("VLAN {}", all.join(", ")))
+        });
+        Some(said.collect())
+    }
 }
 
 /// Says the groups of the legend without what is switched off: "VLAN A", as "VLAN 1" would look

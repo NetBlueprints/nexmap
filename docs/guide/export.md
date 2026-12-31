@@ -1,6 +1,6 @@
 # Export
 
-Take a design with you as a picture, document, list, or whole package. On a Mac, press <kbd>Cmd</kbd> where this page says <kbd>Ctrl</kbd>.
+Take a design with you as a picture, document, list or package. On a Mac, press <kbd>Cmd</kbd> where this page says <kbd>Ctrl</kbd>.
 
 1. Choose **Export**, or press <kbd>Ctrl</kbd>+<kbd>E</kbd>.
 2. Choose what you want on the left. The middle shows what the file will hold.
@@ -11,7 +11,7 @@ Take a design with you as a picture, document, list, or whole package. On a Mac,
 
 **Include** cuts it down to what you had selected, or to one rack, room, floor or site with everything in it. Nothing is exported anywhere but to the file you choose.
 
-What a switch leaves out is [not in the file](what-a-file-holds.md) either.
+What a switch leaves out is [not in the file](what-a-file-holds.md) either, also [without names](what-a-file-holds.md#without-names).
 
 ## Picture
 
@@ -30,7 +30,7 @@ A picture for a document, chat or slide.
 | **Weak points** | Marks single points of failure |
 | **Size** | 1 to 4 times, for PNG and JPG |
 
-Things on hidden layers are left out of every drawing. If there are some, the window says how many, and **Things on hidden layers** puts them in. The [Sheet](sheet.md) and Lifelines go by everything there is, so devices on hidden layers are in them too, and the window says how many. A picture is at most 16,384 pixels on a side. If you ask for more, NexMap makes it smaller and says so.
+Things on hidden layers are left out of every drawing. If there are some, the window says how many, and **Things on hidden layers** puts them in. The [Sheet](sheet.md) and Lifelines go by everything there is, so devices on hidden layers are in them too, and the window says how many. An SVG file that you put on the diagram goes whole into an exported SVG or web page, also what is covered in it. A picture is at most 16,384 pixels on a side. If you ask for more, NexMap makes it smaller and says so.
 
 #### Addresses on a drawing
 
@@ -61,7 +61,7 @@ What runs on your machines, once you have [written it down](services.md). It is 
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/exportfloor-dark.webp"><img src="images/exportfloor-light.webp" alt="The export window with a floor on paper: its name and the day at the top, and a scale bar and a legend under it"></picture>
 
-Choose which floors, and what is on them: everything, or only the access points and cameras for an electrician. All choices are under [Give a floor to somebody](floor-plans.md#give-a-floor-to-somebody).
+Choose which floors, and what is on them: everything, or only the access points and cameras for an electrician. See [Give a floor to somebody](floor-plans.md#give-a-floor-to-somebody).
 
 ## Document
 
@@ -106,7 +106,7 @@ If your design has [rules](rules.md), they follow with whether each is met, brok
 
 ### Interactive page
 
-One web page that anyone can open, pan, zoom and search, without NexMap and without a connection. Click a device to see its address, model and links. Switch **Addresses** off, and no address is in the file. Switch **Names and labels** off, and a click says "Switch 3". For a clean picture that still tells names to whoever clicks, switch **Names when clicked** on. Then the file holds them. Serial numbers, notes and prices are not in it, and neither is what to do [if something goes wrong](sheet.md#if-something-goes-wrong): the page is made to be passed around, and telephone numbers are not.
+One web page that anyone can open, pan, zoom and search, without NexMap and without a connection. Click a device to see its address, model and links. Switch **Addresses** off, and no address is in the file. **Names and labels** and **Names when clicked** are [explained here](what-a-file-holds.md#without-names). Serial numbers, notes and prices are not in it, and neither is what to do [if something goes wrong](sheet.md#if-something-goes-wrong): the page is made to be passed around, and telephone numbers are not.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/phone-dark.webp"><img src="images/phone-light.webp" alt="The page on a phone, three times: the top of the sheet, a search that finds a service and the machine it runs on, and a list where ten services are struck through because the file server is off"></picture>
 
@@ -159,7 +159,7 @@ A cell that a spreadsheet would run as a formula gets a quote mark in front, so 
 
 ### Handoff package
 
-Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the [sheet](#sheet) as PDF, the documentation, the lists, and a report of the checks. If something runs on your machines, it adds the plan as SVG and PDF and the list of services. The window lists what comes. Without **Names and labels** the sheet is left out, as it is made of them. For racks it adds the drawing, the install packet, the rack lists and a list of the [rooms](rack-areas.md). If things stand on [floors](whereabouts.md), it adds a PDF of all floors, and the project file has only the part of each page that a floor shows. **Starter configs** can be left out.
+Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the [sheet](#sheet) as PDF, the documentation, the lists, and a report of the checks. If something runs on your machines, it adds the plan as SVG and PDF and the list of services. The window lists what comes. Without **Names and labels** the sheet is left out. For racks it adds the drawing, the install packet, the rack lists and a list of the [rooms](rack-areas.md). If things stand on [floors](whereabouts.md), it adds a PDF of all floors, and the project file has only the part of each page that a floor shows. What is covered or hidden on that part can be brought back from the project file. **Starter configs** can be left out.
 
 > [!WARNING]
 > Anyone with the package can open everything in it. If your project has a password, only the project file in it stays protected. That one goes along as it is, with the whole page under each floor, also what you cropped away. The window says so before you save, and **Make a safe copy instead** is beside it.
@@ -178,7 +178,7 @@ If a file could not be saved, the message says why. NexMap never replaces a file
 
 ## Your logo on it
 
-If the project has a [logo](logo.md), it stands on every export that has a page or a picture. Switch **Logo** off to leave it out. NexMap remembers that. Without **Names and labels**, or without **Names** in a rack drawing, the logo is left out too.
+If the project has a [logo](logo.md), it stands on every export that has a page or a picture. Switch **Logo** off to leave it out. NexMap remembers that. Without names it is left out too.
 
 ## Your name on it
 

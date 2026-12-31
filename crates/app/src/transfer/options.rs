@@ -397,7 +397,7 @@ impl ExportWindow {
                 );
                 out.push(
                     quiet(
-                        "They say what the gear is, which a vendor may need. They also say which faults it has.",
+                        "And what is built in, such as disks. A vendor may need them. They also say which faults your gear has.",
                         cx,
                     )
                     .into_any_element(),
@@ -496,7 +496,9 @@ impl ExportWindow {
             return Some(switch.into_any_element());
         }
         let words = match self.choices.logo && !self.choices.labels {
-            true => "Names are off, so the diagram has no logo. The project file in the package keeps it.",
+            true => {
+                "Names are off, so the drawings have no logo. The documents and the project file in the package keep it."
+            }
             false => "The project file in the package keeps its logo.",
         };
         Some(div().flex().flex_col().gap_1().child(switch).child(quiet(words, cx)).into_any_element())
@@ -580,13 +582,17 @@ impl ExportWindow {
     /// The Sheet and Lifelines go by what there is, and not by which layers are in view. Whoever has
     /// hidden something from others has to know.
     fn hidden_gear(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let is_copy = self.choices.kind == Kind::SafeCopy;
         let count = match self.choices.kind {
+            Kind::SafeCopy => self.choices.hidden_in_copy(&self.design),
             Kind::Sheet => self.hidden_gear[0],
             Kind::Plan => self.hidden_gear[1],
             _ => 0,
         };
         let words = match count {
             0 => return None,
+            1 if is_copy => "1 device or zone on a hidden layer is in it too.".to_owned(),
+            n if is_copy => format!("{n} devices and zones on hidden layers are in it too."),
             1 => "1 device on a hidden layer is in it too.".to_owned(),
             n => format!("{n} devices on hidden layers are in it too."),
         };
@@ -1047,7 +1053,7 @@ impl ExportWindow {
                     .child(toggle("keep-floor-pictures", "Their pictures too", c.keep_floor_pictures, cx, choose))
                     .when(c.keep_floor_pictures, |el| el.child(remark(
                         Tone::Warning,
-                        "What is written on a plan can be read, such as a name or an address. Only the part that a floor shows goes along.",
+                        "What you can see on a plan can be read, such as a name in its title. Look at the pictures beside this. What is covered, or outside the floor, is not in them.",
                         cx,
                     ))))
                     .when(c.keep_floor_pictures && !c.leave_out.is_empty(), |el| {
@@ -1080,7 +1086,7 @@ impl ExportWindow {
             Sealed::Unread(why) => remark(Tone::Bad, why.clone(), cx).into_any_element(),
         });
         if !matches!(c.sealed, Sealed::Protected(_)) && self.has_pages() {
-            let words = "Of the page under a floor, only the part that is shown goes along.";
+            let words = "Of the page under a floor, only the part that is shown goes along. What is covered or hidden on the page can be brought back from the project file.";
             out.push(quiet(words, cx).into_any_element());
         }
     }

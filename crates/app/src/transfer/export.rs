@@ -724,6 +724,30 @@ impl ExportWindow {
         self.drawn.clone()
     }
 
+    /// Several pictures, one under the other. Those of before are let go of.
+    pub(super) fn small_pictures(
+        &mut self,
+        all: &[Shown],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let wants = |image: &Arc<Image>| all.iter().any(|shown| shown.image.id() == image.id());
+        self.decoded.extract_if(.., |image| !wants(image)).for_each(|image| image.remove_asset(cx));
+        let mut out = Vec::new();
+        for shown in all {
+            if !self.decoded.iter().any(|image| image.id() == shown.image.id()) {
+                self.decoded.push(shown.image.clone());
+            }
+            if let Some(ready) = shown.image.clone().use_render_image(window, cx) {
+                let wide = 560f32.min(420. * shown.width / shown.height.max(1.));
+                let own = img(ready).w(px(wide)).h(px(wide * shown.height / shown.width.max(1.)));
+                let edge = cx.theme().border;
+                out.push(div().border_1().border_color(edge).w(px(wide + 2.)).child(own).into_any_element());
+            }
+        }
+        out
+    }
+
     /// Gives back a function that changes one of the choices.
     pub(super) fn pick<T: 'static, F: Fn(&mut Choices, T) + Clone + 'static>(
         cx: &Context<Self>,

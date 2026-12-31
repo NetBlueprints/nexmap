@@ -2,7 +2,7 @@
 //! touches the interface, so all of it runs on another thread.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -35,7 +35,7 @@ use nexmap_export::{
 use nexmap_model::{Care, Document, Id, Logos, Projection, Service, Spot, SpotKind, to_json};
 use nexmap_plan::{
     colour::ColourBy,
-    redact::{Dropped, RedactOptions, Redacted, redact},
+    redact::{Dropped, RedactOptions, Redacted, Unknown, redact},
 };
 use nexmap_rack::{
     Fleet,
@@ -417,6 +417,9 @@ pub struct Choices {
     /// Columns that a list goes without.
     pub no_columns: Vec<Group>,
     pub keep_hardware: bool,
+    /// Words about gear that NexMap does not know and that go into a safe copy all the same, in
+    /// small letters.
+    pub keep_words: BTreeSet<String>,
     /// Kinds of things that are left out, for the exports that ask.
     pub leave_out: Kinds,
     /// The same for a floor. Few things on that is no reason for as few in a safe copy.
@@ -494,6 +497,7 @@ impl Default for Choices {
             },
             no_columns: Vec::new(),
             keep_hardware: true,
+            keep_words: BTreeSet::new(),
             leave_out: Kinds::new(),
             floor_leave_out: Kinds::new(),
             floor_racks: true,
@@ -819,6 +823,18 @@ impl Choices {
         }
     }
 
+    /// How many devices and zones on hidden layers a safe copy has: it is of the project, and not of what
+    /// one sees of it.
+    pub fn hidden_in_copy(&self, design: &Document) -> usize {
+        let hidden = layers::devices(design);
+        let devices = design.devices.iter().filter(|d| hidden.contains(&d.id));
+        let zones = design.objects.iter().filter(|o| {
+            let is_seen = design.layers.get(o.layer_id.as_str()).is_none_or(|l| l.visible);
+            !is_seen && matches!(o.content, nexmap_model::ObjectContent::Shape { .. })
+        });
+        devices.filter(|d| !self.leave_out.contains(kinds::kind_of(d))).count() + zones.count()
+    }
+
     /// How many devices of the project a list of one rack or room leaves out.
     pub fn outside(&self, design: &Document) -> usize {
         let is_list = matches!(
@@ -943,15 +959,17 @@ pub(super) fn racked(reach: &Reach) -> RackScope<'_> {
     }
 }
 
-/// The design without its identity. Of a page under a floor only what is shown goes along.
+/// The design without its identity. Of a page under a floor only pixels of what is shown go along.
 fn safe(design: &Document, choices: &Choices) -> Redacted {
     let pictures = choices.keep_floors && choices.keep_floor_pictures;
     let options = RedactOptions {
         keep_hardware: choices.keep_hardware,
+        known: super::known::makers_and_models(),
+        chosen: choices.keep_words.clone(),
         keep_floor_plans: choices.keep_floors,
         keep_floor_pictures: pictures,
     };
-    if pictures { redact(&crate::ground::only_shown(design), options) } else { redact(design, options) }
+    if pictures { redact(&crate::ground::afresh(design), options) } else { redact(design, options) }
 }
 
 /// Whether some floor shows only a part of its page.
@@ -970,10 +988,15 @@ fn floors_cut(design: &Document, choices: &Choices, floors: &[Id]) -> (Document,
     }
     let before: Vec<Id> =
         out.floor_plans.iter().filter(|p| p.picture.is_some()).map(|p| p.id.clone()).collect();
-    let out = crate::ground::only_shown(&out);
+    // A drawing in a file would still have what is covered on it, and a picture the colours that it has
+    // under its clear parts.
+    let out = crate::ground::flat(&out);
     let lost =
         before.iter().filter_map(|id| out.floor_plans.get(id.as_str()).filter(|p| p.picture.is_none()));
-    let lost = lost.map(|p| nexmap_ground::plans::told_apart(design, p));
+    let lost = lost.map(|p| match choices.labels {
+        true => nexmap_ground::plans::told_apart(design, p),
+        false => floors::title(design, p, &choices.floors()),
+    });
     let lost = lost.map(|name| {
         format!("The picture under {name} could not be cut to what is shown, so it is left out.")
     });
@@ -1115,6 +1138,12 @@ pub struct Shown {
 }
 
 impl Shown {
+    /// A picture of a design, small enough for a glance.
+    fn small(picture: &nexmap_model::Picture) -> Option<Self> {
+        let bytes = nexmap_picture::embedded(&picture.href)?;
+        Self::png(nexmap_picture::to_draw(&bytes, nexmap_picture::Use::Screen, 1_000_000).ok()?.to_png()?)
+    }
+
     fn png(bytes: Vec<u8>) -> Option<Self> {
         // A PNG says its size at a fixed place in its first block.
         let side = |at: usize| Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as f32);
@@ -1185,7 +1214,10 @@ pub enum View {
     SafeCopy {
         became: Vec<(SharedString, SharedString)>,
         dropped: Dropped,
+        unknown: Vec<Unknown>,
         devices: usize,
+        /// The pictures of floors as they go out.
+        pictures: Vec<Shown>,
     },
     Nothing(SharedString, SharedString),
 }
@@ -1468,7 +1500,13 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
                 let name = copy.names.get(&d.id)?;
                 Some((SharedString::from(display_name(d).to_owned()), name.clone().into()))
             });
-            View::SafeCopy { became: became.collect(), dropped: copy.dropped, devices: design.devices.len() }
+            View::SafeCopy {
+                became: became.collect(),
+                dropped: copy.dropped,
+                unknown: copy.unknown,
+                devices: design.devices.len(),
+                pictures: crate::ground::pictures(&copy.document).filter_map(|p| Shown::small(&p)).collect(),
+            }
         }
     })
 }
