@@ -12,7 +12,8 @@ use nexmap_running::{
 
 use super::*;
 
-const ALL_PLANNED: &str = "Everything here is planned. This is how it will be once it is built.";
+const ALL_PLANNED: &str =
+    "No device here is in use yet. This is how it will be once all that is planned is built.";
 
 /// Every sentence that the Plan has for a question.
 pub fn all_said(design: &Design, ask: &Ask) -> String {
@@ -96,7 +97,6 @@ fn differ(p: &Plan) -> Option<(String, String)> {
 }
 
 #[test]
-#[ignore = "waits for the rule about a design that is only planned"]
 fn all_planned_is_answered_as_all_in_use() {
     let mut wrong = 0;
     for (name, has) in groups() {
@@ -119,7 +119,6 @@ fn all_planned_is_answered_as_all_in_use() {
 /// The Sheet and the page say it of a design of which nothing of ours is there, and no file does once
 /// one device is.
 #[test]
-#[ignore = "waits for the rule about a design that is only planned"]
 fn it_is_said_that_all_is_planned() {
     let (mut dice, mut silent) = (Dice(seed()), std::collections::BTreeSet::new());
     for _ in 0..rounds(10) {
@@ -188,7 +187,6 @@ fn one_device_in_use_and_the_rest_planned() {
 /// Nothing in use, some of it out of use, and the services and the lines in any state: what is
 /// planned counts as built, and what is out of use does not.
 #[test]
-#[ignore = "waits for the rule about a design that is only planned"]
 fn nothing_in_use_and_some_of_it_out_of_use() {
     let any = [Status::Used, Status::Planned, Status::Out];
     let make = |p: &mut Plan, dice: &mut Dice| {
@@ -202,7 +200,6 @@ fn nothing_in_use_and_some_of_it_out_of_use() {
 
 /// No device of ours at all: the services say whether it is a plan.
 #[test]
-#[ignore = "waits for the rule about a design that is only planned"]
 fn only_services() {
     let make = |p: &mut Plan, dice: &mut Dice| {
         let lines = 1 + dice.roll(2);
