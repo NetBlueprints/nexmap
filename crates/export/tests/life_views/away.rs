@@ -8,6 +8,7 @@ use nexmap_running::plan::Is;
 /// With `copies` also those that have one place here and one out there.
 fn asked(p: &Plan, b: &Broken, copies: bool) -> Vec<(bool, Option<bool>)> {
     let design = Design::new(&document(p));
+    let p = &as_built(p);
     let Some(ask) = Ask::new(&design, &keys(b)) else { return Vec::new() };
     let worlds = [(true, true), (true, false), (false, true), (false, false)];
     let all = worlds.map(|(kind, lasts)| when(p, b, World::of(kind, lasts, false)));

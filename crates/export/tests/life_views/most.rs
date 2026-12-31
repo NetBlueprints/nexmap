@@ -37,6 +37,7 @@ fn right(p: &Plan, b: &Broken) -> (Line, Ends) {
 /// What differs, and how many lines there are.
 fn differs(p: &Plan) -> (usize, Vec<(String, String)>) {
     let design = Design::new(&document(p));
+    let p = &as_built(p);
     let weights = Weights::new(&design, &Default::default()).unwrap();
     let mut out = Vec::new();
     let mut list: Vec<(usize, Line)> = Vec::new();

@@ -1409,23 +1409,30 @@ fn long(dice: &mut Dice, has: Has) -> Plan {
     p
 }
 
-/// Whether nothing of ours is in use and something is planned. The app answers then as if all of it
-/// were there, which `planned` holds against the same design in use.
+/// Whether all of it is only a plan: no device of ours is in use, and one is planned. Where there is
+/// no device of ours, the services say it in the same way.
 fn is_all_planned(p: &Plan) -> bool {
-    let ours = || p.devs.iter().filter(|d| d.kind != DeviceType::Isp && !is_cloud(d));
-    ours().all(|d| d.status != Status::Used) && ours().any(|d| d.status == Status::Planned)
+    let is_ours = |d: &&Dev| d.kind != DeviceType::Isp && !is_cloud(d);
+    let mut own: Vec<Status> = p.devs.iter().filter(is_ours).map(|d| d.status).collect();
+    if own.is_empty() {
+        own = p.svcs.iter().map(|s| s.status).collect();
+    }
+    own.contains(&Status::Planned) && !own.contains(&Status::Used)
+}
+
+/// The design that is answered for: a plan is taken as built, with all that is planned in it. What
+/// is out of use stays that.
+fn as_built(p: &Plan) -> Plan {
+    let mut out = p.clone();
+    if is_all_planned(p) {
+        let all =
+            out.devs.iter_mut().map(|d| &mut d.status).chain(out.svcs.iter_mut().map(|s| &mut s.status));
+        all.filter(|s| **s == Status::Planned).for_each(|s| *s = Status::Used);
+    }
+    out
 }
 
 fn random(dice: &mut Dice, has: Has) -> Plan {
-    let mut p = made_up(dice, has);
-    if is_all_planned(&p) {
-        let ours = p.devs.iter_mut().find(|d| d.kind != DeviceType::Isp && !is_cloud(d));
-        ours.expect("one of ours").status = Status::Used;
-    }
-    p
-}
-
-fn made_up(dice: &mut Dice, has: Has) -> Plan {
     use DeviceType::*;
     if has.long {
         return long(dice, has);
@@ -1625,7 +1632,7 @@ fn made_up(dice: &mut Dice, has: Has) -> Plan {
 /// The smallest design that still has something wrong with it.
 fn smallest(p: &Plan, is_bad: &dyn Fn(&Plan) -> bool) -> Plan {
     let mut p = p.clone();
-    while let Some(next) = smaller(&p).into_iter().find(|q| !is_all_planned(q) && is_bad(q)) {
+    while let Some(next) = smaller(&p).into_iter().find(is_bad) {
         p = next;
     }
     p
@@ -1838,6 +1845,7 @@ fn wrong_parts(said: &Parts, own: &Parts) -> Option<&'static str> {
 /// All that differs: who, what the app says, and what is true.
 fn differ(p: &Plan, b: &Broken) -> Vec<(String, End, End)> {
     let design = Design::new(&document(p));
+    let p = &as_built(p);
     match app(p, &design, b) {
         Some(said) => against(p, b, &said, &truth(p, b)),
         None => Vec::new(),
@@ -1967,7 +1975,7 @@ fn compare(has: Has, rounds: usize, seed: u64) -> (usize, usize, usize, Kinds) {
                 entry.0 += 1;
                 if new {
                     let bad = |q: &Plan| -> Option<(Broken, String)> {
-                        if q.devs.is_empty() || is_all_planned(q) || has.placed && !is_placed(q) {
+                        if q.devs.is_empty() || has.placed && !is_placed(q) {
                             return None;
                         }
                         let mut same = Dice(5);
@@ -2759,6 +2767,7 @@ fn link(a: usize, b: usize) -> (usize, usize, bool, How) {
 /// One design with one question, checked against the calculation and told with the app's words.
 fn agrees(name: &str, p: &Plan, b: &Broken) {
     let document = document(p);
+    let p = &as_built(p);
     if let Ok(dir) = std::env::var("KEEP") {
         let text = serde_json::to_string(&document).unwrap_or_default();
         std::fs::write(format!("{dir}/{name}.json"), text).unwrap_or_else(|e| panic!("{e}"));

@@ -102,6 +102,7 @@ type Found = Vec<(String, String)>;
 
 fn beside(p: &Plan, rule: Rule) -> (usize, Found) {
     let doc = document(p);
+    let p = &as_built(p);
     let design = Design::new(&doc);
     let facts = Facts::read(&doc);
     let tolls = Tolls::new(&facts);

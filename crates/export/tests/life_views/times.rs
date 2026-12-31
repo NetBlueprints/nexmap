@@ -55,7 +55,21 @@ fn wrong_times(p: &Plan) -> Vec<(&'static str, String)> {
         .map(|said| ("a time that cannot be", said))
         .collect();
     let Some(ask) = Ask::new(&design, &[Key::Mains]) else { return out };
-    let Some(said) = advice(&design, &ask).filter(|a| a.contains("battery is empty")) else { return out };
+    let Some(said) = advice(&design, &ask) else { return out };
+    // A battery by its name has the time that is said of it everywhere else.
+    for own in said.split(". ").filter(|s| s.contains(" is empty after ")) {
+        let named = design.things.iter().position(|t| own.starts_with(&format!("{} is empty", t.name)));
+        let time = match named.and_then(|i| design.lasts(i)) {
+            Some(Lasts::For(m) | Lasts::AtMost(m)) => f64::from(m),
+            _ => continue,
+        };
+        if minutes_in(own).first().is_none_or(|m| (m - time).abs() > 15.) {
+            out.push(("another time than elsewhere", format!("{said} {time}")));
+        }
+    }
+    if !said.contains("The first battery is empty") {
+        return out;
+    }
     let ups = |i: &usize| matches!(design.things[*i].is, Is::Power(Some(_))) && !design.is_off(*i);
     let lasts: Vec<Lasts> = (0..design.things.len()).filter(ups).filter_map(|i| design.lasts(i)).collect();
     let known: Vec<f64> = lasts.iter().filter_map(|l| Some(f64::from(l.minutes()?))).collect();
@@ -99,6 +113,20 @@ fn no_time_that_nobody_knows_is_a_number() {
     assert!(kinds.is_empty());
 }
 
+/// The words of all that is exported, each by its name.
+pub fn files(p: &Plan) -> Vec<(&'static str, String)> {
+    let doc = document(p);
+    let all = [
+        ("the Sheet", onesheet::svg(&doc, &Default::default())),
+        ("the page", viewer::html(&doc, &Default::default())),
+        ("the plan", services::svg(&doc, &Default::default())),
+        ("the table", services::table(&doc)),
+        ("the documentation", document::markdown(&doc, Stamp::from("2026-01-02"))),
+    ];
+    let words = |bytes: &[u8]| words_of(bytes).split_whitespace().collect::<Vec<_>>().join(" ");
+    all.map(|(name, file)| (name, words(&file.bytes))).into()
+}
+
 /// The same in all that is exported.
 #[test]
 fn no_file_has_a_time_that_nobody_knows() {
@@ -106,17 +134,7 @@ fn no_file_has_a_time_that_nobody_knows() {
     let mut dice = Dice(seed());
     for _ in 0..rounds(12) {
         let p = random(&mut dice, has);
-        let doc = document(&p);
-        let options = onesheet::SheetOptions::default();
-        let files = [
-            ("the Sheet", onesheet::svg(&doc, &options)),
-            ("the page", viewer::html(&doc, &Default::default())),
-            ("the plan", services::svg(&doc, &Default::default())),
-            ("the table", services::table(&doc)),
-            ("the documentation", document::markdown(&doc, Stamp::from("2026-01-02"))),
-        ];
-        for (name, file) in files {
-            let words = words_of(&file.bytes);
+        for (name, words) in files(&p) {
             assert!(is_possible(&words), "{name}: {:?} {}", minutes_in(&words), tell(&p));
         }
     }

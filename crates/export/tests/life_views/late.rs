@@ -78,6 +78,7 @@ fn differ(p: &Plan) -> Found {
 
 fn told_of_power(p: &Plan) -> Found {
     let design = Design::new(&document(p));
+    let p = &as_built(p);
     let at = |design: &Design, d: usize| design.at(&Key::Device(id('d', d)));
     let mut out = Vec::new();
     for (d, dev) in p.devs.iter().enumerate() {
@@ -163,9 +164,6 @@ fn why_it_is_off_and_what_is_plugged_in() {
                 d.status = dice.pick(&[Status::Planned, Status::Out]);
             }
         }
-        if is_all_planned(&p) {
-            p.devs.iter_mut().for_each(|d| d.status = Status::Used);
-        }
         p
     };
     assert_eq!(all_kinds(&mut plans, &told_of_power), 0);
@@ -185,6 +183,7 @@ fn number_in(said: &str) -> usize {
 /// The numbers in the sentence beside the list, the lone ways out left out of both.
 fn sentence_and_list(p: &Plan) -> Found {
     let design = Design::new(&document(p));
+    let p = &as_built(p);
     let mut out = Found::new();
     for b in questions(p, &mut Dice(5)) {
         let Some(ask) = Ask::new(&design, &keys(&b)) else { continue };
@@ -218,9 +217,6 @@ fn the_numbers_in_the_sentence() {
             if dice.one_in(9) {
                 d.status = dice.pick(&[Status::Planned, Status::Out]);
             }
-        }
-        if is_all_planned(&p) {
-            p.devs.iter_mut().for_each(|d| d.status = Status::Used);
         }
         p
     };

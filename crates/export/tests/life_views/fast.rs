@@ -36,6 +36,7 @@ fn said(p: &Plan, b: &Broken) -> (String, Vec<String>) {
 /// Who goes on with less, beside a calculation.
 fn less(p: &Plan, b: &Broken) -> Vec<(String, bool, bool)> {
     let design = Design::new(&document(p));
+    let p = &as_built(p);
     let Some(ask) = Ask::new(&design, &keys(b)) else { return Vec::new() };
     let all = [(true, true), (true, false), (false, true), (false, false)]
         .map(|(kind, lasts)| when(p, b, World::of(kind, lasts, false)));

@@ -240,6 +240,7 @@ fn rooms_says_the_same_of_the_parts() {
 /// Something may be pulled out while a battery runs, which goes on with what it still holds.
 fn beside_the_truth(p: &Plan, dice: &mut Dice) -> (usize, Found) {
     let doc = document(p);
+    let p = &as_built(p);
     let net = Net::new(&doc);
     let calm = Tale::calm(&net);
     let dev = |d: usize| net.of(&id('d', d));

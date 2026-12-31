@@ -60,7 +60,11 @@ pub fn answers(p: &Plan) -> Vec<String> {
     let each = (0..net.nodes.len()).filter(gear).map(Mishap::Coffee);
     for mishap in each.chain([Mishap::Outage]) {
         let said = words(&net, &Tale::happen(&net, mishap, 0., &calm), 1.);
-        out.push(format!("Rooms, {mishap:?}: {} {}", said.what, said.then));
+        // Rooms names two UPS that give out at once in no fixed order.
+        let what = format!("{} {}", said.what, said.then).to_lowercase();
+        let mut what: Vec<_> = what.split(". ").map(|s| s.trim_end_matches('.')).collect();
+        what.sort_unstable();
+        out.push(format!("Rooms, {mishap:?}: {what:?}"));
     }
     let tolls = Tolls::new(&facts);
     out.extend(
@@ -112,54 +116,113 @@ fn all_planned_is_answered_as_all_in_use() {
     assert_eq!(wrong, 0);
 }
 
-/// It is said for a design of which nothing of ours is there, and never once one device is.
+/// The Sheet and the page say it of a design of which nothing of ours is there, and no file does once
+/// one device is.
 #[test]
 #[ignore = "waits for the rule about a design that is only planned"]
 fn it_is_said_that_all_is_planned() {
-    let mut dice = Dice(seed());
-    for _ in 0..rounds(150) {
+    let (mut dice, mut silent) = (Dice(seed()), std::collections::BTreeSet::new());
+    for _ in 0..rounds(10) {
         let mut p = with(&random(&mut dice, PLAIN), Status::Planned);
-        let ours: Vec<usize> = (0..p.devs.len())
-            .filter(|d| p.devs[*d].kind != DeviceType::Isp && !is_cloud(&p.devs[*d]))
-            .collect();
-        let is_said = |p: &Plan| answers(p).iter().any(|a| a.contains(ALL_PLANNED));
         // The line and the clouds may be there already.
-        for d in 0..p.devs.len() {
-            if !ours.contains(&d) && dice.one_in(2) {
-                p.devs[d].status = Status::Used;
+        for d in &mut p.devs {
+            if !is_ours(d) && dice.one_in(2) {
+                d.status = Status::Used;
             }
         }
-        assert!(ours.is_empty() || is_said(&p), "{}", tell(&p));
-        for d in ours {
-            p.devs[d].status = Status::Used;
-            assert!(!is_said(&p), "{}", tell(&p));
-            p.devs[d].status = Status::Planned;
+        let ours: Vec<usize> = (0..p.devs.len()).filter(|d| is_ours(&p.devs[*d])).collect();
+        if ours.is_empty() {
+            continue;
+        }
+        let said =
+            |p: &Plan| times::files(p).into_iter().map(|(name, words)| (name, words.contains(ALL_PLANNED)));
+        let answering = |name: &str| matches!(name, "the Sheet" | "the page");
+        silent.extend(said(&p).filter(|(name, is_said)| answering(name) && !is_said).map(|f| f.0));
+        p.devs[dice.pick(&ours)].status = Status::Used;
+        for (name, is_said) in said(&p) {
+            assert!(!is_said, "{name}: {}", tell(&p));
         }
     }
+    assert!(silent.is_empty(), "nothing about it in {silent:?}");
+}
+
+/// Some designs of every group, changed by `make`, against the calculation.
+fn against_the_calculation(make: &dyn Fn(&mut Plan, &mut Dice), usual: usize) {
+    let (mut dice, mut wrong, mut asked) = (Dice(seed()), Vec::new(), 0);
+    for (_, has) in groups() {
+        for _ in 0..rounds(usual) {
+            let mut p = random(&mut dice, Has { status: false, ..has });
+            make(&mut p, &mut dice);
+            for b in questions(&p, &mut Dice(5)) {
+                asked += 1;
+                wrong.extend(
+                    super::differ(&p, &b)
+                        .into_iter()
+                        .map(|f| format!("{f:?} with {:?}: {}", keys(&b), tell(&p))),
+                );
+            }
+        }
+    }
+    println!("== {asked} questions");
+    wrong.sort_by_key(String::len);
+    assert!(wrong.is_empty(), "{} differ, {}", wrong.len(), wrong[0]);
+}
+
+fn is_ours(d: &Dev) -> bool {
+    d.kind != DeviceType::Isp && !is_cloud(d)
 }
 
 /// One device in use and all else planned: what is planned keeps nothing going.
 #[test]
 fn one_device_in_use_and_the_rest_planned() {
-    let (mut dice, mut wrong) = (Dice(seed()), Vec::new());
-    for (_, has) in groups() {
-        for _ in 0..rounds(10) {
-            let mut p = with(&random(&mut dice, Has { status: false, ..has }), Status::Planned);
-            let ours = |d: &usize| p.devs[*d].kind != DeviceType::Isp && !is_cloud(&p.devs[*d]);
-            let ours: Vec<usize> = (0..p.devs.len()).filter(ours).collect();
-            if ours.is_empty() {
-                continue;
-            }
-            let one = dice.pick(&ours);
-            p.devs[one].status = Status::Used;
-            let design = Design::new(&document(&p));
-            for b in questions(&p, &mut Dice(5)) {
-                let Some(said) = app(&p, &design, &b) else { continue };
-                let found = against(&p, &b, &said, &truth(&p, &b));
-                wrong.extend(found.into_iter().map(|f| format!("{f:?} with {:?}: {}", keys(&b), tell(&p))));
-            }
+    let make = |p: &mut Plan, dice: &mut Dice| {
+        *p = with(p, Status::Planned);
+        let ours: Vec<usize> = (0..p.devs.len()).filter(|d| is_ours(&p.devs[*d])).collect();
+        if !ours.is_empty() {
+            p.devs[dice.pick(&ours)].status = Status::Used;
         }
-    }
-    wrong.sort_by_key(String::len);
-    assert!(wrong.is_empty(), "{} differ, {}", wrong.len(), wrong[0]);
+    };
+    against_the_calculation(&make, 10);
+}
+
+/// Nothing in use, some of it out of use, and the services and the lines in any state: what is
+/// planned counts as built, and what is out of use does not.
+#[test]
+#[ignore = "waits for the rule about a design that is only planned"]
+fn nothing_in_use_and_some_of_it_out_of_use() {
+    let any = [Status::Used, Status::Planned, Status::Out];
+    let make = |p: &mut Plan, dice: &mut Dice| {
+        for d in &mut p.devs {
+            d.status = if is_ours(d) { dice.pick(&any[1..]) } else { dice.pick(&any) };
+        }
+        p.svcs.iter_mut().for_each(|s| s.status = dice.pick(&any));
+    };
+    against_the_calculation(&make, 20);
+}
+
+/// No device of ours at all: the services say whether it is a plan.
+#[test]
+#[ignore = "waits for the rule about a design that is only planned"]
+fn only_services() {
+    let make = |p: &mut Plan, dice: &mut Dice| {
+        let lines = 1 + dice.roll(2);
+        p.devs = (0..lines)
+            .map(|_| own(dice.pick(&[DeviceType::Isp, DeviceType::Cloud, DeviceType::ManagedDb])))
+            .collect();
+        (p.links, p.plugs) = (Vec::new(), Vec::new());
+        let is_there = |t: &To| !matches!(t, To::Dev(d) if *d >= lines);
+        for s in &mut p.svcs {
+            s.status =
+                dice.pick(&[Status::Planned, Status::Planned, Status::Planned, Status::Out, Status::Used]);
+            s.hosts.retain(is_there);
+            s.data.retain(is_there);
+            s.guesses.retain(is_there);
+            s.needs.iter_mut().for_each(|n| n.any.retain(is_there));
+        }
+        for w in &mut p.who {
+            w.at.retain(|d| *d < lines);
+            w.needs.iter_mut().for_each(|n| n.any.retain(is_there));
+        }
+    };
+    against_the_calculation(&make, 40);
 }
