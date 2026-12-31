@@ -12,7 +12,7 @@ use nexmap_running::{
 use super::*;
 
 /// What only passes a line on.
-fn hands_on(kind: &DeviceType) -> bool {
+pub fn hands_on(kind: &DeviceType) -> bool {
     matches!(
         kind,
         Modem

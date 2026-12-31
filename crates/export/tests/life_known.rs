@@ -1304,7 +1304,8 @@ fn app(p: &Plan, design: &Design, b: &Broken) -> Option<Ends> {
     // With a second way and something that is not there, a network may count as one with a line or as
     // one without. Which word is right hangs on that, and when it happens does not.
     let own_way = |d: usize| second::has_own_way(&as_built(p), d);
-    let is_either = p.devs.iter().any(|d| d.status != Status::Used) && (0..p.devs.len()).any(own_way);
+    let is_either = p.devs.iter().any(|d| d.status != Status::Used)
+        && p.devs.iter().any(|d| second::hands_on(&d.kind) || d.kind == DeviceType::CellularRouter);
     let is_misplaced = |i: &usize| {
         if is_either {
             return false;
