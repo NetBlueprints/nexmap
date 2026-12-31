@@ -757,7 +757,11 @@ fn a_safe_copy_leaves_out_the_kinds_that_were_chosen(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| v.set(cx, |c| c.keep_floors = true));
     settle(cx);
     assert!(cx.debug_bounds("show-Printer").is_none() && cx.debug_bounds("kinds-left-out").is_none());
+    // They are not left out by themselves, and that is said under their switch.
+    let (own, said) = (cx.debug_bounds("show-Cameras").unwrap(), cx.debug_bounds("cameras-stay").unwrap());
+    assert!(own.top() < said.top() && said.top() < cx.debug_bounds("export-more-kinds").unwrap().top());
     button(cx, "show-Cameras");
+    assert!(cx.debug_bounds("cameras-stay").is_none());
     assert!(cx.debug_bounds("kinds-left-out").is_some());
     button(cx, "export-more-kinds");
     button(cx, "show-Printer");

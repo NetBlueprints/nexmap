@@ -168,7 +168,7 @@ And this is new:
   somebody such a file from an older version, it is in it. **Rack-only gear** leaves such gear off the diagram of a package
   now, as it says.
 - **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
-  cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
+  cables and the floors, and the window says how many. As long as cameras are in it, it says that too. It also changes the last number of each address now, which stayed
   before (in a small range one can still come out the same), and lists the notes that it leaves out. The next copy of the
   same project leaves out the same kinds, and says so.
 - **The handoff package and the documentation say what goes along**: your notes, how many cameras, and the floor plans.

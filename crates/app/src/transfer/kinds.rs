@@ -11,11 +11,12 @@ use nexmap_model::Device;
 use nexmap_rack::kinds::{among, cameras};
 
 use super::{
-    bits::{quiet, toggle},
+    bits::{quiet, remark, toggle},
     export::ExportWindow,
     formats::Kind,
     save::count,
 };
+use crate::ui::Tone;
 
 /// So many kinds are all in sight.
 const FEW: usize = 6;
@@ -49,6 +50,10 @@ impl ExportWindow {
             || kinds.iter().any(|(kind, _)| kind != cameras() && left.contains(kind));
         let (near, more): (Vec<_>, Vec<_>) =
             kinds.into_iter().partition(|(kind, _)| all || kind == cameras());
+        // The cameras that go along, and where their switch is.
+        let at = near.iter().position(|(kind, _)| kind == cameras()).unwrap_or_default();
+        let watching = near.get(at).filter(|(kind, _)| kind == cameras() && !left.contains(kind));
+        let watching = watching.map_or(0, |(_, n)| *n);
         let switch = |(kind, n): (String, usize)| {
             let name = if kind == cameras() { "Cameras" } else { kind.as_str() }.to_owned();
             let on = !left.contains(&kind);
@@ -62,12 +67,26 @@ impl ExportWindow {
             toggle(format!("show-{name}"), format!("{name} ({n})"), on, cx, choose)
         };
         let label = if near.is_empty() { "Choose kinds" } else { "More kinds" };
+        // Whoever makes a safe copy because of the cameras is not to think that it leaves them out by itself.
+        let stay = (self.choices.kind == Kind::SafeCopy).then_some(watching).filter(|n| *n > 0).map(|n| {
+            div().debug_selector(|| "cameras-stay".into()).child(remark(
+                Tone::Warning,
+                count(n, "camera is still in it.", "cameras are still in it."),
+                cx,
+            ))
+        });
+        let mut switches: Vec<AnyElement> =
+            near.into_iter().map(|own| switch(own).into_any_element()).collect();
+        if let Some(stay) = stay {
+            // Right under its own switch.
+            switches.insert(at + 1, stay.into_any_element());
+        }
         let own = div()
             .debug_selector(|| "export-kinds".into())
             .flex()
             .flex_col()
             .gap_1p5()
-            .children(near.into_iter().map(switch))
+            .children(switches)
             .when(!more.is_empty(), |el| {
                 el.child(
                     div().flex().child(
