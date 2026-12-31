@@ -142,7 +142,7 @@ fn main() -> io::Result<()> {
     let mut doc = office();
     fs::write(dir.join("floor.nexmap"), to_json(&doc).unwrap())?;
     let plan = in_order(&doc)[0].id.clone();
-    let filled = placing::put_all(&mut doc, &plan, &"meeting".into(), &size).unwrap();
+    let filled = placing::put_all(&mut doc, &plan, &"meeting".into(), &|what| size(what).into()).unwrap();
     println!("{} placed in the meeting room, {} left", filled.spots.len(), filled.left);
     fs::write(dir.join("floor-light.svg"), draw(&doc, in_order(&doc)[0], Theme::Light))?;
     fs::write(dir.join("floor-dark.svg"), draw(&doc, in_order(&doc)[0], Theme::Dark))?;

@@ -61,6 +61,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
   before open frames.
 - **Put a switch into a cabinet right on the plan**: choose the rack and **Put something in it**. What waits for a rack in your
   project is on top, then every kind of gear, and **Another** puts in one more.
+- **Put all of this room here** keeps things off the walls and leaves room for their names and for that of the room, also on
+  a small screen and on paper.
 - **Names keep off what is printed on the plan**, such as room numbers, while there is room beside it. In exported floors too.
 - **A wall that leans is noticed as you set the scale**, and one button straightens the floor.
 - **Drawing a room says what to click next**, also after the first corner.

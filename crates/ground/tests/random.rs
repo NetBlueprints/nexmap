@@ -110,7 +110,7 @@ fn work(d: &mut Document, dice: &mut Dice) {
         23 => placing::take_away(d, &spots),
         24 => {
             let size = dice.number();
-            let _ = placing::put_all(d, &plan, &place, &|_| size);
+            let _ = placing::put_all(d, &plan, &place, &|_| size.into());
         }
         25 if d.devices.len() < 60 => drop(clone::duplicate(d, &HashSet::from([device]), Point::default())),
         26 if d.devices.len() > 8 => d.remove_devices(&HashSet::from([device])),

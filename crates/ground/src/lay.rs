@@ -111,6 +111,15 @@ pub fn natural(plan: &FloorPlan) -> f64 {
     }
 }
 
+/// How much room something takes at a size, with its name under it: `side` is how wide it is in
+/// units, before it is drawn as large as can be seen. How wide the words are is only reckoned.
+pub fn body(side: f64, name: &str, scale: f64) -> placing::Body {
+    const LETTER: f64 = 5.3;
+    let wide = (name.chars().count() as f64 * LETTER + 8.).min(WIDEST);
+    let side = side.max(PICTURE.start() / scale);
+    placing::Body { side, name: (wide / scale, (Words::Thing.height() + 4.) / scale) }
+}
+
 /// How wide a device would be drawn at a size, if it had the plan to itself.
 pub fn picture(plan: &FloorPlan, scale: f64) -> f64 {
     (natural(plan) * scale).clamp(*PICTURE.start(), *PICTURE.end())

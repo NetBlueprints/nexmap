@@ -341,6 +341,49 @@ pub fn not_placed(doc: &Document, plan: Option<&Id>, room: Option<&Id>) -> Vec<W
     all.into_iter().map(|(_, waiting)| waiting).collect()
 }
 
+/// How much room something takes on a plan, in its units: as wide as it is drawn, and its name under
+/// it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Body {
+    pub side: f64,
+    /// Width and height of the name.
+    pub name: (f64, f64),
+}
+
+impl From<f64> for Body {
+    fn from(side: f64) -> Self {
+        Self { side, name: (0., 0.) }
+    }
+}
+
+impl Body {
+    /// Sizes that make no sense are one unit, and a name of such a size is none.
+    fn sound(self) -> Self {
+        let is = |n: f64| n.is_finite() && n > 0.;
+        let (wide, high) = self.name;
+        Self {
+            side: if is(self.side) { self.side } else { 1. },
+            name: if is(wide) && is(high) { self.name } else { (0., 0.) },
+        }
+    }
+
+    /// The same with less room across for its name, or with none for it, where there is not enough.
+    fn with(self, name: Option<f64>) -> Self {
+        let (wide, high) = self.name;
+        Self { name: name.map_or((0., 0.), |part| (wide * part, high)), ..self }
+    }
+
+    /// How far it reaches to each side, up and down from where it stands.
+    fn reach(self) -> (f64, f64, f64) {
+        (self.side.max(self.name.0) / 2., self.side / 2., self.side / 2. + self.name.1)
+    }
+
+    fn at(self, p: Point) -> Rect {
+        let (aside, up, down) = self.reach();
+        Rect { x: p.x - aside, y: p.y - up, width: aside * 2., height: up + down }
+    }
+}
+
 /// What came of [`put_all`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Filled {
@@ -352,13 +395,13 @@ pub struct Filled {
 }
 
 /// Puts everything that belongs to a room and is not placed yet into its outlines on a plan:
-/// in rows, racks first, inside the walls, and clear of each other and of what is there.
-/// `size` is how large something is drawn, in units of the plan.
+/// in rows, racks first, inside the walls, and clear of each other and of what is there, with
+/// their names where there is room for them.
 pub fn put_all(
     doc: &mut Document,
     plan: &Id,
     room: &Id,
-    size: &dyn Fn(&SpotThing) -> f64,
+    size: &dyn Fn(&SpotThing) -> Body,
 ) -> Result<Filled, Refusal> {
     if !doc.floor_plans.contains(plan.as_str()) {
         return Err(Refusal::NoPlan);
@@ -381,32 +424,40 @@ pub fn put_all(
         let key = |w: &Waiting| (w.what.kind == SpotKind::Device, w.kind.clone());
         key(a).cmp(&key(b)).then_with(|| natural_cmp(&a.name, &b.name))
     });
-    let side = |what: &SpotThing| Some(size(what)).filter(|n| n.is_finite() && *n > 0.).unwrap_or(1.);
-    let sized: Vec<(SpotThing, f64)> = waiting.into_iter().map(|w| (w.what.clone(), side(&w.what))).collect();
-    let there: Vec<Rect> = doc
+    let sized: Vec<(SpotThing, Body)> =
+        waiting.into_iter().map(|w| (w.what.clone(), size(&w.what).sound())).collect();
+    let there: Vec<(Point, Body)> = doc
         .spots
         .iter()
         .filter(|s| s.floor_plan_id == *plan && doc.is_standing(s))
-        .map(|s| square(s.at(), side(&s.what)))
+        .map(|s| (s.at(), size(&s.what).sound()))
         .collect();
     let mut best: Vec<Option<Point>> = Vec::new();
     let mut most = None;
+    // Where there is room enough, the top is left to the name of the room.
+    let largest = sized.iter().map(|(_, body)| body.side).fold(0., f64::max);
+    let line = sized.iter().map(|(_, body)| body.name.1).fold(0., f64::max);
+    let top = (largest * 0.9).max(line * 1.8);
     // As much air as there is room for. The last try is no grid any more: a quarter of a thing
     // at a time, which finds the gaps between what is there.
-    // Where there is room enough, the top is left to the name of the room.
-    let largest = sized.iter().map(|(_, side)| *side).fold(0., f64::max);
-    let name = outlines[0].bounds().map(|b| Rect { height: (largest * 0.9).min(b.height), ..b });
-    let below: Vec<Rect> = there.iter().copied().chain(name).collect();
-    let tries = [(2., &below), (1., &below), (0.6, &below)];
-    let others = [1., 0.6, 0.3, 0.1, 0., -0.75].map(|air| (air, &there));
-    for (air, there) in tries.into_iter().chain(others) {
-        let tried = rows(&outlines, there, &sized, air);
-        let count = tried.iter().flatten().count();
-        if most.is_none_or(|m| count > m) {
-            (best, most) = (tried, Some(count));
-        }
-        if count == sized.len() {
-            break;
+    let airs = [2., 1., 0.6, 0.3, 0.1, 0., -0.75];
+    // Under the name of the room, with their own names, and off the walls, if that can be. With half
+    // the room across, names beside each other can still go under one thing and over the next.
+    let ways =
+        [(top, Some(1.), 0.3), (top, Some(0.5), 0.3), (0., Some(0.5), 0.3), (0., None, 0.3), (0., None, 0.)];
+    'found: for (top, name, off_wall) in ways {
+        let things: Vec<Body> = sized.iter().map(|(_, body)| body.with(name)).collect();
+        let taken: Vec<Rect> = there.iter().map(|(at, body)| body.with(name).at(*at)).collect();
+        // Without a grid names would lie anywhere.
+        for air in airs.into_iter().filter(|air| *air >= 0. || name.is_none()) {
+            let tried = rows(&outlines, taken.clone(), &things, Gaps { top, air, off_wall });
+            let count = tried.iter().flatten().count();
+            if most.is_none_or(|m| count > m) {
+                (best, most) = (tried, Some(count));
+            }
+            if count == things.len() {
+                break 'found;
+            }
         }
     }
     let mut filled = Filled::default();
@@ -425,58 +476,70 @@ pub fn put_all(
     Ok(filled)
 }
 
-fn square(middle: Point, side: f64) -> Rect {
-    Rect { x: middle.x - side / 2., y: middle.y - side / 2., width: side, height: side }
-}
-
 /// Places looked at in one room at most.
 const MOST_PLACES: f64 = 40_000.;
+
+/// What is left free: at the top of the first outline, and between things and to the walls, in parts
+/// of their size.
+#[derive(Clone, Copy)]
+struct Gaps {
+    top: f64,
+    air: f64,
+    off_wall: f64,
+}
 
 /// Finds each its place in rows from the top left, or none.
 fn rows(
     outlines: &[&RoomOutline],
-    there: &[Rect],
-    things: &[(SpotThing, f64)],
-    air: f64,
+    mut taken: Vec<Rect>,
+    things: &[Body],
+    Gaps { top, air, off_wall }: Gaps,
 ) -> Vec<Option<Point>> {
-    let mut taken: Vec<Rect> = there.to_vec();
     let mut out: Vec<Option<Point>> = vec![None; things.len()];
-    for outline in outlines {
-        let Some(b) = outline.bounds() else { continue };
+    for (n, outline) in outlines.iter().enumerate() {
+        let Some(mut b) = outline.bounds() else { continue };
+        if n == 0 {
+            (b.y, b.height) = (b.y + top, b.height - top);
+        }
         let mut next = 0;
         while next < things.len() {
-            // All of one size that follow each other share their rows.
-            let side = things[next].1;
-            let same = things[next..].iter().take_while(|t| t.1 == side).count();
+            // All of one size that follow each other share their rows, as wide as the longest name.
+            let side = things[next].side;
+            let same = things[next..].iter().take_while(|t| t.side == side).count();
             let group = next..next + same;
             next += same;
+            let widest =
+                |a: Body, b: &Body| Body { side, name: (a.name.0.max(b.name.0), a.name.1.max(b.name.1)) };
+            let cell = things[group.clone()].iter().fold(Body::from(side), widest);
             let mut waiting = group.filter(|i| out[*i].is_none()).collect::<Vec<_>>().into_iter().peekable();
-            if waiting.peek().is_none() || side > b.width || side > b.height {
+            let (aside, up, down) = cell.reach();
+            let wall = side * off_wall;
+            let (wide, high) = (aside * 2., up + down);
+            let (across, along) = (b.width - wall * 2., b.height - wall * 2.);
+            if waiting.peek().is_none() || wide > across || high > along {
                 continue;
             }
-            let mut step = side * (1. + air);
-            let many = (b.width / step) * (b.height / step);
+            let step = |long: f64| if air < 0. { side * (1. + air) } else { long + side * air };
+            let mut step = (step(wide), step(high));
+            let many = (across / step.0) * (along / step.1);
             if many > MOST_PLACES {
-                step *= (many / MOST_PLACES).sqrt();
+                let more = (many / MOST_PLACES).sqrt();
+                step = (step.0 * more, step.1 * more);
             }
-            let count = |long: f64| ((long - side) / step + 1e-9).floor() as usize + 1;
+            let count = |long: f64, own: f64, step: f64| ((long - own) / step + 1e-9).floor() as usize + 1;
             // What is left over goes to both sides.
-            let start = |from: f64, long: f64, n: usize| from + (long - (n - 1) as f64 * step) / 2.;
-            let (columns, lines) = (count(b.width), count(b.height));
-            let (left, top) = (start(b.x, b.width, columns), start(b.y, b.height, lines));
+            let start = |long: f64, own: f64, n: usize, step: f64| (long - own - (n - 1) as f64 * step) / 2.;
+            let (columns, lines) = (count(across, wide, step.0), count(along, high, step.1));
+            let left = b.x + wall + aside + start(across, wide, columns, step.0);
+            let first = b.y + wall + up + start(along, high, lines, step.1);
             'places: for line in 0..lines {
                 for column in 0..columns {
                     let Some(thing) = waiting.peek().copied() else { break 'places };
-                    let at = Point { x: left + column as f64 * step, y: top + line as f64 * step };
-                    let own = square(at, side);
+                    let at = Point { x: left + column as f64 * step.0, y: first + line as f64 * step.1 };
                     // Two that only touch are beside each other.
-                    let bare = Rect {
-                        x: own.x + side * 0.005,
-                        y: own.y + side * 0.005,
-                        width: side * 0.99,
-                        height: side * 0.99,
-                    };
-                    if shape::holds(outline, bare) && !taken.iter().any(|t| t.intersects(&bare)) {
+                    let bare = grown(cell.at(at), -side * 0.005);
+                    if shape::holds(outline, grown(bare, wall)) && !taken.iter().any(|t| t.intersects(&bare))
+                    {
                         taken.push(bare);
                         out[thing] = Some(at);
                         waiting.next();
@@ -486,6 +549,10 @@ fn rows(
         }
     }
     out
+}
+
+fn grown(r: Rect, by: f64) -> Rect {
+    Rect { x: r.x - by, y: r.y - by, width: r.width + by * 2., height: r.height + by * 2. }
 }
 
 /// Where a thing is to be found.

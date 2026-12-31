@@ -437,7 +437,7 @@ fn what_comes_after_its_room_needs_no_question() {
     assert_eq!(put.offer, Offer::Nothing);
     assert_eq!(doc.devices.get("desk-1").unwrap().location_id, Some(room.clone()));
     // And the rest of the room is known to belong there without having been put anywhere.
-    let filled = placing::put_all(&mut doc, &plan, &room, &|_| 40.).unwrap();
+    let filled = placing::put_all(&mut doc, &plan, &room, &|_| 40f64.into()).unwrap();
     assert_eq!(filled.spots.len(), 1);
     assert_eq!(doc.spots.get(filled.spots[0].as_str()).unwrap().what, dev("desk-2"));
     // Two rooms of one name: it is the one it stands in.
@@ -525,7 +525,8 @@ fn all_of_a_room_is_put_in_it_in_rows_and_on_top_of_nothing() {
     }
     doc.racks.insert(Rack { id: "new".into(), location_id: Some(room.clone()), ..Rack::new("Rack 9", 12) });
     let size = |what: &SpotThing| if what.kind == SpotKind::Rack { 100. } else { 70. };
-    let filled = placing::put_all(&mut doc, &plan, &room, &size).unwrap();
+    let body = |what: &SpotThing| placing::Body::from(size(what));
+    let filled = placing::put_all(&mut doc, &plan, &room, &body).unwrap();
     assert_eq!((filled.spots.len(), filled.left), (61, 0));
     let outline = doc.room_outlines.get("outline-office").unwrap();
     let all: Vec<(Point, f64)> = doc.spots.iter().map(|s| (s.at(), size(&s.what))).collect();
@@ -538,17 +539,48 @@ fn all_of_a_room_is_put_in_it_in_rows_and_on_top_of_nothing() {
         assert_eq!(placing::offer(&doc, &spot.what, &plan, spot.at()), Offer::Nothing);
     }
     // Once more there is nothing left to do.
-    assert_eq!(placing::put_all(&mut doc, &plan, &room, &size).unwrap(), Default::default());
+    assert_eq!(placing::put_all(&mut doc, &plan, &room, &body).unwrap(), Default::default());
 
     // What does not fit is said, and stays in the list.
     let mut doc = office();
-    let filled = placing::put_all(&mut doc, &plan, &"meeting".into(), &|_| 220.).unwrap();
+    let filled = placing::put_all(&mut doc, &plan, &"meeting".into(), &|_| 220f64.into()).unwrap();
     assert_eq!((filled.spots.len(), filled.left), (3, 1));
-    let missing = placing::put_all(&mut doc, &plan, &"archive".into(), &size);
+    let missing = placing::put_all(&mut doc, &plan, &"archive".into(), &body);
     assert_eq!(missing, Err(Refusal::NoOutline));
     // Sizes that make no sense do not stop it.
     for size in [0., f64::NAN, 1e-9, -4., f64::INFINITY] {
-        placing::put_all(&mut doc.clone(), &plan, &"meeting".into(), &|_| size).unwrap();
+        placing::put_all(&mut doc.clone(), &plan, &"meeting".into(), &|_| size.into()).unwrap();
+    }
+}
+
+/// On a small screen the names take more room than the things.
+#[test]
+fn all_of_a_room_stands_off_its_walls_with_room_for_every_name() {
+    let mut doc = office();
+    let (plan, room) = (Id::from("plan"), Id::from("meeting"));
+    let outline = doc.room_outlines.get("outline-meeting").unwrap().clone();
+    let bounds = outline.bounds().unwrap();
+    // Two of these names are half as wide as the room.
+    let body = placing::Body { side: bounds.width / 12., name: (bounds.width / 2.6, bounds.height / 20.) };
+    let filled = placing::put_all(&mut doc, &plan, &room, &|_| body).unwrap();
+    assert_eq!((filled.spots.len(), filled.left), (4, 0));
+    let own: Vec<Rect> = filled
+        .spots
+        .iter()
+        .map(|id| {
+            let at = doc.spots.get(id.as_str()).unwrap().at();
+            let wide = body.name.0;
+            let height = body.side + body.name.1;
+            Rect { x: at.x - wide / 2., y: at.y - body.side / 2., width: wide, height }
+        })
+        .collect();
+    let wall = body.side * 0.25;
+    for (i, a) in own.iter().enumerate() {
+        let round =
+            Rect { x: a.x - wall, y: a.y - wall, width: a.width + wall * 2., height: a.height + wall * 2. };
+        assert!(nexmap_ground::shape::holds(&outline, round), "{round:?} in {bounds:?}");
+        let inner = Rect { x: a.x + 1., y: a.y + 1., width: a.width - 2., height: a.height - 2. };
+        assert!(own[..i].iter().all(|b| !b.intersects(&inner)), "{own:?}");
     }
 }
 

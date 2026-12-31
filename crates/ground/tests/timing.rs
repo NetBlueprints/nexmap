@@ -109,7 +109,7 @@ fn a_floor_answers_at_once() {
     time("the same, nothing placed", 50, |_| placing::not_placed(&bare, Some(&plan), None));
     time("all of one room put in it", 50, |i| {
         let mut own = bare.clone();
-        placing::put_all(&mut own, &plan, &format!("room-2-{i}").into(), &|_| 60.).unwrap()
+        placing::put_all(&mut own, &plan, &format!("room-2-{i}").into(), &|_| 60f64.into()).unwrap()
     });
     time("search, many found", 50, |_| find::find(&doc, "device", Some(&plan)));
     time("search, one found", 50, |_| find::find(&doc, "device 1999", Some(&plan)));

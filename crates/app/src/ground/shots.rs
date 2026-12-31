@@ -149,9 +149,33 @@ fn unscaled() -> Document {
     doc
 }
 
+/// A room of which nothing is placed yet.
+fn waiting() -> Document {
+    let mut doc = samples::office();
+    let here: Vec<Id> = doc
+        .devices
+        .iter()
+        .filter(|d| d.location_id == Some("reception".into()))
+        .map(|d| d.id.clone())
+        .collect();
+    doc.spots.retain(|s| !here.contains(&s.what.id));
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    for (n, kind) in [DeviceType::Camera, DeviceType::Printer].into_iter().enumerate() {
+        let name = ["Entrance", "Welcome printer"][n].to_owned();
+        let place = Some("reception".into());
+        doc.devices.insert(Device { name, location_id: place, ..Device::new(kind, 0., 0., layer.clone()) });
+    }
+    doc
+}
+
 fn choose(floors: &mut Floors, thing: &str, cx: &mut Context<Floors>) {
     let spot = floors.doc.spots.iter().find(|s| s.what.id.as_str() == thing).map(|s| s.id.clone());
     floors.choose(spot.into_iter().collect(), cx);
+}
+
+fn put_reception(floors: &mut Floors, _: &mut Window, cx: &mut Context<Floors>) {
+    floors.choose_room(Some("outline-reception".into()), cx);
+    floors.put_all(cx);
 }
 
 fn draw(floors: &mut Floors, corners: &[(f64, f64)], to: Option<(f64, f64)>, cx: &mut Context<Floors>) {
@@ -235,6 +259,8 @@ pub fn shots() -> Vec<Shot> {
             f.choose_room(Some("outline-meeting".into()), cx);
             f.put_all(cx);
         }),
+        ("09-put-all-small", waiting, SMALL, put_reception),
+        ("09-put-all-page", waiting, GUIDE, put_reception),
         ("10-offer", office, WIDE, |f, _, cx| {
             f.put(&SpotThing::device("spare".into()), Place { x: 1680., y: 900. }, cx);
         }),

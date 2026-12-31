@@ -52,6 +52,8 @@ use crate::{
 /// How far down the card for the scale reaches once it asks for the length. It is given that much
 /// from the start, or the other end of a wall would go off as somebody aims at it.
 const SCALE_CARD: f32 = 160.;
+/// How wide or high a floor is on the smallest page it is printed on, in points.
+const PAGE: f64 = 700.;
 
 /// What this asks of the window.
 #[derive(Clone, Debug, PartialEq)]
@@ -1041,7 +1043,10 @@ impl Floors {
             return self.refuse("Choose a drawn room with a name first.", cx);
         };
         let doc = self.doc.clone();
-        let size = |what: &SpotThing| self.body(what);
+        // As the whole floor is seen, and on a window no larger than a page, so that names and walls
+        // are clear on paper and on a smaller screen too.
+        let scale = self.open_plan().map_or(1., |p| self.fitted().scale.min(PAGE / p.width.max(p.height)));
+        let size = |what: &SpotThing| lay::body(self.body(what), &placing::name(&doc, what), scale);
         let mut tried = (*doc).clone();
         let filled = placing::put_all(&mut tried, &plan, &room, &size);
         let name = self.place_name(&room);
