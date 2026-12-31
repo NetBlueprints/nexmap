@@ -317,11 +317,14 @@ fn beside_the_truth(p: &Plan, dice: &mut Dice) -> (usize, Found) {
             .for_each(|i| row("service", i, net.of_service(&id('s', i)), own.svc[i]));
         (0..p.who.len()).for_each(|i| row("person", i, person(i), own.who[i]));
         // Cut off, without internet, or not known, for what goes on.
+        let exits = strays::exits(p);
         for (i, node) in (0..p.devs.len()).filter(is_there).filter_map(|i| Some((i, dev(i)?))) {
             if p.devs[i].kind == DeviceType::Ups || word(own.dev[i]) != "goes on" {
                 continue;
             }
             let right = match (own.offline[i], own.cut[i]) {
+                // A way out that is left alone, or may be, is still there, and not cut off.
+                _ if exits[i] => Word::Nothing,
                 (Some(true), _) => Word::Offline,
                 (Some(false), _) => Word::CutOff,
                 (_, End::NotKnown) => Word::Perhaps,
@@ -412,7 +415,6 @@ fn rooms_says_what_is_right() {
 /// The smallest: a UPS that is only planned, a UPS of 333 Wh with its cord in that one, and a server
 /// of 10 W on it. In a power cut the server stops after 1998 minutes, and Rooms never says so.
 #[test]
-#[ignore = "the battery of a UPS that hangs on a planned one never runs down (course in tale.rs)"]
 fn rooms_counts_down_behind_a_planned_ups() {
     compare_rooms(true);
 }

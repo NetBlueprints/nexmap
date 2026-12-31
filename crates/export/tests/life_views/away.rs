@@ -77,7 +77,6 @@ fn where_nobody_here_reaches_it_that_is_said() {
 }
 
 #[test]
-#[ignore = "said of what somebody here still reaches (away in plan/ask.rs never asks who does)"]
 fn nobody_here_reaches_it_is_said_only_where_it_is_so() {
     compare_away(false);
 }
@@ -113,7 +112,6 @@ fn a_service_at_a_provider_is_out_of_reach_without_the_line() {
 /// It says "s0 moves to d2." and "s0 runs, but nobody here reaches it." of the same moment, and
 /// that whoever needs it goes on.
 #[test]
-#[ignore = "said of a service that has a copy here (away in plan/ask.rs takes only its first place)"]
 fn a_service_with_a_copy_here_is_reached() {
     let (notes, end) = by_hand(&[To::Net, To::Dev(2)], Broken { net: true, ..Broken::default() });
     assert_eq!((notes, end), (vec!["s0 moves to d2.".to_string()], End::GoesOn));

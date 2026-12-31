@@ -3,11 +3,13 @@
 //! This is reachability over the drawn graph, not routing. A device is isolated
 //! when it could reach an exit before the failure and can reach none after it.
 //! Measuring against every exit is what lets redundant uplinks read as resilient.
+//! What stands at a provider runs on whatever fails here, so losing the exits does not isolate it.
 
 use std::collections::{HashMap, HashSet};
 
 use nexmap_engine::{
     graph::{Edge, Graph},
+    health::is_at_provider,
     topology::display_name,
 };
 use nexmap_model::{Document, Id};
@@ -35,7 +37,7 @@ pub struct Blast {
     pub isolated: HashSet<Id>,
     /// Devices that had no path even before it, so they are not counted as lost.
     pub already_cut_off: HashSet<Id>,
-    /// Devices that still have a path.
+    /// Devices that still have a path, and what runs on at a provider without one.
     pub survived: HashSet<Id>,
     /// Links with a failed or isolated end.
     pub dead_links: HashSet<Id>,
@@ -85,6 +87,8 @@ pub struct StressTest {
     /// Gear that is only in a rack and has no link. It is not on the diagram, so the diagram
     /// has nothing to say about it.
     only_racked: HashSet<Id>,
+    /// What stands at a provider.
+    theirs: Vec<bool>,
 }
 
 impl StressTest {
@@ -118,6 +122,7 @@ impl StressTest {
             neighbours,
             exits,
             parts,
+            theirs: graph.devices().iter().map(|d| is_at_provider(&d.device_type)).collect(),
         }
     }
 
@@ -205,7 +210,10 @@ impl StressTest {
             _ => destinations.clone(),
         };
         let after = self.walk_without(joined, &left, &down);
-        let isolated = |i: usize| !down[i] && before.hops[i].is_some() && after.hops[i].is_none();
+        // Asked for the way to one device, it is about what is at a provider too.
+        let counts = |i: usize| chosen.is_some() || !self.theirs[i];
+        let isolated =
+            |i: usize| !down[i] && before.hops[i].is_some() && after.hops[i].is_none() && counts(i);
         let dead = |i: usize| down[i] || isolated(i);
 
         let mut blast = Blast {
@@ -221,7 +229,7 @@ impl StressTest {
                     continue;
                 }
                 &mut blast.already_cut_off
-            } else if after.hops[i].is_none() {
+            } else if isolated(i) {
                 &mut blast.isolated
             } else {
                 &mut blast.survived
@@ -261,6 +269,7 @@ impl StressTest {
         sizes: &[usize],
         down: &[bool],
     ) -> Vec<usize> {
+        let ours = |piece: &[usize]| piece.iter().filter(|i| !self.theirs[**i]).count();
         let mut largest: Vec<Vec<usize>> = vec![Vec::new(); sizes.len()];
         let mut seen = down.to_vec();
         for start in 0..self.ids.len() {
@@ -273,7 +282,7 @@ impl StressTest {
                 }
             }
             let best = &mut largest[parts[start]];
-            if piece.len() > best.len() {
+            if ours(&piece) > ours(best) {
                 *best = piece;
             }
         }
@@ -281,10 +290,11 @@ impl StressTest {
         self.exits.iter().for_each(|&i| hub[i] = true);
         let mut from = Vec::new();
         let mut standing = vec![0; sizes.len()];
-        (0..self.ids.len()).filter(|&i| !down[i]).for_each(|i| standing[parts[i]] += 1);
+        (0..self.ids.len()).filter(|&i| !down[i] && !self.theirs[i]).for_each(|i| standing[parts[i]] += 1);
         for ((piece, &size), up) in largest.iter().zip(sizes).zip(standing) {
             // Whoever is still up. No half of them left together is no network any more.
-            if size < 2 || (piece.len() == 1 && size > 2) || piece.len() * 2 < up {
+            let own = ours(piece);
+            if size < 2 || (own < 2 && size > 2 && piece.len() < size) || own * 2 < up {
                 continue;
             }
             let hubs = piece.iter().copied().filter(|&i| hub[i]);
@@ -503,6 +513,15 @@ mod tests {
         let itself = fail_to(&doc, "ISP", "ISP");
         assert_eq!(itself.verdict(&doc).sentence, "ISP is down: 3 devices lost their path to it.");
         assert_eq!(fail_to(&doc, "ISP", "gone"), fail(&doc, "ISP"));
+    }
+
+    /// It runs on there. Asked who still reaches it, it is about both ends all the same.
+    #[test]
+    fn what_stands_at_a_provider_is_not_isolated() {
+        let doc = design("isp:ISP firewall:FW switch:SW managed-db:DB", "ISP-FW FW-SW FW-DB");
+        let blast = fail(&doc, "FW");
+        assert_eq!((blast.isolated, blast.survived), (ids("SW"), ids("ISP DB")));
+        assert_eq!(fail_to(&doc, "FW", "SW").isolated, ids("ISP DB"));
     }
 
     #[test]

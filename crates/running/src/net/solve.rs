@@ -469,6 +469,35 @@ impl Net {
         }
     }
 
+    /// Services that go on, on nothing but the internet or a cloud beside the line, that something
+    /// here reached before and nothing here reaches now.
+    pub(crate) fn away(&self, state: &State, now: &Moment, upset: &Upset) -> Vec<usize> {
+        let is_there = |at: &Root| match at {
+            Root::Outside => true,
+            Root::Device(d) => self.is_cloud(*d),
+            _ => false,
+        };
+        let is_out = |n: &usize| {
+            let places = &state.places[*n];
+            state.on(*n) && !places.is_empty() && places.iter().all(is_there)
+        };
+        let all: Vec<usize> = self.services.iter().map(|s| s.node).filter(is_out).collect();
+        if all.is_empty() {
+            return all;
+        }
+        let rest = Upset { world: upset.world, ..Upset::default() };
+        let (before, then) = self.solve_with(&rest);
+        let is_reached = |n: usize, state: &State, upset: &Upset, now: &Moment| {
+            let from = |d: &usize| {
+                let to = |at: &Root| self.joined(Root::Device(*d), *at, upset, now, upset.world.worst);
+                state.on(*d) && state.places[n].iter().any(to)
+            };
+            self.ours.iter().any(from)
+        };
+        let is_lost = |n: &usize| is_reached(*n, &before, &rest, &then) && !is_reached(*n, state, upset, now);
+        all.into_iter().filter(is_lost).collect()
+    }
+
     /// Whether something is reached over what is drawn, before anything happens.
     pub(super) fn is_drawn(&self, own: usize, goal: Goal) -> bool {
         self.ways_to(own, goal).contains(&true)
@@ -706,15 +735,17 @@ impl Net {
     }
 
     /// The same, and what gives out because too much is on it has done so. The watts on each node
-    /// are those then.
-    pub(crate) fn course(&self, upset: &mut Upset) -> (State, Vec<Load>) {
+    /// are those then, and every UPS is one that lives on its battery: what is only planned
+    /// feeds none.
+    pub(crate) fn course(&self, upset: &mut Upset) -> (State, Vec<Load>, Vec<usize>) {
         loop {
             let state = self.solve_in(upset);
             let loads = self.loads(upset, &state);
             let more = self.too_much(upset, &state, &loads);
             if more.is_empty() {
+                let used = self.on_battery(upset, &state);
                 let state = if self.has_planned { self.solve(upset) } else { state };
-                return (state, loads);
+                return (state, loads, used);
             }
             upset.tripped.extend(more.into_iter().map(|m| m.0));
         }

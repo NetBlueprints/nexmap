@@ -74,6 +74,9 @@ These were wrong, and are right now:
   NexMap says which services run there and are out of reach.
 - **Cables that are only in the racks** were left out when it said who is cut off. Now they count. Health still goes by the
   diagram, and says so beside its number if your racks have more.
+- **Health and the stress test counted what stands at a provider**, such as a managed database or a cloud subnet, as cut off
+  when something of yours failed. It runs on there, so now they count as Lifelines does. The score of a design with such
+  things can change: the ready-made **Office and cloud** goes from 62 to 67.
 - **The order after a power cut** did not say that some services need each other all round if one of them had gone on.
 
 And this is new:

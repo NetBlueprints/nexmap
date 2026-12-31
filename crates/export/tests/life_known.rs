@@ -1181,7 +1181,14 @@ fn app(p: &Plan, design: &Design, b: &Broken) -> Option<Ends> {
         Some(i) if ask.end(i).is_finite() => End::Stops(f64::from(ask.end(i))),
         _ => End::GoesOn,
     };
+    // A way out that is left alone is cut off here, and has a place of its own in the app.
+    let alone = |at: usize| ask.alone.iter().find(|own| own.1 == at).map(|own| own.0);
     let cut = |i: usize| match design.at(&Key::Device(id('d', i))) {
+        Some(at) if alone(at).is_some() => match alone(at).flatten() {
+            Some(nexmap_running::lasts::SOMETIME) => End::Later,
+            Some(minute) => End::Stops(f64::from(minute)),
+            None => End::NotKnown,
+        },
         Some(at) if ask.cut.contains(&at) || ask.offline.contains(&at) => End::Stops(0.),
         Some(at) => match ask.cut_later.iter().find(|c| c.1 == at) {
             Some((minute, _)) if *minute == nexmap_running::lasts::SOMETIME => End::Later,
@@ -1203,7 +1210,7 @@ fn app(p: &Plan, design: &Design, b: &Broken) -> Option<Ends> {
     };
     let word = |i: usize| match design.at(&Key::Device(id('d', i))) {
         Some(at) if ask.offline.contains(&at) => Some(true),
-        Some(at) if ask.cut.contains(&at) => Some(false),
+        Some(at) if ask.cut.contains(&at) || alone(at) == Some(Some(0.)) => Some(false),
         _ => None,
     };
     Some(Ends {

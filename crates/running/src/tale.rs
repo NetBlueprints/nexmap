@@ -179,8 +179,7 @@ impl Tale {
         // each of them is seen to.
         let outcome = what_if(net, &upset);
         let falls = outcome.falls_now(net, &upset);
-        let (mut state, loads) = net.course(&mut upset);
-        let batteries_in_use = net.on_battery(&upset, &state);
+        let (mut state, loads, batteries_in_use) = net.course(&mut upset);
         for (i, fate) in outcome.fates.iter().enumerate() {
             match fate {
                 Fate::Stops { after, step, because } if *after <= 0. => {
@@ -218,11 +217,15 @@ impl Tale {
         let every = || (0..net.nodes.len()).filter(is_there);
         let is_person = |i: &usize| matches!(net.nodes[*i].kind, Kind::Person(_));
         let open: Vec<usize> = every().filter(|i| matches!(outcome.fates[*i], Fate::NotKnown(_))).collect();
-        let is_unsure = |i: &usize| matches!(outcome.cut[*i], Fate::NotKnown(_)) && !open.contains(i);
+        // As in the Plan, a way out that is left alone is not cut off.
+        let is_way_out = |i: &usize| net.is_way_out(*i);
+        let is_unsure =
+            |i: &usize| matches!(outcome.cut[*i], Fate::NotKnown(_)) && !open.contains(i) && !is_way_out(i);
         let perhaps = every().filter(is_unsure).collect();
         let is_lost = |i: &usize| matches!(outcome.cut[*i], Fate::Stops { after, .. } if after <= 0.);
         let (cut_people, lost): (Vec<usize>, Vec<usize>) = every().filter(is_lost).partition(is_person);
-        let (offline, cut) = lost.into_iter().partition(|i| outcome.rest.contains(i));
+        let lost = lost.into_iter().filter(|i| !is_way_out(i));
+        let (offline, cut) = lost.partition(|i| outcome.rest.contains(i));
         Self {
             falls,
             mishap,

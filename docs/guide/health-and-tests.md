@@ -20,6 +20,8 @@ Nothing in the design changes. The bar says what the failure does, such as *8 de
 - **Any exit** is any way out of the network. That is the internet if you drew it, or else a carrier's cloud, or else your routers and firewalls. A load balancer counts only where there is none of those. If you drew none of all these, what counts is staying joined to the larger part of the network.
 - A device: whatever can still reach that one, such as a server.
 
+Under **Any exit**, what stands [at a provider](what-stops.md#cut-off-without-internet-and-in-parts), such as a managed database or a cloud subnet, is not counted as isolated. It runs on there, whatever fails at your end.
+
 **Restore all** brings everything back.
 
 ## The soundness score
@@ -33,6 +35,8 @@ The score starts at 100. A device that cuts off all others when it fails takes 2
 So your only firewall costs far more than a switch with two desks on it.
 
 A **single point of failure** is a device whose loss cuts others off from every way out, as the stress test measures it. The rule **No single point of failure**, the marks on an export and **Add a backup** go by the same list. Your provider and other clouds are not on it, because they are outside your design: a second provider is a decision, not a drawing. The stress test shows what happens without one.
+
+What stands at a provider does not count as cut off here either, as in the stress test.
 
 Health looks at the diagram only. If your racks have a cable between two devices that no link joins on the diagram, it says *as drawn on the diagram* beside the number, because less may be cut off in truth. **What stops if…?** in [Lifelines](what-stops.md) looks at both.
 

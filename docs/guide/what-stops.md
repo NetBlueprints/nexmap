@@ -28,10 +28,10 @@ With nothing chosen, **What carries the most** lists what takes the most with it
 
 ## Cut off, without internet, and in parts
 
-- **Cut off**: it runs, has lost the internet line, and is together with less than half of what still runs in its network. Where no internet line is drawn, it has nobody left to talk to.
+- **Cut off**: it runs, has lost the internet line, and is together with less than half of what still runs in its network. Where no internet line is drawn, it has nobody left to talk to. A router or firewall that is left alone there is not counted: it is the way out itself, and still there.
 - **Without internet**: it runs, has lost the line, and is still together with at least half of its network, and with at least one other device.
 - **The network falls into parts**: two or more groups of devices still work among themselves, and none reaches another. NexMap says how many parts there are, how large they are, and which devices are in each. If more than one part has an internet line of its own, they may still reach each other over that.
-- **Reach no router**: no internet line is drawn, and the only router of the network has failed. NexMap says that, and not that anybody lost the internet, because it cannot know.
+- **Reach no router**: no internet line is drawn, and these devices no longer reach a router that they had. NexMap says that, and not that anybody lost the internet, because it cannot know. The same goes for a firewall or a load balancer, each with its own number.
 
 Only if none of this happens does it say **Nothing else stops**.
 
@@ -40,7 +40,7 @@ The number beside a device in **What carries the most** and on the sheet counts 
 People notice as soon as the first thing they use is gone, whether it stops or is out of reach.
 
 > [!TIP]
-> Draw what is on the internet behind the internet line, and your own data centre as devices, not as a cloud. A cloud, a VPC, a cloud subnet, an internet or NAT gateway, a route table, a security group, a managed database, a serverless function and a CDN stand at a provider. They have their own power, are not counted as devices of yours, and never stop because your line does: only you no longer reach them. If you draw no internet line, a cloud stands in for it.
+> Draw what is on the internet behind the internet line, and your own data centre as devices, not as a cloud. A cloud, a VPC, a cloud subnet, an internet or NAT gateway, a route table, a security group, a managed database, a serverless function and a CDN stand at a provider. They have their own power, are not counted as devices of yours, and never stop because your line does: only you no longer reach them. If nobody here reaches a service there any more, NexMap says that it runs and nobody here reaches it. If you draw no internet line, a cloud stands in for it.
 
 ## When it is not known
 

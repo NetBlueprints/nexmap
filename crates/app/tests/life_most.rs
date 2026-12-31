@@ -199,7 +199,6 @@ fn a_change_while_it_is_worked_out_leaves_no_old_list(cx: &mut TestAppContext) {
 
 /// Without a service, what cuts the most devices off is still an answer.
 #[gpui_kit::test]
-#[ignore = "nothing is worked out where there is no service and nobody, and W says that nothing hangs on anything (weigh in plan/view.rs)"]
 fn devices_alone_are_asked_about_too(cx: &mut TestAppContext) {
     let mut d = Document::new("Devices");
     let layer = d.layers.at(0).unwrap().id.clone();
@@ -220,7 +219,6 @@ fn devices_alone_are_asked_about_too(cx: &mut TestAppContext) {
 
 /// Whoever goes on to something else is not shown it any more.
 #[gpui_kit::test]
-#[ignore = "the answer comes up all the same (waits in plan/view.rs)"]
 fn escape_takes_the_question_back(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, sizes::lab());
     bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));

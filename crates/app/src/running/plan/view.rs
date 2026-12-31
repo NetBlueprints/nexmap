@@ -339,7 +339,7 @@ impl Plan {
         self.stop = Arc::default();
         // The old ones are by places that may be others by now.
         self.weights = Rc::default();
-        self.is_weighed = self.design.is_bare();
+        self.is_weighed = self.design.things.is_empty();
         if self.is_weighed {
             return;
         }
@@ -389,6 +389,7 @@ impl Plan {
 
     pub(super) fn choose_key(&mut self, key: Option<Key>, cx: &mut Context<Self>) {
         self.session.update(cx, |session, cx| session.finish_typing(cx));
+        self.waits = false;
         let next: Vec<Key> = key.into_iter().collect();
         if next != self.picked {
             self.panel_scroll.set_offset(Point::default());
@@ -406,7 +407,7 @@ impl Plan {
             Some(at) => drop(self.picked.remove(at)),
             None => self.picked.push(key),
         }
-        self.picking = None;
+        (self.picking, self.waits) = (None, false);
         self.settle();
         cx.notify();
     }
@@ -499,7 +500,7 @@ impl Plan {
     }
 
     pub(super) fn ask_keys(&mut self, keys: Vec<Key>, cx: &mut Context<Self>) {
-        (self.adding, self.picking) = (None, None);
+        (self.adding, self.picking, self.waits) = (None, None, false);
         self.ask = Ask::new(&self.design, &keys);
         self.whole.clear();
         if self.ask.is_some() {
@@ -530,7 +531,7 @@ impl Plan {
         match self.weights.all.first() {
             Some(own) => self.ask(own.thing, cx),
             None => {
-                let words = "Choose a machine first, and then ask what stops without it.";
+                let words = "Nothing here hangs on anything yet. Say what runs where first.";
                 self.say(words, Tone::Info, cx)
             }
         }
@@ -557,6 +558,11 @@ impl Plan {
             }
         }
         self.focus.focus(window, cx);
+        // Whoever goes on to something else is not shown the answer any more.
+        if std::mem::take(&mut self.waits) {
+            self.said = None;
+            return cx.notify();
+        }
         if self.drag.take().is_some() || self.adding.take().is_some() || self.picking.take().is_some() {
             return cx.notify();
         }
