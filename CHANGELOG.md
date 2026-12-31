@@ -74,8 +74,14 @@ These were wrong, and are right now:
   failure of all that gives this feed. In the sample office, 10 devices go dark with feed A, not 7, as a camera, a phone
   and an access point have their power from a switch there. Where a strip may get too
   much to carry and nobody has written down the watts, it says that this is not known, where it said that nothing stops.
+- **At the foot of the Sheet, what is not known is counted too**, for a single device, a pair and a rack as for a feed:
+  "3 stop, 1 not known", with the reason. On paper it said "3 stop" alone, which sounded surer than it was. An entry that
+  is named after one device now gives the same answer when you press it as the Plan gives for that device.
 - **Cords that nobody has drawn yet** could be taken to be in a strip that is only planned, although one in use stood
   beside it, and a planned server could take the last outlet from one that runs. Now what is in use comes first, and only goes into what is in use.
+- **Gear in a rack that has no power now** is named with the true reason: that its power strip is only planned or out of
+  use, that no strip is on its feed, or that no outlet is left. The Sheet also says how many devices are out of use and
+  not counted.
 - **The order after a power cut** could say of a service that it is on a server that is only planned, in its column "On".
 - **A service whose needs have no machine yet** was said to go on, whatever failed. Now it says that this is not known.
 - **A UPS without a size** got one that NexMap had guessed, and showed minutes that nobody had measured. Now it says that the

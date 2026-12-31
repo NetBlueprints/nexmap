@@ -1,8 +1,8 @@
 //! What is said where the design leaves something open: whether the reason is the true one, whether the
 //! Sheet says it wherever it is so and nowhere else, and whether its numbers are those of the Plan.
 
-use nexmap_export::onesheet::Tolls;
 use nexmap_export::onesheet::read::Facts;
+use nexmap_export::onesheet::{State, Stops, Tolls};
 use nexmap_running::{net::Doubt, plan::Is};
 
 use super::*;
@@ -125,6 +125,7 @@ pub fn wrong_words(doc: &Document, seen: &mut Seen) -> Vec<(String, String)> {
     } else if !open.is_empty() && !tolls.all.is_empty() {
         seen.hidden += 1;
     }
+    out.extend(wrong_single(&facts, &tolls, seen));
     for feed in &facts.feeds {
         let keys: Vec<Key> = feed.things.iter().map(|t| design.things[*t].key.clone()).collect();
         let Some(ask) = Ask::new(design, &keys) else { continue };
@@ -222,9 +223,96 @@ pub fn wrong_words(doc: &Document, seen: &mut Seen) -> Vec<(String, String)> {
     out
 }
 
+/// The entries at the foot that are no feed: one thing, a pair, and what hangs on one thing or stands
+/// in one place. Their numbers and words are those of the Plan for just what is asked by pressing them,
+/// and so is what is drawn then.
+fn wrong_single(facts: &Facts, tolls: &Tolls, seen: &mut Seen) -> Vec<(String, String)> {
+    let design = &facts.design;
+    let mut out = Vec::new();
+    let single =
+        tolls.all.iter().take(8).map(|t| {
+            (design.things[t.thing].name.to_string(), vec![t.thing], &t.how, t.count_words(), &t.words)
+        });
+    let wide = tolls.wide.iter().filter(|w| facts.feeds.iter().all(|f| f.name != w.name));
+    let wide = wide.map(|w| (w.name.clone(), w.things.clone(), &w.how, w.count_words(), &w.words));
+    for (name, things, how, count, words) in single.chain(wide) {
+        let keys: Vec<Key> = things.iter().map(|t| design.things[*t].key.clone()).collect();
+        let (Some(ask), Some(stops)) = (Ask::new(design, &keys), Stops::new(facts, &keys)) else {
+            continue;
+        };
+        let answer = stops.words(facts).1;
+        let mut say = |what: &str| {
+            out.push((what.to_owned(), format!("{name}: {count:?} / {words:?}; pressed: {answer}")));
+        };
+        seen.single += 1;
+        let there: Vec<usize> = (0..design.things.len())
+            .filter(|i| !design.is_off(*i) && !design.is_planned(*i) && !ask.is_broken(*i))
+            .collect();
+        let all = |is: &dyn Fn(usize) -> bool| there.iter().filter(|i| is(**i)).count();
+        let is_service = |i: usize| design.things[i].is == Is::Service;
+        let is_machine =
+            |i: usize| matches!(design.things[i].is, Is::Machine(_)) && design.things[i].key != Key::Internet;
+        let gone = |i: usize| ask.end(i).is_finite();
+        let (services, dark) = (all(&|i| is_service(i) && gone(i)), all(&|i| is_machine(i) && gone(i)));
+        let cut = all(&|i| is_machine(i) && stops.state(i) == State::Cut)
+            // What stops later, when a battery is empty, is drawn like that.
+            + all(&|i| gone(i) && [&ask.cut, &ask.offline].iter().any(|c| c.contains(&i)));
+        if (how.services, how.dark) != (services, dark) {
+            say("one thing: another number that stops");
+        }
+        // What has only lost the greater part of the network is counted, and not drawn as cut off.
+        if how.lost - how.strays != cut {
+            say("one thing: another number that is cut off than is drawn");
+        }
+        // The services are told where there are any, and the devices otherwise.
+        let (stop, perhaps) = ask.open(design);
+        let of = |is: &dyn Fn(usize) -> bool| stop.iter().filter(|o| is(o.0)).count();
+        let heads = |i: usize| if let Is::People(n) = design.things[i].is { n as usize } else { 0 };
+        let people: Vec<usize> = stop.iter().map(|o| o.0).filter(|i| heads(*i) > 0).collect();
+        let first = match (of(&is_service), of(&is_machine)) {
+            (0, 0) if people.len() > 2 => people.iter().map(|i| heads(*i)).sum(),
+            (0, 0) if !people.is_empty() => people.len(),
+            (0, 0) => stop.len(),
+            (0, n) => n + people.len(),
+            (n, _) => n,
+        };
+        let open = first + perhaps.iter().filter(|o| heads(o.0) == 0).count();
+        seen.single_open += usize::from(open > 0);
+        let said = match count.strip_suffix(" not known").map(|c| c.rsplit(", ").next().unwrap()) {
+            Some(n) => n.parse().unwrap(),
+            None if count == "not known" => open.max(1),
+            None => 0,
+        };
+        if said != open {
+            say("one thing: another number that is not known");
+        }
+        // Where nobody has said where something runs, that is all that there is to say.
+        let told = words.find("Whether ").or(words.find("One service has no place"));
+        let told = told.or(words
+            .find("services have no place")
+            .and_then(|at| words[..at].trim_end().rfind(' ').map(|b| b + 1).or(Some(0))));
+        if (open > 0) != told.is_some() {
+            say("one thing: not known is not said, or for nothing");
+        }
+        if told.is_some_and(|at| !answer.contains(&words[at..])) {
+            say("one thing: other words for what is not known");
+        }
+        if services + dark + cut > 0 && answer.contains("Nothing else stops") {
+            say("one thing: the answer says that nothing stops");
+        }
+        if words.contains("devices and people") && people.is_empty() {
+            say("one thing: people are named, and there are none");
+        }
+    }
+    out
+}
+
 /// How often there was something to look at.
 #[derive(Debug, Default)]
 pub struct Seen {
+    /// Entries at the foot that are no feed, and those of them that leave something open.
+    single: usize,
+    single_open: usize,
     feeds: usize,
     /// Of those how many leave something open, where something also stops for certain, and are shown.
     open: usize,
@@ -313,6 +401,20 @@ fn what_is_open_in_a_rack_is_said_with_its_reason_and_the_right_numbers() {
     }
     let loads: usize = seen.reasons.values().map(|r| r[0]).sum();
     assert!(seen.open > 30 && seen.both > 10 && seen.lines[1] > 10 && loads > 100, "{seen:?}");
+}
+
+/// Of any design: each entry at the foot of the Sheet says of one thing, a pair or a place what the Plan
+/// says of just that, with what stops, what is cut off and what is not known.
+#[test]
+fn what_the_foot_says_of_one_thing_is_what_the_plan_says() {
+    let (mut dice, mut seen) = (Dice(seed()), Seen::default());
+    for n in 0..rounds(1500) {
+        let (how, p, doc) = any(&mut dice, n);
+        let mut found = wrong_words(&doc, &mut seen);
+        found.retain(|f| f.0.starts_with("one thing"));
+        assert!(found.is_empty(), "round {n}, {how}: {found:?}\n{}", tell(&p));
+    }
+    assert!(seen.single > 1000 && seen.single_open > 100, "{seen:?}");
 }
 
 /// With the wall out, strip B may give out, and then nothing takes the battery of the UPS on B. That is
@@ -653,7 +755,8 @@ fn print_reasons() {
 fn print_answers() {
     let mut dice = Dice(seed());
     for n in 0..rounds(300) {
-        let (_, p, doc) = with_gaps(&mut dice, n);
+        let is_one = std::env::var("ONE").is_ok();
+        let (_, p, doc) = if is_one { with_one_gap(&mut dice, n) } else { with_gaps(&mut dice, n) };
         let design = Design::new(&doc);
         let mut said = Vec::new();
         let mut asked = asked(&p);
@@ -748,4 +851,62 @@ fn what_is_joined_over_a_switch_without_power_is_not_said_to_be_apart() {
 
 fn power(strip: bool, rack: u8) -> Dev {
     Dev { strip, rack: Some(rack), ..own(DeviceType::Ups) }
+}
+
+/// What a service is opened through is told as it is: without a place, on a server without a cable, or on
+/// something else that has no place.
+#[test]
+fn what_a_service_is_opened_through_is_named() {
+    use DeviceType::{Isp, Laptop, Router, Server, Switch};
+    let all = Plan {
+        devs: [Isp, Router, Switch, Server, Laptop, Server].map(used).to_vec(),
+        links: vec![link(0, 1), link(1, 2), link(2, 3), link(2, 4), link(2, 5)],
+        svcs: vec![
+            Svc::default(),
+            Svc { hosts: vec![To::Dev(5)], ..Svc::default() },
+            Svc { hosts: vec![To::Dev(3)], through: Some(1), ..Svc::default() },
+        ],
+        who: vec![Who {
+            at: vec![4],
+            needs: vec![Want { any: vec![To::Svc(2)], least: 1, optional: false }],
+        }],
+        ..Plan::default()
+    };
+    let mut on_another = all.clone();
+    on_another.svcs[1].hosts = vec![To::Svc(0)];
+    let mut unlinked = all.clone();
+    unlinked.links.pop();
+    for (p, words) in [
+        (all, None),
+        (on_another, Some("Nobody has said where s0 runs.")),
+        (unlinked, Some("No cable is drawn to d5.")),
+    ] {
+        let design = Design::new(&document(&p));
+        let ask = Ask::new(&design, &[Key::Device(id('d', 1))]).unwrap();
+        let person = design.things.iter().position(|t| &*t.name == "p0").unwrap();
+        let why = ask.unsaid(&design).into_iter().find(|u| u.which.contains(&person)).map(|u| u.words);
+        assert_eq!(why.as_deref(), words, "{}", tell(&p));
+    }
+}
+
+/// The service would run on something out of use or on the internet, and the link to the server that it
+/// needs is drawn while both ends are cabled elsewhere. Said of the server itself, that is the reason.
+#[test]
+#[ignore = "fails: doubt_of in net/solve.rs, where a service has the internet and something out of use to run on"]
+fn a_link_that_is_not_cabled_is_named_for_a_service_as_well() {
+    use DeviceType::{Cloud, Nas, RouteTable, SecurityGroup, Server};
+    let mut devs = [Server, SecurityGroup, Cloud, Nas, RouteTable].map(used).to_vec();
+    devs[1].status = Status::Out;
+    let need = Want { any: vec![To::Dev(0)], least: 2, optional: false };
+    let p = Plan {
+        devs,
+        links: vec![link(2, 0), (1, 0, false, How::Both), (1, 2, false, How::Both), link(2, 3), link(3, 4)],
+        svcs: vec![
+            Svc { hosts: vec![To::Dev(1)], ..Svc::default() },
+            Svc { hosts: vec![To::Svc(0), To::Net], needs: vec![need], ..Svc::default() },
+        ],
+        ..Plan::default()
+    };
+    let found = untrue(&p);
+    assert!(found.is_empty(), "{found:#?}");
 }

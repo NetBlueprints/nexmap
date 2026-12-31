@@ -18,13 +18,23 @@ pub struct Toll {
     pub how: Carries,
     /// Which, by the names of some.
     pub words: String,
-    /// Those that are cut off, or without internet.
-    gone: Vec<usize>,
+    /// Of how many things the design leaves open whether they stop too, or are cut off.
+    pub open: usize,
+}
+
+/// "3 stop, 1 not known"
+fn count_words(how: &Carries, open: usize) -> String {
+    match (open, how.is_none()) {
+        (0, _) => how.words(),
+        // "0 stop" would say that nothing does.
+        (_, true) => "not known".into(),
+        (n, false) => format!("{}, {n} not known", how.words()),
+    }
 }
 
 impl Toll {
     pub fn count_words(&self) -> String {
-        self.how.words()
+        count_words(&self.how, self.open)
     }
 
     pub fn share(&self, of: &Tolls) -> f64 {
@@ -40,14 +50,13 @@ pub struct Wide {
     pub things: Vec<usize>,
     pub how: Carries,
     pub words: String,
-    /// Whether the design leaves open what else stops.
-    pub is_open: bool,
+    /// Of how many things the design leaves open whether they stop too, or are cut off.
+    pub open: usize,
 }
 
 impl Wide {
     pub fn count_words(&self) -> String {
-        // "0 stop" would say that nothing does.
-        if self.is_open && self.how.is_none() { "not known".into() } else { self.how.words() }
+        count_words(&self.how, self.open)
     }
 }
 
@@ -66,7 +75,7 @@ pub struct Tolls {
     pub missing: Option<String>,
     /// What has no power before anything stops.
     pub off: Option<String>,
-    /// That all of it is planned, or how much is and does not count.
+    /// That all of it is planned, or how much is, or is out of use, and does not count.
     pub planned: Option<String>,
     /// What all of it takes for granted.
     pub granted: Option<String>,
@@ -81,7 +90,7 @@ impl Tolls {
     pub fn new(f: &Facts) -> Self {
         let design = &f.design;
         let gives = |thing: usize| matches!(design.things[thing].is, Is::Power(_) | Is::Strip(_));
-        let known: HashMap<usize, (Carries, Vec<usize>, bool)> = {
+        let known: HashMap<usize, (Carries, Vec<usize>, bool, usize)> = {
             // Also what runs nothing itself and is used by what does, such as a file server.
             let joins = design.net.joins();
             let leans = |thing: usize| {
@@ -95,9 +104,9 @@ impl Tolls {
             let things = gear.filter_map(|g| g.thing).filter(|t| !design.is_off(*t));
             let things: Vec<usize> = things.collect();
             let count = |thing: usize, ask: &Ask| {
-                let gone = ask.cut.iter().chain(&ask.offline).chain(&ask.strays);
-                let gone = gone.filter_map(|t| f.at(design.things[*t].key.device()?));
-                (Carries { thing, ..ask.carries(design) }, gone.collect(), !ask.open(design).0.is_empty())
+                let how = Carries { thing, ..ask.carries(design) };
+                let open = ask.open_answer(design).map_or(0, |o| o.0);
+                (how, gone_with(f, ask), !ask.open(design).0.is_empty(), open)
             };
             let found = ask_each(design, &things, &crate::progress::stopper(), count);
             crate::progress::check();
@@ -108,7 +117,7 @@ impl Tolls {
             devices: f.gear.len(),
             missing: design.missing(),
             off: design.without_power(),
-            planned: design.planned_words(),
+            planned: design.uncounted_words(),
             granted: design.granted_words(),
             most: (
                 known.values().map(|w| w.0.services).max().unwrap_or(0),
@@ -120,8 +129,7 @@ impl Tolls {
         let lines: HashSet<usize> = f.ways.iter().flat_map(|w| w.chain.clone()).collect();
         for (i, own) in f.gear.iter().enumerate() {
             let Some(thing) = own.thing.filter(|_| !lines.contains(&i)) else { continue };
-            let (how, mut gone, _) = known.get(&thing).cloned().unwrap_or_default();
-            gone.sort_unstable();
+            let (how, gone, _, open) = known.get(&thing).cloned().unwrap_or_default();
             // What takes one thing with it says little. One of three is much, though.
             let many = how.services > 1 || how.lost.max(gone.len()) > 1 || how.dark > 1;
             // Whatever a strip takes goes with the UPS that it is plugged into.
@@ -133,13 +141,13 @@ impl Tolls {
                 continue;
             }
             if many || (how.services == 1 && out.services < 6) {
-                out.all.push(Toll { thing, how, words: String::new(), gone });
+                out.all.push(Toll { thing, how, words: String::new(), open });
             }
         }
         // In the same order as wherever it is listed.
         out.all.sort_by_key(|t| (t.how.rank(), t.thing));
         for toll in out.all.iter_mut().take(8) {
-            toll.words = words_of(f, toll);
+            toll.words = words_of(f, toll.thing);
         }
         out.widen(f);
         out
@@ -184,37 +192,41 @@ impl Tolls {
     /// What fails together, where it says more than each thing alone.
     fn widen(&mut self, f: &Facts) {
         let design = &f.design;
-        let ask = |things: &[usize]| -> Carries {
+        // Also what is not known then, by its number and in words.
+        type Answer = (Carries, Option<(usize, String)>);
+        let asks = |things: &[usize]| {
             let keys: Vec<Key> = things.iter().map(|t| design.things[*t].key.clone()).collect();
-            Ask::new(design, &keys).map_or_else(Carries::default, |ask| ask.carries(design))
+            Ask::new(design, &keys)
+        };
+        let ask = |things: &[usize]| -> Answer {
+            let ask = asks(things);
+            ask.map_or_else(Default::default, |ask| (ask.carries(design), ask.open_answer(design)))
         };
         let things = |part: &super::read::Part| -> Vec<usize> {
             part.gear.iter().filter_map(|g| f.gear[*g].thing).collect()
         };
+        // What is called by one thing is said of that thing, with the same numbers as at the foot.
+        let asked = |part: &super::read::Part| match part.head.and_then(|g| f.gear[g].thing) {
+            Some(head) => vec![head],
+            None => things(part),
+        };
         if f.parts.len() > 1 {
-            // What is called by one thing is said of that thing, with the same numbers as at the foot.
-            let of = |p: &super::read::Part| match p.head.and_then(|g| f.gear[g].thing) {
-                Some(head) => ask(&[head]),
-                None => ask(&things(p)),
-            };
-            self.parts = f.parts.iter().map(of).map(|how| (how.services, how.lost)).collect();
+            self.parts =
+                f.parts.iter().map(|p| ask(&asked(p)).0).map(|how| (how.services, how.lost)).collect();
         }
         if self.all.len() >= 5 {
             return;
         }
-        let made = |name: String, things: Vec<usize>, how: Carries, words: String| Wide {
-            name,
-            things,
-            how,
-            words,
-            is_open: false,
+        let made = |name: String, things: Vec<usize>, (how, open): Answer, words: String| {
+            let (open, why) = open.unwrap_or_default();
+            Wide { name, things, how, words: and_then(words, &why), open }
         };
         let lost = |how: &Carries| how.services + how.lost;
         let pairs = f.pairs.iter().map(|p| (p, ask(&p.things)));
         if let Some((pair, how)) =
-            pairs.min_by_key(|(p, how)| (how.rank(), p.things.clone())).filter(|(_, how)| lost(how) > 1)
+            pairs.min_by_key(|(p, how)| (how.0.rank(), p.things.clone())).filter(|(_, how)| lost(&how.0) > 1)
         {
-            let words = match how.services {
+            let words = match how.0.services {
                 0 => "Each stands in for the other, so both have to go.".into(),
                 _ => "Both have to go for that.".into(),
             };
@@ -233,19 +245,27 @@ impl Tolls {
         let some =
             all.filter(|(_, (p, c))| p.gear.len() > 1 && p.gear.len() * 2 < f.gear.len() && c.0 + c.1 > 0);
         if let Some((at, (part, count))) = some.max_by_key(|(i, (_, c))| (c.0, c.1, std::cmp::Reverse(*i))) {
-            let kinds = f.kinds(part.gear.iter().copied());
+            let own = asked(part);
+            let how = ask(&own);
+            // Of one thing it is what goes with it, and of a place what stands there.
+            let kinds = match asks(&own).filter(|_| part.head.is_some()) {
+                Some(ask) => certain_of(f, &ask),
+                None => f.kinds(part.gear.iter().copied()),
+            };
             let alike = self.parts.iter().enumerate().filter(|(i, c)| *i != at && *c == count).count();
             let words = match alike {
                 0 => kinds,
-                n => format!("{kinds}. {} as much", plural_as(n, "other takes", "others take")),
+                n => format!(
+                    "{}. {} as much",
+                    kinds.trim_end_matches('.'),
+                    plural_as(n, "other takes", "others take")
+                ),
             };
-            let own = things(part);
-            let how = ask(&own);
             self.wide.push(made(part.name.clone(), own, how, words));
         }
         for feed in &f.feeds {
             // What the racks know of the feeds, no cord tells.
-            let how = Carries { dark: feed.dark, ..ask(&feed.things) };
+            let how = Carries { dark: feed.dark, ..ask(&feed.things).0 };
             // One UPS or one strip that is the whole feed is said already.
             let said = |t: &Toll| {
                 feed.things.contains(&t.thing)
@@ -256,22 +276,49 @@ impl Tolls {
                 continue;
             }
             let words = if lost(&how) == 0 { feed.fine.clone() } else { feed.bad.clone() };
-            let own = made(feed.name.clone(), feed.things.clone(), how, words);
-            self.wide.push(Wide { is_open: feed.is_open, ..own });
+            let own = made(feed.name.clone(), feed.things.clone(), (how, None), words);
+            self.wide.push(Wide { open: feed.open, ..own });
         }
     }
 }
 
-fn words_of(f: &Facts, toll: &Toll) -> String {
+/// The devices that are cut off with what is asked about, or without internet.
+fn gone_with(f: &Facts, ask: &Ask) -> Vec<usize> {
+    let gone = ask.cut.iter().chain(&ask.offline).chain(&ask.strays);
+    let mut gone: Vec<usize> = gone.filter_map(|t| f.at(f.design.things[*t].key.device()?)).collect();
+    gone.sort_unstable();
+    gone
+}
+
+/// Two things that are said one after the other.
+fn and_then(first: String, then: &str) -> String {
+    match (first.is_empty(), then.is_empty()) {
+        (true, _) => then.to_owned(),
+        (_, true) => first,
+        _ if first.ends_with('.') => format!("{first} {then}"),
+        _ => format!("{first}. {then}"),
+    }
+}
+
+/// What goes with one thing, and what is not known of the rest.
+fn words_of(f: &Facts, thing: usize) -> String {
     let design = &f.design;
-    let dark = match toll.how.dark {
+    let Some(ask) = Ask::new(design, &[design.things[thing].key.clone()]) else { return String::new() };
+    let open = ask.open_answer(design).map(|o| o.1);
+    and_then(certain_of(f, &ask), &open.unwrap_or_default())
+}
+
+fn certain_of(f: &Facts, ask: &Ask) -> String {
+    let design = &f.design;
+    let how = ask.carries(design);
+    let dark = match how.dark {
         0 => String::new(),
         n => plural_as(n, "device stops with it", "devices stop with it"),
     };
-    let ask = Ask::new(design, &[design.things[toll.thing].key.clone()]);
-    if toll.how.services == 0 {
+    if how.services == 0 {
+        let gone = gone_with(f, ask);
         // Which devices are in which part says more than what they are.
-        let parts = ask.as_ref().filter(|a| a.falls.at_once().next().is_some());
+        let parts = Some(ask).filter(|a| a.falls.at_once().next().is_some());
         let parts = parts.and_then(|a| a.falls.detail(|i| design.things[i].name.to_string()));
         if let Some(parts) = parts {
             let dark = if dark.is_empty() { dark } else { format!("{dark}. ") };
@@ -279,18 +326,17 @@ fn words_of(f: &Facts, toll: &Toll) -> String {
         }
         // All that there is needs no list.
         let lines: HashSet<usize> = f.ways.iter().flat_map(|w| w.chain.iter().copied()).collect();
-        if toll.gone.len() > 4 && toll.gone.len() + 1 + lines.len() >= f.gear.len() {
+        if gone.len() > 4 && gone.len() + 1 + lines.len() >= f.gear.len() {
             return "Everything else here.".into();
         }
-        let gone = f.those(&toll.gone);
+        let gone = f.those(&gone);
         return match (dark.is_empty(), gone.is_empty()) {
             (true, _) => gone,
             (_, true) => format!("{dark}."),
-            _ if toll.how.offline > 0 => format!("{dark}. Without internet: {gone}"),
+            _ if how.offline > 0 => format!("{dark}. Without internet: {gone}"),
             _ => format!("{dark}. Cut off: {gone}"),
         };
     }
-    let Some(ask) = ask else { return dark };
     // Those that most others need are named first.
     let mut lost: Vec<usize> = (0..design.things.len())
         .filter(|i| design.things[*i].is == Is::Service && !ask.is_broken(*i))
@@ -300,7 +346,7 @@ fn words_of(f: &Facts, toll: &Toll) -> String {
     let names: Vec<String> = lost.iter().map(|i| design.things[*i].name.to_string()).collect();
     let mut out = few(&names, 4);
     if !dark.is_empty() {
-        out += &format!(". {}", plural_as(toll.how.dark, "device stops too", "devices stop too"));
+        out += &format!(". {}", plural_as(how.dark, "device stops too", "devices stop too"));
     }
     out
 }

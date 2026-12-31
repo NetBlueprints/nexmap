@@ -15,7 +15,7 @@ use nexmap_services::{Group, find};
 use super::ask::Unsaid;
 use crate::{
     lasts::{Lasts, SOMETIME},
-    net::{Doubt, Kind, Net, Root, Status, Upset},
+    net::{Doubt, Kind, Net, NoPower, Root, Status, Upset},
     scene::look_of,
     what_if::what_if,
 };
@@ -667,6 +667,17 @@ impl Design {
         self.net.planned.words()
     }
 
+    /// The same, and how much is out of use, for a list that would say nothing of it otherwise.
+    pub fn uncounted_words(&self) -> Option<String> {
+        let out = match self.net.out {
+            0 => None,
+            1 => Some("One device out of use is not counted.".to_owned()),
+            n => Some(format!("{n} devices out of use are not counted.")),
+        };
+        let all: Vec<String> = self.planned_words().into_iter().chain(out).collect();
+        (!all.is_empty()).then(|| all.join(" "))
+    }
+
     /// What every number about it takes for granted, to be said once beside a list of them.
     pub fn granted_words(&self) -> Option<String> {
         let all = self.net.granted().words(&self.net);
@@ -719,7 +730,8 @@ impl Design {
             return Some("It is out of use.".into());
         }
         if self.node(thing).is_some_and(|n| self.net.dark.contains(&n)) {
-            return Some("It has no power, because no outlet is left for it in its rack.".into());
+            let why = self.node(thing).and_then(|n| self.no_power_words(n, false));
+            return Some(format!("It has no power{}.", why.unwrap_or_default()));
         }
         // Back to where it begins.
         let mut at = self.node(thing);
@@ -740,21 +752,64 @@ impl Design {
 
     /// What has no power before anything happens. `None` when all of it has.
     pub fn without_power(&self) -> Option<String> {
-        let dark: Vec<&str> =
-            self.things.iter().enumerate().filter(|(i, _)| self.is_dark(*i)).map(|(_, t)| &*t.name).collect();
-        let (who, them) = match dark.as_slice() {
-            [] => return None,
-            [one] => (format!("{one} has"), "it in its"),
-            [a, b] => (format!("{a} and {b} have"), "them in their"),
-            [a, b, more @ ..] => (format!("{a}, {b} and {} more have", more.len()), "them in their"),
-        };
+        // Those with the same reason in one sentence.
+        let mut all: Vec<(Option<&NoPower>, Vec<usize>)> = Vec::new();
+        for thing in (0..self.things.len()).filter(|i| self.is_dark(*i)) {
+            let why = self.node(thing).and_then(|n| self.net.no_power.get(&n));
+            match all.iter_mut().find(|a| a.0 == why) {
+                Some(own) => own.1.push(thing),
+                None => all.push((why, vec![thing])),
+            }
+        }
+        if all.is_empty() {
+            return None;
+        }
+        let said = all.iter().map(|(_, own)| {
+            let name = |i: usize| &self.things[own[i]].name;
+            let who = match own.len() {
+                1 => format!("{} has", name(0)),
+                2 => format!("{} and {} have", name(0), name(1)),
+                n => format!("{}, {} and {} more have", name(0), name(1), n - 2),
+            };
+            let why = self.node(own[0]).and_then(|n| self.no_power_words(n, own.len() > 1));
+            format!("{who} no power{}.", why.unwrap_or_default())
+        });
+        let said = said.collect::<Vec<_>>().join(" ");
         let off = |i: &usize| self.things[*i].is == Is::Service && self.is_off(*i) && !self.is_planned(*i);
         let services = match (0..self.things.len()).filter(off).count() {
             0 => String::new(),
             1 => " One service does not run because of that.".into(),
             n => format!(" {n} services do not run because of that."),
         };
-        Some(format!("{who} no power, because no outlet is left for {them} rack.{services}"))
+        Some(format!("{said}{services}"))
+    }
+
+    /// ", because no outlet is left for it in its rack", for what has no power.
+    fn no_power_words(&self, node: usize, are_several: bool) -> Option<String> {
+        let (them, their) = if are_several { ("them", "their") } else { ("it", "its") };
+        Some(match self.net.no_power.get(&node)? {
+            NoPower::Full(None) => format!(", because no outlet is left for {them} in {their} rack"),
+            NoPower::Full(Some(feed)) => {
+                format!(", because no outlet on feed {feed} is left for {them} in {their} rack")
+            }
+            NoPower::NoStrip(feed) => {
+                format!(", because no power strip in {their} rack is on feed {feed}")
+            }
+            NoPower::Absent(strips) => {
+                let name = |n: &usize| self.net.nodes[*n].name.trim();
+                let is_planned = |n: &usize| self.net.status[*n] == Status::Planned;
+                let state = match strips.iter().filter(|n| is_planned(n)).count() {
+                    0 => "out of use",
+                    n if n == strips.len() => "only planned",
+                    _ => "not in use",
+                };
+                match strips.as_slice() {
+                    [one] => format!(", because {} is {state}", name(one)),
+                    [a, b] => format!(", because {} and {} are {state}", name(a), name(b)),
+                    more => format!(", because {} power strips are {state}", more.len()),
+                }
+            }
+        })
     }
 
     pub fn thing_of(&self, node: usize) -> Option<usize> {
