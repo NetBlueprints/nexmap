@@ -44,7 +44,7 @@ Want to ask a vendor or a forum about your network, without telling them whose i
 | Every address, also where it is the name of a port. What shared a subnet still does | Pictures, rules and prices | Makers and models that NexMap knows, if you like |
 | Makers, models and parts that NexMap does not know, with a word such as "a model" | | The last number of an address |
 
-You see what each name becomes before you save. The new addresses are random each time. Whoever knows one of your ranges can guess those next to it.
+You see what each name becomes before you save. The new addresses are random each time, and NexMap draws again if one of your own ranges comes out. There are only 256 ranges in 192.168, so if you use more than about twenty of them, one of yours can still be in the copy by chance. Whoever knows one of your ranges can guess those next to it.
 
 The last number of an address stays: 10.1.2.25 still ends in .25, and an IPv6 address that ends in ::25 still does. A long ending of an IPv6 address is replaced.
 

@@ -607,7 +607,7 @@ impl Choices {
     /// Whether names are left out of the drawing. Whose it is goes with them.
     pub fn hides_names(&self) -> bool {
         match self.kind {
-            Kind::Diagram | Kind::Pdf | Kind::Plan => !self.labels,
+            Kind::Diagram | Kind::Pdf | Kind::Viewer | Kind::Plan => !self.labels,
             Kind::RackDrawing => !self.names,
             _ => false,
         }

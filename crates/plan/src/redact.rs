@@ -197,6 +197,35 @@ impl AddressMapper {
         Self { secret, octets: HashMap::new(), free }
     }
 
+    /// Draws again while a range of the design comes out as one that it has, by chance. There are only
+    /// 256 in 192.168, so a design that uses many of them can keep one: that is the best draw then.
+    fn apart_from(doc: &Document) -> Self {
+        let real = ranges(doc);
+        let mut best = (usize::MAX, Self::new());
+        for _ in 0..50 {
+            let mut next = Self::new();
+            let left = next.kept(&real);
+            if left < best.0 {
+                best = (left, next);
+            }
+            if left == 0 {
+                break;
+            }
+        }
+        best.1
+    }
+
+    /// How many ranges of a design come out as one that it has.
+    fn kept(&mut self, real: &HashSet<(u32, u32)>) -> usize {
+        // In order, as the first numbers of public addresses are given out one by one.
+        let all: BTreeSet<_> = real.iter().copied().collect();
+        let is_real = |&(start, long): &(u32, u32)| {
+            let new = u32::from(self.map_v4((start << (32 - long)).into()));
+            real.contains(&(new >> (32 - long), long))
+        };
+        all.iter().copied().filter(is_real).count()
+    }
+
     /// Maps an address, address with prefix, or range. `None` when it is not one.
     pub fn map(&mut self, text: &str) -> Option<String> {
         if !text.contains('/') {
@@ -232,21 +261,12 @@ impl AddressMapper {
     }
 
     fn map_v4(&mut self, ip: Ipv4Addr) -> Ipv4Addr {
-        let [a, b, ..] = ip.octets();
-        let kept = match (a, b) {
-            (10, _) => 8,
-            (172, 16..32) => 12,
-            (192, 168) | (169, 254) => 16,
-            (100, 64..128) => 10,
-            // These mean the same everywhere.
-            (0 | 127 | 224.., _) => return ip,
-            _ => 0,
-        };
+        let Some(kept) = kept_bits(ip) else { return ip };
         // The last octet stays: ".1" is worth reading, and says nothing on its own.
         let mapped = self.flip(u32::from(ip).into(), 32, kept.max(8), 24) as u32;
         let mut octets = Ipv4Addr::from(mapped).octets();
         if kept == 0 {
-            octets[0] = self.public_octet(a);
+            octets[0] = self.public_octet(ip.octets()[0]);
         }
         octets.into()
     }
@@ -271,6 +291,51 @@ impl AddressMapper {
         // The rest goes into the documentation range, 2001:db8::/32.
         ((mapped & (u128::MAX >> 32)) | (0x2001_0db8 << 96)).into()
     }
+}
+
+/// How many bits at the start of an address say what kind it is, and so stay. `None` when it means
+/// the same everywhere.
+fn kept_bits(ip: Ipv4Addr) -> Option<u32> {
+    let [a, b, ..] = ip.octets();
+    Some(match (a, b) {
+        (10, _) => 8,
+        (172, 16..32) => 12,
+        (192, 168) | (169, 254) => 16,
+        (100, 64..128) => 10,
+        (0 | 127 | 224.., _) => return None,
+        _ => 0,
+    })
+}
+
+/// The ranges of IPv4 that a design has, each as its first bits and how many those are. The three
+/// numbers in front of the last one of an address are a range too. IPv6 has more than enough room.
+fn ranges(doc: &Document) -> HashSet<(u32, u32)> {
+    let mut texts: Vec<&str> = Vec::new();
+    for d in doc.devices.iter() {
+        texts.extend(d.management_ip.as_deref());
+        texts.extend(d.interfaces.iter().flat_map(|p| [Some(p.name.as_str()), p.ip.as_deref()]).flatten());
+    }
+    for l in doc.links.iter() {
+        texts.extend([&l.source_interface, &l.target_interface].into_iter().filter_map(|t| t.as_deref()));
+    }
+    for s in doc.subnets.iter() {
+        texts.extend([Some(s.cidr.as_str()), s.gateway.as_deref()].into_iter().flatten());
+    }
+    let mut out = HashSet::new();
+    for (ip, prefix) in texts.into_iter().flat_map(addresses) {
+        let wide = prefix.and_then(|prefix| Cidr::new(ip, prefix)).filter(|range| range.prefix() < 24);
+        // The number of a wide range is no address in it.
+        let own = wide.as_ref().is_none_or(|range| range.network() != ip).then_some(24);
+        let IpAddr::V4(ip) = ip else { continue };
+        let Some(kept) = kept_bits(ip) else { continue };
+        for long in own.into_iter().chain(wide.map(|range| u32::from(range.prefix()))) {
+            // One that is no longer than what stays is the same for everybody.
+            if long > kept.max(7) {
+                out.insert((u32::from(ip) >> (32 - long), long));
+            }
+        }
+    }
+    out
 }
 
 /// Numbers things of one kind: "Switch 1", "Switch 2".
@@ -306,7 +371,7 @@ impl Ids {
 
 /// Makes the safe copy.
 pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
-    let mut addresses = AddressMapper::new();
+    let mut addresses = AddressMapper::apart_from(doc);
     let mut address = |text: &Option<String>| addresses.map(text.as_deref()?);
     let mut ids = Ids::default();
     let mut groups = Ids::default();
@@ -1061,6 +1126,35 @@ mod tests {
         for not in ["bank-hq", "", "10.0.0.1/99", "10.0.0.1/24/3", "1.2.3"] {
             assert_eq!(map.map(not), None);
         }
+    }
+
+    /// By chance a range could stay as it was, or become another of the design: with only one in
+    /// 192.168 that was so in one copy of 256.
+    #[test]
+    fn no_range_of_the_design_comes_out_unless_it_uses_most_there_are() {
+        let of = |count: usize| {
+            let mut d = Document::new("Home");
+            for i in 0..count {
+                d.subnets.insert(Subnet::new(format!("192.168.{}.0/24", i * 7)));
+            }
+            d
+        };
+        let kept = |d: &Document| {
+            let copy = redact(d, RedactOptions::default()).document;
+            copy.subnets.iter().filter(|s| d.subnets.iter().any(|own| own.cidr == s.cidr)).count()
+        };
+        let (few, many) = (of(3), of(37));
+        assert_eq!((0..2000).map(|_| kept(&few)).sum::<usize>(), 0);
+        assert!(kept(&many) < 20);
+        // One range for all of it is the same for everybody, and is not drawn for.
+        let mut all = Document::new("Home");
+        all.subnets.insert(Subnet::new("192.168.0.0/16"));
+        assert!(ranges(&all).is_empty());
+        // An address alone has a range as well, also as the name of a port.
+        let mut named = secret();
+        let id = named.devices.at(0).unwrap().id.clone();
+        named.devices.update(id.as_str(), |x| x.interfaces[0].name = "lan 172.20.9.4".into());
+        assert!(ranges(&named).contains(&((172 << 16) | (20 << 8) | 9, 24)));
     }
 
     #[test]

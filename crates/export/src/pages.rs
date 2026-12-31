@@ -8,6 +8,7 @@ use nexmap_plan::sites::{self, Level, NO_PLACE, Split};
 
 use crate::{
     Export,
+    bare::{self, letters},
     colour::{BODY, MUTED, SPARK, WHITE},
     diagram::{self, DiagramOptions, NAME_SIZE, Scope},
     draw::{Affine, Drawing, Item, Paint, Text},
@@ -58,11 +59,6 @@ struct Sheet {
     /// "B2": column, then row.
     name: String,
     area: Rect,
-}
-
-fn letters(i: usize) -> String {
-    let own = char::from(b'A' + (i % 26) as u8);
-    if i < 26 { own.to_string() } else { format!("{}{own}", letters(i / 26 - 1)) }
 }
 
 /// Cuts a drawing into page-sized sheets, without those that hold no device.
@@ -225,11 +221,14 @@ fn plan_areas(
     cut: &Cut,
 ) -> Option<Vec<Area>> {
     let whole = &options.scope;
-    let parts = match cut {
+    let mut parts = match cut {
         Cut::Zones => by_zone(document, devices),
         Cut::Sites(split) => by_site(split, devices),
         Cut::Views => by_view(document, devices),
     };
+    if !options.labels && matches!(cut, Cut::Views) {
+        parts.names = (0..parts.names.len()).map(|i| format!("View {}", letters(i))).collect();
+    }
     let used: HashSet<usize> = parts.of.values().copied().collect();
     if used.is_empty() || (used.len() < 2 && matches!(cut, Cut::Zones)) {
         return None;
@@ -253,14 +252,17 @@ fn plan_areas(
         area_of.insert(&d.id, area);
     }
 
+    let numbered = if options.labels { HashMap::new() } else { bare::numbered(document) };
     let port = |id: &Id, iface: Option<&Id>, typed: Option<&str>| {
         let device = document.devices.get(id.as_str());
         let named = iface.and_then(|i| device?.interface(i.as_str())).map(|i| i.name.as_str());
-        let name = device.map_or("", |d| d.name.as_str());
         let port = filled(named).or(filled(typed)).unwrap_or_default();
-        // Without names nobody looks for an address here, which some people call a port by.
-        let plain = (!options.labels && !port.is_empty()).then(|| nexmap_plan::redact::plain_port(port));
-        names::short(&format!("{name} {}", plain.as_deref().unwrap_or(port)), 80)
+        if !options.labels {
+            // Some people call a port by its address, or by who is on it.
+            let plain = if port.is_empty() { String::new() } else { nexmap_plan::redact::plain_port(port) };
+            return format!("{} {plain}", numbered.get(id).map_or("", String::as_str)).trim_end().to_owned();
+        }
+        names::short(&format!("{} {port}", device.map_or("", |d| d.name.as_str())), 80)
     };
     for l in document.links.iter() {
         let (Some(&a), Some(&b)) = (area_of.get(&l.source_id), area_of.get(&l.target_id)) else { continue };
@@ -271,7 +273,8 @@ fn plan_areas(
         let target = port(&l.target_id, l.target_iface_id.as_ref(), l.target_interface.as_deref());
         let vlan = filled(l.vlan.as_deref()).map(|v| format!("VLAN {v}"));
         let about = [filled(l.name.as_deref()), filled(l.bandwidth.as_deref()), vlan.as_deref()];
-        let about = names::short(&about.into_iter().flatten().collect::<Vec<_>>().join(", "), 80);
+        let about = about.into_iter().flatten().filter(|_| options.labels);
+        let about = names::short(&about.collect::<Vec<_>>().join(", "), 80);
         let mut add = |here: usize, device: &Id, from: &str, to: &str, area| {
             areas[here].crossings.push(Crossing {
                 device: device.clone(),
@@ -592,14 +595,29 @@ pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOp
     let document = shown.as_ref().unwrap_or(document);
     let whole = diagram::scene(document, options);
     let mut notes = whole.notes;
-    let head = Head::of(document);
+    let mut head = Head::of(document);
+    if !options.labels {
+        head.project.clear();
+    }
     let body = print.page.body();
     let view = whole.drawing.view;
     let devices: Vec<&Device> =
         whole.spots.iter().filter_map(|(id, _)| document.devices.get(id.as_str())).collect();
     let sites = |level: Level| {
         let drawn: HashSet<&Id> = devices.iter().map(|d| &d.id).collect();
-        sites::split_where(document, level, |d| drawn.contains(&d.id))
+        let mut split = sites::split_where(document, level, |d| drawn.contains(&d.id));
+        if !options.labels {
+            let word = match level {
+                Level::Site => "Site",
+                Level::Building => "Building",
+                Level::Floor => "Floor",
+                Level::Room => "Room",
+            };
+            for (i, group) in split.groups.iter_mut().enumerate().filter(|(_, g)| g.has_place()) {
+                group.name = format!("{word} {}", letters(i));
+            }
+        }
+        split
     };
     let areas = |cut: Cut| plan_areas(document, &devices, options, &cut).map(|areas| (cut, areas));
     let split = match print.pages {
@@ -817,7 +835,12 @@ pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOp
         }
     }
     notes.extend(small_print(&infos));
-    let rules = rules_pages(document, print.page, &head);
+    let rules = if options.labels {
+        rules_pages(document, print.page, &head)
+    } else {
+        notes.extend(bare::without_rules(document));
+        Vec::new()
+    };
     infos.extend(rules.iter().map(|_| info("Declared rules", None)));
     pages.extend(rules);
     // A drawing with the page to itself carries no number.
@@ -876,10 +899,14 @@ pub fn pdf(document: &Document, options: &DiagramOptions, print: &PdfOptions) ->
     halves.next();
     let Built { pages, notes, .. } = build(document, options, print);
     halves.next();
+    let (title, file) = match options.labels {
+        true => (document.project.name.as_str(), document.project.name.as_str()),
+        false => (bare::TITLE, "Diagram"),
+    };
     Export {
-        file_name: names::file_name(&document.project.name, "pdf"),
+        file_name: names::file_name(file, "pdf"),
         media_type: "application/pdf",
-        bytes: pdf::write(&pages, &pdf::Meta { title: &document.project.name, true_size: false }),
+        bytes: pdf::write(&pages, &pdf::Meta { title, true_size: false }),
         notes,
     }
 }
@@ -1038,6 +1065,55 @@ mod tests {
         assert!(one.infos[0].is_too_small() && one.notes.iter().any(|n| n.contains("hard to read")));
         // Left to itself, it takes the sites too.
         assert_eq!(build(&d, &DiagramOptions::default(), &landscape(Pages::Auto)).infos, built.infos);
+    }
+
+    /// Every text on the pages, and what the export window says of them.
+    fn said(built: &Built) -> String {
+        let mut out = String::new();
+        for page in &built.pages {
+            out.push_str(&page.title);
+            page.each_text(&mut |t| out.push_str(&format!("\n{}", t.text)));
+        }
+        built.infos.iter().for_each(|i| out.push_str(&format!("\n{}", i.title)));
+        built.notes.iter().for_each(|n| out.push_str(&format!("\n{n}")));
+        out
+    }
+
+    #[test]
+    fn without_names_no_page_for_a_place_says_one() {
+        let mut d = ten_sites();
+        d.project.name = "Wren Quarry".into();
+        // A zone says what somebody wrote on the drawing, which stays.
+        d.objects.retain(|_| false);
+        for id in d.devices.ids().cloned().collect::<Vec<Id>>() {
+            d.devices.update(id.as_str(), |x| x.name = format!("wren-{}", x.name));
+        }
+        for id in d.locations.ids().cloned().collect::<Vec<Id>>() {
+            d.locations.update(id.as_str(), |l| l.name = format!("Wren {}", l.name));
+        }
+        for id in d.links.ids().cloned().collect::<Vec<Id>>() {
+            d.links.update(id.as_str(), |l| {
+                (l.name, l.bandwidth) = (Some("Wren line".into()), Some("wren fast".into()));
+                l.vlan = Some("wren 7".into());
+            });
+        }
+        d.views.insert(nexmap_model::View::new("Wren view"));
+        d.invariants.push("wren-rule".into());
+        let wren = |text: &str| text.to_lowercase().contains("wren");
+        let bare = DiagramOptions { labels: false, ..Default::default() };
+        for pages in [Pages::Sites(Level::Site), Pages::Sites(Level::Room), Pages::Views, Pages::Areas] {
+            assert!(wren(&said(&build(&d, &DiagramOptions::default(), &landscape(pages)))));
+            let built = build(&d, &bare, &landscape(pages));
+            let said = said(&built);
+            let found: Vec<&str> = said.lines().filter(|line| wren(line)).take(5).collect();
+            assert!(found.is_empty(), "{pages:?} {found:?}");
+            assert!(built.notes.iter().any(|n| n.contains("rules name things")), "{:?}", built.notes);
+            if pages == Pages::Sites(Level::Site) {
+                assert_eq!(built.infos[1].title, "Site A");
+                assert!(said.contains("LINKS TO OTHER PAGES") && said.contains("\nto Firewall 1"), "{said}");
+            }
+        }
+        assert!(!wren(&pdf(&d, &bare, &landscape(Pages::One)).file_name));
     }
 
     #[test]

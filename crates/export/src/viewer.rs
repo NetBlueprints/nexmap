@@ -12,7 +12,7 @@ use nexmap_model::{Device, Document, Id};
 use sha2::{Digest as _, Sha256};
 
 use crate::{
-    Export,
+    Export, bare,
     colour::WHITE,
     diagram::Scope,
     diagram::{self, DiagramOptions},
@@ -30,23 +30,38 @@ fn e(text: &str) -> String {
 }
 
 /// What a click on a device shows. Serial numbers, notes and prices stay out: the
-/// page is made to be passed around.
-fn details(document: &Document, device: &Device, links: &[&nexmap_model::Link], out: &mut String) {
+/// page is made to be passed around. With `numbered`, which has another name for each
+/// device, it says only what kind of thing it is.
+fn details(
+    document: &Document,
+    device: &Device,
+    links: &[&nexmap_model::Link],
+    numbered: Option<&HashMap<&Id, String>>,
+    out: &mut String,
+) {
     let id = &device.id;
+    let named = numbered.is_none();
+    let called = |device: &Device| match numbered {
+        Some(names) => names.get(&device.id).cloned().unwrap_or_default(),
+        None => display_name(device).to_owned(),
+    };
     let _ = write!(
         out,
         "<article data-for=\"{}\" hidden><div class=\"own\"><p class=\"eyebrow\">{}</p><h2>{}</h2><dl>",
         escape(id.as_str()),
-        e(nexmap_rack::gear::kind_label(device)),
-        e(display_name(device))
+        e(if named { nexmap_rack::gear::kind_label(device) } else { bare::kind(device) }),
+        e(&called(device))
     );
     let make = [&device.vendor, &device.model].map(|t| t.as_deref().unwrap_or_default()).join(" ");
-    let status = device.status.as_ref().map_or("active", |s| s.as_str());
+    let status = match &device.status {
+        Some(nexmap_model::Lifecycle::Other(_)) if !named => "",
+        status => status.as_ref().map_or("active", |s| s.as_str()),
+    };
     for (name, value, mono) in [
-        ("Address", device.management_ip.as_deref(), true),
-        ("Model", Some(make.as_str()), false),
-        ("Role", device.role.as_deref(), false),
-        ("Location", device.location.as_deref(), false),
+        ("Address", device.management_ip.as_deref().filter(|_| named), true),
+        ("Model", named.then_some(make.as_str()), false),
+        ("Role", device.role.as_deref().filter(|_| named), false),
+        ("Location", device.location.as_deref().filter(|_| named), false),
         ("Status", Some(status), false),
     ] {
         if let Some(value) = filled(value) {
@@ -64,8 +79,9 @@ fn details(document: &Document, device: &Device, links: &[&nexmap_model::Link], 
                 (&l.target_id, &l.target_iface_id, &l.target_interface)
             };
             let device = document.devices.get(id.as_str());
-            let named = iface.as_ref().and_then(|i| device?.interface(i.as_str())).map(|i| i.name.as_str());
-            (id, device, filled(named).or(filled(typed.as_deref())).unwrap_or_default())
+            let own = iface.as_ref().and_then(|i| device?.interface(i.as_str())).map(|i| i.name.as_str());
+            let port = filled(own).or(filled(typed.as_deref())).filter(|_| named);
+            (id, device, port.unwrap_or_default())
         };
         let ((_, _, port), (far, device, far_port)) = (end(true), end(false));
         let _ = write!(
@@ -74,7 +90,7 @@ fn details(document: &Document, device: &Device, links: &[&nexmap_model::Link], 
              <span class=\"mono\">{}</span></li>",
             e(port),
             escape(far.as_str()),
-            e(device.map_or("missing device", display_name)),
+            e(&device.map_or("missing device".into(), called)),
             e(far_port),
         );
     }
@@ -122,7 +138,10 @@ fn rules_panel(document: &Document, out: &mut String) {
 /// The diagram as a page that opens in any browser and needs nothing else.
 pub fn html(document: &Document, options: &DiagramOptions) -> Export {
     let options = DiagramOptions { ground: options.ground.or(Some(WHITE)), ..options.clone() };
-    let scene = diagram::scene(document, &options);
+    let mut scene = diagram::scene(document, &options);
+    if !options.labels {
+        scene.drawing.title = bare::TITLE.into();
+    }
     let drawing = &scene.drawing;
     let mut links: HashMap<&Id, Vec<&nexmap_model::Link>> = HashMap::new();
     for l in document.links.iter() {
@@ -131,20 +150,28 @@ pub fn html(document: &Document, options: &DiagramOptions) -> Export {
             links.entry(&l.target_id).or_default().push(l);
         }
     }
+    let numbered = (!options.labels).then(|| bare::numbered(document));
     let mut side = String::new();
     let mut shown = 0;
     for device in scene.spots.iter().filter_map(|(id, _)| document.devices.get(id.as_str())) {
         shown += 1;
-        details(document, device, links.get(&device.id).map_or(&[], Vec::as_slice), &mut side);
+        let links = links.get(&device.id).map_or(&[][..], Vec::as_slice);
+        details(document, device, links, numbered.as_ref(), &mut side);
     }
     side.push_str("<p id=\"hint\" class=\"hint\">Click a device to see its details and links.</p>");
-    rules_panel(document, &mut side);
+    let left_out = match options.labels {
+        true => {
+            rules_panel(document, &mut side);
+            None
+        }
+        false => bare::without_rules(document),
+    };
 
     // The same in one column, for a phone and for whoever wants to read rather than look.
     let whole = options.labels && options.scope == Scope::Whole && !crate::onesheet::is_empty(document);
     let sheet = whole.then(|| crate::onesheet::column(document));
-    let title = line(&document.project.name, 200);
-    let title = if title.is_empty() { "Network diagram".to_owned() } else { title };
+    let title = if options.labels { line(&document.project.name, 200) } else { String::new() };
+    let title = if title.is_empty() { bare::TITLE.to_owned() } else { title };
     let (logo, logo_style) = crate::logo::page(document, 26);
     let find = if sheet.is_some() { "Find a name, address or port" } else { "Find a device" };
     let views = if sheet.is_some() {
@@ -193,10 +220,13 @@ pub fn html(document: &Document, options: &DiagramOptions) -> Export {
         used.css(),
     );
     Export {
-        file_name: names::file_name(&format!("{} viewer", document.project.name), "html"),
+        file_name: match options.labels {
+            true => names::file_name(&format!("{} viewer", document.project.name), "html"),
+            false => names::file_name("Interactive page", "html"),
+        },
         media_type: "text/html",
         bytes: html.into_bytes(),
-        notes: scene.notes,
+        notes: scene.notes.into_iter().chain(left_out).collect(),
     }
 }
 
@@ -269,6 +299,38 @@ mod tests {
             assert!(print.contains(rule), "{rule}");
         }
         assert!(page.contains("@page wide{size:landscape}") && SCRIPT.contains("beforeprint"));
+    }
+
+    #[test]
+    fn without_names_a_click_says_what_kind_a_device_is_and_nothing_of_whose() {
+        let mut d = office();
+        d.project.name = "Wren Quarry".into();
+        for id in d.devices.ids().cloned().collect::<Vec<Id>>() {
+            d.devices.update(id.as_str(), |x| {
+                x.name = format!("wren-{}", x.name);
+                x.management_ip = Some("10.77.41.7".into());
+                (x.role, x.location) = (Some("Wren core".into()), Some("Wren cellar".into()));
+                (x.vendor, x.model) = (Some("Wren".into()), Some("Wren 77".into()));
+                x.interfaces.iter_mut().for_each(|p| p.name = "wren port".into());
+            });
+        }
+        for id in d.links.ids().cloned().collect::<Vec<Id>>() {
+            d.links.update(id.as_str(), |l| {
+                l.name = Some("Wren line".into());
+                (l.source_interface, l.target_interface) = (Some("wren a".into()), Some("wren b".into()));
+            });
+        }
+        let rule = nexmap_engine::rules::make_rule(nexmap_model::RuleKind::Naming, "server", "WREN-#", 0);
+        d.custom_rules.insert(rule);
+        assert!(text(&d).contains("wren-core-01"));
+        let made = html(&d, &DiagramOptions { labels: false, addresses: true, ..Default::default() });
+        let page = String::from_utf8(made.bytes).unwrap();
+        let found = page.to_lowercase().find("wren").map(|at| &page[at.saturating_sub(80)..at + 40]);
+        assert_eq!(found, None);
+        assert!(!page.contains("10.77.41.7") && made.file_name == "Interactive page.html");
+        assert_eq!(page.matches("<article").count(), 20);
+        assert!(page.contains("<h2>Switch 1</h2>") && page.contains(">Switch 2</button>"));
+        assert!(made.notes.iter().any(|n| n.contains("rules name things")), "{:?}", made.notes);
     }
 
     #[test]

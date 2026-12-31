@@ -34,11 +34,11 @@ Hidden layers are left out. A picture is at most 16,384 pixels on a side. If you
 
 **Addresses** is there for everything that draws the diagram: pictures, PDF, blueprint, the interactive page, the documentation and the handoff package. The first time it is as [the screen](settings.md) is. After that NexMap remembers what you chose, on this computer. It is off while **Names and labels** is, and not offered if no device has an address.
 
-It is about the drawing only. An interactive page tells a device's address when you click it, and the documentation, the lists and the project file have the addresses too. For someone who must not see them, use a [safe copy](passwords.md#save-a-safe-copy).
+It is about the drawing only. An interactive page with **Names and labels** on tells a device's address when you click it, and the documentation, the lists and the project file have the addresses too. For someone who must not see them, use a [safe copy](passwords.md#save-a-safe-copy).
 
 ### Rack drawing
 
-Every rack from the front and the back, as PDF, PNG or SVG. **The back**, **Patch cables** and **Names** can be left out. A key names the [kinds of cable](rack-cabling.md#kinds-of-cable) that are drawn. Notes, title blocks and legends come along. A cable that goes from the front of one device to the back of another is on both sides, and ends in a ring where it goes through. Cables between racks are left out of the drawing. They are in the cable list. Racks on a wall hang at their height when there are several, and one drawn alone hangs nearer the floor, so that it is larger. Racks in rooms come [room by room](rack-areas.md#print-it). **Include** takes one room or one rack only.
+Every rack from the front and the back, as PDF, PNG or SVG. **The back**, **Patch cables** and **Names** can be left out. Without **Names** the drawing says "Rack 1", "Room A" and "Switch 3", and leaves out the labels of cables, title blocks and legends. What you wrote in a note stays. A key names the [kinds of cable](rack-cabling.md#kinds-of-cable) that are drawn. With names, notes, title blocks and legends come along. A cable that goes from the front of one device to the back of another is on both sides, and ends in a ring where it goes through. Cables between racks are left out of the drawing. They are in the cable list. Racks on a wall hang at their height when there are several, and one drawn alone hangs nearer the floor, so that it is larger. Racks in rooms come [room by room](rack-areas.md#print-it). **Include** takes one room or one rack only.
 
 ### Lifelines
 
@@ -88,13 +88,15 @@ The first page is the overview: a card for each site with its page number, and t
 
 A blue number beside a device marks links that lead to another page. The list on the page, or on the next, says for each number where the link goes and on which page.
 
+Without **Names and labels** the pages and the list say "Site A" and "Switch 3". A zone keeps the name that is written on it.
+
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/pages-dark.webp"><img src="images/pages-light.webp" alt="The export window with the page of one site: its drawing, blue numbers beside devices, and the text that names print at 6 points"></picture>
 
-If your design has [rules](rules.md), they follow with whether each is met, broken, or matches no device.
+If your design has [rules](rules.md), they follow with whether each is met, broken, or matches no device. Without **Names and labels** they are left out, as rules name things.
 
 ### Interactive page
 
-One web page that anyone can open, pan, zoom and search, without NexMap and without a connection. Click a device to see its address, model and links. Serial numbers, notes and prices are not in it, and neither is what to do [if something goes wrong](sheet.md#if-something-goes-wrong): the page is made to be passed around, and telephone numbers are not.
+One web page that anyone can open, pan, zoom and search, without NexMap and without a connection. Click a device to see its address, model and links. Switch **Names and labels** off, and a click says "Switch 3" and what it is linked to, without names, ports or addresses. What somebody wrote on the drawing stays, and so do the names in a legend of **Colour by** and the title block of a blueprint. Serial numbers, notes and prices are not in it, and neither is what to do [if something goes wrong](sheet.md#if-something-goes-wrong): the page is made to be passed around, and telephone numbers are not.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/phone-dark.webp"><img src="images/phone-light.webp" alt="The page on a phone, three times: the top of the sheet, a search that finds a service and the machine it runs on, and a list where ten services are struck through because the file server is off"></picture>
 

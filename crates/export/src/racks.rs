@@ -1,6 +1,9 @@
 //! Rack drawings, and the packet an installer takes to the rack.
 
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashMap},
+};
 
 use nexmap_art::Rgb;
 use nexmap_engine::{LengthUnit, topology::display_name};
@@ -24,7 +27,7 @@ use nexmap_rack::{
 };
 
 use crate::{
-    Export, ExportError,
+    Export, ExportError, bare,
     cables::{self, End},
     colour::{self, BODY, INK, MUTED, WHITE, mix},
     diagram::notes,
@@ -43,7 +46,7 @@ pub struct ElevationOptions {
     pub rear: bool,
     /// Draw the patch cables that stay in their rack.
     pub cables: bool,
-    /// Names, makes and units beside the gear.
+    /// Names, makes and units beside the gear. Without them it is "Rack 1" in "Room A".
     pub names: bool,
     /// `None` is transparent.
     pub ground: Option<Rgb>,
@@ -695,6 +698,11 @@ fn runs_from(document: &Document, place: Option<&Id>) -> Vec<String> {
         .collect()
 }
 
+/// The design, without names where those are left out.
+fn taken<'a>(document: &'a Document, options: &ElevationOptions) -> Cow<'a, Document> {
+    if options.names { Cow::Borrowed(document) } else { Cow::Owned(bare::racks(document)) }
+}
+
 /// Draws one rack or all of them, front and rear. A unit of the drawing is a
 /// millimetre of the rack. The project's logo is under them.
 pub fn elevation(document: &Document, scope: Scope, options: &ElevationOptions) -> Drawing {
@@ -705,6 +713,7 @@ pub fn elevation(document: &Document, scope: Scope, options: &ElevationOptions) 
 
 /// The same for a page that has the logo already.
 pub(crate) fn plain_elevation(document: &Document, scope: Scope, options: &ElevationOptions) -> Drawing {
+    let document = &*taken(document, options);
     let fleet = Fleet::new(document);
     draw_racks(&fleet, &scope.racks(&fleet), options, Frame::Areas)
 }
@@ -889,7 +898,10 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions, frame:
         items = vec![Item::Text(text)];
     }
     Drawing {
-        title: format!("{} racks", document_name(fleet.document)),
+        title: match options.names {
+            true => format!("{} racks", document_name(fleet.document)),
+            false => "Racks".into(),
+        },
         view,
         ground: options.ground,
         items,
@@ -911,9 +923,15 @@ fn stem(document: &Document, scope: Scope, what: &str) -> String {
     format!("{} {rack} {what}", document.project.name)
 }
 
+/// What a rack drawing is called. Without names it does not say whose it is.
+fn called(document: &Document, scope: Scope, options: &ElevationOptions, ext: &str) -> String {
+    let own = if options.names { stem(document, scope, "elevation") } else { "Rack drawing".into() };
+    names::file_name(&own, ext)
+}
+
 pub fn elevation_svg(document: &Document, scope: Scope, options: &ElevationOptions) -> Export {
     Export {
-        file_name: names::file_name(&stem(document, scope, "elevation"), "svg"),
+        file_name: called(document, scope, options, "svg"),
         media_type: "image/svg+xml",
         bytes: svg::write(&elevation(document, scope, options), Fonts::Embedded).into_bytes(),
         notes: Vec::new(),
@@ -929,7 +947,7 @@ pub fn elevation_png(
 ) -> Result<Export, ExportError> {
     let (bytes, plan) = raster::png(&elevation(document, scope, options), scale)?;
     Ok(Export {
-        file_name: names::file_name(&stem(document, scope, "elevation"), "png"),
+        file_name: called(document, scope, options, "png"),
         media_type: "image/png",
         bytes,
         notes: plan.note(scale).into_iter().collect(),
@@ -939,6 +957,25 @@ pub fn elevation_png(
 /// A page for each rack, turned whichever way shows it larger. Racks in areas come area by
 /// area, each after a page about it, and a list of contents when there are several.
 pub fn elevation_pdf(document: &Document, scope: Scope, options: &ElevationOptions, paper: Paper) -> Export {
+    let title = if options.names { &document.project.name } else { "Racks" };
+    Export {
+        file_name: called(document, scope, options, "pdf"),
+        media_type: "application/pdf",
+        bytes: pdf::write(
+            &elevation_pages(document, scope, options, paper),
+            &pdf::Meta { title, true_size: false },
+        ),
+        notes: Vec::new(),
+    }
+}
+
+fn elevation_pages(
+    document: &Document,
+    scope: Scope,
+    options: &ElevationOptions,
+    paper: Paper,
+) -> Vec<Drawing> {
+    let document = &*taken(document, options);
     let fleet = Fleet::new(document);
     let head = Head::of(document);
     let one = |rack: &Rack| vec![elevation_page(&fleet, rack, options, paper, &head)];
@@ -948,12 +985,7 @@ pub fn elevation_pdf(document: &Document, scope: Scope, options: &ElevationOptio
     }
     let stamp = Stamp { date: names::today(), author: options.author.clone() };
     sheet::number(&mut pages, &stamp, &head, 0);
-    Export {
-        file_name: names::file_name(&stem(document, scope, "elevation"), "pdf"),
-        media_type: "application/pdf",
-        bytes: pdf::write(&pages, &pdf::Meta { title: &document.project.name, true_size: false }),
-        notes: Vec::new(),
-    }
+    pages
 }
 
 /// The page that [`elevation_pdf`] has for the first rack, as a picture of `pixels` along its
@@ -965,6 +997,7 @@ pub fn elevation_preview(
     paper: Paper,
     pixels: f64,
 ) -> Result<Option<(Vec<u8>, bool)>, ExportError> {
+    let document = &*taken(document, options);
     let fleet = Fleet::new(document);
     let racks = scope.racks(&fleet);
     let Some(rack) = racks.first() else { return Ok(None) };
@@ -1059,7 +1092,7 @@ fn contents(
     let mut columns = area_columns();
     columns.push(Column::mono("Page"));
     flow.table(&columns, &rows);
-    between(&mut flow, fleet.document, Scope::All, options.unit, false);
+    between(&mut flow, fleet.document, Scope::All, options, false);
     flow.pages
 }
 
@@ -1092,8 +1125,12 @@ fn area_cells(row: &areas::AreaRow) -> Vec<Cell> {
 }
 
 /// Lists the cables between areas, if there are any. `tick` adds a box to each.
-fn between(flow: &mut Flow, document: &Document, scope: Scope, unit: LengthUnit, tick: bool) {
-    let cables = areas::cables_between(document, scope, unit);
+fn between(flow: &mut Flow, document: &Document, scope: Scope, options: &ElevationOptions, tick: bool) {
+    let unit = options.unit;
+    let cables = match options.names {
+        true => areas::cables_between(document, scope, unit),
+        false => areas::cables_between(&bare::gear(document), scope, unit),
+    };
     if cables.is_empty() {
         return;
     }
@@ -1211,7 +1248,7 @@ fn area_pages(
     ];
     flow.section("Racks", "");
     flow.table(&columns, &rows);
-    between(&mut flow, fleet.document, Scope::Area(place.map(Id::as_str)), options.unit, false);
+    between(&mut flow, fleet.document, Scope::Area(place.map(Id::as_str)), options, false);
     flow.pages
 }
 
@@ -1362,7 +1399,7 @@ fn packet_pages(
     };
     let mut flow = Flow::new(page, &title, &head);
     let missing = |flow: &mut Flow, text: &str| flow.paragraph(text, 9., Font::Sans, MUTED, 0.);
-    between(&mut flow, document, scope, unit, true);
+    between(&mut flow, document, scope, &options, true);
     flow.section(
         "Patch cables",
         &format!(
@@ -1513,6 +1550,8 @@ fn packet_pages(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nexmap_model::{DeviceType, Location, LocationKind};
+
     use crate::cables::THROUGH;
     use crate::testing::office;
 
@@ -1562,15 +1601,19 @@ mod tests {
                 .sum::<usize>()
         };
         assert_eq!((plugs("ra"), plugs("rb")), (4, 4));
-        let said = "4 to CR1-B. Not drawn, but in the cable list.";
+        // Without names the other rack is the second.
+        let said = |names| match names {
+            true => "4 to CR1-B. Not drawn, but in the cable list.",
+            false => "4 to Rack 2. Not drawn, but in the cable list.",
+        };
         for scope in [Scope::Rack("ra"), Scope::All] {
             assert!(leaves_out(&d, scope));
             for names in [true, false] {
                 let options = ElevationOptions { names, ..ElevationOptions::default() };
-                assert!(words(&elevation(&d, scope, &options)).contains(&said), "{scope:?}");
+                assert!(words(&elevation(&d, scope, &options)).contains(&said(names)), "{scope:?}");
             }
             let none = ElevationOptions { cables: false, ..ElevationOptions::default() };
-            assert!(!words(&elevation(&d, scope, &none)).contains(&said));
+            assert!(!words(&elevation(&d, scope, &none)).contains(&said(true)));
         }
         let mut alone = d.clone();
         alone.devices.retain(|x| x.rack_id != Some("rb".into()));
@@ -1744,6 +1787,113 @@ mod tests {
         let mut d = Document::new("Alder School");
         nexmap_rack::templates::template("site-school").unwrap().add_to(&mut d);
         d
+    }
+
+    /// Two racks in each of two rooms, one room in each of two sites, with cables between them all,
+    /// and words of its own in every field.
+    fn wrens() -> Document {
+        let mut d = Document::new("Wren Quarry");
+        let mut ports = Vec::new();
+        for site in ["Wren North", "Wren South"] {
+            let place = |name: &str, kind, up: Option<&Id>| Location {
+                parent_id: up.cloned(),
+                notes: Some("wren notes".into()),
+                code: Some("wren-code".into()),
+                ..Location::new(name, kind)
+            };
+            let top = place(site, LocationKind::Site, None);
+            let room = place("Wren cellar", LocationKind::Room, Some(&top.id));
+            for n in 1..3 {
+                let rack = Rack {
+                    location_id: Some(room.id.clone()),
+                    site: Some("Wren yard".into()),
+                    notes: Some("wren notes".into()),
+                    ..Rack::new(format!("Wren rack {n}"), 12)
+                };
+                let mut device = Device::new(DeviceType::Switch, 0., 0., Id::from("layer"));
+                (device.name, device.rack_id) = ("wren-core".into(), Some(rack.id.clone()));
+                (device.ru, device.ru_span) = (Some(3), Some(1));
+                let own = |text: &str| Some(format!("wren {text}"));
+                (device.hostname, device.owner, device.role) = (own("host"), own("owner"), own("role"));
+                (device.vendor, device.model, device.serial) = (own("maker"), own("model"), own("serial"));
+                (device.notes, device.location, device.asset_tag) = (own("notes"), own("place"), own("tag"));
+                (device.management_ip, device.system) = (Some("10.77.41.7".into()), own("system"));
+                for name in ["wren port", "lan 10.77.41.9", "02:4b:1d:77:19:2b", "Gi1/0/7"] {
+                    let port = nexmap_model::Interface {
+                        notes: own("port notes"),
+                        ip: Some("10.77.41.8/24".into()),
+                        ..nexmap_model::Interface::new(name)
+                    };
+                    ports.push(PortRef { device_id: device.id.clone(), iface_id: port.id.clone() });
+                    device.interfaces.push(port);
+                }
+                let role = Some("title-block".into());
+                let mut block = CanvasObject::text(700., 100., "Wren title", Id::from("layer"));
+                if let ObjectContent::Text { role: own, rack_scope, .. } = &mut block.content {
+                    (*own, *rack_scope) = (role, Some(rack.id.clone()));
+                }
+                d.objects.insert(block);
+                d.devices.insert(device);
+                d.racks.insert(rack);
+            }
+            d.locations.extend([top, room]);
+        }
+        // Ports 0 to 3 are of the first rack, and so on.
+        for (a, b) in [(0, 4), (1, 8), (2, 9), (3, 12), (5, 13), (10, 14), (11, 7)] {
+            let mut cable = nexmap_model::RackCable::new(ports[a].clone(), ports[b].clone(), "#2563eb");
+            cable.label = Some("WREN-C1".into());
+            d.rack_cables.insert(cable);
+        }
+        d
+    }
+
+    #[test]
+    fn without_names_no_drawing_of_racks_says_one() {
+        let d = wrens();
+        let tells = |text: &str| {
+            let low = text.to_lowercase();
+            low.contains("wren") || low.contains("10.77") || low.contains("02:4b")
+        };
+        let all = ElevationOptions::default();
+        let bare = ElevationOptions { names: false, ..all.clone() };
+        let room = d.racks.at(0).and_then(|r| r.location_id.clone());
+        let rack = d.racks.at(3).map(|r| r.id.clone()).unwrap();
+        for scope in [Scope::All, Scope::Area(room.as_ref().map(Id::as_str)), Scope::Rack(rack.as_str())] {
+            let said = |options: &ElevationOptions| -> Vec<String> {
+                let mut drawings = elevation_pages(&d, scope, options, Paper::A4);
+                drawings.push(elevation(&d, scope, options));
+                let own = drawings.iter().flat_map(|p| words(p).into_iter().chain([p.title.as_str()]));
+                own.map(str::to_owned).collect()
+            };
+            assert!(said(&all).iter().any(|t| tells(t)));
+            let said = said(&bare);
+            let found: Vec<&String> = said.iter().filter(|t| tells(t)).collect();
+            assert!(found.is_empty(), "{scope:?} {found:?}");
+            assert!(said.iter().any(|t| t.starts_with("Rack ")), "{said:?}");
+            for made in [elevation_svg(&d, scope, &bare), elevation_pdf(&d, scope, &bare, Paper::A4)] {
+                assert!(!tells(&made.file_name) && !tells(&String::from_utf8_lossy(&made.bytes)));
+            }
+        }
+        // The list of cables between the rooms says the same of a thing each time.
+        let pages = elevation_pages(&d, Scope::All, &bare, Paper::A4);
+        let first = words(&pages[0]);
+        for text in ["Room A", "Room B", "Rack 1 U3", "Rack 4 U3", "Switch 1:port", "Switch 3:port"] {
+            assert!(first.contains(&text), "{text} {first:?}");
+        }
+    }
+
+    #[test]
+    fn fronts_look_the_same_without_names() {
+        let mut d = school();
+        d.rack_cables.retain(|_| false);
+        let boxes = |names| {
+            let options = ElevationOptions { names, cables: false, ..Default::default() };
+            let document = &*taken(&d, &options);
+            let fleet = Fleet::new(document);
+            let on = |rack: &&Rack| cabinet(&fleet, rack, Side::Front, &Cables::default(), true);
+            fleet.racks().iter().map(on).collect::<Vec<_>>()
+        };
+        assert!(boxes(true) == boxes(false));
     }
 
     fn all_pages(d: &Document, scope: Scope) -> Vec<Vec<String>> {

@@ -10,8 +10,17 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   "lan 10.0.0.1". A hardware address there goes, and so does anything in the VLAN field of a cable that is no list of VLANs.
 - **A safe copy keeps only makers and models that NexMap knows**, and lists the others, so that you choose which may be
   seen. Anything can be written there, such as "NAS (Anna)". Parts that are built in go the same way.
-- **A PDF with a page for each place does not name a port by its address** if **Names and labels** is off. It says "port"
-  instead. Ports with ordinary names, such as Gi1/0/3, keep them.
+- **A PDF with a page for each place lists links without names** if **Names and labels** is off. It says "Switch 3" and
+  "Site A", and "port" for a port that is not called something ordinary, such as Gi1/0/3. Until now it named the devices
+  and the places.
+- **An interactive page tells no names, ports or addresses on a click** if **Names and labels** is off. It says "Switch 3".
+  Until now a click told them all. Declared rules are left out of both files then, as rules name things.
+- **A rack drawing without Names says none**: "Rack 1" and "Room A" for racks and places, and "Switch 3" in the list of
+  cables between rooms. Until now it still named racks, places, the project and the labels of cables, and the PDF listed
+  devices and ports. Title blocks and legends are left out too.
+- **A safe copy no longer keeps one of your ranges by chance.** Of 256 copies of a design with one range in 192.168, about
+  one had it unchanged. NexMap now draws again until none is left. With more than about twenty ranges there, one can
+  still be.
 
 ## 0.7.3
 
