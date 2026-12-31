@@ -114,7 +114,7 @@ The page also has the [sheet](sheet.md) in one column, and shows it first on a p
 
 ### Documentation
 
-The design in writing: the [sheet](#sheet) as a drawing, inventory, what runs here, what stops the most and into which parts the network falls, in which order to start it after a power cut, addresses, ports, racks, rules and findings. The inventory goes by the place that was set for a device, and by its words where there is none. The document is called as-built once no device is planned any more. As a web page, which also prints well, or as Markdown for a wiki.
+The design in writing: the [sheet](#sheet) as a drawing, inventory, what runs here, what stops the most and into which parts the network falls, in which order to start it after a power cut, addresses, ports, racks, rules and findings. The inventory goes by the place that was set for a device, and by its words where there is none. The document is called as-built once no device is planned any more. As a web page, which also prints well, or as Markdown for a wiki. Your notes are in it.
 
 ### Install packet
 
@@ -128,11 +128,11 @@ If your design holds lines that look like passwords, the export window says how 
 
 ### Lists for a spreadsheet
 
-These are CSV files. They open in any spreadsheet. The preview shows only the first columns, so **Columns** names all that are in the file. There, leave out owners, serial numbers, prices or notes for somebody who should not have them. NexMap remembers it.
+These are CSV files. The preview shows only the first columns, so **Columns** names all that are in the file. There, leave out owners, serial numbers, prices or notes for somebody who should not have them. NexMap remembers it.
 
 | List | Rows |
 | --- | --- |
-| **Devices** | Every device with all its details. The `location` column holds the words as typed, not the room that was set. |
+| **Devices** | Every device with all its details. `location` holds the words as typed, and `place` at the end the room that was set, or else the floor. An import reads only `location`. |
 | **Links** | Every connection |
 | **Ports** | Every port with its device, connector, module, speed, VLAN, address, side and part. It can be [imported](import-spreadsheets.md#ports) again. |
 | **Rules** | Every rule, whether it holds or matches no device, and what breaks it |
@@ -162,7 +162,7 @@ A cell that a spreadsheet would run as a formula gets a quote mark in front, so 
 Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the [sheet](#sheet) as PDF, the documentation, the lists, and a report of the checks. If something runs on your machines, it adds the plan as SVG and PDF and the list of services. The window lists what comes. Without **Names and labels** the sheet is left out. For racks it adds the drawing, the install packet, the rack lists and a list of the [rooms](rack-areas.md). If things stand on [floors](whereabouts.md), it adds a PDF of all floors, and the project file has only the part of each page that a floor shows. What is covered or hidden on that part can be brought back from the project file. **Starter configs** can be left out.
 
 > [!WARNING]
-> Anyone with the package can open everything in it. If your project has a password, only the project file in it stays protected. That one goes along as it is, with the whole page under each floor, also what you cropped away. The window says so before you save, and **Make a safe copy instead** is beside it.
+> Anyone with the package can open everything in it. If your project has a password, only the project file in it stays protected. That one goes along as it is, with the whole page under each floor, also what you cropped away. The window says so, and that notes and cameras go along. **Make a safe copy instead** is beside it.
 
 ### Safe copy
 

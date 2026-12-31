@@ -641,7 +641,7 @@ impl Choices {
     /// The same, for a design from which nothing was taken yet: floors on which nothing stands that
     /// is wanted go without a page.
     pub fn floors_of(&self, whole: &Document) -> FloorOptions {
-        FloorOptions { skip: self.floors_without(whole), ..self.floors() }
+        FloorOptions { skip: self.floors_without(whole), photos: photos(whole), ..self.floors() }
     }
 
     fn floors_without(&self, whole: &Document) -> Vec<Id> {
@@ -987,6 +987,34 @@ fn safe(design: &Document, choices: &Choices) -> Redacted {
     if pictures { redact(&crate::ground::afresh(design), options) } else { redact(design, options) }
 }
 
+/// An office whose plan has come as a photo.
+#[cfg(any(test, feature = "frames"))]
+pub(super) fn photographed() -> Document {
+    let mut design = nexmap_ground::samples::drawn();
+    let page = crate::ground::pictures(&design).next();
+    let photo = page.and_then(|page| {
+        let bytes = nexmap_picture::embedded(&page.href)?;
+        let photo = nexmap_picture::to_draw(&bytes, nexmap_picture::Use::Screen, 4_000_000).ok()?;
+        let href = nexmap_picture::read(&photo.to_png()?).ok()?.href;
+        // What is in it is told by its first bytes, and only the name says how it came.
+        let href = format!("data:image/jpeg;{}", href.split_once(';')?.1);
+        nexmap_ground::picture::keep(&href, page.width.into(), page.height.into())
+    });
+    if let Some(photo) = photo {
+        design.add_picture(&photo);
+        design.floor_plans.update("plan", |p| {
+            p.picture.iter_mut().for_each(|lies| lies.picture_id = photo.id.clone());
+        });
+    }
+    design
+}
+
+/// The floors whose picture may be a photo.
+fn photos(design: &Document) -> Vec<Id> {
+    let plans = design.floor_plans.iter().filter(|p| nexmap_ground::plans::may_be_photo(design, p));
+    plans.map(|p| p.id.clone()).collect()
+}
+
 /// Whether some floor shows only a part of its page.
 fn crops(design: &Document) -> bool {
     design.floor_plans.iter().any(|p| nexmap_ground::plans::is_cropped(design, p))
@@ -1130,6 +1158,7 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
                 paper: choices.paper,
                 configs: choices.configs,
                 unit: choices.unit,
+                photos: photos(design),
                 project,
             };
             // The PDF of the floors is as when it is saved by itself. The project keeps its pages.
@@ -1398,7 +1427,7 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
             }
         }
         Kind::Floor => {
-            let options = choices.floors();
+            let options = on_floors;
             let (own, _) = floors_cut(design, choices, &floors::inside(design, &options, false));
             let view = floors::draw(&own, &options).view;
             let scale = (PREVIEW / view.width.max(view.height).max(1.)).clamp(0.01, 2.);
@@ -1699,6 +1728,45 @@ mod tests {
     use nexmap_plan::templates;
 
     use super::*;
+
+    /// The screen says so when somebody measures, and paper is measured on too.
+    #[test]
+    fn a_floor_from_a_photo_says_beside_its_bar_that_lengths_may_be_off() {
+        let said = |design: &Document, kind, rack_picture, labels, floor_ratio| {
+            let choices = Choices {
+                kind,
+                rack_picture,
+                labels,
+                floor_ratio,
+                scale: 1,
+                configs: false,
+                ..Default::default()
+            };
+            let text = super::super::truth::words(&make(design, &choices).unwrap().bytes);
+            let own = text.split("=== floor-plans.pdf").nth(1).unwrap_or(&text);
+            (own.contains("photo taken at a slant"), own.contains("Measure with this bar"))
+        };
+        let (photo, page) = (photographed(), nexmap_ground::samples::drawn());
+        for (kind, rack_picture, labels) in [
+            (Kind::Floor, RackPicture::Svg, true),
+            (Kind::Floor, RackPicture::Pdf, true),
+            (Kind::Floor, RackPicture::Pdf, false),
+            (Kind::Package, RackPicture::Pdf, false),
+        ] {
+            let at = |design| said(design, kind, rack_picture, labels, None);
+            assert_eq!(at(&photo), (true, false), "{kind:?} {rack_picture:?} {labels}");
+            assert_eq!(at(&page), (false, true), "{kind:?} {rack_picture:?} {labels}");
+        }
+        assert_eq!(said(&photo, Kind::Floor, RackPicture::Pdf, true, Some(200)), (true, false));
+        // A PNG has no words to look for, so it is held against one that says the other thing.
+        let choices =
+            Choices { kind: Kind::Floor, rack_picture: RackPicture::Png, scale: 1, ..Default::default() };
+        let (own, options) = (floors_cut(&photo, &choices, &["plan".into()]).0, choices.floors());
+        let png = |options: &FloorOptions| floors::png(&own, options, 1.).unwrap().bytes;
+        let made = make(&photo, &choices).unwrap().bytes;
+        assert!(made == png(&FloorOptions { photos: vec!["plan".into()], ..options.clone() }));
+        assert!(made != png(&options));
+    }
 
     #[test]
     fn a_floor_goes_out_with_only_what_it_shows_of_its_page() {

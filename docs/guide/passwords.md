@@ -57,6 +57,8 @@ Anything can be written in these fields, such as "NAS (Anna)". So only names tha
 
 Under **Show**, each kind of thing has a switch, and what is on is in the copy. **Cameras** is always there if you have some, and **More kinds** shows the rest if there are many. Kinds that are off are gone from everything in the file: the diagram, the racks, the cables, what runs on them, and the floors if those are in it. Their VLAN number and range stay, without a name. The window says how many. A camera that is drawn on the picture of a floor stays there, so leave that picture out as well.
 
+What you left out of one copy, the next copy of the same project leaves out too, and the window says **Left out as before**. That goes for kinds and for makers and models. Switch one on, and it is in that copy only. NexMap remembers this on your computer, not in the project.
+
 **Floor plans** is off at first, as they show where cameras and doors are. Turn it on, and the copy has the shape of the rooms and where things stand. The rooms have their true shape and size, and north is right. Someone who knows the building can recognise it.
 
 **Their pictures too** adds the drawings under them. Each is made anew from what the floor shows, as a picture of plain pixels. What is covered, hidden or outside the floor is not in it, and neither is where a photo was taken. What you can see can be read, such as a name in the title, so the window shows each picture as it goes out. Words in a colour that is nearly white are hard to see there, and can still be made out.

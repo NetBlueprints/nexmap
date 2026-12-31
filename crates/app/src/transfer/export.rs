@@ -27,10 +27,12 @@ use nexmap_export::{
 use nexmap_library::{Shape, Side};
 use nexmap_model::{Care, Document, Id};
 use nexmap_plan::{colour::ColourBy, templates};
+use nexmap_rack::kinds::Kinds;
 use nexmap_running::plan::Arranged;
 
 use super::{
-    Close, Go, addresses,
+    Close, Go,
+    addresses::{self, Without},
     bits::{Frame, filling, key, mono, notes, nothing, quiet, remark, working},
     formats::{self, Choices, Drawn, GROUPS, Kind, Picture, Reach, Sealed, Shown, View},
     rooms::Rooms,
@@ -85,12 +87,12 @@ enum Made {
     Failed(SharedString),
 }
 
-/// What the floors of a project went out without the last time, while the app is open. The switches
-/// show it.
+/// How the floors of a project went out the last time: without what, whether with racks, and at which
+/// scale. It is kept while the app is open.
 #[derive(Default)]
-struct FloorKinds(HashMap<Id, (nexmap_rack::kinds::Kinds, bool)>);
+struct LastFloors(HashMap<Id, (Kinds, bool, Option<u32>)>);
 
-impl Global for FloorKinds {}
+impl Global for LastFloors {}
 
 /// Where to start.
 #[derive(Clone, Debug, Default)]
@@ -142,6 +144,10 @@ pub struct ExportWindow {
     pub(super) help_secret: bool,
     /// All of them are shown, and not only the first.
     pub(super) all_secrets: bool,
+    /// What copies of this project went without before, and this one does so too.
+    pub(super) before: Without,
+    /// What is on the floors is as it was chosen the last time, and nobody has changed it here.
+    pub(super) floors_as_last: bool,
     /// Every kind of thing is offered to be left out, and not only cameras.
     pub(super) all_kinds: bool,
     /// How many pages the Sheet has on each paper, as far as it is known.
@@ -221,9 +227,16 @@ impl ExportWindow {
             no_columns: addresses::no_columns(cx),
             ..Choices::default()
         };
-        if let Some(own) = project.as_ref().and_then(|p| cx.try_global::<FloorKinds>()?.0.get(p)) {
-            (choices.floor_leave_out, choices.floor_racks) = own.clone();
+        let last = project.as_ref().and_then(|p| cx.try_global::<LastFloors>()?.0.get(p));
+        if let Some(own) = last {
+            (choices.floor_leave_out, choices.floor_racks, choices.floor_ratio) = own.clone();
         }
+        let floors_as_last = last.is_some();
+        // To leave something out does no harm, so that is as before. What puts more into a copy is
+        // chosen for each.
+        let before = project.as_ref().map(|p| addresses::copies_without(p, cx)).unwrap_or_default();
+        choices.leave_out.clone_from(&before.kinds);
+        choices.keep_hardware = !before.makers;
         choices.sheet_paper = nexmap_export::onesheet::best_paper(&design);
         if let Some(rack) = start.rack {
             choices.reach = Reach::Rack(rack);
@@ -251,6 +264,8 @@ impl ExportWindow {
             held: false,
             help_secret: false,
             all_secrets: false,
+            before,
+            floors_as_last,
             all_kinds: false,
             sheet_pages: Vec::new(),
             drawn: None,
@@ -421,17 +436,27 @@ impl ExportWindow {
             self.choices.ground = formats::Ground::White;
         }
         if before != self.choices {
-            self.keep_floor_kinds(cx);
+            let what = |c: &Choices| (c.floor_leave_out.clone(), c.floor_racks);
+            self.floors_as_last &= what(&before) == what(&self.choices);
+            self.keep_floors(cx);
             self.refresh(cx);
         }
     }
 
-    /// What a floor goes out without is mostly the same the next time, as the same people get it.
-    fn keep_floor_kinds(&self, cx: &mut App) {
+    /// How a floor goes out is mostly the same the next time, as the same people get it.
+    fn keep_floors(&self, cx: &mut App) {
         let c = &self.choices;
         if let Some(project) = self.project.clone().filter(|_| c.kind == Kind::Floor) {
-            let own = (c.floor_leave_out.clone(), c.floor_racks);
-            cx.default_global::<FloorKinds>().0.insert(project, own);
+            let own = (c.floor_leave_out.clone(), c.floor_racks, c.floor_ratio);
+            cx.default_global::<LastFloors>().0.insert(project, own);
+        }
+    }
+
+    /// What a safe copy goes without, the next one does too.
+    pub(super) fn keep_without(&self, cx: &mut App) {
+        if let Some(project) = self.project.as_ref().filter(|_| self.choices.kind == Kind::SafeCopy) {
+            let (kinds, makers) = (self.choices.leave_out.clone(), !self.choices.keep_hardware);
+            addresses::keep_copies_without(project, Without { kinds, makers }, cx);
         }
     }
 
@@ -572,6 +597,7 @@ impl ExportWindow {
             Made::Ready(file) => {
                 let (file, stay) = (file.clone(), self.choices.kind == Kind::Configs);
                 cx.emit(ExportEvent::Save { file, stay });
+                self.keep_without(cx);
             }
             Made::Making { asked, .. } => *asked = true,
             Made::Nothing | Made::Failed(_) => self.make(true, cx),
