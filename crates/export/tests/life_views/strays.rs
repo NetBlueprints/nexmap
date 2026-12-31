@@ -13,8 +13,8 @@ pub enum Rule {
     EachByItself,
 }
 
-/// The devices that are ways out: in each network what comes first of a line, a cloud, a router or
-/// firewall, and a load balancer.
+/// The devices that are ways out: in each network what comes first of a line or an internet
+/// gateway, a cloud, a router, firewall or NAT gateway, and a load balancer.
 pub fn exits(p: &Plan) -> Vec<bool> {
     use DeviceType::*;
     let n = p.devs.len();
@@ -28,11 +28,18 @@ pub fn exits(p: &Plan) -> Vec<bool> {
     }
     let is_linked =
         |d: usize| p.links.iter().any(|l| (l.0 == d || l.1 == d) && is_there(l.0) && is_there(l.1));
+    let is_beside_a_line = |d: usize| {
+        let other = |l: &(usize, usize, bool, How)| if l.0 == d { l.1 } else { l.0 };
+        let mut own = p.links.iter().filter(|l| l.0 == d || l.1 == d).map(other);
+        own.any(|o| is_there(o) && p.devs[o].kind == Isp)
+    };
     let rank = |d: usize| match p.devs[d].kind {
         _ if !is_there(d) || !is_linked(d) => None,
         Isp => Some(0),
         Cloud => Some(1),
-        Router | Firewall => Some(2),
+        // It is the way to the internet by itself. Beside a line it is only a part of that.
+        InternetGateway if !is_beside_a_line(d) => Some(0),
+        Router | Firewall | NatGateway => Some(2),
         LoadBalancer => Some(3),
         _ => None,
     };
@@ -198,7 +205,7 @@ fn all(rule: Rule) -> usize {
 }
 
 #[test]
-#[ignore = "a device without any link is told as losing the network, and Health leaves out who is cut off (reach.rs, health.rs)"]
+#[ignore = "Health leaves out who is cut off where nobody is left to be joined with (health.rs)"]
 fn what_health_counts_as_lost() {
     assert_eq!(all(Rule::AsHealth), 0);
 }
