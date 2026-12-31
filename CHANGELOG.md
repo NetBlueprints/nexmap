@@ -78,7 +78,7 @@ These were wrong, and are right now:
   and an access point have their power from a switch there. Where a strip may get too
   much to carry and nobody has written down the watts, it says that this is not known, where it said that nothing stops.
 - **At the foot of the Sheet, what is not known is counted too**, for a single device, a pair and a rack as for a feed:
-  "3 stop, 1 not known", with the reason. On paper it said "3 stop" alone, which sounded surer than it was. An entry that
+  "3 stop, 1 not known", with the reason. The Plan, its list and the bar above it have the same number. On paper it said "3 stop" alone, which sounded surer than it was. An entry that
   is named after one device now gives the same answer when you press it as the Plan gives for that device.
 - **Cords that nobody has drawn yet** could be taken to be in a strip that is only planned, although one in use stood
   beside it, and a planned server could take the last outlet from one that runs. Now what is in use comes first, and only goes into what is in use.

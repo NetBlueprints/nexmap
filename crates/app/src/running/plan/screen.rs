@@ -339,8 +339,7 @@ impl Plan {
         parts.extend(some(ask.offline.len(), "without internet", "without internet"));
         parts.extend(ask.strays_by_way().into_iter().map(|(way, all)| stray_words(all.len(), way)));
         parts.extend(ask.falls.short());
-        let (stop, cut) = ask.open(&self.design);
-        parts.extend(some(stop.len() + cut.len(), "not known", "not known"));
+        parts.extend(ask.open_number(&self.design).map(|n| format!("{n} not known")));
         if parts.is_empty() {
             let people = ask.noticing(&self.design) as usize;
             parts.extend(some(people, "person notices", "people notice"));

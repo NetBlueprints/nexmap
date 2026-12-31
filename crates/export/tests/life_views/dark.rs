@@ -568,3 +568,34 @@ fn print_left_out() {
         "\n{asks} with something open, {with} leave strips out, {alone} where nothing told hangs on one, cut short {cut_short}"
     );
 }
+
+/// The bar over the Plan and the title of its list have the number that the answer has. Where it names
+/// only services, they say how many others there are beside them.
+#[test]
+fn the_plan_has_one_number_for_what_is_not_known() {
+    let mut dice = Dice(80);
+    let (mut plain, mut mixed, mut strips) = (0, 0, 0);
+    for n in 0..rounds(300) {
+        let (_, _, doc) = open::any(&mut dice, n);
+        let design = Design::new(&doc);
+        for own in doc.devices.iter() {
+            let Some(ask) = Ask::new(&design, &[Key::Device(own.id.clone())]) else { continue };
+            let (number, said) = (ask.open_number(&design), ask.open_said(&design));
+            assert_eq!(number.is_some(), said.is_some(), "round {n}: {number:?} {said:?}");
+            let (Some(number), Some((count, words))) = (number, said) else { continue };
+            let ((stop, cut), all) = (ask.open_things(&design), ask.open(&design));
+            strips += usize::from(stop.len() < all.0.len());
+            let services = ask.unsure(&design);
+            if services > 0 && stop.len() + cut.len() > services {
+                let more = stop.len() + cut.len() - services;
+                assert!(number.starts_with(&format!("{services} service")), "round {n}: {number}, {words}");
+                assert!(number.ends_with(&format!(" and {more} more")), "round {n}: {number}, {words}");
+                mixed += 1;
+            } else {
+                assert_eq!(number, count.to_string(), "round {n}: {words}");
+                plain += 1;
+            }
+        }
+    }
+    assert!(plain > 50 && mixed > 20 && strips > 20, "{plain} {mixed} {strips}");
+}

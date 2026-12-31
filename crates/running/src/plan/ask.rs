@@ -9,6 +9,7 @@ use std::{
 };
 
 use nexmap_model::DeviceType;
+use nexmap_plan::text::plural;
 
 use super::design::{Design, Is, Key};
 use crate::{
@@ -371,6 +372,30 @@ impl Ask {
         (own(&self.unknown), own(&self.perhaps))
     }
 
+    /// The same as it is told. A strip or a UPS that may give out is told by what hangs on it, and
+    /// people who may be cut off by what they sit at.
+    pub fn open_things(&self, design: &Design) -> (Open, Open) {
+        let is = |u: &(usize, Doubt)| &design.things[u.0].is;
+        let is_told = |u: &(usize, Doubt)| !matches!(is(u), Is::Power(_) | Is::Strip(_) | Is::Host);
+        let (mut stop, mut cut) = self.open(design);
+        if stop.iter().any(is_told) {
+            stop.retain(is_told);
+        }
+        cut.retain(|u| !matches!(is(u), Is::People(_)));
+        (stop, cut)
+    }
+
+    /// Of how many it is not known, by the number that the answer has: "4", or "2 services and 3
+    /// more", as the answer names only services where there are some.
+    pub fn open_number(&self, design: &Design) -> Option<String> {
+        let (stop, cut) = self.open_things(design);
+        let services = self.unsure(design);
+        Some(match stop.len() + cut.len() - services {
+            more if services > 0 && more > 0 => format!("{} and {more} more", plural(services, "service")),
+            _ => self.open_said(design)?.0.to_string(),
+        })
+    }
+
     /// Services that may stop or not.
     pub fn unsure(&self, design: &Design) -> usize {
         self.open(design).0.iter().filter(|(i, _)| design.things[*i].is == Is::Service).count()
@@ -566,16 +591,9 @@ impl Ask {
     /// The same, and of how many things it is said.
     pub fn open_said(&self, design: &Design) -> Option<(usize, String)> {
         let is = |i: usize| &design.things[i].is;
-        let (stop, cut) = self.open(design);
+        let (stop, cut) = self.open_things(design);
         let services: Vec<_> = stop.iter().filter(|u| *is(u.0) == Is::Service).copied().collect();
         let stop = if services.is_empty() { stop } else { services };
-        // A strip or a UPS that may give out is told by what hangs on it.
-        let is_told = |u: &(usize, Doubt)| !matches!(is(u.0), Is::Power(_) | Is::Strip(_) | Is::Host);
-        let stop: Vec<_> = match stop.iter().any(is_told) {
-            true => stop.into_iter().filter(is_told).collect(),
-            false => stop,
-        };
-        let cut: Vec<_> = cut.into_iter().filter(|u| !matches!(is(u.0), Is::People(_))).collect();
         // "More" than those that were named before.
         let (now, later, _) = self.count(design);
         let is_dark = self.dark(design) > 0;

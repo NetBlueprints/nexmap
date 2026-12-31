@@ -1,5 +1,7 @@
 //! What is known: about one thing, about the whole, or about what stops.
 
+use std::collections::HashSet;
+
 use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _,
@@ -1633,14 +1635,19 @@ impl Plan {
         }
         let shown = self.first_of("unsaid", all.len(), 4);
         let more = self.rest("unsaid", all.len() - shown, cx);
+        // Those that are counted, where there are any.
+        let (stop, cut) = ask.open_things(&design);
+        let told: HashSet<usize> = stop.iter().chain(&cut).map(|u| u.0).collect();
         let rows: Vec<Div> = all[..shown]
             .iter()
             .enumerate()
             .map(|(n, own)| {
+                let counted: Vec<usize> = own.which.iter().copied().filter(|i| told.contains(i)).collect();
+                let which = if counted.is_empty() { &own.which } else { &counted };
                 let mut names: Vec<String> =
-                    own.which.iter().take(3).map(|i| design.things[*i].name.to_string()).collect();
-                if own.which.len() > 3 {
-                    names.push(format!("{} more", own.which.len() - 3));
+                    which.iter().take(3).map(|i| design.things[*i].name.to_string()).collect();
+                if which.len() > 3 {
+                    names.push(format!("{} more", which.len() - 3));
                 }
                 let at = own.at.map(|at| (at, design.things[at].key.clone()));
                 let (label, purpose) = match (own.doubt, &at) {
@@ -1709,8 +1716,7 @@ impl Plan {
             })
             .collect();
         let open = self.is_open("unsaid");
-        let (stop, cut) = ask.open(&self.design);
-        let title = format!("Not known, {}", stop.len() + cut.len());
+        let title = ask.open_number(&design).map_or("Not known".into(), |n| format!("Not known, {n}"));
         Some(self.section("unsaid", title, cx).when(open, |el| {
             el.child(Self::quiet(
                 "They may stop, be cut off or go on. Something about them is not written down.",
