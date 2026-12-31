@@ -79,7 +79,14 @@ fn a_floor_answers_at_once() {
     let extent = |_: &nexmap_model::RoomOutline| "30 m\u{b2}".to_owned();
     for scale in [0.1, 0.2, 0.4, 0.8, 1.6] {
         let chosen = std::collections::HashSet::new();
-        let view = lay::View { scale, chosen: &chosen, extent: &extent, measure: &measure, paper: false };
+        let view = lay::View {
+            scale,
+            chosen: &chosen,
+            extent: &extent,
+            measure: &measure,
+            is_printed: &|_| false,
+            paper: false,
+        };
         time(&format!("2,000 things laid out at {scale}"), 50, |_| lay::lay(&full, &all, &crowd, &view));
     }
 

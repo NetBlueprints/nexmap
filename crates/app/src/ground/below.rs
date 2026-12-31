@@ -8,8 +8,11 @@ use std::{sync::Arc, time::Duration};
 
 use gpui_kit::{component::ActiveTheme as _, *};
 use image::{Frame, RgbaImage};
-use nexmap_ground::plans;
-use nexmap_model::{Id, Picture, PlanPicture, Point as Place, Rect};
+use nexmap_ground::{
+    ink::{Ink, turned},
+    plans,
+};
+use nexmap_model::{Id, Picture, PlanPicture, Rect};
 use nexmap_picture::{Lying, PictureError, Pixels as Made, to_lie};
 
 use super::view::Floors;
@@ -62,6 +65,8 @@ struct Known {
     /// Whether the page itself is dark, with light lines on it.
     dark: bool,
     near: Option<Piece>,
+    /// What is printed on it, for names to keep off.
+    ink: Option<Arc<Ink>>,
     /// Somebody is at work on it.
     begun: bool,
     /// What is shown until it is ready: the same picture as it was before a turn or in other
@@ -114,6 +119,7 @@ impl Below {
             state: State::Coming,
             dark: false,
             near: None,
+            ink: None,
             begun: false,
             before,
         });
@@ -149,15 +155,6 @@ impl Below {
 fn bytes_of(colour: Hsla) -> [u8; 3] {
     let c = Rgba::from(colour);
     [c.r, c.g, c.b].map(|n| (n * 255.).round() as u8)
-}
-
-/// Where a picture lies about its own corner once it is turned, in its own pixels.
-fn turned(turn: f64, width: f64, height: f64) -> Rect {
-    let lies = PlanPicture { turn: Some(turn), ..PlanPicture::new(Id::default()) };
-    let corners = [(0., 0.), (width, 0.), (width, height), (0., height)];
-    let dots = corners.map(|(x, y)| lies.onto_plan(Place { x, y }));
-    let dots = dots.into_iter().map(|p| Rect { x: p.x, y: p.y, width: 0., height: 0. });
-    dots.reduce(|a, b| a.union(&b)).unwrap_or(Rect { x: 0., y: 0., width: 1., height: 1. })
 }
 
 /// What to ask for to get a piece of a picture that is so wide, so many pixels to one.
@@ -236,6 +233,12 @@ impl Floors {
         })
     }
 
+    /// What is printed on the picture of the open floor, once it has been looked at.
+    pub(super) fn ink(&self, cx: &App) -> Option<Arc<Ink>> {
+        let lies = self.open_plan()?.picture.as_ref()?;
+        self.below.borrow().of(&self.key(lies, cx))?.ink.clone()
+    }
+
     /// Reads one again that could not be read.
     pub(super) fn try_again(&mut self, cx: &mut Context<Self>) {
         self.below.borrow_mut().known.retain(|k| !matches!(k.state, State::Refused(_)));
@@ -292,8 +295,8 @@ impl Floors {
                 if let Some(known) = below.known.iter_mut().find(|k| k.key == key) {
                     before = known.before.take();
                     match made {
-                        Ok((bytes, pieces, dark)) => {
-                            (known.bytes, known.dark) = (bytes, dark);
+                        Ok((bytes, pieces, dark, ink)) => {
+                            (known.bytes, known.dark, known.ink) = (bytes, dark, ink.map(Arc::new));
                             known.state = State::Ready(pieces);
                         }
                         Err(why) => known.state = State::Refused(why),
@@ -457,7 +460,9 @@ fn turn_piece(piece: &Piece, by: f64, at: Rect, paper: [u8; 3]) -> Option<Piece>
 
 /// All of a picture, in several sizes, with its bytes for looking closer later.
 #[allow(clippy::type_complexity)]
-fn whole(key: &Key, picture: &Picture) -> Result<(Arc<Vec<u8>>, Vec<Piece>, bool), PictureError> {
+type Whole = (Arc<Vec<u8>>, Vec<Piece>, bool, Option<Ink>);
+
+fn whole(key: &Key, picture: &Picture) -> Result<Whole, PictureError> {
     if !nexmap_ground::picture::is_sound(picture) {
         return Err(PictureError::Damaged);
     }
@@ -469,16 +474,18 @@ fn whole(key: &Key, picture: &Picture) -> Result<(Arc<Vec<u8>>, Vec<Piece>, bool
     let mut made = to_lie(&bytes, window_onto(key.turn, picture.width.into(), at, fine))?;
     let dark = is_dark(&made);
     lay_on_paper(&mut made, key, dark);
-    let mut pieces = Vec::new();
+    let (mut pieces, mut ink) = (Vec::new(), None);
     let fine = fine * f64::from(made.width) / (at.width * fine).ceil().max(1.);
     let mut next = Some((made, fine));
     while let Some((made, fine)) = next.take() {
         if made.width.max(made.height) / 2 >= SMALLEST {
             next = Some((half(&made, key.dark), fine / 2.));
+        } else {
+            ink = Ink::of(&made.rgba, made.width, at, fine);
         }
         pieces.push(Piece { image: image(made)?, at, fine });
     }
-    Ok((bytes, pieces, dark))
+    Ok((bytes, pieces, dark, ink))
 }
 
 fn piece(

@@ -13,12 +13,14 @@
 //! * [`order`]: lining them up and spacing them out
 //! * [`sheet`]: what is under the pointer, and what it snaps to
 //! * [`lay`]: how it is shown at a size, with a free place for every name
+//! * [`ink`]: what is printed on the picture, for names to keep off
 //! * [`find`]: where something is
 //! * [`ready`]: the floor of an example that one can begin with
 //! * [`written`]: rooms that are only words yet, as from a list
 //! * [`units`]: lengths as people write them
 
 pub mod find;
+pub mod ink;
 pub mod joined;
 pub mod lay;
 pub mod order;

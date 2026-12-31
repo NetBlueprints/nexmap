@@ -241,14 +241,26 @@ pub struct View<'a> {
     pub extent: &'a dyn Fn(&RoomOutline) -> String,
     /// How wide words are.
     pub measure: &'a dyn Fn(&str, Words) -> f64,
+    /// Whether something is printed there on the picture under the floor.
+    pub is_printed: &'a dyn Fn(Rect) -> bool,
     /// Nobody can come closer, as on paper: each name for which there is any place is wanted, and
     /// whole if it can be.
     pub paper: bool,
 }
 
+impl View<'_> {
+    fn is_on_print(&self, [x, y, w, h]: Area) -> bool {
+        // With the edge of the ground that names have over a picture.
+        let own = |n: f64| n / self.scale;
+        (self.is_printed)(Rect { x: own(x - 3.), y: own(y - 2.), width: own(w + 6.), height: own(h + 4.) })
+    }
+}
+
 /// What is taken already, found by where it is.
 #[derive(Clone, Default)]
-struct Taken {
+struct Taken<'a> {
+    /// What is printed below counts as taken too, for now.
+    printed: Option<&'a View<'a>>,
     areas: HashMap<(i32, i32), Vec<Area>>,
     walls: HashMap<(i32, i32), Vec<(Point, Point)>>,
 }
@@ -261,7 +273,7 @@ fn cells(a: Area) -> impl Iterator<Item = (i32, i32)> {
     y.flat_map(move |y| x.clone().map(move |x| (x, y)))
 }
 
-impl Taken {
+impl Taken<'_> {
     fn take(&mut self, area: Area) {
         for cell in cells(area) {
             self.areas.entry(cell).or_default().push(area);
@@ -282,7 +294,9 @@ impl Taken {
     }
 
     fn is_free(&self, area: Area) -> bool {
-        cells(area).all(|cell| self.areas.get(&cell).is_none_or(|all| all.iter().all(|a| !meet(*a, area))))
+        !self.printed.is_some_and(|view| view.is_on_print(area))
+            && cells(area)
+                .all(|cell| self.areas.get(&cell).is_none_or(|all| all.iter().all(|a| !meet(*a, area))))
     }
 
     /// Whether a line goes through nothing but `own`.
@@ -658,10 +672,17 @@ fn room_name(
         let area = [b.x * view.scale + 8., b.y * view.scale + 6., wide, high];
         fits(sheet, i, area, view.scale, taken).then_some(area)
     };
+    let beside = |wide: f64| free(sheet, i, wide, high, view.scale, taken);
     if let Some(area) = corner(with) {
         return made(name.to_owned(), extent, area);
     }
-    if let Some(area) = corner(own).or_else(|| free(sheet, i, own, high, view.scale, taken)) {
+    if let Some(area) = corner(own) {
+        return made(name.to_owned(), "", area);
+    }
+    if let Some(area) = beside(with) {
+        return made(name.to_owned(), extent, area);
+    }
+    if let Some(area) = beside(own) {
         return made(name.to_owned(), "", area);
     }
     if let Some((text, wide)) = in_two(name, &|line| (view.measure)(line, Words::Room)) {
@@ -688,14 +709,24 @@ fn room_name(
     None
 }
 
-/// The names of all rooms, each clear of what `taken` holds, and if it can be of `apart` too.
-fn room_names(names: &[&str], sheet: &Sheet, view: &View, apart: &mut Taken, taken: &mut Taken) -> Vec<Name> {
+/// The names of all rooms, each clear of what `taken` holds, and if it can be of `apart` and of what
+/// is printed below too.
+fn room_names<'a>(
+    names: &[&str],
+    sheet: &Sheet,
+    view: &'a View<'a>,
+    apart: &mut Taken<'a>,
+    taken: &mut Taken,
+) -> Vec<Name> {
     let mut out = Vec::new();
     // From the smallest, which have the least room to go elsewhere.
     for (i, room) in sheet.rooms.iter().enumerate().rev() {
         let extent = (view.extent)(room.outline);
         let whole = |n: &Name| !n.text.ends_with('\u{2026}');
-        let made = room_name(i, names, &extent, sheet, view, apart).filter(whole);
+        apart.printed = Some(view);
+        let clear = room_name(i, names, &extent, sheet, view, apart).filter(whole);
+        apart.printed = None;
+        let made = clear.or_else(|| room_name(i, names, &extent, sheet, view, apart).filter(whole));
         if let Some(name) = made.or_else(|| room_name(i, names, &extent, sheet, view, taken)) {
             taken.take(name.area);
             apart.take(name.area);
@@ -1011,7 +1042,9 @@ fn names(
         let good = |a: &&Area| {
             taken.is_free(**a) && taken.is_clear_of_walls(**a) && fronts[i].iter().all(|f| !meet(*f, **a))
         };
-        let found = ways.iter().filter(good).find(|a| looked.is_free(**a));
+        let unseen = |a: &&Area| looked.is_free(**a);
+        let clear = ways.iter().filter(good).filter(unseen).find(|a| !view.is_on_print(**a));
+        let found = clear.or_else(|| ways.iter().filter(good).find(unseen));
         let (area, over) = match found.or_else(|| ways.iter().find(good)) {
             Some(area) => (*area, false),
             // Of several that lie close, a name over another says nothing.
@@ -1037,9 +1070,10 @@ fn names(
             let wide = (view.measure)(&text, Words::Thing);
             let own = around(sheet, i, things[i], view.scale);
             let mut found = None;
-            for strict in [true, false] {
+            for (strict, clear) in [(true, true), (true, false), (false, true), (false, false)] {
                 let good = |(area, line): &(Area, (Point, Point))| {
                     within(*area)
+                        && !(clear && view.is_on_print(*area))
                         && taken.is_free(*area)
                         && looked.is_free(*area)
                         && taken.is_clear_of_walls(*area)
@@ -1079,6 +1113,17 @@ mod tests {
     }
 
     fn laid_for(doc: &Document, plan: &str, scale: f64, chosen: &[&str], paper: bool) -> (Laid, Vec<Area>) {
+        laid_over(doc, plan, scale, chosen, paper, None)
+    }
+
+    fn laid_over(
+        doc: &Document,
+        plan: &str,
+        scale: f64,
+        chosen: &[&str],
+        paper: bool,
+        printed: Option<Rect>,
+    ) -> (Laid, Vec<Area>) {
         let sheet = Sheet::new(doc, &plan.into()).unwrap();
         let crowd = Crowd::new(doc, &sheet);
         let chosen: HashSet<Id> = chosen.iter().map(|id| Id::from(*id)).collect();
@@ -1086,12 +1131,16 @@ mod tests {
             text.chars().count() as f64 * if words == Words::Room { 7.2 } else { 6. }
         };
         let extent = |o: &RoomOutline| format!("{:.1} m²", o.area() / 1e4);
-        let laid = lay(
-            doc,
-            &sheet,
-            &crowd,
-            &View { scale, chosen: &chosen, extent: &extent, measure: &measure, paper },
-        );
+        let is_printed = |area| printed.is_some_and(|p: Rect| p.intersects(&area));
+        let view = View {
+            scale,
+            chosen: &chosen,
+            extent: &extent,
+            measure: &measure,
+            is_printed: &is_printed,
+            paper,
+        };
+        let laid = lay(doc, &sheet, &crowd, &view);
         let things = laid.things.iter().enumerate().filter(|(_, d)| **d != Drawn::Counted);
         let things = things.map(|(i, d)| around(&sheet, i, *d, scale)).collect();
         (laid, things)
@@ -1116,6 +1165,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn names_keep_off_what_is_printed_while_there_is_room() {
+        let doc = office();
+        let own = |a: Area| Rect { x: a[0], y: a[1], width: a[2], height: a[3] };
+        let (before, _) = laid(&doc, "plan", 1., &[]);
+        let desk = |laid: &Laid| laid.names.iter().find(|n| n.text == "Desk 3").unwrap().area;
+        for was in [before.rooms[0].area, desk(&before)].map(own) {
+            let (after, _) = laid_over(&doc, "plan", 1., &[], false, Some(was));
+            let all = || after.rooms.iter().chain(&after.names);
+            assert!(all().all(|n| !own(n.area).intersects(&was)), "{was:?}: {after:?}");
+            assert_eq!(after.names.len(), before.names.len());
+        }
+        // Where all of it is printed on, as on a photo, they stay where they are best.
+        let whole = Rect { x: 0., y: 0., width: 1e5, height: 1e5 };
+        assert_eq!(laid_over(&doc, "plan", 1., &[], false, Some(whole)).0, before);
     }
 
     #[test]

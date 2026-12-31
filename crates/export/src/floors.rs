@@ -13,6 +13,7 @@ use std::{
 use nexmap_art::{Detail, Device as Art, Look, Rgb, Seen, Theme};
 use nexmap_engine::LengthUnit;
 use nexmap_ground::{
+    ink::Ink,
     lay::{self, Crowd, Drawn, Front, Laid, Words},
     placing, plans,
     sheet::Sheet,
@@ -674,6 +675,7 @@ fn draw_in(
     plan: &FloorPlan,
     options: &FloorOptions,
     crowd: &Crowd,
+    ink: Option<&Ink>,
     room: Room,
 ) -> Option<Made> {
     progress::check();
@@ -691,11 +693,20 @@ fn draw_in(
         metres.map_or_else(String::new, |m| units::show_area(room.area() * m * m, options.unit))
     };
     let chosen = HashSet::new();
+    let printed = ink.zip(plan.picture.as_ref());
+    let is_printed = |area| printed.is_some_and(|(ink, lies)| ink.is_on(lies, area));
     let laid = lay::lay(
         document,
         &sheet,
         crowd,
-        &lay::View { scale, chosen: &chosen, extent: &extent, measure: &measure, paper: true },
+        &lay::View {
+            scale,
+            chosen: &chosen,
+            extent: &extent,
+            measure: &measure,
+            is_printed: &is_printed,
+            paper: true,
+        },
     );
 
     let left = (wide - all.width * scale) / 2.;
@@ -743,9 +754,13 @@ fn best(
     rooms: impl IntoIterator<Item = Room>,
 ) -> Option<Made> {
     let crowd = Crowd::new(document, &Sheet::new(document, &plan.id)?);
+    let lies = plan.picture.as_ref().filter(|_| options.picture);
+    let ink = lies.and_then(|lies| {
+        pictures::ink(&document.picture_or_drawing(&lies.picture_id)?, lies.turn.unwrap_or(0.))
+    });
     let mut best: Option<Made> = None;
     for room in rooms {
-        let made = draw_in(document, plan, options, &crowd, room)?;
+        let made = draw_in(document, plan, options, &crowd, ink.as_deref(), room)?;
         let lost = made.lost.how_much();
         if lost == (0, 0, 0) {
             return Some(made);

@@ -32,6 +32,8 @@ pub struct Kept {
     large: f64,
     /// The scale it was laid out for. Nothing when the design or the choice has changed.
     scale: Option<f64>,
+    /// Whether it was known by then what is printed on the picture.
+    inked: bool,
     index: HashMap<Id, usize>,
     wide: HashMap<Words, HashMap<String, f64>>,
 }
@@ -183,10 +185,11 @@ impl Floors {
     pub(super) fn lay_out(&self, window: &Window, cx: &App) {
         let kept = &mut *self.kept.borrow_mut();
         let large = self.large();
-        if kept.scale == Some(self.eye.scale) && kept.large == large {
+        let ink = self.ink(cx);
+        if kept.scale == Some(self.eye.scale) && kept.large == large && kept.inked == ink.is_some() {
             return;
         }
-        (kept.scale, kept.large) = (Some(self.eye.scale), large);
+        (kept.scale, kept.large, kept.inked) = (Some(self.eye.scale), large, ink.is_some());
         let Some(sheet) = self.sheet() else {
             (kept.laid, kept.index) = (Laid::default(), HashMap::new());
             return;
@@ -205,11 +208,14 @@ impl Floors {
         };
         let extent = |room: &RoomOutline| self.extent(room, cx).unwrap_or_default();
         let chosen = self.chosen_ids();
+        let lies = self.open_plan().and_then(|p| p.picture.as_ref());
+        let is_printed = |area| ink.as_ref().zip(lies).is_some_and(|(ink, lies)| ink.is_on(lies, area));
         let view = lay::View {
             scale: self.eye.scale / large,
             chosen: &chosen,
             extent: &extent,
             measure: &measure,
+            is_printed: &is_printed,
             paper: false,
         };
         kept.laid = lay::lay(&self.doc, &sheet, &self.crowd, &view).times(large);

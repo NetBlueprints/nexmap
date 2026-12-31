@@ -5,12 +5,13 @@ use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use nexmap_model::Rect;
-use nexmap_picture::{PictureError, Pixels, Room, Use, embedded, look, to_draw, to_fit};
+use nexmap_ground::ink::{Ink, turned};
+use nexmap_model::{Picture, Rect};
+use nexmap_picture::{Lying, PictureError, Pixels, Room, Use, embedded, look, to_draw, to_fit, to_lie};
 
 use crate::{
     draw::{Affine, Item},
@@ -32,9 +33,7 @@ enum Verdict {
 pub(crate) fn checked(href: &str) -> Option<Rc<str>> {
     // An export and its preview ask about the same ones many times.
     static KNOWN: LazyLock<Mutex<HashMap<(usize, u64), Verdict>>> = LazyLock::new(Mutex::default);
-    let mut hash = DefaultHasher::new();
-    href.hash(&mut hash);
-    let key = (href.len(), hash.finish());
+    let key = (href.len(), hashed(href));
     let known = KNOWN.lock().ok().and_then(|known| known.get(&key).copied());
     let verdict = known.unwrap_or_else(|| {
         progress::check();
@@ -61,6 +60,40 @@ pub(crate) fn checked(href: &str) -> Option<Rc<str>> {
         }
         Verdict::No => None,
     }
+}
+
+fn hashed(what: impl Hash) -> u64 {
+    let mut hash = DefaultHasher::new();
+    what.hash(&mut hash);
+    hash.finish()
+}
+
+/// What is printed on the picture under a floor, as it lies turned.
+pub(crate) fn ink(picture: &Picture, turn: f64) -> Option<Arc<Ink>> {
+    /// Pixels along the longer side. Words of a plan are still told from the page.
+    const SIDE: f64 = 1000.;
+    static KNOWN: LazyLock<Mutex<HashMap<u64, Arc<Ink>>>> = LazyLock::new(Mutex::default);
+    let key = hashed((&picture.href, turn.to_bits()));
+    if let Some(ink) = KNOWN.lock().ok().and_then(|known| known.get(&key).cloned()) {
+        return Some(ink);
+    }
+    progress::check();
+    let own = f64::from(picture.width);
+    let at = turned(turn, own, picture.height.into());
+    let fine = SIDE / at.width.max(at.height).max(1.);
+    let side = |n: f64| (n * fine).ceil().clamp(1., SIDE) as u32;
+    let (width, height) = (side(at.width), side(at.height));
+    let lying = Lying { turn, wide: own * fine, x: -at.x * fine, y: -at.y * fine, width, height };
+    let made = to_lie(&embedded(&picture.href)?, lying).ok()?;
+    // Where that would take too much it comes back smaller.
+    let ink = Arc::new(Ink::of(&made.rgba, made.width, at, fine * f64::from(made.width) / f64::from(width))?);
+    if let Ok(mut known) = KNOWN.lock() {
+        if known.len() >= REMEMBERED / 8 {
+            known.clear();
+        }
+        known.insert(key, ink.clone());
+    }
+    Some(ink)
 }
 
 fn address(pixels: &Pixels) -> Option<Rc<str>> {
