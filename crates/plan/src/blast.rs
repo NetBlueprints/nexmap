@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use nexmap_engine::{
     graph::{Edge, Graph},
-    health::is_at_provider,
+    health::{is_at_provider, more_at_a_provider},
     topology::display_name,
 };
 use nexmap_model::{Document, Id};
@@ -39,6 +39,9 @@ pub struct Blast {
     pub already_cut_off: HashSet<Id>,
     /// Devices that still have a path, and what runs on at a provider without one.
     pub survived: HashSet<Id>,
+    /// Those of the survivors that stand at a provider and lost every path. They are told apart
+    /// and not counted.
+    pub theirs: HashSet<Id>,
     /// Links with a failed or isolated end.
     pub dead_links: HashSet<Id>,
     /// Links that carry traffic only now that it has to go another way.
@@ -212,8 +215,8 @@ impl StressTest {
         let after = self.walk_without(joined, &left, &down);
         // Asked for the way to one device, it is about what is at a provider too.
         let counts = |i: usize| chosen.is_some() || !self.theirs[i];
-        let isolated =
-            |i: usize| !down[i] && before.hops[i].is_some() && after.hops[i].is_none() && counts(i);
+        let lost = |i: usize| !down[i] && before.hops[i].is_some() && after.hops[i].is_none();
+        let isolated = |i: usize| lost(i) && counts(i);
         let dead = |i: usize| down[i] || isolated(i);
 
         let mut blast = Blast {
@@ -232,6 +235,9 @@ impl StressTest {
             } else if isolated(i) {
                 &mut blast.isolated
             } else {
+                if lost(i) {
+                    blast.theirs.insert(id.clone());
+                }
                 &mut blast.survived
             };
             set.insert(id.clone());
@@ -386,13 +392,18 @@ impl Blast {
         if already > 0 {
             counts.push_str(&format!(", {already} already cut off"));
         }
+        let theirs = more_at_a_provider(self.theirs.len());
         let (tone, sentence) = if self.destinations.is_empty() {
             (Tone::Idle, "There is no network to measure yet. Link some devices first.".to_owned())
         } else if self.destinations.iter().all(|id| self.failed.contains(id)) {
             let (what, whose) = if self.chosen { (place, "path to it") } else { ("Every exit", "way out") };
-            (Tone::Danger, format!("{what} is down: {} lost their {whose}.", plural(lost, "device")))
+            (Tone::Danger, format!("{what} is down: {} lost their {whose}.{theirs}", plural(lost, "device")))
         } else if lost > 0 {
-            (Tone::Danger, format!("{} isolated: no path to {place}.", plural(lost, "device")))
+            (Tone::Danger, format!("{} isolated: no path to {place}.{theirs}", plural(lost, "device")))
+        } else if !self.theirs.is_empty() {
+            let theirs = self.theirs.len();
+            let said = format!("No device of yours lost its path to {place}. {theirs} at a provider did.");
+            (Tone::Idle, said)
         } else {
             (Tone::Safe, format!("Holding: nothing lost its path to {place}."))
         };
@@ -522,6 +533,38 @@ mod tests {
         let blast = fail(&doc, "FW");
         assert_eq!((blast.isolated, blast.survived), (ids("SW"), ids("ISP DB")));
         assert_eq!(fail_to(&doc, "FW", "SW").isolated, ids("ISP DB"));
+    }
+
+    /// Whoever sees only a number would take the rest for safe.
+    #[test]
+    fn what_a_provider_has_is_named_when_it_loses_its_path() {
+        let doc = design(
+            "isp:ISP firewall:FW switch:SW server:SRV managed-db:DB serverless:FN",
+            "ISP-FW FW-SW SW-SRV FW-DB DB-FN",
+        );
+        let said = |failed: &str, target: Option<&str>| match target {
+            Some(to) => fail_to(&doc, failed, to).verdict(&doc).sentence,
+            None => fail(&doc, failed).verdict(&doc).sentence,
+        };
+        assert_eq!(
+            said("FW", None),
+            "2 devices isolated: no path to the network. 2 more at a provider are not counted."
+        );
+        assert_eq!(said("DB", None), "No device of yours lost its path to the network. 1 at a provider did.");
+        assert_eq!(
+            said("ISP", None),
+            "Every exit is down: 3 devices lost their way out. 2 more at a provider are not counted."
+        );
+        assert_eq!(said("SW", None), "1 device isolated: no path to the network.");
+        // Asked for the way to one device, they are counted with the others.
+        assert_eq!(said("FW", Some("ISP")), "4 devices isolated: no path to ISP.");
+        let points = nexmap_engine::health::single_points(&doc);
+        assert_eq!((points[0].isolates, points[0].theirs), (2, 2));
+        let report = nexmap_engine::analyze_health(&doc);
+        assert_eq!(
+            report.issues[0].message,
+            "FW is a single point of failure. Losing it cuts off 2 devices. 2 more at a provider are not counted."
+        );
     }
 
     #[test]

@@ -129,7 +129,9 @@ pub struct ExportWindow {
     pub(super) help: Option<(Id, bool)>,
     pub(super) help_field: Option<Entity<InputState>>,
     /// Where something in the design looks like a password.
-    pub(super) secrets: Vec<SharedString>,
+    secrets: Vec<(SharedString, bool)>,
+    /// How many devices on hidden layers are on the Sheet and in Lifelines.
+    pub(super) hidden_gear: [usize; 2],
     /// The design as it is now has been looked through for them.
     looked: bool,
     /// A file was asked for, and waits for that.
@@ -244,6 +246,7 @@ impl ExportWindow {
             help: None,
             help_field: None,
             secrets: Vec::new(),
+            hidden_gear: [0; 2],
             looked: false,
             waits: false,
             held: false,
@@ -307,19 +310,29 @@ impl ExportWindow {
         self.refresh(cx);
     }
 
+    /// Where something looks like a password that can be in this kind of file.
+    pub(super) fn secrets(&self) -> Vec<SharedString> {
+        let notes = self.choices.kind.holds_notes();
+        self.secrets.iter().filter(|(_, is_note)| notes || !is_note).map(|(own, _)| own.clone()).collect()
+    }
+
     fn look_for_secrets(&mut self, cx: &mut Context<Self>) {
         let (design, changes) = (self.design.clone(), self.changes);
         let found = cx.background_spawn(async move {
-            design.secrets(Care::Strict).iter().map(|p| p.to_string().into()).collect::<Vec<SharedString>>()
+            let all = design.secrets(Care::Strict);
+            let all = all.iter().map(|p| (p.to_string().into(), p.found.is_note)).collect::<Vec<_>>();
+            (all, [Kind::Sheet, Kind::Plan].map(|kind| Choices::hidden_gear(kind, &design)))
         });
         cx.spawn(async move |this, cx| {
-            let found = found.await;
+            let (found, hidden_gear) = found.await;
             let _ = this.update(cx, |this, cx| {
                 if changes != this.changes {
                     return;
                 }
-                let is_news = found.iter().any(|own| !this.secrets.contains(own));
+                this.hidden_gear = hidden_gear;
+                let before = this.secrets();
                 (this.secrets, this.looked) = (found, true);
+                let is_news = this.secrets().iter().any(|own| !before.contains(own));
                 // Whoever has asked for the file reads it first, and asks again.
                 if std::mem::take(&mut this.waits) {
                     if is_news {
@@ -441,8 +454,8 @@ impl ExportWindow {
             audio::play(Sound::Select, cx);
             self.view = None;
             self.over = None;
-            // Each kind has a usual way with what looks like a password.
-            self.set(cx, |c| (c.kind, c.leave_secrets) = (kind, None));
+            // Whoever kept them in one kind of file has not said so for another.
+            self.set(cx, |c| (c.kind, c.keep_secrets) = (kind, false));
         }
     }
 

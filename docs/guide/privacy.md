@@ -69,7 +69,7 @@ Do not write passwords into a design. A project file is ordinary text, and it is
 
 - **What you type or paste into a note, a name or a task is never changed.** When you leave the field and a line in it looks like a password, NexMap says so under it, once. **Take it out** removes it, and **Undo** brings it back.
 - **What you bring in as a list or a file is looked through first**: a typed list, a table, a drawing, a Compose file, what a switch answers. NexMap leaves out what it recognises, such as `password: …`, settings like `DB_PASSWORD=…`, private keys, sign-ins in links or written as `admin / …` with a word of letters and digits or signs, and a row that is called `Wi-Fi password` or the like. It shows you each one, with a box to keep it. Where it cannot tell where a password ends, it leaves out what follows as well, up to something it knows, such as an address, and says so. Where a password stands in the name of a thing, the thing comes in, and the name loses it.
-- **Before you export**, it says how many lines look like passwords and where, and can [leave them out](export.md#lines-that-look-like-passwords).
+- **Before you export**, it says how many lines look like passwords and where, and [leaves them out](export.md#lines-that-look-like-passwords) unless you want to keep them.
 
 NexMap finds many, and not all. It often misses unusual ways to write one, and a password with nothing beside it that says so, a plain word after `admin / …`, a number for a door or a few ordinary words, stays. Look a page over before you share it.
 

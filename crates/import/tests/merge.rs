@@ -529,6 +529,63 @@ fn each_unit_of_a_stack_has_its_uplinks_after_its_copper() {
     assert_eq!(ports_of(doc.devices.iter().find(|d| d.name == "sw1").unwrap()), want);
 }
 
+/// The way to a port is another one once the port is drawn elsewhere, so an estimate for the wrong
+/// hole goes. What somebody typed stays, and is named.
+#[test]
+fn lengths_estimated_for_the_wrong_holes_are_estimated_anew() {
+    use nexmap_engine::LengthUnit::Metres;
+    let copper = count_up("Gi1/0/", 48);
+    let right: Vec<&str> = copper.iter().map(String::as_str).collect();
+    let wrong: Vec<&str> = right[40..].iter().chain(&right[..40]).copied().collect();
+    let rack = nexmap_model::Rack { id: "r".into(), ..nexmap_model::Rack::new("R1", 42) };
+    let racked = |name: &str, ports: &[&str], ru: i32| Device {
+        rack_id: Some("r".into()),
+        ru: Some(ru),
+        ru_span: Some(1),
+        ..switch(name, ports)
+    };
+    let mut doc = design(vec![racked("sw1", &wrong, 20), racked("sw2", &wrong, 14)], vec![], vec![]);
+    doc.racks.insert(rack);
+    let ends = |doc: &Document, name: &str| {
+        let device = doc.devices.iter().find(|d| d.name == name).unwrap();
+        let end = |p: &Interface| PortRef { device_id: device.id.clone(), iface_id: p.id.clone() };
+        device.interfaces.iter().map(end).collect::<Vec<_>>()
+    };
+    let (a, b) = (ends(&doc, "sw1"), ends(&doc, "sw2"));
+    // The first eight holes have the last ports in them. The other end is in the same hole.
+    for i in 0..8 {
+        let id =
+            nexmap_rack::cabling::connect(&mut doc, a[i].clone(), b[i].clone(), "#64748b", Metres).unwrap();
+        match i {
+            // Two that somebody measured, and one from a file that does not say.
+            0 | 1 => drop(doc.rack_cables.update(id.as_str(), |c| c.give_length(Some(9.9)))),
+            2 => drop(doc.rack_cables.update(id.as_str(), |c| c.estimated_ft = None)),
+            _ => {}
+        }
+    }
+    let lengths = |doc: &Document| doc.rack_cables.iter().map(|c| c.length_ft).collect::<Vec<_>>();
+    let before = lengths(&doc);
+    let mut preview = read_text(&status("sw1", &right), &doc).unwrap();
+    let order = preview.changes.iter_mut().find(|c| c.label == "Order of the ports").unwrap();
+    order.on = true;
+    let applied = preview.apply(&mut doc);
+    let after = lengths(&doc);
+    assert_eq!((applied.lengths.anew, applied.lengths.typed), (6, 2));
+    assert_eq!(
+        applied.lengths.words().unwrap(),
+        "6 cables now end in another place, so their lengths are estimated anew. 2 lengths you typed stay. Look at them."
+    );
+    assert_eq!(after[..2], before[..2]);
+    // Each is what a new cable between the same two ports gets.
+    let fleet = nexmap_rack::Fleet::new(&doc);
+    let anew = nexmap_rack::cabling::Lengths::new(&fleet, Metres);
+    for (i, cable) in doc.rack_cables.iter().enumerate().skip(2) {
+        assert_eq!(after[i], anew.between(&cable.a_end, &cable.b_end));
+        assert_ne!(after[i], before[i]);
+        assert_eq!(cable.is_estimated(), Some(true));
+    }
+}
+
 /// Up to 0.8.0 a paste could put ports into the wrong holes. A cable is in a port and not in a hole,
 /// so the order can be put right without taking one out, and only if somebody says so.
 #[test]

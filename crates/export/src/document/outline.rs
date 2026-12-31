@@ -331,7 +331,10 @@ fn health(document: &Document, points: &[nexmap_engine::health::SinglePoint]) ->
                 vec![
                     device.map_or_else(|| p.device.to_string(), |d| display_name(d).to_owned()),
                     device.map_or("", |d| kind_label(d)).to_owned(),
-                    p.isolates.to_string(),
+                    match p.theirs {
+                        0 => p.isolates.to_string(),
+                        n => format!("{}, and {n} more at a provider", p.isolates),
+                    },
                 ]
             })
             .collect();

@@ -45,7 +45,7 @@ pub fn explain_objects(document: &Document, violation: &Violation, objects: &[Id
 }
 
 enum Reasons<'a, 'f> {
-    SinglePoint(&'f Facts<'a>, HashMap<Id, usize>),
+    SinglePoint(&'f Facts<'a>, HashMap<Id, (usize, usize)>),
     Fixed(&'static str),
     Custom(&'f Facts<'a>, &'a CustomRule),
     Vlan(&'f Facts<'a>, &'a CustomRule, u16, PortVlans<'a, 'f>),
@@ -56,7 +56,10 @@ impl<'a, 'f> Reasons<'a, 'f> {
         match BuiltIn::from_id(&violation.rule) {
             Some(BuiltIn::NoSinglePointOfFailure) => {
                 let points = single_points_in(&facts.graph).into_iter();
-                return Self::SinglePoint(facts, points.map(|p| (p.device, p.isolates)).collect());
+                return Self::SinglePoint(
+                    facts,
+                    points.map(|p| (p.device, (p.isolates, p.theirs))).collect(),
+                );
             }
             Some(BuiltIn::EveryDeviceAddressed) => return Self::Fixed("no management address"),
             Some(BuiltIn::EveryDeviceNamed) => return Self::Fixed("no name"),
@@ -77,9 +80,12 @@ impl<'a, 'f> Reasons<'a, 'f> {
         let reason = match self {
             Self::Fixed(reason) => return (*reason).to_owned(),
             Self::SinglePoint(facts, isolates) => {
-                let count = isolates.get(&facts.device(position).id).copied().unwrap_or(0);
+                let (count, theirs) = isolates.get(&facts.device(position).id).copied().unwrap_or_default();
                 let devices = if count == 1 { "device" } else { "devices" };
-                return format!("its failure cuts off {count} {devices}");
+                return match theirs {
+                    0 => format!("its failure cuts off {count} {devices}"),
+                    n => format!("its failure cuts off {count} {devices}, and {n} more at a provider"),
+                };
             }
             Self::Vlan(facts, rule, vlan, ports) => {
                 // The address can be right while the port is wrong.

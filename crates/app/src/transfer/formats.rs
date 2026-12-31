@@ -249,6 +249,20 @@ impl Kind {
         }
     }
 
+    /// Whether what somebody noted about a thing can be in it. A picture and a list of what to buy
+    /// have names and types and no notes.
+    pub fn holds_notes(self) -> bool {
+        !matches!(
+            self,
+            Self::Diagram
+                | Self::RackDrawing
+                | Self::Floor
+                | Self::PartsList
+                | Self::PowerStrips
+                | Self::Labels
+        )
+    }
+
     /// Whether the diagram is in it, by itself or beside other things.
     pub fn draws_diagram(self) -> bool {
         matches!(self, Self::Diagram | Self::Pdf | Self::Viewer | Self::Documentation | Self::Package)
@@ -365,8 +379,8 @@ impl LabelChoices {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choices {
     pub kind: Kind,
-    /// Whether lines that look like passwords are left out. `None` goes by the kind.
-    pub leave_secrets: Option<bool>,
+    /// Whether lines that look like passwords stay in this one.
+    pub keep_secrets: bool,
     pub reach: Reach,
     pub selection: HashSet<Id>,
     pub picture: Picture,
@@ -439,7 +453,7 @@ impl Default for Choices {
     fn default() -> Self {
         Self {
             kind: Kind::Diagram,
-            leave_secrets: None,
+            keep_secrets: false,
             reach: Reach::All,
             selection: HashSet::new(),
             picture: Picture::Png,
@@ -515,15 +529,10 @@ const PREVIEW: f64 = 1600.;
 const ROWS: usize = 500;
 
 impl Choices {
-    /// What goes to other people leaves out lines that look like passwords, unless somebody
-    /// says otherwise. The project itself stays as it is, and so does the list to type in again.
+    /// Lines that look like passwords are in no file, unless somebody says otherwise. The project
+    /// itself stays as it is.
     pub fn leaves_secrets(&self) -> bool {
-        let shared = match self.kind {
-            Kind::Viewer | Kind::Documentation | Kind::Package | Kind::SafeCopy => true,
-            Kind::TypedList => false,
-            kind => GROUPS.iter().any(|(name, kinds)| *name == "Data" && kinds.contains(&kind)),
-        };
-        self.leave_secrets.unwrap_or(shared)
+        !self.keep_secrets
     }
 
     /// The reach that this kind honours. One it does not have means all.
@@ -793,6 +802,21 @@ impl Choices {
             return 0;
         }
         layers::left_out(design, &self.drawn_scope(design))
+    }
+
+    /// How many devices on hidden layers this kind shows all the same. Those that draw the diagram leave
+    /// them out, and say so: see [`Self::on_hidden_layers`].
+    pub fn hidden_gear(kind: Kind, design: &Document) -> usize {
+        let hidden = layers::devices(design);
+        match kind {
+            Kind::Sheet => hidden.len(),
+            Kind::Plan if !hidden.is_empty() => {
+                let on = nexmap_running::plan::Design::new(design);
+                let shown = on.things.iter().filter_map(|t| t.key.target());
+                shown.filter(|t| t.id.as_ref().is_some_and(|id| hidden.contains(id))).count()
+            }
+            _ => 0,
+        }
     }
 
     /// How many devices of the project a list of one rack or room leaves out.

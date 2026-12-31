@@ -57,7 +57,9 @@ pub fn analyze_health(document: &Document) -> HealthReport {
             1 => "1 device".to_owned(),
             n => format!("{n} devices"),
         };
-        let message = format!("{name} is a single point of failure. Losing it cuts off {others}{as_drawn}.");
+        let theirs = more_at_a_provider(point.theirs);
+        let message =
+            format!("{name} is a single point of failure. Losing it cuts off {others}{as_drawn}.{theirs}");
         issues.push(Issue::new(Code::SinglePointOfFailure, message, [&point.device]));
     }
 
@@ -144,6 +146,15 @@ fn has_more_in_racks(document: &Document) -> bool {
     })
 }
 
+/// What is said beside a number of devices that lost their path, for those at a provider that did too.
+pub fn more_at_a_provider(theirs: usize) -> String {
+    match theirs {
+        0 => String::new(),
+        1 => " 1 more at a provider is not counted.".into(),
+        n => format!(" {n} more at a provider are not counted."),
+    }
+}
+
 /// Links of one port-channel must agree on VLANs and mode, or the bundle does
 /// not come up. Links side by side without one may well differ on purpose.
 fn conflicting_bundles(document: &Document) -> Vec<Issue> {
@@ -185,6 +196,8 @@ pub struct SinglePoint {
     pub device: Id,
     /// How many other devices lose the network with it.
     pub isolates: usize,
+    /// How many at a provider lose it too. They run on there and are not counted.
+    pub theirs: usize,
 }
 
 /// Devices whose failure cuts others off, worst first. The one meaning of a single point
@@ -203,13 +216,17 @@ pub fn single_points(document: &Document) -> Vec<SinglePoint> {
 }
 
 pub(crate) fn single_points_in(graph: &Graph) -> Vec<SinglePoint> {
-    let isolates = cut_off_by_each(graph, graph.all_edges().to_vec());
+    let lost = losses(graph.devices(), graph.all_edges().to_vec(), &[]).devices;
     let mut points: Vec<_> = graph
         .devices()
         .iter()
-        .zip(isolates)
-        .filter(|(device, isolates)| *isolates > 0 && !is_outside(&device.device_type))
-        .map(|(device, isolates)| SinglePoint { device: device.id.clone(), isolates })
+        .zip(lost)
+        .filter(|(device, loss)| loss.devices > 0 && !is_outside(&device.device_type))
+        .map(|(device, loss)| SinglePoint {
+            device: device.id.clone(),
+            isolates: loss.devices,
+            theirs: loss.theirs,
+        })
         .collect();
     // Equals go by their names, "SW-2" before "SW-10": an id says nothing to anybody, and is
     // another one in every copy.
@@ -260,12 +277,8 @@ pub(crate) fn weak_points_without(graph: &Graph, gone: usize) -> usize {
         }
     }
     let outside = |i: usize| is_outside(&graph.devices()[i].device_type);
-    cut_off_by_each(graph, edges).into_iter().enumerate().filter(|&(i, n)| n > 0 && !outside(i)).count()
-}
-
-/// How many devices each device cuts off when it fails.
-fn cut_off_by_each(graph: &Graph, edges: Vec<Vec<Edge>>) -> Vec<usize> {
-    losses(graph.devices(), edges, &[]).devices.into_iter().map(|loss| loss.devices).collect()
+    let lost = losses(graph.devices(), edges, &[]).devices;
+    lost.into_iter().enumerate().filter(|&(i, loss)| loss.devices > 0 && !outside(i)).count()
 }
 
 /// What is cut off when one thing fails: how many devices, and what they weigh together.
@@ -273,6 +286,8 @@ fn cut_off_by_each(graph: &Graph, edges: Vec<Vec<Edge>>) -> Vec<usize> {
 pub struct Loss {
     pub devices: usize,
     pub weight: usize,
+    /// What is at a provider and loses its path too. The other two leave it out.
+    pub theirs: usize,
 }
 
 /// What every single failure of a device or a link cuts off, worked out in one go.
@@ -426,7 +441,7 @@ impl std::ops::AddAssign for Size {
 
 impl Size {
     fn loss(self) -> Loss {
-        Loss { devices: self.devices, weight: self.weight }
+        Loss { devices: self.devices, weight: self.weight, theirs: self.all - self.devices }
     }
 
     fn less(self, part: Self) -> Self {

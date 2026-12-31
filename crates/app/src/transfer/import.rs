@@ -629,6 +629,7 @@ impl ImportWindow {
                     Ok((preview, changed, applied, _, answers)) => {
                         let same = this.session.read(cx).editor().revision() == this.revision;
                         let (mut shown, mut came) = (Vec::new(), Default::default());
+                        let mut lengths = None;
                         let done = this.session.update(cx, |session, cx| {
                             session.edit_large(VersionReason::BeforeImport, "Import", cx, |design| {
                                 let before = design.clone();
@@ -645,11 +646,16 @@ impl ImportWindow {
                                     });
                                 }
                                 came = landed(&before, design, applied.updates);
+                                lengths = applied.lengths.words();
                                 shown = applied.devices;
                             })
                         });
                         if done {
-                            let words = summary(&came.0, came.1, true).into();
+                            let mut words = summary(&came.0, came.1, true);
+                            if let Some(lengths) = lengths {
+                                words = format!("{words} {lengths}");
+                            }
+                            let words = words.into();
                             cx.emit(ImportEvent::Imported { shown, words });
                         } else {
                             this.problem.get_or_insert("The design already holds all of this.".into());

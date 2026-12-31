@@ -77,8 +77,9 @@ These were wrong, and are right now:
 - **Cables that are only in the racks** were left out when it said who is cut off. Now they count. Health still goes by the
   diagram, and says so beside its number if your racks have more.
 - **Health and the stress test counted what stands at a provider**, such as a managed database or a cloud subnet, as cut off
-  when something of yours failed. It runs on there, so now they count as Lifelines does. The score of a design with such
-  things can change: the ready-made **Office and cloud** goes from 62 to 67.
+  when something of yours failed. It runs on there, so now they count as Lifelines does, and say "3 more at a provider are
+  not counted" where some lose their path too. The score of a design with such things can change: the ready-made
+  **Office and cloud** goes from 62 to 67.
 - **The order after a power cut** did not say that some services need each other all round if one of them had gone on.
 
 And this is new:
@@ -128,17 +129,22 @@ And this is new:
 - **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
   cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
   before, and lists the notes that it leaves out.
-- **The handoff package and the lists for a spreadsheet leave out lines that look like passwords**, in every file. The
-  export window says which, and **Keep them in this export** keeps them. Your project stays as it is.
+- **Every file you export leaves out lines that look like passwords**: the handoff package with all that is in it, the
+  lists for a spreadsheet, the documentation, the interactive page, the Sheet, the install packet, the drawings and the
+  typed list. The export window says which, and **Keep them in this export** keeps them. Your project stays as it is.
+  If you sent somebody a package or a list before, look whether it held one, and change that password.
 - **The ports of a switch that you paste stand in the order of their numbers**, whatever the output names first. With
   neighbours in it, the ports that lead to them came first, so the picture had them in the wrong holes. Each unit of a
   stack has its uplinks after its copper. Cables and links were always at the right port by name, only the place drawn
   was wrong, and with it the estimated length. For a switch that you have already, paste its output again: **Order of the
-  ports** puts them right if you tick it, and no cable changes its port. Then estimate the lengths anew.
+  ports** puts them right if you tick it, and no cable changes its port. The lengths that NexMap estimated are estimated
+  anew. Those you typed stay, and NexMap says how many to look at.
 - **The parts list leaves less out, and names what it lists.** Power cords that are planned and not drawn yet have lines of
   their own. Gear has a name that can be ordered, such as "Cable manager (1U)" and "48-port PoE switch, 4 uplinks", where
   it said "Node" and "Switch", and two different things are never in one line. The provider is no part any more. Links on
-  the diagram without a cable are not counted, and the list says how many there are. A project without racks has the list too.
+  the diagram without a cable are not counted, and the list says how many there are. The cord from a power strip to its UPS
+  or the wall is not counted either until you draw it, and the lists say for how many strips. A project without racks has
+  the list too.
 - **A list of one rack or room says how much is not in it**, and **Include everything** takes all of the project. The file
   name of the devices, ports and links says which rack it is, and "Parts" in the install packet says it as well.
 - **A direct-attach cable that gets too long for one says that it is an active optical cable now**, when it happens and in
@@ -197,7 +203,8 @@ And this is new:
   points. They count neither as faults nor as weak points of the rack any more. Nor does a cable without a length where
   NexMap cannot estimate it, such as one to a phone or to another room. It told you to put the phone in a rack for that.
 - **What is on a hidden layer is in no drawing**, as the preview shows it. The interactive page and the lists of a PDF
-  could still name such things. **Things on hidden layers** puts them in, and says how many there are.
+  could still name such things. **Things on hidden layers** puts them in, and says how many there are. The Sheet and
+  Lifelines are about everything there is, so such things are in them, and now the window says how many.
 - **Include takes any room, floor or site**, with everything in it: devices that stand there or in a rack there, and what
   is in the rooms of a floor. Before, it took only rooms with racks, and only what is in these.
 - **Lists say which columns they have.** The preview shows the first ones, and the file had more, such as owners and serial
@@ -228,6 +235,8 @@ And this is new:
 - **The Sheet leaves no machine out and cuts no sentence short.** On a design of several pages, a virtual machine that
   runs something was missing from its host on the first page. What a power cut does to a UPS is said to the end, and a
   page with little on it is no longer blown up.
+- The notice that the file as it was before is kept beside your project can be closed with **OK**, and so can the one about
+  a web project that was left out. The cross to close them showed only with the pointer on it.
 - In Lifelines, the name of what you drag from the list is beside the pointer. It could be far from it.
 - The buttons of the first start can be read on a computer that is set to light. **Skip** was black on black there.
 - After a click on the tab of a rack or a room, Ctrl+V and all other keys work at once. Before, one had to click the

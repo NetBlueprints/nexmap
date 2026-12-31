@@ -146,21 +146,22 @@ impl ExportWindow {
                 );
             out.push(field("Addresses", own, cx).into_any_element());
         }
-        if !self.secrets.is_empty() {
-            let choose = Self::pick(cx, |c, keep: bool| c.leave_secrets = Some(!keep));
-            let shown = if self.all_secrets { self.secrets.len() } else { SECRETS };
-            let more = self.secrets.len().saturating_sub(shown);
+        let secrets = self.secrets();
+        if !secrets.is_empty() {
+            let choose = Self::pick(cx, |c, keep: bool| c.keep_secrets = keep);
+            let shown = if self.all_secrets { secrets.len() } else { SECRETS };
+            let more = secrets.len().saturating_sub(shown);
             let own = div()
                 .debug_selector(|| "export-secrets".into())
                 .flex()
                 .flex_col()
                 .gap_1p5()
                 .child(if c.leaves_secrets() {
-                    remark(Tone::Info, left_out(self.secrets.len()), cx)
+                    remark(Tone::Info, left_out(secrets.len()), cx)
                 } else {
-                    remark(Tone::Warning, look_like(self.secrets.len()), cx)
+                    remark(Tone::Warning, look_like(secrets.len()), cx)
                 })
-                .children(self.secrets.iter().take(shown).map(|w| quiet(w.clone(), cx)))
+                .children(secrets.iter().take(shown).map(|w| quiet(w.clone(), cx)))
                 .when(more > 0, |el| {
                     el.child(
                         div().child(
@@ -270,6 +271,7 @@ impl ExportWindow {
                 out.push(quiet(self.lists_have_all(), cx).into_any_element());
             }
         }
+        out.extend(self.hidden_gear(cx));
         if kind == Kind::Plan {
             self.plan_options(&mut out, cx);
         }
@@ -459,13 +461,18 @@ impl ExportWindow {
                 )
         };
         // Said where it is typed, as it is typed.
-        let own = own.when(self.help_secret && !self.choices.leaves_secrets(), |el| {
-            let words = "This looks like it has a password in it. Whoever sees the sheet can read it.";
-            el.child(div().debug_selector(|| "export-help-secret".into()).w_full().child(remark(
-                Tone::Warning,
-                words,
-                cx,
-            )))
+        let own = own.when(self.help_secret, |el| {
+            let (tone, words) = if self.choices.leaves_secrets() {
+                (Tone::Info, "This looks like it has a password in it. That part is left out of the file.")
+            } else {
+                (
+                    Tone::Warning,
+                    "This looks like it has a password in it. Whoever sees the sheet can read it.",
+                )
+            };
+            el.child(
+                div().debug_selector(|| "export-help-secret".into()).w_full().child(remark(tone, words, cx)),
+            )
         });
         Some(field("If something goes wrong", own, cx).into_any_element())
     }
@@ -568,6 +575,23 @@ impl ExportWindow {
             };
             div().flex().flex_col().gap_1().child(switch).child(quiet(words, cx)).into_any_element()
         })
+    }
+
+    /// The Sheet and Lifelines go by what there is, and not by which layers are in view. Whoever has
+    /// hidden something from others has to know.
+    fn hidden_gear(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let count = match self.choices.kind {
+            Kind::Sheet => self.hidden_gear[0],
+            Kind::Plan => self.hidden_gear[1],
+            _ => 0,
+        };
+        let words = match count {
+            0 => return None,
+            1 => "1 device on a hidden layer is in it too.".to_owned(),
+            n => format!("{n} devices on hidden layers are in it too."),
+        };
+        let own = div().debug_selector(|| "export-hidden-gear".into()).child(quiet(words, cx));
+        Some(field("Hidden layers", own, cx).into_any_element())
     }
 
     fn render_reach(&self, cx: &Context<Self>) -> AnyElement {

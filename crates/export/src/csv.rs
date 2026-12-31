@@ -343,8 +343,13 @@ pub fn power_cords(document: &Document, scope: RackScope) -> Export {
     let rows = schedules::power_cord_rows(document, scope);
     let rows =
         rows.iter().map(|r| vec![r.rack.as_str(), &r.device, &r.units, &r.feed, &r.strip, &r.outlet, r.cord]);
+    // A list that is ordered by has to say itself what is not in it.
+    let left = schedules::strip_cords_words(schedules::strips_without_cord(document, scope));
+    let rows = rows.chain(left.iter().map(|words| vec!["", words, "", "", "", "", ""]));
     let text = table(&["rack", "device", "u", "feed", "strip", "outlet", "cord"], rows);
-    file(document, &suffix(document, scope, "power cords"), text)
+    let mut made = file(document, &suffix(document, scope, "power cords"), text);
+    made.notes.extend(left);
+    made
 }
 
 /// The load on every power strip and UPS, now and if the other feed fails.
@@ -399,6 +404,11 @@ pub fn bill_of_materials(document: &Document, scope: RackScope, unit: LengthUnit
         // A sum of some prices must not pass for the cost of everything.
         (p, q) => format!("Total ({p} of {q} units have a price)"),
     };
+    // Whoever orders by the file sees no window beside it.
+    for words in materials.left_out(scope) {
+        let none = String::new;
+        rows.push(vec![none(), words, none(), none(), none(), none(), none(), none()]);
+    }
     rows.push(vec![
         materials.quantity.to_string(),
         total,
@@ -420,7 +430,7 @@ pub fn bill_of_materials(document: &Document, scope: RackScope, unit: LengthUnit
     }
     let mut made =
         file(document, &suffix(document, scope, "bill of materials"), table(&titles, borrow(&rows)));
-    made.notes = materials.not_cabled().into_iter().collect();
+    made.notes = materials.not_counted();
     made
 }
 

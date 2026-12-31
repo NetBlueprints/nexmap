@@ -1523,7 +1523,11 @@ fn packet_pages(
         ];
         flow.table(&columns, &rows);
     }
-    flow.section("Power cords", "Which outlet each unit plugs into. A cord that is planned is not drawn yet, and counts as plugged in there.");
+    let mut about = "Which outlet each unit plugs into. A cord that is planned is not drawn yet, and counts as plugged in there.".to_owned();
+    if let Some(words) = schedules::strip_cords_words(schedules::strips_without_cord(document, scope)) {
+        about = format!("{about} {words}");
+    }
+    flow.section("Power cords", &about);
     if cords.is_empty() {
         missing(&mut flow, "Power is not planned here: no power strips are mounted.");
     } else {

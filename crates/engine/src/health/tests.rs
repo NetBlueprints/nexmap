@@ -300,7 +300,10 @@ fn single_points_match_failing_each_device_in_turn() {
                 } else {
                     outside_largest(failed)
                 };
-                SinglePoint { device: ids[failed].as_str().into(), isolates }
+                // Without a way out it is told by the size of the pieces, and not here.
+                let is_theirs = |&i: &usize| i != failed && !ours[i] && before[i] && !after[i];
+                let theirs = if exits.is_empty() { 0 } else { (0..count).filter(is_theirs).count() };
+                SinglePoint { device: ids[failed].as_str().into(), isolates, theirs }
             })
             .filter(|point| {
                 let kind = &design.0.devices.get(point.device.as_str()).unwrap().device_type;
@@ -311,7 +314,11 @@ fn single_points_match_failing_each_device_in_turn() {
         want.sort_by_key(|p| {
             (std::cmp::Reverse(p.isolates), name(&p.device).chars().count(), name(&p.device))
         });
-        assert_eq!(single_points(&design.0), want, "round {round}");
+        let mut got = single_points(&design.0);
+        if exits.is_empty() {
+            got.iter_mut().for_each(|p| p.theirs = 0);
+        }
+        assert_eq!(got, want, "round {round}");
     }
 }
 
