@@ -846,13 +846,35 @@ fn in_lines(stock: Stock, planned: bool) -> Vec<CableStock> {
     stock.into_iter().map(line).collect()
 }
 
+/// A power cord that the plan counts on and nobody has drawn.
+pub(crate) struct PlannedCord<'a> {
+    pub device: &'a Device,
+    /// Where it goes in, for a device that says what it is built of.
+    pub inlet: Option<Id>,
+    /// "Power cord, C14 to C13"
+    pub name: String,
+    pub length_ft: Option<f64>,
+}
+
 /// The power cords that gear in racks with strips needs and nobody has drawn: each as it would be
 /// with its estimated length, so that it stays the same line once it is drawn. One for which no
 /// outlet is free is needed too.
 pub fn planned_cords(document: &Document, scope: Scope, unit: LengthUnit) -> Vec<CableStock> {
+    let mut stock = Stock::new();
+    for cord in each_planned_cord(document, scope, unit) {
+        *stock.entry((Family::Power, cord.name, cord.length_ft.map(f64::to_bits))).or_default() += 1;
+    }
+    in_lines(stock, true)
+}
+
+pub(crate) fn each_planned_cord<'a>(
+    document: &'a Document,
+    scope: Scope,
+    unit: LengthUnit,
+) -> Vec<PlannedCord<'a>> {
     let (fleet, leads) = (Fleet::new(document), leads(document));
     let lengths = Lengths::new(&fleet, unit);
-    let mut stock = Stock::new();
+    let mut out = Vec::new();
     for rack in scope.racks(&fleet) {
         let power = RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads);
         if power.strips_and_switches().next().is_none() {
@@ -861,20 +883,26 @@ pub fn planned_cords(document: &Document, scope: Scope, unit: LengthUnit) -> Vec
         // As in the list of cords: with only a transfer switch, nothing says where the others go.
         let is_told = |c: &&PowerCord| c.plug.is_some() || !power.strips.is_empty();
         for cord in power.cords.iter().chain(power.into_switches()).filter(|c| !c.drawn).filter(is_told) {
+            let Some(device) = document.devices.get(cord.device.as_str()) else { continue };
+            let inlet = cord.supply.as_ref().and_then(|supply| device.ports_of(supply).next());
             let ends = power.outlet_for(cord).and_then(|plug| {
-                let device = fleet.device(&cord.device)?;
-                let inlet = device.ports_of(cord.supply.as_ref()?).next()?;
-                let from = PortRef { device_id: device.id.clone(), iface_id: inlet.id.clone() };
+                let from = PortRef { device_id: device.id.clone(), iface_id: inlet?.id.clone() };
                 Some((from, PortRef { device_id: plug.strip.clone(), iface_id: plug.port.clone() }))
             });
-            let length = ends.as_ref().and_then(|(a, b)| lengths.between(a, b)).map(f64::to_bits);
+            let length_ft = ends.as_ref().and_then(|(a, b)| lengths.between(a, b));
             let as_drawn = ends.and_then(|(a, b)| facts(document, &RackCable::new(a, b, "")));
             let name = as_drawn.filter(|f| f.family() == Family::Power).map(|f| f.words());
             let name = name.unwrap_or_else(|| fit::cable::name(&CableKind::Power).to_owned());
-            *stock.entry((Family::Power, name, length)).or_default() += 1;
+            out.push(PlannedCord { device, inlet: inlet.map(|p| p.id.clone()), name, length_ft });
         }
     }
-    in_lines(stock, true)
+    out
+}
+
+/// Whether power goes in at a port, and not out.
+pub(crate) fn is_inlet(document: &Document, at: &PortRef) -> bool {
+    let is = |(device, port)| matches!(connector(device, port), Connector::Power(p) if p.flow == Some(fit::Flow::Inlet));
+    port_at(document, at).is_some_and(is)
 }
 
 /// The end of a breakout cable that has the one large plug.

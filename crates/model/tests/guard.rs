@@ -26,7 +26,7 @@ const FORMATS: &[(u32, u64)] = &[
     (12, 0x2924_6250_f220_b65e),
     (13, 0x5895_151e_6ef1_73f0),
     (14, 0x8431_4f62_cff8_ccb1),
-    (15, 0xbe3e_87e0_03da_5a9e),
+    (15, 0xb538_f6cb_d069_a7db),
 ];
 
 const WHAT_TO_DO: &str = "
@@ -137,6 +137,7 @@ fn the_sample_design_has_every_field() {
         floor_plans,
         room_outlines,
         spots,
+        purchases,
         interfaces,
         assets,
         custom_fields,
@@ -177,6 +178,7 @@ fn the_sample_design_has_every_field() {
         floor_plans.len(),
         room_outlines.len(),
         spots.len(),
+        purchases.len(),
         interfaces.len(),
         assets.len(),
         custom_fields.len(),

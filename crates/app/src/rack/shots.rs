@@ -1,6 +1,6 @@
 //! Pictures of the rack designer. Every name in them is invented.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::{AnyView, App, AppContext as _, Context, Entity, Window, component::ThemeMode, point, px};
 use nexmap_engine::LengthUnit;
@@ -9,12 +9,14 @@ use nexmap_model::{
 };
 use nexmap_rack::{
     Feed, Side,
+    buying::{self, There},
     cabling::{connect, fill_lengths},
     catalogue::{GEAR, gear, rack_kind},
     joining::{colour_by_kind, usual_colours},
     notes as kept,
     placement::{Slot, mount_new, unmount},
     racks_in_order,
+    schedules::Scope,
     templates::template,
 };
 
@@ -46,6 +48,31 @@ pub(super) fn build(
             })
             .detach();
         view.into()
+    }
+}
+
+/// As if a version were kept before the last things came, with some of the cables in stock.
+fn with_an_earlier_version(this: &mut RackDesigner, cx: &mut Context<RackDesigner>) {
+    let mut before = this.document().clone();
+    let skipped = before.devices.len().saturating_sub(3);
+    let late: Vec<Id> = before.devices.ids().skip(skipped).cloned().collect();
+    for id in &late {
+        before.devices.remove(id.as_str());
+    }
+    let cables: Vec<Id> = before.rack_cables.ids().step_by(2).cloned().collect();
+    for id in &cables {
+        before.rack_cables.remove(id.as_str());
+    }
+    let there = There::Version { id: "found".into(), name: "As found".into(), design: Arc::new(before) };
+    let list = buying::buying(this.document(), Scope::All, &there, this.unit);
+    let cable = list.lines.iter().find(|l| l.key.sort == buying::Sort::Cable && l.to_order() > 0.).cloned();
+    this.session.update(cx, |s, _| s.there = there);
+    if let Some(line) = cable {
+        let unit = this.unit;
+        this.edit("Stock", cx, |d| {
+            buying::write(d, &line, buying::Typed::Have, "2", unit);
+            buying::write(d, &line, buying::Typed::Spare, "1", unit);
+        });
     }
 }
 
@@ -225,6 +252,33 @@ pub fn shots() -> Vec<Shot> {
         this.show_schedule(Some(Schedule::Cables), cx);
     });
     add("materials", 1440., 900., site, |this, _, cx| this.show_schedule(Some(Schedule::Materials), cx));
+    for (name, width, height) in [("materials-there", 1440., 900.), ("materials-there-small", 880., 600.)] {
+        add(name, width, height, site, |this, _, cx| {
+            this.every_rack = true;
+            with_an_earlier_version(this, cx);
+            this.show_schedule(Some(Schedule::Materials), cx);
+        });
+    }
+    for (name, width, height) in [("materials-own", 1440., 900.), ("materials-own-small", 880., 600.)] {
+        add(name, width, height, site, |this, window, cx| {
+            this.every_rack = true;
+            this.edit("Buy", cx, |d| {
+                for (name, needed, have, note) in [
+                    ("Cage nuts with screws, M6", "50", "20", "In the van"),
+                    ("Cable ties, hook and loop", "2", "", "Rolls of 5 m"),
+                    ("Label tape, 12 mm", "1", "1", ""),
+                ] {
+                    let id = buying::add_line(d, name);
+                    d.purchases.update(id.as_str(), |p| {
+                        (p.quantity, p.have) = (needed.parse().ok(), have.parse().ok());
+                        p.note = Some(note.to_owned()).filter(|n| !n.is_empty());
+                    });
+                }
+            });
+            this.show_schedule(Some(Schedule::Materials), cx);
+            this.add_bought_line(window, cx);
+        });
+    }
     add("schedule-small", 880., 600., site, |this, _, cx| this.show_schedule(Some(Schedule::Sources), cx));
     add("several", 1440., 900., site, |this, _, cx| {
         this.show_single(true, cx);

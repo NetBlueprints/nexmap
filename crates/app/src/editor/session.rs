@@ -13,6 +13,7 @@ use nexmap_plan::{
     naming::new_name_in,
     sites::{self, Level, Split},
 };
+use nexmap_rack::buying::There;
 
 use super::{library::Kind, review::Ask};
 use crate::settings::{self, LinkArrow, LinkShape};
@@ -142,6 +143,11 @@ pub struct Session {
     /// The place that is shown by itself. How one looks at a design is not part of it.
     focus: Option<Focus>,
     hides_rack_gear: bool,
+    /// What counts as there already in the lists of what to buy. It is a way to look at a design,
+    /// too, and the choice lasts while the project is open.
+    pub there: There,
+    /// Its place in the library, once it has one.
+    pub project: Option<Id>,
     /// Everything that is not shown now, for either reason.
     veil: Rc<HashSet<Id>>,
 }
@@ -164,6 +170,8 @@ impl Session {
             earlier: Vec::new(),
             focus: None,
             hides_rack_gear: false,
+            there: There::default(),
+            project: None,
             veil: Rc::default(),
         }
     }

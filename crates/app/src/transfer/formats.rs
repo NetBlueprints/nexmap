@@ -39,6 +39,7 @@ use nexmap_plan::{
 };
 use nexmap_rack::{
     Fleet,
+    buying::There,
     joining::Colours,
     kinds::{self, Kinds},
     schedules::Scope as RackScope,
@@ -400,6 +401,10 @@ pub struct Choices {
     pub configs: bool,
     pub syntaxes: HashMap<Id, Syntax>,
     pub label: LabelChoices,
+    /// What the devices cost, in a package. Only where somebody asks for it.
+    pub prices: bool,
+    /// What does not have to be ordered, for the parts list.
+    pub there: There,
     /// Columns that a list goes without.
     pub no_columns: Vec<Group>,
     pub keep_hardware: bool,
@@ -478,6 +483,8 @@ impl Default for Choices {
                 fields: Fields::default(),
                 page: 0,
             },
+            prices: false,
+            there: There::default(),
             no_columns: Vec::new(),
             keep_hardware: true,
             leave_out: Kinds::new(),
@@ -971,6 +978,9 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
     let whole = clean.as_ref().unwrap_or(whole);
     let unnamed = choices.without_containers(whole);
     let whole = unnamed.as_ref().unwrap_or(whole);
+    let hides_prices = choices.kind == Kind::Package && !choices.prices;
+    let unpriced = hides_prices.then(|| whole.without_prices()).flatten();
+    let whole = unpriced.as_ref().unwrap_or(whole);
     let bare = choices.bare(whole);
     let design = bare.as_ref().unwrap_or(whole);
     let seen = choices.with_hidden(design);
@@ -1014,7 +1024,7 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
         Kind::Cables => csv::cable_schedule(design, scope, choices.unit),
         Kind::PowerCords => csv::power_cords(design, scope),
         Kind::PowerStrips => csv::power_sources(design, scope),
-        Kind::PartsList => csv::bill_of_materials(design, scope, choices.unit),
+        Kind::PartsList => csv::what_to_order(design, scope, &choices.there, choices.unit),
         Kind::Services => services::table(design),
         Kind::TypedList => Export {
             file_name: file_name(&format!("{} list", design.project.name), "txt"),
@@ -1068,6 +1078,7 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
                 paper: choices.paper,
                 configs: choices.configs,
                 unit: choices.unit,
+                prices: choices.prices,
                 project,
             };
             let shown = crops(design).then(|| crate::ground::only_shown(design));

@@ -36,6 +36,8 @@ pub struct PackageOptions {
     /// Put this in as the editable project instead of a plain copy, so that a
     /// protected project stays protected.
     pub project: Option<Vec<u8>>,
+    /// Say what things cost, in the list of parts and in the project's copy.
+    pub prices: bool,
 }
 
 impl Default for PackageOptions {
@@ -47,6 +49,7 @@ impl Default for PackageOptions {
             configs: true,
             unit: LengthUnit::default(),
             project: None,
+            prices: false,
         }
     }
 }
@@ -155,6 +158,8 @@ pub fn has_sheet(document: &Document) -> bool {
 /// The whole project: the editable file, the diagram as SVG, PNG and PDF, the lists,
 /// the documentation, and for racks their drawings and install packet.
 pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, ExportError> {
+    let unpriced = (!options.prices).then(|| document.without_prices()).flatten();
+    let document = unpriced.as_ref().unwrap_or(document);
     let diagram = &options.diagram;
     let page = Page { paper: options.paper, landscape: true };
     let all = RackScope::All;
@@ -337,7 +342,7 @@ mod tests {
         let get =
             |name: &str| files.iter().find(|f| f.0 == name).unwrap_or_else(|| panic!("{name}")).1.clone();
         let loaded = nexmap_model::load(&get("project.nexmap"));
-        assert_eq!(loaded.map(|l| l.document).ok().as_ref(), Some(&d));
+        assert_eq!(loaded.map(|l| l.document).ok().as_ref(), Some(&d.without_prices().unwrap()));
         let diagram = String::from_utf8(get("diagram.svg")).unwrap();
         assert!(diagram.contains("fw-01") && !diagram.contains("core-02"));
         for name in ["documentation.html", "documentation.md", "inventory.csv"] {
@@ -349,6 +354,26 @@ mod tests {
         assert!(String::from_utf8(get("configs/core-01.cfg")).unwrap().contains("hostname core-01"));
         assert!(String::from_utf8(get("validation-report.txt")).unwrap().contains("[WARNING]"));
         assert!(files.iter().all(|f| !f.0.contains("..") && !f.0.starts_with('/')));
+    }
+
+    #[test]
+    fn prices_go_along_only_where_they_are_asked_for() {
+        let d = office();
+        assert!(d.priced() > 0);
+        let with = |prices: bool| {
+            let files =
+                open(&handoff(&d, &PackageOptions { scale: 0.1, prices, ..Default::default() }).unwrap());
+            let texts = files.iter().filter(|f| !f.0.ends_with(".png") && !f.0.ends_with(".pdf"));
+            let tells = |text: &str| text.contains("priceUsd") || text.contains("price_usd");
+            let mut names: Vec<String> =
+                texts.filter(|f| tells(&String::from_utf8_lossy(&f.1))).map(|f| f.0.clone()).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(with(false), [""; 0]);
+        let told = with(true);
+        assert!(told.contains(&"project.nexmap".into()), "{told:?}");
+        assert!(told.iter().any(|name| name.ends_with("bill-of-materials.csv")), "{told:?}");
     }
 
     #[test]

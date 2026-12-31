@@ -456,6 +456,7 @@ pub fn maximal(name: &str) -> Document {
         given_ft: Some(6.5),
         kind: Some(kind.clone()),
         notes: text("Behind the ceiling"),
+        status: Some(Lifecycle::Active),
         as_is: Some(true),
         other: unknown("cable"),
     };
@@ -543,6 +544,23 @@ pub fn maximal(name: &str) -> Document {
     .into_iter()
     .collect();
 
+    doc.purchases = [Purchase {
+        id: id("purchase-1"),
+        kind: text("Cable"),
+        vendor: text("Acme"),
+        model: text("Patch cable, Cat 6A"),
+        length_ft: Some(3.25),
+        color: text("Blue"),
+        have: Some(12.),
+        spare: Some(2.5),
+        note: text("Shelf 4"),
+        own: Some(true),
+        quantity: Some(40.),
+        name: text("Cage nuts, M6"),
+        other: unknown("purchase"),
+    }]
+    .into_iter()
+    .collect();
     doc.floor_plans = [FloorPlan {
         id: id("floor-plan-1"),
         location_id: Some(id("place-floor")),

@@ -311,6 +311,11 @@ pub fn shots() -> Vec<Shot> {
             choose(t, cx, |c| c.reach = rack.map_or(Reach::All, Reach::Rack));
         });
     }
+    add("parts-marked", WIDE, harbour, Plain, |t, w, cx| {
+        open(Kind::PartsList, t, w, cx);
+        choose(t, cx, |c| c.there = nexmap_rack::buying::There::Marked);
+    });
+    add("package-prices", WIDE, harbour_priced, Plain, |t, w, cx| open(Kind::Package, t, w, cx));
     add("import", WIDE, harbour, Nowhere, |t, w, cx| t.import(None, w, cx));
     add("import-plan", WIDE, harbour, Nowhere, |t, w, cx| t.import_all(plans(), w, cx));
     add("import-plan-small", SMALL, harbour, Nowhere, |t, w, cx| t.import_all(plans(), w, cx));
@@ -497,6 +502,16 @@ fn harbour_hidden() -> Document {
 /// The same, with the logo of an invented organisation.
 fn harbour_logo() -> Document {
     crate::logo::with_logo(harbour())
+}
+
+/// The same with what some of it cost.
+fn harbour_priced() -> Document {
+    let mut d = harbour();
+    let ids: Vec<Id> = d.devices.ids().take(4).cloned().collect();
+    for id in &ids {
+        d.devices.update(id.as_str(), |x| x.price_usd = Some(640.));
+    }
+    d
 }
 
 /// An office with two racks, makes and models, and cables.

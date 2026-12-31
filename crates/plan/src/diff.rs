@@ -147,6 +147,9 @@ pub struct Counts {
     pub changed: usize,
 }
 
+/// What a price is called among the fields.
+const PRICE: &str = "priceUsd";
+
 /// How two designs differ.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DesignDiff {
@@ -748,7 +751,7 @@ fn compare_devices(f: &mut Fields, b: &Device, a: &Device, (old, new): Sides) {
     f.value("powerFeed", "Power feed", Some(feed(b)), Some(feed(a)));
     f.value("weightKg", "Weight (kg)", b.weight_kg, a.weight_kg);
     f.value("depthMm", "Depth (mm)", b.depth_mm, a.depth_mm);
-    f.value("priceUsd", "Price (USD)", b.price_usd, a.price_usd);
+    f.value(PRICE, "Price (USD)", b.price_usd, a.price_usd);
     f.value("airflow", "Airflow", b.airflow.as_ref(), a.airflow.as_ref());
     f.value("topologyRole", "Topology role", b.topology_role.as_ref(), a.topology_role.as_ref());
     f.value("ratedAmps", "Rated amps", b.rated_amps, a.rated_amps);
@@ -1027,6 +1030,7 @@ fn compare_cables(f: &mut Fields, b: &RackCable, a: &RackCable, (old, new): Side
     f.text("color", "Colour", &b.color.to_lowercase(), &a.color.to_lowercase());
     let kind = |c: &RackCable| c.kind.as_ref().map(|k| cable::name(k).to_owned());
     f.opt("kind", "Kind", &kind(b), &kind(a));
+    f.value("status", "Status", b.status.as_ref(), a.status.as_ref());
     f.value("asIs", "Left as it is", b.as_is, a.as_is);
     f.notes(&b.notes, &a.notes);
 }
@@ -1174,6 +1178,21 @@ impl DesignDiff {
         self.entries.is_empty() && self.moved == 0
     }
 
+    /// Whether it says what something costs.
+    pub fn tells_prices(&self) -> bool {
+        self.entries.iter().any(|e| e.fields.iter().any(|f| f.field == PRICE))
+    }
+
+    /// The same without what things cost. A thing whose price alone has changed is not in it.
+    pub fn without_prices(&self) -> Self {
+        let mut out = self.clone();
+        out.entries.retain_mut(|e| {
+            e.fields.retain(|f| f.field != PRICE);
+            e.change != Change::Changed || !e.fields.is_empty()
+        });
+        out
+    }
+
     pub fn counts(&self, kind: DiffKind) -> Counts {
         let count = |change| self.entries.iter().filter(|e| e.kind == kind && e.change == change).count();
         Counts {
@@ -1304,6 +1323,25 @@ mod tests {
         let mut after = doc.clone();
         edit(&mut after);
         compare(doc, &after)
+    }
+
+    #[test]
+    fn a_change_log_can_go_without_prices() {
+        let doc = crate::templates::build("small-office").unwrap();
+        let ids: Vec<Id> = doc.devices.ids().take(2).cloned().collect();
+        let diff = edited(&doc, |d| {
+            d.devices.update(ids[0].as_str(), |x| x.price_usd = Some(1234.));
+            d.devices.update(ids[1].as_str(), |x| (x.price_usd, x.name) = (Some(5678.), "Renamed".into()));
+        });
+        assert!(diff.tells_prices());
+        let told = diff.to_markdown(None);
+        assert!(told.contains("1234") && told.contains("5678"), "{told}");
+        let bare = diff.without_prices();
+        assert!(!bare.tells_prices());
+        assert_eq!(only(&bare).name, "Renamed");
+        let told = bare.to_markdown(None);
+        assert!(!told.contains("1234") && !told.contains("5678") && !told.contains("Price"), "{told}");
+        assert!(!edited(&doc, |d| d.project.name = "Else".into()).tells_prices());
     }
 
     fn only(d: &DesignDiff) -> &DiffEntry {

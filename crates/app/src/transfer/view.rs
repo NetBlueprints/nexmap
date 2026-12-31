@@ -790,6 +790,7 @@ impl ExportWindow {
             (dropped.people, "person or team", "people and teams"),
             (dropped.floor_plans, "floor plan", "floor plans"),
             (dropped.floor_pictures, "picture of a floor", "pictures of floors"),
+            (dropped.purchases, "line of what to buy", "lines of what to buy"),
             (dropped.unknown, "object from a newer NexMap", "objects from a newer NexMap"),
         ] {
             if n > 0 {

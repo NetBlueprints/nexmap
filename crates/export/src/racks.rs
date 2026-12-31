@@ -1188,7 +1188,7 @@ fn between(flow: &mut Flow, document: &Document, scope: Scope, options: &Elevati
             };
             let named = |text: String| options.names.then(|| Cell::from(text));
             let own = [
-                Some(Cell { text: colour::name(hue).to_owned(), swatch: Some(hue) }),
+                Some(Cell { text: colour::name(hue).to_lowercase(), swatch: Some(hue) }),
                 named(r.label),
                 Some(r.from_area.into()),
                 Some(place(r.from_rack, r.from_units).into()),
@@ -1490,7 +1490,7 @@ fn packet_pages(
                 let note = r.notes();
                 vec![
                     tick(),
-                    Cell { text: colour::name(hue).to_owned(), swatch: Some(hue) },
+                    Cell { text: colour::name(hue).to_lowercase(), swatch: Some(hue) },
                     r.label.into(),
                     r.kind.into(),
                     r.from.into(),

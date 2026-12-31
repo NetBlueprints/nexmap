@@ -2,7 +2,10 @@
 
 use nexmap_engine::{LengthUnit, fit::Module};
 use nexmap_model::{Document, Face, Id, guard_cell};
-use nexmap_rack::schedules::{self, Scope as RackScope};
+use nexmap_rack::{
+    buying::{Buying, Line, Sort, There, buying},
+    schedules::{self, Scope as RackScope},
+};
 
 use crate::{
     Export,
@@ -362,69 +365,90 @@ pub fn power_sources(document: &Document, scope: RackScope) -> Export {
     file(document, &suffix(document, scope, "power strips"), text)
 }
 
-/// Where the price stands in that list.
-const PRICE: usize = 6;
+/// The titles of a parts list that every one has. The others are only there where something is in them.
+const PARTS: [&str; 6] = ["quantity", "vendor", "model", "type", "watts", "weight_kg"];
 
-/// A parts list for ordering, one row for each make and model, with a total, and one for
-/// each kind of module and cable.
+/// A parts list for whoever wants to know what is in the design: one row for each make and model with
+/// a total, for each kind of module and cable, and for what somebody added.
 pub fn bill_of_materials(document: &Document, scope: RackScope, unit: LengthUnit) -> Export {
-    let materials = schedules::bill_of_materials(document, scope, unit);
+    parts_list(document, scope, &buying(document, scope, &There::Nothing, unit), unit, false)
+}
+
+/// The same for ordering, with what is there already, what is in stock and what is left to order.
+pub fn what_to_order(document: &Document, scope: RackScope, there: &There, unit: LengthUnit) -> Export {
+    parts_list(document, scope, &buying(document, scope, there, unit), unit, true)
+}
+
+fn parts_list(
+    document: &Document,
+    scope: RackScope,
+    list: &Buying,
+    unit: LengthUnit,
+    to_order: bool,
+) -> Export {
     let number = |n: f64| if n > 0. { format!("{}", (n * 100.).round() / 100.) } else { String::new() };
-    let mut rows: Vec<Vec<String>> = materials
-        .rows
-        .iter()
-        .map(|r| {
-            vec![
-                r.quantity.to_string(),
-                r.vendor.clone(),
-                r.model.clone(),
-                // Without a model this is all there is to order by.
-                if r.model.is_empty() { r.known_as.clone() } else { r.kind.clone() },
-                number(r.watts),
-                number(r.weight_kg),
-                r.price_usd.map(number).unwrap_or_default(),
-                String::new(),
-            ]
-        })
-        .collect();
-    let small = |count: usize, name: &str, kind: &str, length: String| {
-        let none = String::new;
-        vec![count.to_string(), none(), name.to_owned(), kind.to_owned(), none(), none(), none(), length]
+    let length = format!("length_{}", unit.short());
+    let mut titles: Vec<&str> = PARTS.to_vec();
+    titles.extend(["price_usd", &length, "colour", "unit", "there", "in_stock", "spare", "to_order", "note"]);
+    let in_unit = |line: &Line, amount: f64| {
+        let amount = if line.is_by_length() { unit.of_feet(amount) } else { amount };
+        ((amount * 100.).round() / 100.).to_string()
     };
-    let gear = rows.len();
-    rows.extend(materials.modules.iter().map(|(name, n)| small(*n, name, "Module", String::new())));
-    rows.extend(materials.cables.iter().map(|c| {
-        let length = c.length_ft.map(|feet| unit.number(feet)).unwrap_or_default();
-        small(c.count, &c.name, if c.planned { "Cable, planned, not drawn yet" } else { "Cable" }, length)
-    }));
-    let total = match (materials.priced, materials.quantity) {
-        (p, q) if (p == q || p == 0) && rows.len() == gear => "Total".to_owned(),
+    let row = |line: &Line| {
+        let what = &line.key;
+        // Without a model, what it is called is all there is to order by.
+        let is_named = what.sort != Sort::Gear || line.has_model;
+        let typed =
+            |amount: Option<f64>| amount.filter(|_| to_order).map(|n| in_unit(line, n)).unwrap_or_default();
+        let note = [line.remark(), line.note.clone()];
+        vec![
+            in_unit(line, line.needed),
+            what.vendor.clone(),
+            if is_named { what.model.clone() } else { String::new() },
+            if is_named { what.kind.clone() } else { what.model.clone() },
+            number(line.watts),
+            number(line.weight_kg),
+            line.price_usd.map(number).unwrap_or_default(),
+            what.length_ft().map(|feet| unit.number(feet)).unwrap_or_default(),
+            what.colour.to_lowercase(),
+            if line.is_by_length() { unit.short().to_owned() } else { String::new() },
+            typed(list.there.as_ref().map(|_| line.there)),
+            typed(line.have),
+            typed(line.spare),
+            typed(Some(line.to_order())),
+            note.into_iter().filter(|n| !n.is_empty()).collect::<Vec<_>>().join(", "),
+        ]
+    };
+    // Whoever gets the parts of a design has no use for a line that is on it no longer.
+    let mut rows: Vec<Vec<String>> = list.lines.iter().filter(|l| to_order || !l.is_gone).map(row).collect();
+    let is_only_gear = list.lines.iter().all(|l| l.key.sort == Sort::Gear);
+    let total = match (list.priced, list.quantity) {
+        (p, q) if (p == q || p == 0) && is_only_gear => "Total".to_owned(),
         (p, q) if p == q || p == 0 => "Total without modules and cables".to_owned(),
         // A sum of some prices must not pass for the cost of everything.
         (p, q) => format!("Total ({p} of {q} units have a price)"),
     };
-    rows.push(vec![
-        materials.quantity.to_string(),
+    let mut sum = vec![
+        list.quantity.to_string(),
         total,
         String::new(),
         String::new(),
-        number(materials.watts),
-        number(materials.weight_kg),
-        number(materials.price_usd),
-        String::new(),
-    ]);
-    let length = format!("length_{}", unit.short());
-    let mut titles = vec!["quantity", "vendor", "model", "type", "watts", "weight_kg", "price_usd", &length];
-    // Hardly any design has prices, and then an empty column only asks for them.
-    if materials.priced == 0 {
-        titles.remove(PRICE);
-        for row in &mut rows {
-            row.remove(PRICE);
-        }
-    }
-    let mut made =
-        file(document, &suffix(document, scope, "bill of materials"), table(&titles, borrow(&rows)));
-    made.notes = materials.not_cabled().into_iter().collect();
+        number(list.watts),
+        number(list.weight_kg),
+        number(list.price_usd),
+    ];
+    sum.resize(titles.len(), String::new());
+    rows.push(sum);
+    // An empty column only asks for what nobody has said.
+    let empty: Vec<bool> = (0..titles.len())
+        .map(|i| i >= PARTS.len() && titles[i] != length && rows.iter().all(|row| row[i].is_empty()))
+        .collect();
+    let kept = |cells: Vec<String>| cells.into_iter().zip(&empty).filter(|(_, e)| !**e).map(|(cell, _)| cell);
+    let rows: Vec<Vec<String>> = rows.into_iter().map(|row| kept(row).collect()).collect();
+    let titles: Vec<&str> = titles.into_iter().zip(&empty).filter(|(_, e)| !**e).map(|(t, _)| t).collect();
+    let name = suffix(document, scope, "bill of materials");
+    let mut made = file(document, &name, table(&titles, borrow(&rows)));
+    made.notes = list.there.iter().filter(|_| to_order).chain(&list.left_out).cloned().collect();
     made
 }
 
@@ -518,7 +542,8 @@ mod tests {
         let bom = text(bill_of_materials(&free, RackScope::All, LengthUnit::Metres));
         assert!(!bom.contains("price"), "a column nothing fills: {bom}");
         let cells = |line: &str| line.split(',').count();
-        assert!(bom.lines().last().unwrap().contains("Total") && bom.lines().next().map(cells) == Some(7));
+        assert!(bom.lines().last().unwrap().contains("Total") && bom.lines().next().map(cells) == Some(9));
+        assert!(bom.lines().next().unwrap().ends_with("weight_kg,length_m,colour,note"), "{bom}");
     }
 
     /// The person who buys reads the type where there is no model, and sees which cords nobody drew.
@@ -534,7 +559,59 @@ mod tests {
         for want in ["1,,,Cable manager (1U),", "1,,,Blanking panel (1U),", "1,,,48-port switch,"] {
             assert!(bom.contains(want), "{want}: {bom}");
         }
-        assert!(bom.contains("\"Cable, planned, not drawn yet\"") && !bom.contains("Node"), "{bom}");
+        assert!(!bom.contains("Node"), "{bom}");
+        d.devices.insert(nexmap_model::Device {
+            rack_id: Some("r1".into()),
+            ru: Some(9),
+            ..nexmap_model::Device::new(nexmap_model::DeviceType::Server, 0., 0., "l".into())
+        });
+        let bom = text(bill_of_materials(&d, RackScope::All, LengthUnit::Metres));
+        assert!(bom.contains(",Cable,") && bom.contains(",black,") && bom.contains("not drawn yet"), "{bom}");
+    }
+
+    /// Who orders sees what is there, what is in stock and what is left. Whoever only gets the parts of
+    /// the design sees none of that, and still what somebody added.
+    #[test]
+    fn a_list_to_order_from_has_what_is_left_to_order() {
+        use nexmap_rack::buying::{Typed, add_line, write};
+        let unit = LengthUnit::Metres;
+        let then = office();
+        let mut d = then.clone();
+        d.devices.insert(nexmap_model::Device {
+            model: Some("X9".into()),
+            ..nexmap_model::Device::new(nexmap_model::DeviceType::Switch, 0., 0., "l".into())
+        });
+        add_line(&mut d, "Cage nuts, M6");
+        let own = buying(&d, RackScope::All, &There::Nothing, unit).lines.last().unwrap().clone();
+        write(&mut d, &own, Typed::Needed, "40", unit);
+        let own = buying(&d, RackScope::All, &There::Nothing, unit).lines.last().unwrap().clone();
+        write(&mut d, &own, Typed::Have, "15", unit);
+        let as_found = There::Version { id: "v".into(), name: "As found".into(), design: then.into() };
+        let made = what_to_order(&d, RackScope::All, &as_found, unit);
+        assert!(
+            made.notes[0].contains("count as there already, as in the version “As found”"),
+            "{:?}",
+            made.notes
+        );
+        let text_of = text(made);
+        let mut lines = text_of.lines();
+        let titles: Vec<&str> = lines.next().unwrap().split(',').collect();
+        let cell_of = |start: &str, title: &str| {
+            let line =
+                text_of.lines().find(|l| l.contains(start)).unwrap_or_else(|| panic!("{start}: {text_of}"));
+            let at = titles.iter().position(|t| *t == title).unwrap_or_else(|| panic!("{title}: {titles:?}"));
+            line.replace("\"Cage nuts, M6\"", "Cage nuts").split(',').nth(at).unwrap().to_owned()
+        };
+        assert_eq!((cell_of(",X9,", "there"), cell_of(",X9,", "to_order")), ("0".into(), "1".into()));
+        assert_eq!(
+            (cell_of("Cage nuts", "in_stock"), cell_of("Cage nuts", "to_order")),
+            ("15".into(), "25".into())
+        );
+        let plain = text(bill_of_materials(&d, RackScope::All, unit));
+        assert!(
+            plain.contains("Cage nuts") && !plain.contains("to_order") && !plain.contains("in_stock"),
+            "{plain}"
+        );
     }
 
     #[test]

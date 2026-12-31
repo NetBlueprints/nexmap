@@ -203,7 +203,8 @@ fn format_of(document: &Document) -> u32 {
     };
     if document.services.iter().any(has_order)
         || document.people.iter().any(|p| is_named(&p.needs))
-        || document.rack_cables.iter().any(|c| c.notes.is_some())
+        || document.rack_cables.iter().any(|c| c.notes.is_some() || c.status.is_some())
+        || !document.purchases.is_empty()
     {
         return 15;
     }
@@ -758,6 +759,7 @@ const CABLE: &[(&str, Rule)] = &[
     ("givenFt", ANY),
     ("kind", Text),
     ("notes", Text),
+    ("status", Text),
     ("asIs", Flag),
 ];
 const PORT: &[(&str, Rule)] = &[("deviceId", TextOr("")), ("ifaceId", TextOr(""))];
@@ -824,6 +826,19 @@ const PLUG: &[(&str, Rule)] = &[
     ("supplyId", Reference),
     ("name", Text),
 ];
+const PURCHASE: &[(&str, Rule)] = &[
+    ("kind", Text),
+    ("vendor", Text),
+    ("model", Text),
+    ("lengthFt", ANY),
+    ("color", Text),
+    ("have", Number(0., f64::MAX)),
+    ("spare", Number(0., f64::MAX)),
+    ("note", Text),
+    ("own", Flag),
+    ("quantity", Number(0., f64::MAX)),
+    ("name", Text),
+];
 const FLOOR_PLAN: &[(&str, Rule)] = &[
     ("locationId", Reference),
     ("width", Geometry(1000.)),
@@ -884,6 +899,7 @@ const TABLES: &[(&str, &[(&str, Rule)])] = &[
     ("services/ports", SERVICE_PORT),
     ("people", PERSON),
     ("plugs", PLUG),
+    ("purchases", PURCHASE),
     ("customRules", RULE),
     ("floorPlans", FLOOR_PLAN),
     ("floorPlans/picture", PLAN_PICTURE),
@@ -1321,6 +1337,9 @@ fn read_document(root: &mut Fields, version: u32, tally: &mut Tally) -> Document
                 },
             )
         },
+        purchases: read_list(root, "purchases", ("line to buy", "lines to buy"), PURCHASE, tally, |_, _| {
+            true
+        }),
         // Reserved by the format, so passed through whatever they hold.
         interfaces: take_reserved(root, "interfaces"),
         assets: take_reserved(root, "assets").into(),

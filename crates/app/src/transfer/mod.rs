@@ -317,6 +317,7 @@ impl Transfer {
         if start.selection.is_empty() {
             start.selection.clone_from(session.selection());
         }
+        start.there = session.there.clone();
         let design = session.document().clone();
         let view = cx.new(|cx| ExportWindow::new(design, project, start, cx));
         let heard =

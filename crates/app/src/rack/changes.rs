@@ -17,7 +17,7 @@ use super::{
     picture::{RackRow, cut_down},
 };
 use crate::{
-    editor::Session,
+    editor::{Session, copy_log, with_prices},
     home::pieces::{nothing, quiet},
     overlay::{self, Dismissed},
     theme::MONO,
@@ -36,6 +36,8 @@ pub struct Changes {
     now: Rc<RackRow>,
     diff: Option<Rc<DesignDiff>>,
     session: Entity<Session>,
+    /// Prices go into the change log.
+    prices: bool,
     focus: FocusHandle,
     _thinking: Task<()>,
 }
@@ -67,7 +69,16 @@ impl Changes {
                 cx.notify();
             });
         });
-        Self { name, then, now, diff: None, session, focus: cx.focus_handle(), _thinking: thinking }
+        Self {
+            name,
+            then,
+            now,
+            diff: None,
+            session,
+            prices: false,
+            focus: cx.focus_handle(),
+            _thinking: thinking,
+        }
     }
 
     fn list(&self, diff: &DesignDiff, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -262,15 +273,13 @@ impl Render for Changes {
                             ),
                     )
                     .when_some(copy, |el, diff| {
-                        el.child(
+                        el.children(with_prices(&diff, self.prices, cx, |this, on| this.prices = on)).child(
                             Button::new("rack-changes-copy")
                                 .outline()
                                 .label("Copy as a change log")
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(diff.to_markdown(None)));
-                                    this.session.update(cx, |s, cx| {
-                                        s.remark("The change log is on the clipboard.", cx)
-                                    });
+                                    let words = copy_log(&diff, this.prices, cx);
+                                    this.session.update(cx, |s, cx| s.remark(words, cx));
                                     cx.emit(Dismissed);
                                 })),
                         )

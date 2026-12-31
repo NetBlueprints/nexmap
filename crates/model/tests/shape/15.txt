@@ -395,6 +395,20 @@ project.name: text
 project.units: text
 project.updatedAt: text
 project: object
+purchases: list
+purchases[].color: text
+purchases[].have: number
+purchases[].id: text
+purchases[].kind: text
+purchases[].lengthFt: number
+purchases[].model: text
+purchases[].name: text
+purchases[].note: text
+purchases[].own: yes or no
+purchases[].quantity: number
+purchases[].spare: number
+purchases[].vendor: text
+purchases[]: object
 rackCables: list
 rackCables[].aEnd.deviceId: text
 rackCables[].aEnd.ifaceId: text
@@ -411,6 +425,7 @@ rackCables[].kind: text
 rackCables[].label: text
 rackCables[].lengthFt: number
 rackCables[].notes: text
+rackCables[].status: text
 rackCables[]: object
 racks: list
 racks[].depthMm: number

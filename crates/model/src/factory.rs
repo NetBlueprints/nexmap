@@ -513,6 +513,7 @@ impl RackCable {
             given_ft: None,
             kind: None,
             notes: None,
+            status: None,
             as_is: None,
             other: Map::new(),
         }
@@ -687,6 +688,28 @@ impl Plug {
     }
 }
 
+impl Purchase {
+    /// Says nothing yet.
+    #[allow(clippy::new_without_default)] // Each has an id of its own.
+    pub fn new() -> Self {
+        Self {
+            id: Id::new(),
+            kind: None,
+            vendor: None,
+            model: None,
+            length_ft: None,
+            color: None,
+            have: None,
+            spare: None,
+            note: None,
+            own: None,
+            quantity: None,
+            name: None,
+            other: Map::new(),
+        }
+    }
+}
+
 impl Document {
     /// Whether there is anything to see on the diagram. A design that is only racks has
     /// nothing there.
@@ -732,6 +755,7 @@ impl Document {
             floor_plans: Entities::new(),
             room_outlines: Entities::new(),
             spots: Entities::new(),
+            purchases: Entities::new(),
             interfaces: Vec::new(),
             assets: Default::default(),
             custom_fields: Vec::new(),

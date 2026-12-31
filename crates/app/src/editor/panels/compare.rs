@@ -3,7 +3,7 @@
 use std::{collections::HashMap, rc::Rc};
 
 use gpui_kit::{
-    component::{ActiveTheme as _, Sizable as _, button::Button},
+    component::{ActiveTheme as _, Sizable as _, button::Button, checkbox::Checkbox},
     prelude::FluentBuilder as _,
     *,
 };
@@ -27,6 +27,8 @@ pub struct State {
     working: Option<Task<()>>,
     /// Rings were put on the canvas and have to come off again.
     drawn: bool,
+    /// Prices go into the change log.
+    prices: bool,
 }
 
 impl State {
@@ -38,7 +40,39 @@ impl State {
             revision: None,
             working: None,
             drawn: false,
+            prices: false,
         }
+    }
+}
+
+/// The switch for prices, where the list of changes tells of some. It is off until somebody sets it,
+/// as a change log is written for others.
+pub(crate) fn with_prices<V: 'static>(
+    diff: &DesignDiff,
+    on: bool,
+    cx: &Context<V>,
+    set: impl Fn(&mut V, bool) + 'static,
+) -> Option<Checkbox> {
+    diff.tells_prices().then(|| {
+        Checkbox::new("log-prices")
+            .debug_selector(|| "log-prices".into())
+            .checked(on)
+            .label("With prices")
+            .on_change(cx.listener(move |view, on: &bool, _, cx| {
+                set(view, *on);
+                cx.notify();
+            }))
+    })
+}
+
+/// Copies the list of changes, and gives back what to say of it.
+pub(crate) fn copy_log(diff: &DesignDiff, prices: bool, cx: &mut App) -> &'static str {
+    let leaves_out = !prices && diff.tells_prices();
+    let text = if leaves_out { diff.without_prices().to_markdown(None) } else { diff.to_markdown(None) };
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+    match leaves_out {
+        true => "The change log is on the clipboard, without prices.",
+        false => "The change log is on the clipboard.",
     }
 }
 
@@ -115,15 +149,15 @@ impl Panel {
             .child(div().text_sm().child(format!("Now, against {}", self.compare.name)))
             .child(div().flex_1())
             .when_some(copy, |el, diff| {
-                el.child(
-                    Button::new("copy-changes").outline().small().label("Copy as a change log").on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(diff.to_markdown(None)));
-                            this.session
-                                .update(cx, |s, cx| s.remark("The change log is on the clipboard.", cx));
-                        }),
-                    ),
-                )
+                el.children(with_prices(&diff, self.compare.prices, cx, |this, on| this.compare.prices = on))
+                    .child(
+                        Button::new("copy-changes").outline().small().label("Copy as a change log").on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                let words = copy_log(&diff, this.compare.prices, cx);
+                                this.session.update(cx, |s, cx| s.remark(words, cx));
+                            }),
+                        ),
+                    )
             })
             .child(Button::new("from-now").outline().small().label("Compare from here on").on_click(
                 cx.listener(|this, _, _, cx| {

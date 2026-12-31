@@ -1611,3 +1611,142 @@ fn a_panel_from_the_library_is_wired_from_the_start(cx: &mut TestAppContext) {
         assert!(!issues.iter().any(|i| i.code == nexmap_engine::Code::PanelOverCapacity));
     });
 }
+
+/// The materials of the first design: its lines, and where each of them is.
+fn materials(view: &View, cx: &mut VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |v, _| v.schedule_words())
+}
+
+fn cell(cx: &mut VisualTestContext, name: &'static str) {
+    let at = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is not on screen")).center();
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+}
+
+fn keys(cx: &mut VisualTestContext, keys: &str) {
+    // One at a time, as the next field has to be on screen before something is typed in it.
+    for key in keys.split(' ') {
+        cx.simulate_keystrokes(key);
+        settle(cx);
+    }
+}
+
+#[gpui_kit::test]
+fn stock_is_typed_in_its_line_and_comes_off_what_is_to_order(cx: &mut TestAppContext) {
+    let (session, view, _, cx) = open(design(), cx);
+    view.update(cx, |v, cx| {
+        v.list_all_racks(cx);
+        v.show_schedule(Some(Schedule::Materials), cx);
+    });
+    settle(cx);
+    let first = materials(&view, cx)[0].clone();
+    assert!(first.contains(", 1, , , 1, "), "{first}");
+    // Two in stock, and one more than needed: nothing is left to order, and never less.
+    cell(cx, "rack-in-stock-0");
+    keys(cx, "2 tab 1 enter");
+    let first = materials(&view, cx)[0].clone();
+    assert!(first.contains(", 1, 2, 1, 0, "), "{first}");
+    // Enter went on to the line below, in the same column.
+    keys(cx, "3 enter");
+    assert!(materials(&view, cx)[1].contains(", 1, , 3, 4, "), "{:?}", materials(&view, cx));
+    // What is no number changes nothing, and says so.
+    cell(cx, "rack-spare-0");
+    keys(cx, "x enter");
+    assert!(materials(&view, cx)[0].contains(", 1, 2, 1, 0, "));
+    let said = view.read_with(cx, |v, _| v.notice_words()).unwrap();
+    assert!(said.contains("whole number"), "{said}");
+    // Escape leaves it as it was, and an empty cell takes the stock away again.
+    cell(cx, "rack-in-stock-0");
+    keys(cx, "9 escape");
+    assert!(materials(&view, cx)[0].contains(", 1, 2, 1, 0, "));
+    assert!(view.read_with(cx, |v, _| v.open_schedule()).is_some(), "the list stays open");
+    cell(cx, "rack-in-stock-0");
+    keys(cx, "backspace enter escape");
+    assert!(materials(&view, cx)[0].contains(", 1, , 1, 2, "), "{:?}", materials(&view, cx));
+    session.update(cx, |s, cx| s.undo(cx));
+    settle(cx);
+    assert!(materials(&view, cx)[0].contains(", 1, 2, 1, 0, "), "one step for each");
+}
+
+#[gpui_kit::test]
+fn a_line_of_ones_own_is_there_once_it_has_a_name(cx: &mut TestAppContext) {
+    let (session, view, _, cx) = open(design(), cx);
+    view.update(cx, |v, cx| v.show_schedule(Some(Schedule::Materials), cx));
+    settle(cx);
+    let count = |cx: &mut VisualTestContext| session.read_with(cx, |s, _| s.document().purchases.len());
+    // The list was of one rack. Own lines are for all of them.
+    cell(cx, "rack-add-line");
+    keys(cx, "enter");
+    assert_eq!(count(cx), 0, "one without a name is not kept");
+    cell(cx, "rack-add-line");
+    keys(cx, "n u t s enter 5 0 tab 4 0 enter");
+    let last = materials(&view, cx).last().cloned().unwrap();
+    assert!(last.starts_with("nuts, ") && last.contains(", 50, 40, , 10, "), "{last}");
+    let at = materials(&view, cx).len() - 1;
+    cx.update(|window, cx| window.click(("rack-drop-line", at), cx));
+    settle(cx);
+    assert_eq!(count(cx), 0);
+    session.update(cx, |s, cx| s.undo(cx));
+    settle(cx);
+    assert_eq!(count(cx), 1);
+}
+
+#[gpui_kit::test]
+fn a_line_being_typed_is_kept_when_the_design_is_left(cx: &mut TestAppContext) {
+    let (session, view, _, cx) = open(design(), cx);
+    view.update(cx, |v, cx| v.show_schedule(Some(Schedule::Materials), cx));
+    settle(cx);
+    cell(cx, "rack-add-line");
+    keys(cx, "n u t s");
+    cx.update(|window, cx| view.update(cx, |v, cx| v.keep_typed(window, cx)));
+    settle(cx);
+    assert_eq!(session.read_with(cx, |s, _| s.document().purchases.len()), 1);
+}
+
+#[gpui_kit::test]
+fn what_is_marked_as_there_is_not_to_order(cx: &mut TestAppContext) {
+    let mut document = design();
+    document.devices.update("srv", |d| d.status = Some(nexmap_model::Lifecycle::Active));
+    let (_, view, _, cx) = open(document, cx);
+    view.update(cx, |v, cx| {
+        v.list_all_racks(cx);
+        v.show_schedule(Some(Schedule::Materials), cx);
+    });
+    settle(cx);
+    cell(cx, "there-already");
+    keys(cx, "down down enter");
+    let lines = materials(&view, cx);
+    let line = |name: &str| {
+        lines.iter().find(|l| l.to_lowercase().contains(name)).unwrap_or_else(|| panic!("{lines:?}"))
+    };
+    assert!(line("server").contains(", 1, 1, , , 0, "), "{lines:?}");
+    assert!(line("switch").contains(", 1, 0, , , 1, "), "{lines:?}");
+    let said = view.read_with(cx, |v, _| v.list_says()).join(" ");
+    assert!(said.contains("1 piece") && said.contains("no status"), "{said}");
+}
+
+#[gpui_kit::test]
+fn a_cable_says_for_itself_whether_it_is_there(cx: &mut TestAppContext) {
+    let mut document = design();
+    document.rack_cables.insert(nexmap_model::RackCable {
+        id: "c".into(),
+        ..nexmap_model::RackCable::new(port("sw", 0), port("srv", 0), "#2563eb")
+    });
+    let (session, view, _, cx) = open(document, cx);
+    view.update(cx, |v, cx| v.choose_cable("c".into(), cx));
+    settle(cx);
+    let status = |cx: &mut VisualTestContext| {
+        session.read_with(cx, |s, _| s.document().rack_cables.get("c").unwrap().status.clone())
+    };
+    for (share, wanted) in [
+        (0.5, Some(nexmap_model::Lifecycle::Active)),
+        (0.9, Some(nexmap_model::Lifecycle::Planned)),
+        (0.1, None),
+    ] {
+        let all = cx.debug_bounds("rack-cable-status").unwrap();
+        let at = point(all.left() + all.size.width * share, all.center().y);
+        cx.simulate_click(at, Modifiers::default());
+        settle(cx);
+        assert_eq!(status(cx), wanted);
+    }
+}

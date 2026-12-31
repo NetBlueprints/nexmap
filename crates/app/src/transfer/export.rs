@@ -27,6 +27,7 @@ use nexmap_export::{
 use nexmap_library::{Shape, Side};
 use nexmap_model::{Care, Document, Id};
 use nexmap_plan::{colour::ColourBy, templates};
+use nexmap_rack::buying::There;
 use nexmap_running::plan::Arranged;
 
 use super::{
@@ -41,6 +42,7 @@ use crate::{
     audio::{self, Sound},
     logo,
     motion::{Mark, MarkLook},
+    rack::there::{self, Named, Pick},
     settings,
     store::Store,
     theme::Signal,
@@ -108,6 +110,8 @@ pub struct Start {
     pub device: Option<Id>,
     /// The floor that is open.
     pub floor: Option<Id>,
+    /// What the lists of what to buy take as there.
+    pub there: There,
 }
 
 pub struct ExportWindow {
@@ -123,6 +127,10 @@ pub struct ExportWindow {
     /// Devices among what is selected.
     pub(super) selected: usize,
     view: Option<Result<View, SharedString>>,
+    /// The versions with a name, for what is there already.
+    pub(super) versions: Vec<Named>,
+    /// The one that was chosen last could not be read.
+    pub(super) unread_version: bool,
     /// Its addresses are still those of the template that it began with.
     pub(super) is_example: bool,
     /// Whose notes say what to do when something goes wrong, and whether they do.
@@ -213,6 +221,7 @@ impl ExportWindow {
             unit: settings::length_unit(cx),
             arranged: start.arranged,
             floor: start.floor,
+            there: start.there,
             by_kind: settings::with(cx, |s| s.cables_by_kind.then(|| s.cable_colours())),
             logo: logo::on_exports(cx),
             addresses: addresses::shown(cx),
@@ -240,6 +249,8 @@ impl ExportWindow {
             places,
             selected,
             view: None,
+            versions: Vec::new(),
+            unread_version: false,
             is_example: false,
             help: None,
             help_field: None,
@@ -276,6 +287,7 @@ impl ExportWindow {
         })
         .detach();
         if let Some(project) = project {
+            this.look_up_versions(&project, cx);
             this.look_up(project, cx);
         }
         this.is_example = !templates::example_addresses(&this.design).0.is_empty();
@@ -336,6 +348,34 @@ impl ExportWindow {
 
     /// Finds out whether the project is protected. Its file then goes into a
     /// package as it is, so that the password still guards it.
+    fn look_up_versions(&self, project: &Id, cx: &mut Context<Self>) {
+        let versions = there::versions(project, cx);
+        cx.spawn(async move |this, cx| {
+            let versions = versions.await;
+            let _ = this.update(cx, |this, cx| {
+                this.versions = versions;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Says what the parts list takes as there already.
+    pub(super) fn count_as_there(&mut self, pick: Pick, cx: &mut Context<Self>) {
+        let there = there::read(pick, self.project.as_ref(), cx);
+        cx.spawn(async move |this, cx| {
+            let there = there.await;
+            let _ = this.update(cx, |this, cx| {
+                this.unread_version = there.is_none();
+                if let Some(there) = there {
+                    this.set(cx, |choices| choices.there = there);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn look_up(&mut self, project: Id, cx: &mut Context<Self>) {
         let Some(store) = Store::global(cx) else { return };
         self.choices.sealed = Sealed::Unread("The project is still being looked up. Try again.".into());

@@ -425,6 +425,7 @@ impl RackDesigner {
         if self.renaming.is_some() {
             self.finish_naming(true, window, cx);
         }
+        self.keep_stock(window, cx);
         self.keep_fields(cx);
     }
 
@@ -1797,6 +1798,36 @@ impl RackDesigner {
             )
     }
 
+    /// Whether a cable is there, for the list of what to buy. Most are as their two ends are.
+    fn cable_status(&self, id: &Id, status: Option<&Lifecycle>, cx: &mut Context<Self>) -> Div {
+        let now = match status {
+            None => 0u8,
+            Some(Lifecycle::Planned) => 2,
+            Some(_) => 1,
+        };
+        let (this, id) = (cx.entity().downgrade(), id.clone());
+        div().flex().flex_col().gap_1p5().child(eyebrow("There already", cx)).child(
+            segments(
+                "rack-cable-status",
+                "There already",
+                &[(0, "As its ends are"), (1, "Yes"), (2, "No")],
+                Some(now),
+                cx,
+                move |choice, _, cx| {
+                    let status = [None, Some(Lifecycle::Active), Some(Lifecycle::Planned)]
+                        [usize::from(choice)]
+                    .clone();
+                    let _ = this.update(cx, |this, cx| {
+                        this.edit("Say whether a cable is there", cx, |d| {
+                            d.rack_cables.update(id.as_str(), |c| c.status = status);
+                        });
+                    });
+                },
+            )
+            .debug_selector(|| "rack-cable-status".into()),
+        )
+    }
+
     fn render_cable(&mut self, id: &Id, cx: &mut Context<Self>) -> Div {
         let Some(cable) = self.document().rack_cables.get(id.as_str()).cloned() else { return div() };
         let ends = [&cable.a_end, &cable.b_end].map(|end| (end.clone(), self.port_name(end)));
@@ -1868,6 +1899,7 @@ impl RackDesigner {
                         };
                         self.colours(&cable.color, choose, cx)
                     }))
+                    .child(self.cable_status(id, cable.status.as_ref(), cx))
                     .children((!told.is_empty()).then(|| fact("Note of the port", told, cx)))
                     .children(route.map(|route| fact("Runs through", route, cx)))
                     .when(between, |el| {

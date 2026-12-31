@@ -164,6 +164,22 @@ impl Document {
         }
     }
 
+    /// How many devices have a price. NexMap for the web has a field for it.
+    pub fn priced(&self) -> usize {
+        self.devices.iter().filter(|d| d.price_usd.is_some_and(|p| p > 0.)).count()
+    }
+
+    /// The design without what things cost, for whoever is not to know. `None` where it says nothing.
+    pub fn without_prices(&self) -> Option<Self> {
+        let priced = self.devices.iter().filter(|d| d.price_usd.is_some());
+        let priced: Vec<&Id> = priced.map(|d| &d.id).collect();
+        let mut out = self.clone();
+        for id in &priced {
+            out.devices.update(id.as_str(), |d| d.price_usd = None);
+        }
+        (!priced.is_empty()).then_some(out)
+    }
+
     /// The design without the words of somebody's table, for whoever may not see any names. `None` where there are none.
     pub fn without_own_words(&self) -> Option<Self> {
         let mut out = self.clone();

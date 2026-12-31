@@ -744,6 +744,8 @@ impl Shell {
         let Stage::Design(design) = &mut self.stage else { return };
         design._events.extend([followed, safe, warned, kept]);
         design.project = Some(project.clone());
+        let id = project.read(cx).id().clone();
+        design.session.update(cx, |session, _| session.project = Some(id));
         self.note_side(cx);
         // The same design as before, so what is open over it stays.
         self.transfer.update(cx, |transfer, cx| transfer.join(project, cx));

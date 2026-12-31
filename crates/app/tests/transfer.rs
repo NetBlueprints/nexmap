@@ -1878,3 +1878,84 @@ fn the_ports_of_a_list_of_cables_are_made_in_one_press(cx: &mut TestAppContext) 
     assert_eq!(design.rack_cables.len(), 248);
     assert!(design.devices.iter().find(|d| d.name == "SW-HO-CORE").unwrap().interfaces.len() > 3);
 }
+
+/// What a version with a name had does not have to be ordered: in the racks, and in the file.
+#[gpui_kit::test]
+fn what_a_version_had_is_there_already(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, racked());
+    let project = bench.project(cx);
+    project.update(cx, |project, cx| project.keep_version("As found".into(), cx)).detach();
+    settle(cx);
+    bench.edit(cx, |d| {
+        let mut more = d.devices.iter().find(|x| x.rack_id.is_some()).unwrap().clone();
+        (more.id, more.name) = ("more".into(), "MORE".into());
+        (more.vendor, more.model) = (Some("Harbour".into()), Some("H-1".into()));
+        (more.rack_id, more.ru) = (None, None);
+        d.devices.insert(more);
+    });
+    let shell = bench.shell.clone();
+    cx.update(|window, cx| shell.update(cx, |s, cx| s.turn_to(Side::Racks, window, cx)));
+    settle(cx);
+    let command = nexmap_app::palette::commands::Command::named("rack::ShowMaterials").unwrap();
+    cx.update(|window, cx| window.dispatch_action((command.action)(), cx));
+    settle(cx);
+    let racks = shell.read_with(cx, |s, _| s.racks()).unwrap();
+    racks.update(cx, |v, cx| v.list_all_racks(cx));
+    settle(cx);
+    let to_order = |cx: &mut VisualTestContext| {
+        let lines = racks.read_with(cx, |v, _| v.schedule_words());
+        lines.into_iter().filter(|l| l.contains("H-1")).collect::<Vec<_>>()
+    };
+    assert_eq!(to_order(cx).len(), 1);
+    // The newest version is offered, and nothing counts before somebody says so.
+    assert_eq!(
+        racks.read_with(cx, |v, _| v.list_says()).iter().filter(|w| w.contains("As found")).count(),
+        0
+    );
+    button(cx, "rack-there-newest");
+    let said = racks.read_with(cx, |v, _| v.list_says()).join(" ");
+    assert!(said.contains("“As found”"), "{said}");
+    assert!(to_order(cx)[0].contains(", 1, 0, , , 1"), "{:?}", to_order(cx));
+
+    // The export goes on from the same choice.
+    button(cx, "rack-schedule-export");
+    let view = bench.exporting(cx);
+    let file = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| String::from_utf8(v.file().unwrap().bytes.clone()).unwrap())
+    };
+    let text = file(cx);
+    assert!(text.lines().next().unwrap().contains("there"), "{text}");
+    assert!(cx.debug_bounds("there-already").is_some());
+    view.update(cx, |v, cx| v.set(cx, |c| c.there = Default::default()));
+    settle(cx);
+    assert!(!file(cx).lines().next().unwrap().contains("there"));
+}
+
+/// A package is for others, so what things cost stays out of it until somebody ticks it.
+#[gpui_kit::test]
+fn a_package_says_that_prices_are_left_out(cx: &mut TestAppContext) {
+    let mut design = office();
+    let (bench, cx) = {
+        let id = design.devices.at(0).unwrap().id.clone();
+        design.devices.update(id.as_str(), |d| d.price_usd = Some(4321.));
+        open(cx, design)
+    };
+    for (ticked, name) in [(false, "Without.zip"), (true, "With.zip")] {
+        press(cx, "secondary-e");
+        let view = bench.choose(cx, Kind::Package);
+        assert!(cx.debug_bounds("export-prices").is_some());
+        assert!(!view.read_with(cx, |v, _| v.choices().prices), "each package asks again");
+        if ticked {
+            button(cx, "keep-prices");
+            assert!(view.read_with(cx, |v, _| v.choices().prices));
+        }
+        press(cx, "secondary-enter");
+        if !cx.did_prompt_for_new_path() {
+            press(cx, "secondary-enter");
+        }
+        bench.answer(cx, name);
+        let project = unpack(&fs::read(bench.out(name)).unwrap(), "project.nexmap");
+        assert_eq!(String::from_utf8(project).unwrap().contains("4321"), ticked);
+    }
+    assert!(bench.design(cx).priced() == 1, "the project keeps them");
+}

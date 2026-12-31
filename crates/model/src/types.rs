@@ -43,6 +43,7 @@ entity!(
     Service,
     Person,
     Plug,
+    Purchase,
     FloorPlan,
     RoomOutline,
     Spot,
@@ -1247,6 +1248,10 @@ pub struct RackCable {
     /// What somebody says about the cable itself. Since format 15.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// Whether it is there or still to come. Absent, one that hangs on something planned is still
+    /// to come. Since format 15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<Lifecycle>,
     /// Somebody chose to join two ports that take something in between without it. Since
     /// format 10.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1489,6 +1494,44 @@ pub struct Plug {
     pub other: Other,
 }
 
+/// What somebody said of one line of the list of what to buy: what lies in stock, how many are
+/// wanted beyond what the design takes, or the whole line where the design cannot know it. The
+/// design changes under it, so a line is found by what is on it. Since format 15.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Purchase {
+    pub id: Id,
+    /// "Switch", "Module" or "Cable", as the list says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vendor: Option<String>,
+    /// The model, or what the list calls it where nobody has said one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_ft: Option<f64>,
+    /// The word for the colour of a cable, such as "Blue".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// How many are in stock, and how many to have over. Feet for cable that is bought by its length.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub have: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spare: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// A line that somebody added, with how many and what.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantity: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
 /// The plan of one floor. It has units of its own, with x to the right and y down, and all
 /// that is on it is placed in them. The picture is laid under them, so another one can take
 /// its place while everything stays where it is. Since format 14.
@@ -1701,6 +1744,9 @@ pub struct Document {
     /// Where devices and racks stand on them. Since format 14.
     #[serde(default, skip_serializing_if = "Entities::is_empty")]
     pub spots: Entities<Spot>,
+    /// What somebody said of the list of what to buy. Since format 15.
+    #[serde(default, skip_serializing_if = "Entities::is_empty")]
+    pub purchases: Entities<Purchase>,
     #[serde(default)]
     pub interfaces: Vec<Value>,
     /// Pictures of the project's logo, and whatever else is kept here. Shared, so that

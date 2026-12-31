@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 #[cfg(test)]
 pub(crate) use checks::SCORE_EXPLAINED;
+pub(crate) use compare::{copy_log, with_prices};
 use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _,

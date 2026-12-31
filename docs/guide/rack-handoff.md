@@ -42,10 +42,43 @@ A project from elsewhere may have prices for its gear. **Materials** adds them u
 - Gear without a model has its name from the library, such as **Cable manager (1U)** or **48-port PoE switch, 4 uplinks**. Where you changed its ports, the list says what is known: **Switch, 12 ports, 1U**.
 - **Planned, not drawn yet** marks power cords that your gear needs and nobody has drawn. Once you draw one, it is in the line of the cords that are there, and never in both. They are counted in racks with a power strip or a UPS that feeds a rack.
 - **AOC, too long for a DAC** is a cable that became an optical one because of its length. NexMap says so when that happens. A kind that you set for a cable or import stays.
+- **Cable in the wall** is a run from a patch panel or a rack to a wall outlet, or from a panel to gear outside the racks. It is one line for each kind, with the length of all runs together. A run without a length is said beside it.
 - The internet provider, and what runs in a cloud or on a machine, is no part and is not listed.
+- The cord of a power strip itself is not drawn, so it is not counted. The list says so.
 - A link on the diagram without a cable has no kind and no length. The list does not count it, and says how many there are.
 
 A list of one rack or room says how many things of your project stand outside it, such as access points and outlets. **Include everything** in the export window takes them all, and a project without racks has a parts list too.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/materials-dark.webp"><img src="images/materials-light.webp" alt="The list of materials for three racks, with what is needed, what is there already, fields for stock, spares and notes, and what is left to order"></picture>
+
+#### What is there already
+
+**There already**, at the top of the list, says what you do not have to buy:
+
+- **Nothing**: everything is to order. It stays like this until you choose something else.
+- **What a version had**: choose one of the [versions](versions.md) that have a name, such as *As found*. NexMap offers the newest one.
+- **What is marked as there**: devices whose **Status** is **Active**, **Maintenance** or **Decommissioned**. One without a status is to order, and the list counts those. A cable is there if both its ends are. **There already** in the details of a cable says otherwise.
+
+The line beside it says how many pieces on how many lines count as there, and why. What is there in full comes last in the list, with **0** to order. If the version had a cable of the same sort in another place, it counts too, and NexMap says how many of those there are. Do you want new cables instead? Choose **Nothing**.
+
+#### Stock, spares and lines of your own
+
+Choose **All racks**, and click a field in a line:
+
+| Column | What it holds |
+| --- | --- |
+| **Needed** | What the design takes |
+| **There** | How much of that is there already |
+| **In stock** | What lies on your shelf |
+| **Spare** | How many you want to have over. It is empty until you type a number |
+| **To order** | Needed and spare, less what is there and in stock. It is never less than 0 |
+| **Note** | Such as the supplier, or who has it |
+
+<kbd>Enter</kbd> goes to the line below, <kbd>Tab</kbd> to the next field, and <kbd>Escape</kbd> leaves the field as it was.
+
+**Add a line** is for what the design cannot know, such as cage nuts or cable ties. Type a name, then how many.
+
+All of this is kept in the project, and undo works as anywhere. If you take something out of the design that has a number or a note in this list, its line stays and says **no longer in the design**, until you remove it.
 
 ## Drawings to print
 

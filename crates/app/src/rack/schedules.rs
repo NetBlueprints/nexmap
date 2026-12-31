@@ -1,6 +1,6 @@
 //! Lists for the person doing the work, as tables.
 
-use std::{collections::BTreeMap, rc::Rc};
+use std::{collections::BTreeMap, ops::Range, rc::Rc};
 
 use gpui_kit::{
     component::{
@@ -16,15 +16,16 @@ use nexmap_engine::{LengthUnit, fit::cable::Family};
 use nexmap_model::{Document, Id};
 use nexmap_rack::{
     areas,
+    buying::{Buying, There, Typed, buying},
     power::{kilos, kilowatts},
     reconcile::Settle,
-    schedules::{CableRow, Scope, bill_of_materials, cable_rows, power_cord_rows, power_source_rows},
+    schedules::{CableRow, Scope, cable_rows, power_cord_rows, power_source_rows},
 };
 
 use super::{
     areas::Covers,
     bits::{segments, tool},
-    compare,
+    compare, materials,
     palette::hex,
     view::{RackDesigner, RackEvent, Schedule},
 };
@@ -36,12 +37,16 @@ use crate::{
 const ROW: f32 = 30.;
 /// Room for the buttons that settle a line.
 const WAYS: f32 = 208.;
+/// Room for the button that takes a line away.
+const REMOVE: f32 = 24.;
 
 pub struct Column {
-    name: &'static str,
+    pub(super) name: &'static str,
     /// Its share of the width.
-    share: f32,
-    mono: bool,
+    pub(super) share: f32,
+    pub(super) mono: bool,
+    /// Set where somebody can type in the line.
+    typed: Option<Typed>,
 }
 
 pub struct Line {
@@ -56,6 +61,20 @@ pub struct Line {
     area: Option<Option<Id>>,
 }
 
+impl Line {
+    fn plain(cells: Vec<String>) -> Self {
+        Self {
+            cells: cells.into_iter().map(SharedString::from).collect(),
+            colour: None,
+            cable: None,
+            stands: None,
+            ways: Vec::new(),
+            objects: Vec::new(),
+            area: None,
+        }
+    }
+}
+
 /// A list ready to show.
 pub struct Table {
     pub kind: Schedule,
@@ -66,13 +85,18 @@ pub struct Table {
     additions: Vec<Settle>,
     /// The kinds of cable there are before one is picked out, with how many of each.
     pub families: Vec<(Family, usize)>,
+    /// What the list of materials was made from.
+    pub(super) buying: Option<Buying>,
 }
 
-const fn words(name: &'static str, share: f32) -> Column {
-    Column { name, share, mono: false }
+pub(super) const fn words(name: &'static str, share: f32) -> Column {
+    Column { name, share, mono: false, typed: None }
 }
-const fn code(name: &'static str, share: f32) -> Column {
-    Column { name, share, mono: true }
+pub(super) const fn code(name: &'static str, share: f32) -> Column {
+    Column { name, share, mono: true, typed: None }
+}
+pub(super) const fn typed(name: &'static str, share: f32, what: Typed) -> Column {
+    Column { name, share, mono: !matches!(what, Typed::Name | Typed::Note), typed: Some(what) }
 }
 
 impl Table {
@@ -82,19 +106,13 @@ impl Table {
         scope: Scope,
         unit: LengthUnit,
         only: Option<Family>,
+        there: &There,
     ) -> Self {
         let alone = matches!(scope, Scope::Rack(_));
-        let plain = |cells: Vec<String>| Line {
-            cells: cells.into_iter().map(SharedString::from).collect(),
-            colour: None,
-            cable: None,
-            stands: None,
-            ways: Vec::new(),
-            objects: Vec::new(),
-            area: None,
-        };
+        let plain = Line::plain;
         let mut total = None;
         let mut additions = Vec::new();
+        let mut bought = None;
         let mut families = BTreeMap::new();
         // Counts every kind, and keeps the one that is asked for.
         let mut picked = |row: &CableRow| {
@@ -269,70 +287,11 @@ impl Table {
                 (columns, rows)
             }
             Schedule::Materials => {
-                let list = bill_of_materials(document, scope, unit);
-                let price = if list.priced == 0 {
-                    String::new()
-                } else if list.priced < list.quantity {
-                    format!(" · ${:.0} for the {} with a price", list.price_usd, list.priced)
-                } else {
-                    format!(" · ${:.0}", list.price_usd)
-                };
-                let said =
-                    |known: bool, words: String| if known { format!(" · {words}") } else { String::new() };
-                total = Some(format!(
-                    "{} items{}{}{}{}{price}",
-                    list.quantity,
-                    // First what is not in it, as a narrow window cuts the rest off.
-                    said(list.elsewhere > 0, format!("{} more outside it", list.elsewhere)),
-                    said(list.uncabled > 0, format!("links without a cable: {}", list.uncabled)),
-                    said(list.watts > 0., kilowatts(list.watts)),
-                    said(list.weight_kg > 0., kilos(list.weight_kg)),
-                ));
-                let priced = list.priced > 0;
-                let small = list.modules.iter().map(|(name, count)| (name.clone(), "Module", *count));
-                let cables = list.cables.iter().map(|c| {
-                    let name = match c.length_ft {
-                        Some(feet) => format!("{}, {} {}", c.words(), unit.number(feet), unit.short()),
-                        None => format!("{}, length not known", c.words()),
-                    };
-                    (name, "Cable", c.count)
-                });
-                let small: Vec<Line> = small
-                    .chain(cables)
-                    .map(|(name, kind, count)| {
-                        let none = || "–".to_owned();
-                        let price = if priced { none() } else { String::new() };
-                        plain(vec![count.to_string(), name, kind.to_owned(), none(), none(), price])
-                    })
-                    .collect();
-                (
-                    vec![
-                        code("Quantity", 0.7),
-                        words("Item", 3.),
-                        words("Kind", 1.4),
-                        code("Power", 1.),
-                        code("Weight", 1.),
-                        code("Price", 1.),
-                    ],
-                    list.rows
-                        .into_iter()
-                        .map(|r| {
-                            plain(vec![
-                                r.quantity.to_string(),
-                                r.name(),
-                                r.kind.clone(),
-                                if r.watts > 0. { kilowatts(r.watts) } else { "–".into() },
-                                if r.weight_kg > 0. { kilos(r.weight_kg) } else { "–".into() },
-                                match r.price_usd {
-                                    Some(price) => format!("${price:.0}"),
-                                    None if priced => "–".into(),
-                                    None => String::new(),
-                                },
-                            ])
-                        })
-                        .chain(small)
-                        .collect(),
-                )
+                let list = buying(document, scope, there, unit);
+                let (columns, rows, words) = materials::columns(&list, unit, scope == Scope::All);
+                total = Some(words);
+                bought = Some(list);
+                (columns, rows.into_iter().map(plain).collect())
             }
         };
         let families: Vec<(Family, usize)> = families.into_iter().collect();
@@ -340,7 +299,7 @@ impl Table {
             let all: usize = families.iter().map(|(_, n)| n).sum();
             total = Some(format!("{} of {all}", rows.len()));
         }
-        let mut table = Self { kind, columns, rows, total, additions, families };
+        let mut table = Self { kind, columns, rows, total, additions, families, buying: bought };
         // One rack's own name on every line says nothing.
         if alone && table.columns.first().is_some_and(|c| c.name == "Rack") {
             table.leave_out(0);
@@ -402,6 +361,9 @@ impl RackDesigner {
     pub fn show_schedule(&mut self, schedule: Option<Schedule>, cx: &mut Context<Self>) {
         self.schedule = schedule;
         self.table = None;
+        if schedule == Some(Schedule::Materials) {
+            self.look_up_versions(cx);
+        }
         if schedule.is_some() {
             self.think(cx);
         }
@@ -463,7 +425,7 @@ impl RackDesigner {
         let table = self.table.clone();
         let body = match &table {
             None => div().p_4().text_sm().text_color(muted).child("Working it out…").into_any_element(),
-            Some(table) if table.rows.is_empty() => {
+            Some(table) if table.rows.is_empty() && !self.has_new_line() => {
                 div().p_4().text_sm().text_color(muted).child(table.nothing()).into_any_element()
             }
             Some(table) => self.table(table.clone(), wide, cx).into_any_element(),
@@ -608,6 +570,7 @@ impl RackDesigner {
                                 .on_click(cx.listener(|this, _, _, cx| this.show_schedule(None, cx))),
                         ),
                 )
+                .children((schedule == Schedule::Materials).then(|| self.render_materials_bar(cx)))
                 .child(div().flex_1().min_h_0().child(body)),
         )
     }
@@ -615,7 +578,14 @@ impl RackDesigner {
     fn table(&self, table: Rc<Table>, wide: bool, cx: &mut Context<Self>) -> Div {
         let table_kind = table.kind;
         // The drawing says where a port is. In a narrow list the port itself has to fit.
-        let fits = move |c: &Column| wide || c.name != "Units" || !matches!(table_kind, Schedule::Cables);
+        // And in the list to buy from, what is typed and what is left to order.
+        let fits = move |c: &Column| {
+            wide || match table_kind {
+                Schedule::Cables => c.name != "Units",
+                Schedule::Materials => !matches!(c.name, "Kind" | "Power" | "Weight" | "Price"),
+                _ => true,
+            }
+        };
         let border = cx.theme().border;
         let head = div()
             .flex()
@@ -636,114 +606,141 @@ impl RackDesigner {
                             .child(eyebrow(column.name, cx)),
                     )
             }))
-            .when(table.kind == Schedule::Compare, |el| el.child(div().w(px(WAYS)).flex_none()));
+            .when(table.kind == Schedule::Compare, |el| el.child(div().w(px(WAYS)).flex_none()))
+            .when(table.kind == Schedule::Materials, |el| el.child(div().w(px(REMOVE)).flex_none()));
         let chosen = self.cable.clone();
         let this = cx.entity().downgrade();
-        let count = table.rows.len();
-        let list = uniform_list("rack-table", count, move |range, _, cx| {
-            let theme = cx.theme();
-            let (hover, line, muted) = (theme.table_hover, theme.table_row_border, theme.muted_foreground);
-            let spark = Signal::of(cx).spark;
-            range
-                .filter_map(|i| Some((i, table.rows.get(i)?)))
-                .map(|(i, row)| {
-                    let stands = row.stands.map(|t| t.colour(cx));
-                    let objects = row.objects.clone();
-                    let buttons: Vec<Button> = row
-                        .ways
-                        .iter()
-                        .enumerate()
-                        .map(|(n, way)| {
-                            let about = row.cells[1..row.cells.len().min(3)].join(" to ");
-                            RackDesigner::settle_button(&this, i, n, way, &about)
-                        })
-                        .collect();
-                    let on = row.cable.is_some() && row.cable == chosen;
-                    let colour = row.colour.as_ref().map(|c| hex(c).unwrap_or(muted));
-                    let label: SharedString = row.cells.join(", ").into();
-                    let (this, cable, area) = (this.clone(), row.cable.clone(), row.area.clone());
-                    div()
-                        .id(("rack-row", i))
-                        .role(Role::Row)
-                        .aria_label(label)
-                        .aria_selected(on)
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .w_full()
-                        .h(px(ROW))
-                        .px_3()
-                        .border_b_1()
-                        .border_color(line)
-                        .when(on, |el| {
-                            el.bg(hover).child(div().absolute().left_0().top_0().h_full().w(px(2.)).bg(spark))
-                        })
-                        .hover(|el| el.bg(hover))
-                        .focus_visible(|el| el.bg(hover).border_color(spark))
-                        .when(table.kind == Schedule::Compare, |el| {
-                            // The reason is often longer than its column.
-                            let why = row.cells.last().cloned().unwrap_or_default();
-                            el.tooltip(move |window, cx| {
-                                component::tooltip::Tooltip::new(why.clone()).build(window, cx)
-                            })
-                        })
-                        .when(cable.is_some() || area.is_some() || !objects.is_empty(), |el| {
-                            el.tab_index(0).cursor_pointer().on_click(move |_, _, cx| {
-                                let _ = this.update(cx, |this, cx| match (&cable, &area) {
-                                    (Some(cable), _) => this.choose_cable(cable.clone(), cx),
-                                    (_, Some(place)) => this.choose_area(place.clone(), cx),
-                                    _ => this.show_pair(&objects, cx),
-                                });
-                            })
-                        })
-                        .children(
-                            table
-                                .columns
+        let is_materials = table.kind == Schedule::Materials;
+        // The line that is being typed is there before the list has it.
+        let count = table.rows.len() + usize::from(is_materials && self.has_new_line());
+        let scroll = self.stock.scroll.clone();
+        let empty = Line::plain(vec![String::new(); table.columns.len()]);
+        let list =
+            uniform_list(
+                "rack-table",
+                count,
+                cx.processor(move |designer, range: Range<usize>, _, cx| {
+                    let theme = cx.theme();
+                    let (hover, line, muted) =
+                        (theme.table_hover, theme.table_row_border, theme.muted_foreground);
+                    let spark = Signal::of(cx).spark;
+                    let bought = |i: usize| table.buying.as_ref().and_then(|b| b.lines.get(i));
+                    range
+                        .filter_map(|i| Some((i, table.rows.get(i).or(is_materials.then_some(&empty))?)))
+                        .map(|(i, row)| {
+                            let stands = row.stands.map(|t| t.colour(cx));
+                            let objects = row.objects.clone();
+                            let buttons: Vec<Button> = row
+                                .ways
                                 .iter()
-                                .zip(&row.cells)
                                 .enumerate()
-                                .filter(|(_, (c, _))| fits(c))
-                                .map(|(i, (column, text))| {
-                                    cell(column.share)
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .text_xs()
-                                        .when(column.mono, |el| el.font_family(MONO))
-                                        .children(
-                                            (i == 0).then_some(colour).flatten().map(|c| {
-                                                div().size(px(9.)).flex_none().rounded(px(2.)).bg(c)
-                                            }),
-                                        )
-                                        .children(
-                                            (i == 0)
-                                                .then_some(stands)
-                                                .flatten()
-                                                .map(|c| div().size(px(6.)).flex_none().rounded_full().bg(c)),
-                                        )
-                                        .child(div().min_w_0().truncate().child(if text.is_empty() {
-                                            "–".into()
-                                        } else {
-                                            text.clone()
-                                        }))
-                                }),
-                        )
-                        .when(table.kind == Schedule::Compare, |el| {
-                            el.child(
-                                div().w(px(WAYS)).flex_none().flex().justify_end().gap_1().children(buttons),
-                            )
+                                .map(|(n, way)| {
+                                    let about = row.cells[1..row.cells.len().min(3)].join(" to ");
+                                    RackDesigner::settle_button(&this, i, n, way, &about)
+                                })
+                                .collect();
+                            let on = row.cable.is_some() && row.cable == chosen;
+                            let colour = row.colour.as_ref().map(|c| hex(c).unwrap_or(muted));
+                            let label: SharedString = row.cells.join(", ").into();
+                            let (at, here) = (i, this.clone());
+                            let remover = is_materials.then(|| {
+                                let button = bought(i).and_then(|line| materials::remover(i, line, &here));
+                                div().w(px(REMOVE)).flex_none().children(button)
+                            });
+                            let (this, cable, area) = (this.clone(), row.cable.clone(), row.area.clone());
+                            div()
+                                .id(("rack-row", i))
+                                .role(Role::Row)
+                                .aria_label(label)
+                                .aria_selected(on)
+                                .relative()
+                                .flex()
+                                .items_center()
+                                .w_full()
+                                .h(px(ROW))
+                                .px_3()
+                                .border_b_1()
+                                .border_color(line)
+                                .when(on, |el| {
+                                    el.bg(hover)
+                                        .child(div().absolute().left_0().top_0().h_full().w(px(2.)).bg(spark))
+                                })
+                                .hover(|el| el.bg(hover))
+                                .focus_visible(|el| el.bg(hover).border_color(spark))
+                                .when(table.kind == Schedule::Compare, |el| {
+                                    // The reason is often longer than its column.
+                                    let why = row.cells.last().cloned().unwrap_or_default();
+                                    el.tooltip(move |window, cx| {
+                                        component::tooltip::Tooltip::new(why.clone()).build(window, cx)
+                                    })
+                                })
+                                .when(cable.is_some() || area.is_some() || !objects.is_empty(), |el| {
+                                    el.tab_index(0).cursor_pointer().on_click(move |_, _, cx| {
+                                        let _ = this.update(cx, |this, cx| match (&cable, &area) {
+                                            (Some(cable), _) => this.choose_cable(cable.clone(), cx),
+                                            (_, Some(place)) => this.choose_area(place.clone(), cx),
+                                            _ => this.show_pair(&objects, cx),
+                                        });
+                                    })
+                                })
+                                .children(
+                                    table
+                                        .columns
+                                        .iter()
+                                        .zip(&row.cells)
+                                        .enumerate()
+                                        .filter(|(_, (c, _))| fits(c))
+                                        .map(|(i, (column, text))| {
+                                            if let Some(what) = column.typed.filter(|_| is_materials) {
+                                                return designer
+                                                    .typed_cell(at, bought(at), column, what, text, &here, cx)
+                                                    .into_any_element();
+                                            }
+                                            cell(column.share)
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .text_xs()
+                                                .when(column.mono, |el| el.font_family(MONO))
+                                                .children((i == 0).then_some(colour).flatten().map(|c| {
+                                                    div().size(px(9.)).flex_none().rounded(px(2.)).bg(c)
+                                                }))
+                                                .children((i == 0).then_some(stands).flatten().map(|c| {
+                                                    div().size(px(6.)).flex_none().rounded_full().bg(c)
+                                                }))
+                                                .child(div().min_w_0().truncate().child(if text.is_empty() {
+                                                    "–".into()
+                                                } else {
+                                                    text.clone()
+                                                }))
+                                                .into_any_element()
+                                        }),
+                                )
+                                .children(remover)
+                                .when(table.kind == Schedule::Compare, |el| {
+                                    el.child(
+                                        div()
+                                            .w(px(WAYS))
+                                            .flex_none()
+                                            .flex()
+                                            .justify_end()
+                                            .gap_1()
+                                            .children(buttons),
+                                    )
+                                })
                         })
-                })
-                .collect()
-        })
-        .flex_1()
-        .min_h_0();
+                        .collect()
+                }),
+            )
+            .track_scroll(&scroll)
+            .flex_1()
+            .min_h_0();
         div().size_full().flex().flex_col().child(head).child(list)
     }
 }
 
 /// Takes a share of the width.
-fn cell(share: f32) -> Div {
+pub(super) fn cell(share: f32) -> Div {
     let mut cell = div().min_w_0().pr_3().overflow_hidden();
     let style = cell.style();
     style.flex_grow = Some(share);

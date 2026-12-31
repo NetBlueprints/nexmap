@@ -169,7 +169,11 @@ fn more(d: &mut Document) {
     d.floor_plans.insert(FloorPlan::new(Some(floor.id.clone()), 1000., 800.));
     d.locations.insert(floor);
 
+    let bought = nexmap_rack::buying::add_line(d, "qbought0x");
+    d.purchases.update(bought.as_str(), |p| p.note = Some("password: hunter2hunter".into()));
+
     let ids: Vec<Id> = d.devices.ids().cloned().collect();
+    d.devices.update(ids[0].as_str(), |x| x.price_usd = Some(640.));
     for (i, id) in ids.iter().enumerate() {
         d.devices.update(id.as_str(), |x| {
             let role = x.role.take().unwrap_or_default();
@@ -468,6 +472,7 @@ enum Switch {
     Secrets,
     /// The columns of a list about people, about buying, and the notes.
     Columns,
+    Prices,
 }
 
 /// Whether a file of a package has everything whatever is switched off, as the window says of the
@@ -567,7 +572,7 @@ fn decided(kind: Kind, switch: Switch) -> Result<(), &'static str> {
         Switch::FloorPicture | Switch::OneFloor | Switch::OnlyKind | Switch::FloorRacks => &[Floor],
         Switch::LeaveKinds => &[SafeCopy, Floor],
         Switch::Hardware | Switch::Floors | Switch::FloorPictures => &[SafeCopy],
-        Switch::Configs => &[Package],
+        Switch::Configs | Switch::Prices => &[Package],
         Switch::Columns => &[Inventory, Links, Ports, Services, Cables],
         Switch::Secrets => &[
             Diagram,
@@ -581,6 +586,7 @@ fn decided(kind: Kind, switch: Switch) -> Result<(), &'static str> {
             TypedList,
             Package,
             Cables,
+            PartsList,
             Ports,
             Labels,
         ],
@@ -598,7 +604,7 @@ fn decided(kind: Kind, switch: Switch) -> Result<(), &'static str> {
     })
 }
 
-const SWITCHES: [Switch; 20] = [
+const SWITCHES: [Switch; 21] = [
     Switch::Names,
     Switch::Addresses,
     Switch::Risks,
@@ -619,6 +625,7 @@ const SWITCHES: [Switch; 20] = [
     Switch::Configs,
     Switch::Secrets,
     Switch::Columns,
+    Switch::Prices,
 ];
 
 /// Fails to compile when there is a new choice, so that it gets a switch above or a reason here.
@@ -652,6 +659,9 @@ fn nothing_new(choices: Choices) {
         // Puts names back that the drawing does not have. The window says so.
         names_on_click: _,
         no_columns: _,
+        prices: _,
+        // It says what is left to order, and leaves no line out.
+        there: _,
         // The same rack from another side. The list beside it says what is mounted at the back.
         rear: _,
         // These choose how it looks, and not what is in it.
@@ -859,6 +869,10 @@ fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
             c.leave_secrets = Some(true);
             words(&["hunter2hunter"])
         }
+        Switch::Prices => {
+            c.prices = false;
+            words(&["\"priceusd\":", "price_usd"])
+        }
     }
 }
 
@@ -867,6 +881,7 @@ fn before(switch: Switch, on: &Choices) -> Choices {
     let mut c = on.clone();
     match switch {
         Switch::Secrets => c.leave_secrets = Some(false),
+        Switch::Prices => c.prices = true,
         Switch::Floors => c.keep_floors = true,
         Switch::FloorPictures => (c.keep_floors, c.keep_floor_pictures) = (true, true),
         _ => {}
@@ -973,7 +988,7 @@ fn wrong_in(full: &Full, kind: Kind) -> Vec<String> {
             // Labels of one kind may have nothing to say of a part.
             let Ok(text) = made(&off) else { continue };
             let had = match switch {
-                Switch::Secrets | Switch::Floors | Switch::FloorPictures => {
+                Switch::Secrets | Switch::Prices | Switch::Floors | Switch::FloorPictures => {
                     made(&before(switch, &on)).unwrap()
                 }
                 _ => whole.clone(),

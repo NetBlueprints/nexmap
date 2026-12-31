@@ -225,7 +225,8 @@ pub fn write(document: &Document, rack: &str, what: Written) -> Vec<Block> {
     }
 }
 
-/// "Blue": the name on offer for a colour, or the nearest plain word for it.
+/// "Blue": the name on offer for a colour, or the nearest plain word for it. Every list, label and
+/// page takes its word from here, so that one cable is called the same everywhere.
 pub fn colour_name(hex: &str) -> &'static str {
     let hex = hex.trim();
     if let Some((_, name)) = COLOURS.iter().find(|(value, _)| value.eq_ignore_ascii_case(hex)) {
@@ -252,6 +253,7 @@ pub fn colour_name(hex: &str) -> &'static str {
     };
     match turn * 60. {
         h if !(15. ..345.).contains(&h) => "Red",
+        h if h < 48. && max + min < 0.72 => "Brown",
         h if h < 42. => "Orange",
         h if h < 70. => "Yellow",
         h if h < 165. => "Green",
@@ -489,10 +491,15 @@ mod tests {
 
     #[test]
     fn any_colour_has_a_plain_name() {
-        let names =
-            ["#2563EB", "#06b6d4", "#6b7280", "#111111", "#ffffff", "#f59e0b", "#ff69b4", "red", "#é"];
+        let names = [
+            "#2563EB", "#06b6d4", "#6b7280", "#111111", "#ffffff", "#f59e0b", "#ff69b4", "#92400e", "red",
+            "#é",
+        ];
         let named = names.map(colour_name);
-        assert_eq!(named, ["Blue", "Cyan", "Grey", "Black", "White", "Orange", "Pink", "Other", "Other"]);
+        assert_eq!(
+            named,
+            ["Blue", "Cyan", "Grey", "Black", "White", "Orange", "Pink", "Brown", "Other", "Other"]
+        );
     }
 
     #[test]

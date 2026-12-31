@@ -37,7 +37,10 @@ use super::{
     },
     save::count,
 };
-use crate::ui::{Tone, eyebrow};
+use crate::{
+    rack::there::{self, Pick},
+    ui::{Tone, eyebrow},
+};
 
 /// Lines that look like passwords and are named one by one.
 const SECRETS: usize = 5;
@@ -183,6 +186,10 @@ impl ExportWindow {
                     el.child(remark(Tone::Warning, words, cx))
                 });
             out.push(field("Passwords", own, cx).into_any_element());
+        }
+        out.extend(self.prices_option(cx));
+        if kind == Kind::PartsList {
+            out.push(self.there_option(cx));
         }
         let page = kind == Kind::Pdf
             || kind == Kind::InstallPacket
@@ -1031,6 +1038,63 @@ impl ExportWindow {
                     })
             });
         out.push(own.into_any_element());
+    }
+
+    /// What devices cost is nobody else's business, unless somebody says so.
+    fn prices_option(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let count = self.design.priced();
+        if self.choices.kind != Kind::Package || count == 0 {
+            return None;
+        }
+        let on = self.choices.prices;
+        let whose = if count == 1 {
+            "1 device has a price.".into()
+        } else {
+            format!("{count} devices have a price.")
+        };
+        let words = match on {
+            true => "Prices are in the parts list and in the project file.",
+            false => {
+                "Prices are left out of the parts list and of the project file. Your project keeps them."
+            }
+        };
+        let own = div()
+            .debug_selector(|| "export-prices".into())
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(toggle("keep-prices", "Prices", on, cx, Self::pick(cx, |c, v| c.prices = v)))
+            .child(quiet(format!("{whose} {words}"), cx))
+            .when(!on && matches!(self.choices.sealed, Sealed::Protected(_)), |el| {
+                let words = "The project file in the package has a password of its own. It goes along whole, with the prices in it.";
+                el.child(remark(Tone::Warning, words, cx))
+            });
+        Some(field("Prices", own, cx).into_any_element())
+    }
+
+    /// What does not have to be ordered.
+    fn there_option(&self, cx: &Context<Self>) -> AnyElement {
+        let this = cx.entity().downgrade();
+        let choose = move |pick: Pick, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.count_as_there(pick, cx));
+        };
+        let own = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_1p5()
+            .child(there::button(&self.choices.there, &self.versions, choose))
+            .when(self.unread_version, |el| {
+                let words = "This version could not be read, so nothing has changed.";
+                el.child(remark(Tone::Warning, words, cx))
+            })
+            .when(self.choices.covers() != Reach::All, |el| {
+                el.child(quiet(
+                    "Stock, spares and lines of your own are only in the list of the whole design.",
+                    cx,
+                ))
+            });
+        own.into_any_element()
     }
 
     fn package_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {

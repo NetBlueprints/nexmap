@@ -59308,6 +59308,7 @@
       "givenFt": 6.5,
       "kind": "cat5e",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59339,6 +59340,7 @@
       "givenFt": 6.5,
       "kind": "cat6",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59370,6 +59372,7 @@
       "givenFt": 6.5,
       "kind": "cat6a",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59401,6 +59404,7 @@
       "givenFt": 6.5,
       "kind": "cat8",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59432,6 +59436,7 @@
       "givenFt": 6.5,
       "kind": "om3",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59463,6 +59468,7 @@
       "givenFt": 6.5,
       "kind": "om4",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59494,6 +59500,7 @@
       "givenFt": 6.5,
       "kind": "om5",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59525,6 +59532,7 @@
       "givenFt": 6.5,
       "kind": "os2",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59556,6 +59564,7 @@
       "givenFt": 6.5,
       "kind": "dac",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59587,6 +59596,7 @@
       "givenFt": 6.5,
       "kind": "aoc",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59618,6 +59628,7 @@
       "givenFt": 6.5,
       "kind": "breakout",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59649,6 +59660,7 @@
       "givenFt": 6.5,
       "kind": "stacking",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59680,6 +59692,7 @@
       "givenFt": 6.5,
       "kind": "power",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59711,6 +59724,7 @@
       "givenFt": 6.5,
       "kind": "console",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59742,6 +59756,7 @@
       "givenFt": 6.5,
       "kind": "coax",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59773,6 +59788,7 @@
       "givenFt": 6.5,
       "kind": "usb",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59804,6 +59820,7 @@
       "givenFt": 6.5,
       "kind": "phone",
       "notes": "Behind the ceiling",
+      "status": "active",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -61739,6 +61756,34 @@
       "turn": 90,
       "fromElsewhere": {
         "of": "spot",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "purchases": [
+    {
+      "id": "purchase-1",
+      "kind": "Cable",
+      "vendor": "Acme",
+      "model": "Patch cable, Cat 6A",
+      "lengthFt": 3.25,
+      "color": "Blue",
+      "have": 12,
+      "spare": 2.5,
+      "note": "Shelf 4",
+      "own": true,
+      "quantity": 40,
+      "name": "Cage nuts, M6",
+      "fromElsewhere": {
+        "of": "purchase",
         "deep": [
           1,
           2.5,

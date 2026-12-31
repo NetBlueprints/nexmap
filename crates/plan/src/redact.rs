@@ -51,6 +51,8 @@ pub struct Dropped {
     pub floor_plans: usize,
     /// Pictures of plans that stay without them.
     pub floor_pictures: usize,
+    /// Stock, and lines of one's own in the parts list.
+    pub purchases: usize,
 }
 
 pub struct Redacted {
@@ -505,6 +507,7 @@ pub(crate) fn copy(
         services: runs.services,
         hosts: runs.hosts,
         people: doc.people.len(),
+        purchases: doc.purchases.len(),
         ..Dropped::default()
     };
     if options.keep_floor_plans {

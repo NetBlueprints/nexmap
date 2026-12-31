@@ -552,9 +552,9 @@ fn the_list_of_cables_says_their_kind_and_shows_one_kind(cx: &mut TestAppContext
     view.update(cx, |v, cx| v.show_schedule(Some(Schedule::Materials), cx));
     settle(cx);
     let bought = lines(cx);
-    assert!(bought.iter().any(|l| l.starts_with("1, DAC") && l.contains("Cable")), "{bought:?}");
+    assert!(bought.iter().any(|l| l.starts_with("DAC") && l.contains(", Cable, 1, ")), "{bought:?}");
     // No price is known, so there is no column that asks for one.
-    assert!(bought.iter().any(|l| l.ends_with("Cable, –, –") && !l.ends_with("–, –, –")), "{bought:?}");
+    assert!(bought.iter().any(|l| l.ends_with(", 1, –, –")), "{bought:?}");
     session.update(cx, |s, cx| {
         s.edit("Price", cx, |d| {
             d.devices.update("sw", |d| d.price_usd = Some(90.));
@@ -562,7 +562,7 @@ fn the_list_of_cables_says_their_kind_and_shows_one_kind(cx: &mut TestAppContext
     });
     settle(cx);
     let bought = lines(cx);
-    assert!(bought.iter().any(|l| l.ends_with("Cable, –, –, –")), "{bought:?}");
+    assert!(bought.iter().any(|l| l.ends_with(", 1, –, –, –")), "{bought:?}");
     assert!(bought.iter().any(|l| l.ends_with("$90")), "{bought:?}");
 }
 

@@ -31,6 +31,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   and in Find. A cable has a note of its own too.
 - **F2 renames the chosen device**, and labels the chosen cable.
 
+- **The list of materials says what is left to order.** Choose what is there already: nothing, what an earlier version had, or
+  what you marked as there. The list says how much it takes as there, and why.
+- **Type your stock, spares and notes** right in the list, and add lines for what the design cannot know, such as cage nuts.
+- **Cable in the wall** is one line for each kind, with the length of all runs together.
+- **Prices stay with you.** The handoff package and a copied change log leave them out unless you tick them.
+
 ### Import
 
 - **The voice VLAN and the VLANs of a trunk** are read from the configuration of a switch.

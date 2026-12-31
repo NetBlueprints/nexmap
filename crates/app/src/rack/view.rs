@@ -356,6 +356,7 @@ pub struct RackDesigner {
     /// The lists cover the area of the rack rather than the rack.
     pub(super) whole_area: bool,
     pub(super) table: Option<Rc<Table>>,
+    pub(super) stock: super::materials::Stock,
     pub(super) dialog: Option<Dialog>,
     pub(super) dialog_focus: FocusHandle,
     pub(super) notice: Option<Notice>,
@@ -509,6 +510,7 @@ impl RackDesigner {
             every_rack: false,
             whole_area: false,
             table: None,
+            stock: Default::default(),
             dialog: None,
             dialog_focus: cx.focus_handle(),
             notice: None,
@@ -688,9 +690,10 @@ impl RackDesigner {
         let rack = self.rack.clone();
         let (schedule, unit, only) = (self.schedule, self.unit, self.listed);
         let (scope, shown) = (self.scope(), self.closed_now());
+        let there = self.session.read(cx).there.clone();
         let work = cx.background_spawn(async move {
             let work = Work::arranged(&document, &shown, rack.as_ref().map(Id::as_str), None);
-            let table = schedule.map(|s| Table::new(&document, s, scope.scope(), unit, only));
+            let table = schedule.map(|s| Table::new(&document, s, scope.scope(), unit, only, &there));
             (work, table)
         });
         self.thinking = cx.spawn(async move |this, cx| {
@@ -699,6 +702,7 @@ impl RackDesigner {
                 this.work = Some(Rc::new(work));
                 this.thought_of = Some(about);
                 this.table = table.map(Rc::new);
+                this.show_typing();
                 cx.notify();
             });
         });
@@ -1482,7 +1486,7 @@ impl RackDesigner {
         self.choose_cable(cable, cx);
     }
 
-    pub(super) fn choose_cable(&mut self, cable: Id, cx: &mut Context<Self>) {
+    pub fn choose_cable(&mut self, cable: Id, cx: &mut Context<Self>) {
         self.keep_fields(cx);
         self.session.update(cx, |s, cx| s.select(HashSet::new(), false, cx));
         let end = self.document().rack_cables.get(cable.as_str()).map(|c| c.a_end.clone());

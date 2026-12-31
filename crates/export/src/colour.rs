@@ -114,49 +114,7 @@ pub(crate) fn seen(colour: Rgb, ground: Rgb) -> Rgb {
 
 /// A plain name for a cable's colour, for labels printed in black.
 pub fn name([r, g, b]: Rgb) -> &'static str {
-    match [r, g, b] {
-        [0xf5, 0x9e, 0x0b] => return "amber",
-        [0x06, 0xb6, 0xd4] => return "cyan",
-        [0x6b, 0x72, 0x80] => return "grey",
-        [0x11, 0x18, 0x27] => return "black",
-        _ => {}
-    }
-    let [r, g, b] = [r, g, b].map(|c| f64::from(c) / 255.);
-    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
-    let (d, light) = (max - min, (max + min) / 2.);
-    if light < 0.12 {
-        return "black";
-    } else if light > 0.94 {
-        return "white";
-    } else if d < 0.12 {
-        return "grey";
-    }
-    let hue = 60.
-        * if max == r {
-            ((g - b) / d).rem_euclid(6.)
-        } else if max == g {
-            (b - r) / d + 2.
-        } else {
-            (r - g) / d + 4.
-        };
-    match hue {
-        h if (15. ..48.).contains(&h) && light < 0.36 => "brown",
-        h if !(15. ..345.).contains(&h) => {
-            if light > 0.7 {
-                "pink"
-            } else {
-                "red"
-            }
-        }
-        h if h < 36. => "orange",
-        h if h < 48. => "amber",
-        h if h < 70. => "yellow",
-        h if h < 165. => "green",
-        h if h < 200. => "cyan",
-        h if h < 252. => "blue",
-        h if h < 290. => "violet",
-        _ => "pink",
-    }
+    nexmap_rack::notes::colour_name(&format!("#{r:02x}{g:02x}{b:02x}"))
 }
 
 /// How solid a colour is, from 0 to 1: the last part of `#rgba`, `#rrggbbaa` and
@@ -232,7 +190,7 @@ mod tests {
     fn names_a_cable_colour_in_words() {
         let names = ["#2563EB", "#ffffff", "#ffff00", "#ff8800", "#00ff00", "#ff00aa", "#8b4513", "#6b7280"]
             .map(|c| name(parse(c).unwrap()));
-        assert_eq!(names, ["blue", "white", "yellow", "orange", "green", "pink", "brown", "grey"]);
+        assert_eq!(names, ["Blue", "White", "Yellow", "Orange", "Green", "Pink", "Brown", "Grey"]);
     }
 
     #[test]

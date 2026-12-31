@@ -56,7 +56,7 @@ What was added or changed gets a ring on the drawing. The list says what each ch
 
 - **Choose a version** compares with an earlier one.
 - **Compare from here on** starts afresh from this moment.
-- **Copy as a change log** puts the list on the clipboard, ready for a message or a ticket.
+- **Copy as a change log** puts the list on the clipboard, ready for a message or a ticket. If a price has changed, it is left out unless you tick **With prices**.
 
 ## Compare with a file
 

@@ -46,6 +46,13 @@ impl Scope<'_> {
         }
     }
 
+    /// Whether a device is in it. One that has no place yet still has to be bought, so all racks have
+    /// every device.
+    pub(crate) fn has(self, document: &Document, device: &Device) -> bool {
+        let is_in = |rack| self.covers(document, rack);
+        self == Self::All || device.ru.is_some() && device.rack_id.as_ref().is_some_and(is_in)
+    }
+
     /// The racks it covers, in row order.
     pub fn racks<'a>(self, fleet: &Fleet<'a>) -> Vec<&'a Rack> {
         fleet.racks().iter().copied().filter(|r| self.covers(fleet.document, &r.id)).collect()
@@ -512,22 +519,23 @@ impl Materials {
 
     /// What is not in the list and has to be said beside it.
     pub fn left_out(&self, scope: Scope) -> Vec<String> {
-        let place = if matches!(scope, Scope::Rack(_)) { "this rack" } else { "this room" };
-        let elsewhere = match self.elsewhere {
-            0 => None,
-            1 => Some(format!("1 thing outside {place} is not in this list.")),
-            n => Some(format!("{n} things outside {place} are not in this list.")),
-        };
-        elsewhere.into_iter().chain(self.not_cabled()).collect()
+        in_words(scope, self.elsewhere, self.uncabled)
     }
+}
 
-    pub fn not_cabled(&self) -> Option<String> {
-        match self.uncabled {
-            0 => None,
-            1 => Some("1 link on the diagram has no cable yet, and is not counted.".to_owned()),
-            n => Some(format!("{n} links on the diagram have no cable yet, and are not counted.")),
-        }
-    }
+fn in_words(scope: Scope, elsewhere: usize, uncabled: usize) -> Vec<String> {
+    let place = if matches!(scope, Scope::Rack(_)) { "this rack" } else { "this room" };
+    let elsewhere = match elsewhere {
+        0 => None,
+        1 => Some(format!("1 thing outside {place} is not in this list.")),
+        n => Some(format!("{n} things outside {place} are not in this list.")),
+    };
+    let uncabled = match uncabled {
+        0 => None,
+        1 => Some("1 link on the diagram has no cable yet, and is not counted.".to_owned()),
+        n => Some(format!("{n} links on the diagram have no cable yet, and are not counted.")),
+    };
+    elsewhere.into_iter().chain(uncabled).collect()
 }
 
 /// Links that somebody drew, that stand for a cable, and that have none.
@@ -543,18 +551,26 @@ fn uncabled(document: &Document, covered: impl Fn(&Device) -> bool) -> usize {
     all.filter(|l| !cabled.contains(&l.id) && (is_here(&l.source_id) || is_here(&l.target_id))).count()
 }
 
+/// How many things stand outside a scope, and how many links in it have no cable behind them.
+fn left_over(document: &Document, scope: Scope) -> (usize, usize) {
+    let outside = document.devices.iter().filter(|d| ordering::is_a_part(d) && !scope.has(document, d));
+    (outside.count(), uncabled(document, |device| scope.has(document, device)))
+}
+
+/// The same for a list that is made in another way, with the links in words.
+pub(crate) fn outside(document: &Document, scope: Scope) -> (usize, Vec<String>) {
+    let (elsewhere, uncabled) = left_over(document, scope);
+    (elsewhere, in_words(scope, 0, uncabled))
+}
+
 /// What to buy: the gear in a rack, or every device in the project, since gear
 /// that has no place yet still has to be bought.
 pub fn bill_of_materials(document: &Document, scope: Scope, unit: LengthUnit) -> Materials {
     let mut lines: BTreeMap<(&str, String, &str, &str), MaterialRow> = BTreeMap::new();
     let mut out = Materials::default();
-    let covered = |d: &&Device| match scope {
-        Scope::All => true,
-        _ => d.ru.is_some() && d.rack_id.as_ref().is_some_and(|r| scope.covers(document, r)),
-    };
+    let covered = |d: &&Device| scope.has(document, d);
     let parts = || document.devices.iter().filter(|d| ordering::is_a_part(d));
-    out.elsewhere = parts().filter(|d| !covered(d)).count();
-    out.uncabled = uncabled(document, |device| covered(&device));
+    (out.elsewhere, out.uncabled) = left_over(document, scope);
     for device in parts().filter(covered) {
         let vendor = device.vendor.as_deref().unwrap_or_default().trim();
         let model = device.model.as_deref().unwrap_or_default().trim();

@@ -165,6 +165,8 @@ impl RackDesigner {
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.renaming.is_some() {
             self.finish_naming(false, window, cx);
+        } else if self.is_typing_stock() {
+            self.leave_stock(window, cx);
         } else if self.asking.is_some() {
             self.drop_question(window, cx);
         } else if self.deciding.is_some() {

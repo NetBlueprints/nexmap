@@ -235,8 +235,7 @@ fn cables(index: &Index, scope: &LabelScope, f: Fields, near_only: bool) -> Vec<
         let hue = colour::or(Some(&c.color), [0x6b, 0x72, 0x80]);
         let mut facts = Vec::new();
         if f.colour {
-            let name = colour::name(hue);
-            facts.push(name[..1].to_uppercase() + &name[1..]);
+            facts.push(colour::name(hue).to_owned());
         }
         let known = nexmap_rack::joining::facts(index.document, c).filter(|_| f.kind);
         facts.extend(known.filter(|k| k.kind.is_some()).map(|k| k.words()));
