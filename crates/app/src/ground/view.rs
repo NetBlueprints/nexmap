@@ -121,6 +121,8 @@ pub(super) enum Then {
     Another(Sort),
     /// The rest of what belongs to the chosen room goes into it.
     PutAll,
+    /// The wall that was measured leans, so the floor is turned until it does not.
+    Straighten(Place, Place),
 }
 
 /// A picture that was replaced, while it can still be had back with one click.

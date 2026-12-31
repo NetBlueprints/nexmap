@@ -51,6 +51,16 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **What is in a rack is listed where its rack is**, in the inventory, the documentation and the list of devices. Until now
   it stood under "No location" if only the rack had a place.
 
+### Whereabouts
+
+- **A room that is only in your list is named before you draw it**: "Copy room (not drawn)", in the search and beside what
+  stands there.
+- **The height of a rack is in plain words too**: 9U, 0.4 m inside. The list of racks says what a unit is, and cabinets come
+  before open frames.
+- **A wall that leans is noticed as you set the scale**, and one button straightens the floor.
+- **Drawing a room says what to click next**, also after the first corner.
+- **It is another floor** is called **This plan shows another floor** now.
+
 ### Present
 
 - **Racks are shown with their cables**, and without the score that is for whoever works on them.
@@ -63,6 +73,13 @@ Move cables without surprises, order what is missing, and bring in the list of s
   again. You see where each one was and where it goes, and nothing moves unless you tick it.
 - **The voice VLAN and the VLANs of a trunk** are read from the configuration of a switch.
 - **Choose the sheet** of a workbook, or a second table further down on it. A cell that spans several rows counts for each.
+
+### And more
+
+- **A project you have clicked has an Open button** right where it is, besides the one at the bottom.
+- **Gear that is cabled in a rack and has no link on the diagram** has a button in its details that draws it.
+- **A new project says "Nothing to save yet"** until there is something in it, and no longer "Saved".
+- **After an import, NexMap says that the zones round your places are on the diagram.**
 
 ## 0.8.0
 

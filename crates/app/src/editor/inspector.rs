@@ -20,7 +20,10 @@ use nexmap_model::{
     LinkMode, ObjectContent, Routing,
 };
 use nexmap_plan::{address::suggest_address, colour::parse_vlan_list, places, text::plural};
-use nexmap_rack::joining::{ask_link, settle_link};
+use nexmap_rack::{
+    joining::{ask_link, settle_link},
+    onto_diagram::plan_lines,
+};
 
 use super::{
     analysis::{Analysis, Soundness},
@@ -799,7 +802,12 @@ impl Inspector {
     }
 
     /// Why a device without links is no finding, or is one.
-    fn belongs_hint(&self, device: &Device, document: &Document, cx: &App) -> Option<AnyElement> {
+    fn belongs_hint(
+        &self,
+        device: &Device,
+        document: &Document,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let linked = document.links.iter().any(|l| l.touches(&device.id));
         let cabled = document
             .rack_cables
@@ -811,7 +819,30 @@ impl Inspector {
             (_, false, true) => "It is cabled in the rack, but has no link on the diagram yet.",
             _ => return None,
         };
-        Some(self.hint(text, cx))
+        let hint = self.hint(text, cx);
+        if linked || !cabled || Belongs::of(device) == Belongs::Rack {
+            return Some(hint);
+        }
+        let lines = plan_lines(document, &device.id);
+        let count = lines.between.len();
+        if count == 0 {
+            return Some(hint);
+        }
+        let label = if count == 1 { "Draw its link".into() } else { format!("Draw its {count} links") };
+        let draw = Button::new("draw-lines")
+            .debug_selector(|| "draw-lines".into())
+            .outline()
+            .xsmall()
+            .icon(icon(Icon::Cable))
+            .label(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.session.update(cx, |session, cx| {
+                    session.edit("Draw links", cx, |document| {
+                        lines.apply(document);
+                    });
+                });
+            }));
+        Some(div().flex().flex_col().items_start().gap_1p5().child(hint).child(draw).into_any_element())
     }
 
     fn size_choice(&self, ids: &[Id], cx: &App) -> Div {

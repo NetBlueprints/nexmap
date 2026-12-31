@@ -626,7 +626,7 @@ pub fn summary(totals: &Totals, zones: usize, done: bool) -> String {
     };
     let drawn = match zones {
         0 => String::new(),
-        n => format!("{} a zone round each of the {n} places.", word("Draws", "Drew")),
+        n => format!("{} a zone round each of the {n} places on the diagram.", word("Draws", "Drew")),
     };
     let said: Vec<String> = [adds, drawn, changes].into_iter().filter(|s| !s.is_empty()).collect();
     if said.is_empty() { "Nothing is ticked.".into() } else { said.join(" ") }
@@ -675,7 +675,7 @@ mod tests {
         let design = Document::new("Test");
         let Ok(read) = digest(Input::Text(csv), &design, None) else { panic!("a list") };
         let before = summary(&read.review.totals, read.review.zones, false);
-        assert_eq!(before, "Adds 14 devices. Draws a zone round each of the 2 places.");
+        assert_eq!(before, "Adds 14 devices. Draws a zone round each of the 2 places on the diagram.");
         let mut after = design.clone();
         let applied = read.preview.apply(&mut after);
         let after = crate::editor::in_order(&design, &after, &applied.devices).expect("in order");
@@ -683,7 +683,7 @@ mod tests {
         assert_eq!(summary(&totals, zones, false), before);
         assert_eq!(
             summary(&totals, zones, true),
-            "Added 14 devices. Drew a zone round each of the 2 places."
+            "Added 14 devices. Drew a zone round each of the 2 places on the diagram."
         );
     }
 

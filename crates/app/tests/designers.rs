@@ -671,6 +671,23 @@ fn gear_from_the_racks_is_in_sight_on_a_diagram_that_was_never_shown(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn a_new_project_does_not_claim_to_be_saved(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, Document::new("New")));
+    bench.go(&id, Then::Show, cx);
+    let said = |cx: &mut VisualTestContext| {
+        let diagram = bench.shell.read_with(cx, |shell, _| shell.diagram()).unwrap();
+        diagram.read_with(cx, |diagram, cx| diagram.save_state(cx).1.to_string())
+    };
+    assert_eq!(said(cx), "Nothing to save yet");
+    let device = Device::new(DeviceType::Switch, 0., 0., "l".into());
+    let session = bench.session(cx);
+    session.update(cx, |s, cx| s.edit("Add device", cx, |doc| drop(doc.devices.insert(device))));
+    settle(cx);
+    assert_eq!(said(cx), "Not saved yet");
+}
+
+#[gpui_kit::test]
 fn undoing_gear_put_on_the_diagram_takes_its_note_along(cx: &mut TestAppContext) {
     let mut design = server_room();
     let layer = design.layers.at(0).unwrap().id.clone();

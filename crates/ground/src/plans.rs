@@ -679,6 +679,12 @@ pub fn turn(doc: &mut Document, id: &Id, quarters: u8) -> Result<(), Refusal> {
     turn_all(doc, id, f64::from(quarters % 4) * 90.)
 }
 
+/// By how many degrees the line between two points would have to turn to be level or upright.
+pub fn lean(a: Point, b: Point) -> f64 {
+    let way = (b.y - a.y).atan2(b.x - a.x).to_degrees();
+    (way / 90.).round() * 90. - way
+}
+
 /// Turns a floor by as little as it takes for a line between two points to be level or upright,
 /// for a page that lay crooked when it was scanned. Returns the degrees.
 pub fn straighten(doc: &mut Document, id: &Id, a: Point, b: Point) -> Result<f64, Refusal> {
@@ -687,8 +693,7 @@ pub fn straighten(doc: &mut Document, id: &Id, a: Point, b: Point) -> Result<f64
     if !long.is_finite() || long < plan.width.max(plan.height) / 1000. {
         return Err(Refusal::TooClose);
     }
-    let way = (b.y - a.y).atan2(b.x - a.x).to_degrees();
-    let by = (way / 90.).round() * 90. - way;
+    let by = lean(a, b);
     let whole = !is_cropped(doc, plan);
     turn_all(doc, id, by)?;
     // Its corners reach further than before, and what is there is not to be cut off.

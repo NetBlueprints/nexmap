@@ -324,6 +324,9 @@ pub fn shots() -> Vec<Shot> {
             f.begin_kind(Kind::from_key("camera"), Some(Place { x: 1000., y: 700. }), w, cx);
         }),
         ("52-new-in-hand", office, WIDE, |f, w, cx| f.begin_kind(Kind::from_key("printer"), None, w, cx)),
+        ("56-racks", office, WIDE, |f, w, cx| {
+            f.begin_kind(Kind::from_key("rack"), Some(Place { x: 1000., y: 700. }), w, cx);
+        }),
         ("53-listed", listed, WIDE, |f, w, cx| {
             f.use_tool(Tool::Room, cx);
             let corners = [(100., 100.), (900., 100.), (900., 620.), (100., 620.)];

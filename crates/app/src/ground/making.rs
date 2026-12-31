@@ -11,14 +11,18 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 use nexmap_engine::LengthUnit;
-use nexmap_ground::{placing, units};
+use nexmap_ground::placing;
 use nexmap_model::{Device, DeviceType, Document, Id, Point as Place, Rack, SpotThing};
 use nexmap_rack::{
     areas,
     catalogue::{RACK_KINDS, RackKind, rack_kind},
+    mounting,
 };
 
-use super::view::{Floors, Hand, Then, Tool};
+use super::{
+    panel::tall,
+    view::{Floors, Hand, Then, Tool},
+};
 use crate::{
     assets::icon,
     audio::{self, Sound},
@@ -102,20 +106,21 @@ fn usual_rack(
     most.map_or((&RACK_KINDS[0], "Usual"), |kind| (kind, "Like the others"))
 }
 
-/// How high the rack is, and what kind, with the usual one on top.
+/// How high the rack is, and what kind, with the usual one on top and those without a door last.
 fn racks(usual: (&'static RackKind, &'static str), unit: LengthUnit) -> Vec<PickerChoice> {
-    // What a unit of height is, in metres.
-    const UNIT: f64 = 0.04445;
     let mut all: Vec<&RackKind> = RACK_KINDS.iter().collect();
-    all.sort_by_key(|kind| kind.key != usual.0.key);
+    all.sort_by_key(|kind| (kind.key != usual.0.key, mounting::is_open(&kind.rack(""))));
     let choice = |kind: &RackKind| PickerChoice {
         key: kind.key.into(),
         icon: Some(editor::device_icon(&DeviceType::Rack)),
         // Nearly all are 19 inches wide, so that is no news.
         title: kind.label.trim_end_matches(", 19-inch").into(),
         detail: match kind.key == usual.0.key {
-            true => usual.1.into(),
-            false => format!("{} inside", units::show(f64::from(kind.height) * UNIT, unit)).into(),
+            true => {
+                format!("{}, {}", tall(kind.height, unit).trim_end_matches(" inside"), usual.1.to_lowercase())
+                    .into()
+            }
+            false => tall(kind.height, unit).into(),
         },
         // Without the 19 inches, or a 9 would find every one of them.
         also: format!("{} units {}", kind.height, kind.hint).to_lowercase(),
@@ -173,7 +178,11 @@ impl Floors {
     fn begin_rack(&mut self, kind: Kind, place: Option<Place>, window: &mut Window, cx: &mut Context<Self>) {
         let all = racks(usual_rack(&self.doc, self.made_rack, kind.look), Self::unit(cx));
         self.made_last = Some(Kind { look: None, ..kind });
-        let words = ("How high is the rack?", "No rack is called that. You can change its height in Racks.");
+        let title = match Self::unit(cx) {
+            LengthUnit::Metres => "How high is the rack? 1U is one unit, about 4.4 cm.",
+            LengthUnit::Feet => "How high is the rack? 1U is one unit, 1\u{be} in.",
+        };
+        let words = (title, "No rack is called that. You can change its height in Racks.");
         self.pick_from(all, words, place, window, cx, move |this, key, window, cx| {
             if let Some(kind) = rack_kind(key) {
                 this.begin_sort(Sort::Rack(kind), place, window, cx);

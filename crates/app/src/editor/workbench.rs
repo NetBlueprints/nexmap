@@ -770,7 +770,7 @@ impl Workbench {
         }
     }
 
-    fn save_state(&self, cx: &App) -> (Tone, SharedString) {
+    pub fn save_state(&self, cx: &App) -> (Tone, SharedString) {
         self.save_note.clone().unwrap_or_else(|| {
             if self.session.read(cx).has_unsaved_changes() {
                 (Tone::Warning, "Not saved yet".into())

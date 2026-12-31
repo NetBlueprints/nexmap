@@ -446,6 +446,24 @@ impl Home {
         ))
     }
 
+    /// Opens a project from where one has just clicked it, when it is the only one that is chosen.
+    fn open_button(&self, project: &Project, cx: &mut Context<Self>) -> Option<Button> {
+        let id = project.id.clone();
+        let only = self.selected.len() == 1 && self.selected.contains(&id);
+        only.then(|| {
+            Button::new(key("open", &id))
+                .debug_selector(|| "open-chosen".into())
+                .primary()
+                .h(px(24.))
+                .label(if project.missing { "Find the file" } else { "Open" })
+                .tab_stop(false)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.open(&id, cx);
+                }))
+        })
+    }
+
     pub(super) fn tag_dots(&self, project: &Project, cx: &App) -> Div {
         div().flex().gap_1().children(
             project
@@ -568,6 +586,7 @@ impl Home {
         let group: SharedString = key("card", &project.id);
         let cover = self.render_cover(project, false, cx);
         let logo = self.logo(project, window, cx);
+        let open = self.open_button(project, cx);
         let flagged = project.has_draft || project.open_issues.is_some_and(|n| n > 0);
         let signal = Signal::of(cx);
         let under = project
@@ -622,8 +641,8 @@ impl Home {
                             .right_1p5()
                             .flex()
                             .gap_1()
-                            .opacity(0.)
-                            .group_hover(group, |s| s.opacity(1.))
+                            .when(open.is_none(), |el| el.opacity(0.).group_hover(group, |s| s.opacity(1.)))
+                            .children(open)
                             .child(
                                 div()
                                     .rounded(cx.theme().radius)
@@ -798,6 +817,7 @@ impl Home {
         let chosen = self.selected.contains(&project.id);
         let ring = self.ringed(&project.id, window);
         let group: SharedString = key("row", &project.id);
+        let open = self.open_button(project, cx);
         let muted = cx.theme().muted_foreground;
         let signal = Signal::of(cx);
         let number = |n: Option<u32>, colour: Hsla| match n {
@@ -901,15 +921,21 @@ impl Home {
                     .relative()
                     .flex()
                     .items_center()
-                    .child(mono(ago(project.modified_at, &self.clock)).text_color(muted).truncate())
+                    // It makes way for the button, which is wider than what is left beside it.
+                    .when(open.is_none(), |el| {
+                        el.child(mono(ago(project.modified_at, &self.clock)).text_color(muted).truncate())
+                    })
                     .child(
                         div()
                             .absolute()
                             .right(px(-4.))
+                            .flex()
+                            .items_center()
+                            .gap_1()
                             .rounded(cx.theme().radius)
                             .bg(cx.theme().popover)
-                            .opacity(0.)
-                            .group_hover(group, |s| s.opacity(1.))
+                            .when(open.is_none(), |el| el.opacity(0.).group_hover(group, |s| s.opacity(1.)))
+                            .children(open)
                             .child(self.details_button(&project.id, cx)),
                     )
                     .into_any_element(),

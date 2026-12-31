@@ -226,9 +226,13 @@ fn a_room_is_drawn_corner_by_corner_and_called_something_new(cx: &mut TestAppCon
     click(cx, "floor-begin");
     let places = bench.document(cx).locations.len();
     click(cx, "floor-room");
+    let hint = |cx: &mut VisualTestContext| bench.floors(cx).read_with(cx, |f, _| f.hinted());
+    let mut told = Vec::new();
     for (x, y) in [(200., 200.), (900., 200.), (900., 700.), (500., 900.)] {
         bench.click_at(cx, x, y);
+        told.push(hint(cx).unwrap_or_default());
     }
+    assert!(told[0].contains("next corner") && told[2].contains("first corner"), "{told:?}");
     // The last corner back, and another in its place.
     press(cx, "backspace");
     bench.click_at(cx, 200., 700.);
@@ -804,6 +808,16 @@ fn a_scale_is_set_by_two_points_or_left_for_later(cx: &mut TestAppContext) {
     let sized = plans::size_of(&plan_of(&bench.document(cx), 0)).unwrap();
     assert!((sized.0 - 21.).abs() < 0.1, "{sized:?}");
     assert!(bounds(cx, "floor-task").is_none());
+    assert!(!bench.words(cx).contains("leans"), "{}", bench.words(cx));
+    // A wall that leans a little is offered to be made straight.
+    click(cx, "floor-scale");
+    bench.click_at(cx, at(22.), at(22.));
+    bench.click_at(cx, at(294.), at(30.));
+    type_in(cx, "13.6 m");
+    press(cx, "enter");
+    assert!(bench.words(cx).contains("leans by 1.7 degrees"), "{}", bench.words(cx));
+    click(cx, "floor-said-then");
+    assert!(bench.words(cx).contains("turned by 1.7 degrees"), "{}", bench.words(cx));
 }
 
 /// Whoever has come closer to look at a wall keeps that part in sight, and a point that is let go

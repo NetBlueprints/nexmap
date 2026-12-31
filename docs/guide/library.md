@@ -64,7 +64,7 @@ NexMap opens no file for this. It uses what the library knows from when each pro
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/board-dark.webp"><img src="images/board-light.webp" alt="Projects on a board with a column for each status"></picture>
 
-Double-click a project to open it. Click it once to choose it. With several chosen, a bar below does the same to all of them. Right-click for everything you can do: open, pin, rename, duplicate, or move it to the trash. **Show the file** opens its folder.
+Double-click a project to open it. Click it once to choose it, and it has a button **Open** too. With several chosen, a bar below does the same to all of them. Right-click for everything you can do: open, pin, rename, duplicate, or move it to the trash. **Show the file** opens its folder.
 
 Pinned projects come first.
 

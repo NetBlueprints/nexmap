@@ -300,6 +300,7 @@ impl Floors {
                     let words = match then {
                         Then::Another(_) => "Another",
                         Then::PutAll => "Put into it",
+                        Then::Straighten(..) => "Straighten",
                     };
                     Button::new("floor-said-then")
                         .debug_selector(|| "floor-said-then".into())
@@ -311,6 +312,10 @@ impl Floors {
                             Then::PutAll => {
                                 this.focus.focus(window, cx);
                                 this.put_all(cx);
+                            }
+                            Then::Straighten(a, b) => {
+                                this.focus.focus(window, cx);
+                                this.straighten(*a, *b, cx);
                             }
                         }))
                 }))

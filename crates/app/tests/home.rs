@@ -161,6 +161,9 @@ fn a_double_click_opens_a_project_and_one_click_only_chooses_it(cx: &mut TestApp
     click(cx, "project-Harbour", Modifiers::default());
     assert_eq!(bench.heard(), []);
     assert!(on_screen(cx, "chosen"), "what can be done with it is offered");
+    click(cx, "open-chosen", Modifiers::default());
+    assert_eq!(bench.heard(), [HomeEvent::Open(id.clone().unwrap())], "right where it was clicked");
+    let before = bench.heard().len();
     let at = bounds(cx, "project-Harbour").center();
     cx.simulate_event(gpui_kit::MouseDownEvent {
         position: at,
@@ -175,7 +178,7 @@ fn a_double_click_opens_a_project_and_one_click_only_chooses_it(cx: &mut TestApp
         ..Default::default()
     });
     settle(cx);
-    assert_eq!(bench.heard(), [HomeEvent::Open(id.unwrap())]);
+    assert_eq!(bench.heard()[before..], [HomeEvent::Open(id.unwrap())]);
 }
 
 #[gpui_kit::test]

@@ -349,7 +349,8 @@ impl Floors {
         if self.naming.is_some() {
             return;
         }
-        self.cross = None;
+        // Whoever clicks without having moved is told what comes next all the same.
+        (self.pointer, self.cross) = (Some(event.position), None);
         let pan = event.button == MouseButton::Middle || self.hand.is_some();
         let ours = |on: &On| self.tool == Tool::Select || matches!(on, On::Point(_));
         let on = self.aim(event.position).filter(|on| !pan && ours(on));
@@ -919,6 +920,14 @@ impl Floors {
             };
             return Some((at, words.into()));
         }
+        if self.tool == Tool::Room && self.drag.is_none() {
+            let words = match (self.draft.corners().len(), self.cross.is_some()) {
+                (1, false) => "Now click the next corner",
+                (3, false) => "Click the first corner again, or press Enter, and the room is closed",
+                _ => return None,
+            };
+            return Some((at, words.into()));
+        }
         let on_point = matches!(self.hover, Some(On::Point(i)) if i < self.measured.len());
         if self.drag.is_none() && on_point {
             return Some((at, "Drag it to correct it".into()));
@@ -985,6 +994,11 @@ impl Floors {
             Some(Drag::Bending { room, corners, wrong, .. }) if room == id => Some((corners, *wrong)),
             _ => None,
         }
+    }
+
+    /// What is said beside the pointer, for tests.
+    pub fn hinted(&self) -> Option<String> {
+        self.hint().map(|(_, words)| words)
     }
 
     pub fn draft(&self) -> &Draft {

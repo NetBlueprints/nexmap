@@ -62,6 +62,13 @@ pub fn plan_these(document: &Document, ids: &HashSet<Id>) -> DiagramPlan {
     DiagramPlan { between: Vec::new(), ..plan }
 }
 
+/// Plans the lines of one device that is on the diagram already, to others that are there too.
+pub fn plan_lines(document: &Document, id: &Id) -> DiagramPlan {
+    let mut plan = plan_from(document, Vec::new(), arrange);
+    plan.between.retain(|link| link.touches(id));
+    plan
+}
+
 fn plan_from(
     document: &Document,
     waiting: Vec<&Device>,
@@ -359,6 +366,21 @@ mod tests {
     fn place(doc: &Document, id: &str) -> (f64, f64) {
         let d = doc.devices.get(id).unwrap();
         (d.x, d.y)
+    }
+
+    #[test]
+    fn one_device_gets_the_lines_that_only_its_cables_show() {
+        let mut doc = doc(vec![
+            cable("1", ("fw", "fw-0"), ("sw", "sw-1")),
+            cable("2", ("ups", "ups-0"), ("sw", "sw-2")),
+        ]);
+        assert!(plan_lines(&doc, &"sw".into()).is_empty(), "nothing is on it yet");
+        plan(&doc).apply(&mut doc);
+        doc.links = Default::default();
+        let lines = plan_lines(&doc, &"fw".into());
+        assert_eq!(lines.apply(&mut doc), (0, 1));
+        assert!(doc.links.at(0).unwrap().touches(&"fw".into()));
+        assert!(plan_lines(&doc, &"fw".into()).is_empty(), "it is drawn now");
     }
 
     #[test]

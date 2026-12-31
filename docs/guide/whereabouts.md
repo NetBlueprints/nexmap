@@ -19,7 +19,7 @@ There are two ways to begin:
 
 An empty floor gets a size to begin with, which you change at the right under **Width** and **Depth**. Type lengths as you say them: `18 m`, `350 cm` or `60 ft 6 in`. The plus above the list of floors begins the next one, with a plan or with **Add an empty floor**.
 
-If your project has [places](places.md), the lowest floor without a plan is taken. At the right, **It is another floor** changes that.
+If your project has [places](places.md), the lowest floor without a plan is taken. At the right, **This plan shows another floor** changes that.
 
 > If you never want to see this side, switch off **Whereabouts: where everything stands** in the [settings](settings.md#canvas). Nothing you have made is lost: a project that has a floor plan keeps it, and shows it.
 
@@ -50,7 +50,7 @@ A room may be drawn in two parts, also on two floors. They belong together.
 
 Or double-click on the plan where it stands, or choose **Add a device here** in the menu of a right click. That adds one, and **Another** beside the message goes on with the same kind.
 
-For a **Rack**, NexMap asks how high it is, with the usual one on top. It is a real rack, in [Racks](rack-designer.md) as well, in the room where you put it, or else on that floor.
+For a **Rack**, NexMap asks how high it is, with the usual one on top, and says each height in units and in metres or feet. One unit, or 1U, is about 4.4 cm. It is a real rack, in [Racks](rack-designer.md) as well, in the room where you put it, or else on that floor.
 
 It gets a name, which you change with a double-click, and belongs to the room it stands in. It is a device like any other, so it is on the diagram too.
 
@@ -75,7 +75,7 @@ What is mounted in a rack is not in the list, as it stands where its rack does.
 
 **Search all floors** (<kbd>Ctrl</kbd>+<kbd>F</kbd>) looks for devices, racks, rooms, floors and people on every floor. Besides a name, type an address, a serial number, an asset tag, an owner, or several words such as `camera reception`.
 
-What stands on a floor comes first, each with its floor and room. What is not placed yet comes after it. The arrow keys choose one, and <kbd>Enter</kbd> goes there, also to another floor. The field keeps the keyboard, so <kbd>Down</kbd> and <kbd>Enter</kbd> go on to the next. <kbd>Enter</kbd> on something that is not placed puts it in your hand.
+What stands on a floor comes first, each with its floor and room. A room that is only written down says **not drawn**. What is not placed yet comes after it. The arrow keys choose one, and <kbd>Enter</kbd> goes there, also to another floor. The field keeps the keyboard, so <kbd>Down</kbd> and <kbd>Enter</kbd> go on to the next. <kbd>Enter</kbd> on something that is not placed puts it in your hand.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/whereaboutssearch-dark.webp"><img src="images/whereaboutssearch-light.webp" alt="The search over all floors: desks that stand on a floor, each with its floor and room, and Enter goes to the first"></picture>
 

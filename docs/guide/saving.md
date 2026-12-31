@@ -9,6 +9,7 @@ Your designs are files on your own computer. NexMap looks after unsaved work, an
 | Words | Meaning |
 | --- | --- |
 | **Saved** | The file has everything. |
+| **Nothing to save yet** | The project is new, and nothing is in it. |
 | **Not saved yet** | There are changes that are not in the file. NexMap keeps them safe meanwhile. |
 | **Saving** | It is being written. |
 | **Not saved** | It did not work. A message says why. |

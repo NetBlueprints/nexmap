@@ -17,7 +17,7 @@ use nexmap_ground::{
     order::{Edge, Way},
     placing::{self, Offer},
     plans, units,
-    written::Homes,
+    written::{self, Homes},
 };
 use nexmap_model::{Id, Rack, RoomOutline, Spot, SpotKind, SpotThing};
 use nexmap_plan::text::plural;
@@ -74,6 +74,13 @@ fn title(text: impl Into<SharedString>, about: impl Into<SharedString>, cx: &App
                 .child(text),
         )
         .when(!about.is_empty(), |el| el.child(quiet(about, cx)))
+}
+
+/// "0.4 m inside", for a rack of 9 units, as not everybody knows what a U is.
+pub(super) fn tall(height: i32, unit: LengthUnit) -> String {
+    // What one of them is, in metres.
+    const UNIT: f64 = 0.04445;
+    format!("{} inside", units::show(f64::from(height) * UNIT, unit))
 }
 
 /// Which way a front looks, in words. North of the sheet is up.
@@ -136,6 +143,7 @@ impl Floors {
     /// Where a thing stands and which way it looks.
     fn standing(&mut self, spot: &Spot, cx: &mut Context<Self>) -> Div {
         let room = self.doc.outline_at(&spot.floor_plan_id, spot.at()).map(|o| self.room_name(o));
+        let room = room.or_else(|| written::undrawn(&self.doc, &Homes::new(&self.doc), &spot.what));
         let offer = offer_of(&self.doc, &spot.what).filter(|_| self.offers.is_empty());
         // What Racks and the lists say, where that is not the room it stands in.
         let written = offer.as_ref().and_then(|offer| match offer {
@@ -264,7 +272,11 @@ impl Floors {
         section()
             .child(title(placing::name(&self.doc, &spot.what), "Rack", cx))
             .child(fields::field(&self.session, Field::RackName, std::slice::from_ref(&rack.id), window, cx))
-            .child(fact("Height", format!("{} U", rack.ru_height), cx))
+            .child(fact(
+                "Height",
+                format!("{}U, {}", rack.ru_height, tall(rack.ru_height, Self::unit(cx))),
+                cx,
+            ))
             .child(fact("Holds", plural(count, "device"), cx))
             .when(count > 0, |el| {
                 el.child(quiet(names.join(", "), cx).debug_selector(|| "rack-holds".into()))
@@ -426,7 +438,7 @@ impl Floors {
         if known {
             picks.push(Pick::new("", "No floor in particular"));
         }
-        let words = if known { "It is another floor" } else { "Say which floor it is" };
+        let words = if known { "This plan shows another floor" } else { "Say which floor it is" };
         let this = cx.entity().downgrade();
         let floor =
             chooser("floor-of", "Which floor this is", Some(words.into()), picks, move |key, _, cx| {

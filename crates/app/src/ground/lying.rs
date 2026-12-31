@@ -19,7 +19,7 @@ use nexmap_model::{FloorPlan, Point as Place, Rect};
 use super::{
     adding::Goal,
     below::Look,
-    view::{Floors, FloorsEvent, Tool},
+    view::{Floors, FloorsEvent, Then, Tool},
 };
 use crate::{
     assets::icon,
@@ -106,7 +106,7 @@ impl Floors {
         })
     }
 
-    fn straighten(&mut self, a: Place, b: Place, cx: &mut Context<Self>) {
+    pub(super) fn straighten(&mut self, a: Place, b: Place, cx: &mut Context<Self>) {
         let Some(id) = self.plan.clone() else { return };
         self.measured.clear();
         let Some(by) = self.change("Straighten the floor", cx, |doc| plans::straighten(doc, &id, a, b))
@@ -293,7 +293,7 @@ impl Floors {
     fn take_offer_of_page(&mut self, metres: f64, cx: &mut Context<Self>) {
         let Some(id) = self.plan.clone() else { return };
         let done = self.change("Set the scale", cx, |doc| plans::set_metres(doc, &id, metres));
-        self.scaled(done, cx);
+        self.scaled(done, None, cx);
     }
 
     /// What the typed length makes of the floor, or why it does not do.
@@ -330,20 +330,33 @@ impl Floors {
                     self.long.update(cx, |input, cx| input.set_value("", window, cx));
                     self.focus.focus(window, cx);
                 }
-                self.scaled(done, cx);
+                self.scaled(done, Some((*a, *b)), cx);
             }
         }
     }
 
-    fn scaled(&mut self, done: Option<plans::Sized>, cx: &mut Context<Self>) {
+    /// Says how large the floor is now, and that the wall it was measured by leans, if it does.
+    fn scaled(&mut self, done: Option<plans::Sized>, wall: Option<(Place, Place)>, cx: &mut Context<Self>) {
         let Some(sized) = done else { return };
         self.leave_tools(cx);
         audio::play(Sound::Success, cx);
-        let words = format!(
-            "The sheet is {} now, and everything on it has a length. Press R to draw a room.",
-            self.sized(&sized, cx)
+        let size = self.sized(&sized, cx);
+        let has_picture = self.open_plan().is_some_and(|p| p.picture.is_some());
+        // Less is a hand that is not quite steady, and more is a wall that is meant to be aslant.
+        let leans = wall
+            .map(|(a, b)| (plans::lean(a, b).abs(), Then::Straighten(a, b)))
+            .filter(|(by, _)| has_picture && (0.5..=8.).contains(by));
+        let Some((by, then)) = leans else {
+            let next = "and everything on it has a length. Press R to draw a room.";
+            return self.say_done(format!("The sheet is {size} now, {next}"), cx);
+        };
+        self.say_done(
+            format!("The sheet is {size} now. The wall you measured leans by {by:.1} degrees."),
+            cx,
         );
-        self.say_done(words, cx);
+        if let Some(said) = &mut self.said {
+            said.then = Some(then);
+        }
     }
 
     // ---- what is said while it is done --------------------------------------------------

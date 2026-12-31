@@ -34,7 +34,7 @@ type Set = fn(&mut Home, &mut Window, &mut Context<Home>);
 pub fn shots() -> Vec<Shot> {
     let wide = (1440., 900.);
     let small = (880., 600.);
-    let list: [(&str, (f32, f32), Set); 40] = [
+    let list: [(&str, (f32, f32), Set); 41] = [
         ("home-overview", wide, |_, _, _| {}),
         ("home-overview-tall", (1440., 1240.), |_, _, _| {}),
         ("home-overview-protected", (1180., 800.), |home, _, _| {
@@ -81,6 +81,10 @@ pub fn shots() -> Vec<Shot> {
         ("home-grid-chosen", wide, |home, window, cx| {
             home.set_layout(Layout::Grid, window, cx);
             home.selected = home.shown.iter().skip(1).take(3).map(|p| p.id.clone()).collect();
+        }),
+        ("home-grid-one", wide, |home, window, cx| {
+            home.set_layout(Layout::Grid, window, cx);
+            home.select_only(find(home, "Harbour office"));
         }),
         ("home-grid-folder", wide, |home, window, cx| {
             let folder = home.data.folders.iter().find(|f| f.name == "Schools").map(|f| f.id.clone());

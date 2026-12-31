@@ -37,7 +37,7 @@ use crate::{
     app::Front,
     assets::icon,
     audio::{self, Sound},
-    editor::{self, InspectorEvent, Plane, Session, Workbench, WorkbenchEvent},
+    editor::{self, InspectorEvent, Plane, Session, Workbench, WorkbenchEvent, is_blank},
     ground::{Floors, FloorsEvent},
     history::{History, HistoryEvent},
     home::{Home, HomeEvent},
@@ -176,6 +176,15 @@ enum Filing {
 }
 
 pub(crate) type Leave = Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
+
+/// Whether nothing is in a project and nobody has done anything in it.
+fn untouched(session: &Session) -> bool {
+    let doc = session.document();
+    session.editor().undo_label().is_none()
+        && is_blank(doc)
+        && doc.services.is_empty()
+        && doc.people.is_empty()
+}
 
 pub struct Shell {
     pub(crate) stage: Stage,
@@ -1907,6 +1916,9 @@ impl Shell {
         };
         title(project, window, cx);
         let note = match project.read(cx).state() {
+            SaveState::Saved if untouched(design.session.read(cx)) => {
+                Some((Tone::Neutral, "Nothing to save yet".into()))
+            }
             // The editor words these two itself.
             SaveState::Saved | SaveState::Unsaved => None,
             SaveState::Saving => Some((Tone::Neutral, "Saving".into())),

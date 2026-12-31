@@ -6,7 +6,7 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use nexmap_model::{Document, Id, SpotKind, SpotThing};
+use nexmap_model::{Document, Id, LocationKind, SpotKind, SpotThing};
 use nexmap_plan::{
     colour::location_chain,
     places::{self, Names},
@@ -34,6 +34,19 @@ pub fn words<'a>(doc: &'a Document, what: &SpotThing) -> Option<&'a str> {
         SpotKind::Other(_) => None,
     };
     words.map(str::trim).filter(|w| !w.is_empty())
+}
+
+/// The room a thing is said to be in when nobody has drawn that room yet, in words.
+pub fn undrawn(doc: &Document, homes: &Homes, what: &SpotThing) -> Option<String> {
+    let name = match homes.of(what) {
+        Some(id) => {
+            let place = doc.locations.get(id.as_str()).filter(|l| l.kind == LocationKind::Room)?;
+            let is_drawn = doc.room_outlines.iter().any(|o| o.location_id.as_ref() == Some(id));
+            (!is_drawn).then(|| place.name.trim())?
+        }
+        None => words(doc, what)?,
+    };
+    Some(format!("{name} (not drawn)"))
 }
 
 /// Where each thing of a design belongs, by the place it was given or by words that name one.
@@ -107,5 +120,49 @@ pub(crate) fn take_up(doc: &mut Document, room: &Id) {
     }
     for id in devices {
         doc.devices.update(id.as_str(), |d| d.location_id = Some(room.clone()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nexmap_model::{Device, DeviceType, FloorPlan, Location, Point, RoomOutline, Spot};
+
+    use super::*;
+
+    #[test]
+    fn a_room_that_is_only_written_down_is_named_all_the_same() {
+        let mut doc = Document::new("Test");
+        doc.floor_plans.insert(FloorPlan { id: "plan".into(), ..FloorPlan::new(None, 1000., 800.) });
+        let reception = Location::new("Reception", LocationKind::Room);
+        let room = reception.id.clone();
+        doc.locations.insert(reception);
+        for (id, words, place) in
+            [("p1", Some("Copy room"), None), ("p2", None, Some(room.clone())), ("p3", None, None)]
+        {
+            let device = Device::new(DeviceType::Printer, 0., 0., "l".into());
+            doc.devices.insert(Device {
+                id: id.into(),
+                name: id.into(),
+                location: words.map(Into::into),
+                location_id: place,
+                ..device
+            });
+            doc.spots.insert(Spot::new(
+                "plan".into(),
+                SpotThing::device(id.into()),
+                Point { x: 500., y: 400. },
+            ));
+        }
+        let said = |doc: &Document, id: &str| undrawn(doc, &Homes::new(doc), &SpotThing::device(id.into()));
+        assert_eq!(said(&doc, "p1").as_deref(), Some("Copy room (not drawn)"));
+        assert_eq!(said(&doc, "p2").as_deref(), Some("Reception (not drawn)"));
+        assert_eq!(said(&doc, "p3"), None);
+        let found = |doc: &Document, typed: &str| crate::find::find(doc, typed, None)[0].about.clone();
+        assert!(found(&doc, "p1").ends_with(", Copy room (not drawn)"), "{}", found(&doc, "p1"));
+
+        // Once it is drawn somewhere, the thing does not stand in it.
+        let corners = [(0., 0.), (100., 0.), (100., 100.)].map(|(x, y)| Point { x, y }).to_vec();
+        doc.room_outlines.insert(RoomOutline::new("plan".into(), Some(room), corners));
+        assert_eq!(said(&doc, "p2"), None);
     }
 }

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use nexmap_model::{Device, Document, Id, LocationKind, Point, Rack, SpotKind, SpotThing};
 use nexmap_plan::text::{natural_cmp, type_label};
 
-use crate::{placing, plans, shape};
+use crate::{placing, plans, shape, written};
 
 /// Results that are given at most.
 pub const MOST_FOUND: usize = 200;
@@ -191,6 +191,7 @@ pub fn find(doc: &Document, typed: &str, open: Option<&Id>) -> Vec<Found> {
         by(a).cmp(&by(b)).then_with(|| natural_cmp(&a.3.name, &b.3.name))
     });
     all.truncate(MOST_FOUND);
+    let homes = written::Homes::new(doc);
     all.into_iter()
         .map(|(_, _, mut said, mut found)| {
             let floor = found.at.as_ref().and_then(|(plan, _)| names.get(plan)).cloned();
@@ -203,13 +204,18 @@ pub fn find(doc: &Document, typed: &str, open: Option<&Id>) -> Vec<Found> {
                 }
                 (Target::Room(_), Some(floor)) => said.extend(["Room".into(), floor]),
                 (Target::Room(_), None) => said.push("Room, not drawn yet".into()),
-                (Target::Thing(_), Some(floor)) => {
+                (Target::Thing(what), Some(floor)) => {
                     said.push(floor);
                     let at = found.at.as_ref();
-                    let room = at.and_then(|(plan, at)| doc.outline_at(plan, *at)?.location_id.as_ref());
-                    said.extend(
-                        room.and_then(|id| Some(doc.locations.get(id.as_str())?.name.trim().to_owned())),
-                    );
+                    let outline = at.and_then(|(plan, at)| doc.outline_at(plan, *at));
+                    let room = outline.and_then(|o| doc.locations.get(o.location_id.as_ref()?.as_str()));
+                    said.extend(room.map(|room| room.name.trim().to_owned()));
+                    if outline.is_none() {
+                        // In a rack it is the rack that is said to be somewhere.
+                        let rack = doc.devices.get(what.id.as_str()).and_then(|d| doc.rack_of(d));
+                        let stands = rack.map_or_else(|| what.clone(), |r| SpotThing::rack(r.id.clone()));
+                        said.extend(written::undrawn(doc, &homes, &stands));
+                    }
                 }
                 (Target::Thing(_), None) => said.push("Not placed yet".into()),
                 (Target::Person(_), _) => said.push("at no device yet".into()),
