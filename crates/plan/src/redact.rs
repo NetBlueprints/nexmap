@@ -339,7 +339,7 @@ pub(crate) fn copy(
             .enumerate()
             .map(|(i, p)| Interface {
                 id: ids.add(&p.id),
-                name: port_name(&p.name).unwrap_or_else(|| format!("port {}", i + 1)),
+                name: port_name(&p.name, &mut address).unwrap_or_else(|| format!("port {}", i + 1)),
                 kind: keep(&p.kind, is_medium),
                 speed: keep(&p.speed, is_speed),
                 vlan: p.vlan,
@@ -431,9 +431,9 @@ pub(crate) fn copy(
 
     for l in doc.links.iter() {
         let (Some(source), Some(target)) = (ids.get(&l.source_id), ids.get(&l.target_id)) else { continue };
-        let port = |label: &Option<String>| {
+        let mut port = |label: &Option<String>| {
             let label = label.as_deref().filter(|l| !l.trim().is_empty())?;
-            Some(port_name(label).unwrap_or_else(|| "port".into()))
+            Some(port_name(label, &mut address).unwrap_or_else(|| "port".into()))
         };
         out.links.insert(Link {
             id: ids.add(&l.id),
@@ -605,9 +605,16 @@ fn is_colour(text: &str) -> bool {
         .is_some_and(|hex| (3..=8).contains(&hex.len()) && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// Numbers of VLANs and nothing else, such as "10, 20-29". A telephone number is not one.
 fn is_vlan_list(text: &str) -> bool {
-    (1..=200).contains(&text.len())
-        && text.chars().all(|c| c.is_ascii_digit() || c.is_whitespace() || matches!(c, ',' | ';' | '-'))
+    let number = |n: &str| {
+        is_digits(n, 4) && !n.starts_with('0') && n.parse::<u16>().is_ok_and(|n| (1..=4094).contains(&n))
+    };
+    let entry = |entry: &str| match entry.split_once('-') {
+        Some((from, to)) => number(from.trim()) && number(to.trim()),
+        None => number(entry.trim()),
+    };
+    text.len() <= 200 && text.split([',', ';']).all(entry)
 }
 
 fn is_digits(text: &str, most: usize) -> bool {
@@ -678,8 +685,9 @@ fn is_speed(text: &str) -> bool {
         })
 }
 
-/// A port name that describes hardware ("Gi1/0/24"), not a place or a customer.
-fn port_name(text: &str) -> Option<String> {
+/// A port name that describes hardware ("Gi1/0/24"), not a place or a customer. An address in its
+/// place, also after a word as in "lan 10.0.0.1", becomes what it is elsewhere in the copy.
+fn port_name(text: &str, address: impl FnOnce(&Option<String>) -> Option<String>) -> Option<String> {
     // Longest first where one starts another.
     const WORDS: &str = "twentyfivegige tengigabitethernet fortygigabitethernet gigabitethernet fastethernet \
         hundredgige port-channel management loopback ethernet sfpplus tengige console bridge outlet combo ether \
@@ -687,13 +695,30 @@ fn port_name(text: &str) -> Option<String> {
         xe fo hu et en em fa fe ma lo po ae in out p f r";
     let name = text.trim();
     let lower = name.to_ascii_lowercase();
-    let numbered = |rest: &str| {
-        let rest = rest.strip_prefix([' ', '-', '_']).unwrap_or(rest);
-        rest.is_empty()
-            || (rest.len() <= 24 && rest.split(['/', '.', ':', 's', 'f']).all(|n| is_digits(n, 4)))
+    fn number(rest: &str) -> &str {
+        rest.strip_prefix([' ', '-', '_']).unwrap_or(rest)
+    }
+    // What may be a number: all of it, or what comes after a word.
+    let numbers = || {
+        let after = WORDS.split_whitespace().filter_map(|word| lower.strip_prefix(word));
+        [lower.as_str()].into_iter().chain(after).map(number)
     };
-    let fits = numbered(&lower)
-        || WORDS.split_whitespace().any(|word| lower.strip_prefix(word).is_some_and(numbered));
+    let is_address = |t: &&str| parse_ip(t).is_some() || parse_ip_with_prefix(t).is_some();
+    if let Some(own) = numbers().find(is_address) {
+        let word = &name[..name.len() - own.len()];
+        return address(&Some(own.to_owned())).map(|new| format!("{word}{new}"));
+    }
+    // Slots and ports are short. More dots or colons than one make part of an address.
+    let slots = |n: &str| {
+        let seldom = ['.', ':', 's', 'f'].iter().all(|mark| n.matches(*mark).count() < 2);
+        let parts: Vec<&str> = n.split('/').collect();
+        let (last, before) = parts.split_last().unwrap_or((&"", &[]));
+        seldom
+            && before.len() < 4
+            && before.iter().all(|n| is_digits(n, 3))
+            && last.split(['.', ':', 's', 'f']).all(|n| is_digits(n, 4))
+    };
+    let fits = numbers().any(|n| n.is_empty() || slots(n));
     (fits && !name.is_empty()).then(|| name.to_owned())
 }
 
@@ -1031,21 +1056,95 @@ mod tests {
         assert!(!short.ends_with(":25/64") && !short.ends_with("::/64"), "{short}");
     }
 
+    /// People write addresses where the name of a port belongs, and numbers where a VLAN does.
+    #[test]
+    fn an_address_as_the_name_of_a_port_is_replaced() {
+        let ends = |text: &str| {
+            let mut doc = secret();
+            let id = doc.devices.at(0).unwrap().id.clone();
+            doc.devices.update(id.as_str(), |d| {
+                d.interfaces[0].name = text.into();
+                d.interfaces[1].ip = Some("10.20.30.4/24".into());
+            });
+            let id = doc.links.at(0).unwrap().id.clone();
+            doc.links.update(id.as_str(), |l| {
+                (l.source_interface, l.target_interface) = (Some(text.into()), Some(text.into()));
+                (l.vlan, l.native_vlan) = (Some("0201 555 0123".into()), Some("5550123".into()));
+            });
+            let copy = redact(&doc, RedactOptions::default()).document;
+            let (device, link) = (copy.devices.at(0).unwrap(), copy.links.at(0).unwrap());
+            assert_eq!((&link.vlan, &link.native_vlan), (&None, &None));
+            let names = [&link.source_interface, &link.target_interface].map(|n| n.clone().unwrap());
+            let own = device.interfaces[1].ip.clone().unwrap();
+            ([vec![device.interfaces[0].name.clone()], names.into()].concat(), own)
+        };
+        // It is the same one as everywhere else, so what belongs together still does.
+        for word in ["", "lan ", "WAN-", "Gi"] {
+            let (names, own) = ends(&format!("{word}10.20.30.4/24"));
+            assert!(names.iter().all(|n| *n == format!("{word}{own}")), "{names:?} {own}");
+            let (names, own) = ends(&format!("{word}10.20.30.4"));
+            let own = own.strip_suffix("/24").unwrap();
+            assert!(names.iter().all(|n| *n == format!("{word}{own}")), "{names:?} {own}");
+        }
+        for text in ["fd12:3456:789a::1", "lan fd12:3456:789a:1:2:3:4:5/64", "wan 198.51.100.7/29"] {
+            let (names, _) = ends(text);
+            let word = &text[..text.find(' ').map_or(0, |at| at + 1)];
+            let new = |n: &String| {
+                n.strip_prefix(word).is_some_and(|n| n != &text[word.len()..] && parse_host(n).is_some())
+            };
+            assert!(names.iter().all(new), "{names:?}");
+        }
+        for text in [
+            "00:11:22:33:44:55",
+            "lan 00:11:22:33:44:55",
+            "00-11-22-33-44-55",
+            "0011.2233.4455",
+            "001122334455",
+            "eth0 10.20.30.4",
+            "10.20.30.4:443",
+            "10.20.30",
+            "0201/5550/123",
+        ] {
+            let (names, _) = ends(text);
+            assert_eq!(names, ["port 1", "port", "port"], "{text}");
+        }
+    }
+
     #[test]
     fn only_words_about_hardware_are_kept() {
-        for name in
-            ["Gi1/0/24", "ge-0/0/0", "ether1", "Port-Channel 3", "24", "enp3s0", "eth0.100", "WAN", "SFP+ 2"]
-        {
-            assert_eq!(port_name(name).as_deref(), Some(name));
+        for name in [
+            "Gi1/0/24",
+            "Gi1/0/1.100",
+            "Te1/1/1",
+            "1/0/24",
+            "xe-0/0/1:0.4094",
+            "enp129s0f1",
+            "Vlan1000",
+            "ge-0/0/0",
+            "ether1",
+            "Port-Channel 3",
+            "24",
+            "enp3s0",
+            "eth0.100",
+            "WAN",
+            "SFP+ 2",
+        ] {
+            assert_eq!(port_name(name, Clone::clone).as_deref(), Some(name));
         }
         for name in ["uplink to bank", "Gi1/0/24 ACME", "port-leeds", "", "p12345", "room 4b"] {
-            assert_eq!(port_name(name), None, "{name}");
+            assert_eq!(port_name(name, Clone::clone), None, "{name}");
         }
         for speed in ["10G", "2.5 Gbps", "1000BASE-T", "10GBASE-SR", "4x25G", "100 Mbit/s", "1 Gb/s"] {
             assert!(is_speed(speed), "{speed}");
         }
         for speed in ["", "fast", "10 for ACME", "10GBASE-ACME", "G", "10acme"] {
             assert!(!is_speed(speed), "{speed}");
+        }
+        for vlans in ["10", "10, 20-29; 4094"] {
+            assert!(is_vlan_list(vlans), "{vlans}");
+        }
+        for not in ["", "0", "4095", "010", "-", "10-20-30", "555 0123"] {
+            assert!(!is_vlan_list(not), "{not}");
         }
         assert!(is_medium("Fibre") && is_medium("cat6a") && !is_medium("lc sc") && !is_medium("leeds"));
         assert!(is_channel("Po1") && is_channel("port-channel 12") && !is_channel("po acme"));

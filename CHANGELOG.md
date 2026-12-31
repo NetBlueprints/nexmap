@@ -103,6 +103,8 @@ And this is new:
 
 ### Fixed
 
+- **A safe copy replaces an address that is the name of a port too**, or that stands at the end of a cable, such as
+  "lan 10.0.0.1". A hardware address there goes, and so does anything in the VLAN field of a cable that is no list of VLANs.
 - **Cable lengths go by where the port is.** They were taken from the lowest unit of each device, so a cord to the top of a
   tall power strip came out far too short, and one to the outlet beside it too long. The way is now measured from port to
   port, as the cable is drawn in 3D, plus slack, so the length of a new cable can differ from that of one like it that you
