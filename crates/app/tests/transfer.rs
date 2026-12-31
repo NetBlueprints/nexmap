@@ -655,9 +655,10 @@ fn a_safe_copy_holds_no_name_or_address_of_the_original(cx: &mut TestAppContext)
 fn a_safe_copy_lists_words_about_gear_that_nobody_knows(cx: &mut TestAppContext) {
     let mut design = office();
     let ids: Vec<_> = design.devices.ids().take(3).cloned().collect();
+    // No id that is drawn at random can have such a letter.
     for (id, (vendor, model)) in ids.iter().zip([
         ("Dell", "PowerEdge R750"),
-        ("Synology", "DS920+ (Anna)"),
+        ("Synology", "DS920+ (Zoë)"),
         ("Quarry IT", "Box 10.1.2.3"),
     ]) {
         design
@@ -680,13 +681,13 @@ fn a_safe_copy_lists_words_about_gear_that_nobody_knows(cx: &mut TestAppContext)
     assert!(cx.debug_bounds("unknown-gear").is_some() && cx.debug_bounds("export-hidden-gear").is_some());
     let first = save(&bench, cx, "First.nexmap");
     assert!(first.contains("PowerEdge R750") && first.contains("Synology") && first.contains("a model"));
-    assert!(!first.contains("Anna") && !first.contains("Quarry") && !first.contains("10.1.2.3"));
+    assert!(!first.contains("Zoë") && !first.contains("Quarry") && !first.contains("10.1.2.3"));
 
     // In the order of the letters: the box, the one with a name, the maker.
     bench.choose(cx, Kind::SafeCopy);
     button(cx, "keep-word-1");
     let one = save(&bench, cx, "One.nexmap");
-    assert!(one.contains("DS920+ (Anna)") && !one.contains("Quarry") && !one.contains("10.1.2.3"));
+    assert!(one.contains("DS920+ (Zoë)") && !one.contains("Quarry") && !one.contains("10.1.2.3"));
     let view = bench.choose(cx, Kind::SafeCopy);
     button(cx, "keep-words");
     view.read_with(cx, |v, _| assert_eq!(v.choices().keep_words.len(), 3));

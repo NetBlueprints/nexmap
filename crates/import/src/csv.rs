@@ -2018,7 +2018,9 @@ mod tests {
             let mut after = document.clone();
             preview.apply(&mut after);
             let d = after.devices.iter().next().unwrap();
-            assert!(!format!("{d:?}").contains("7788"), "{text}");
+            // Its ids are drawn at random.
+            let said = [&d.id, &d.layer_id].iter().fold(format!("{d:?}"), |s, id| s.replace(id.as_str(), ""));
+            assert!(!said.contains("7788"), "{text}");
             assert!(!d.owner.as_deref().unwrap_or_default().contains("svc"), "{text}");
             assert!(d.owner.as_deref().is_none_or(|owner| owner == "Kim"), "{text}");
         }

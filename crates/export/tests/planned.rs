@@ -126,6 +126,22 @@ fn without_data(text: &str) -> String {
     })
 }
 
+/// Without the ids, as those that are drawn at random can spell "NaN" by chance.
+fn without_ids(text: &str, document: &Document) -> String {
+    fn read(value: &serde_json::Value, ids: &mut Vec<String>) {
+        if let Some(fields) = value.as_object() {
+            ids.extend(fields.get("id").and_then(|id| id.as_str()).map(str::to_owned));
+            fields.values().for_each(|own| read(own, ids));
+        }
+        value.as_array().into_iter().flatten().for_each(|own| read(own, ids));
+    }
+    let mut ids = Vec::new();
+    read(&serde_json::to_value(document).unwrap(), &mut ids);
+    // The others are words that somebody chose.
+    let drawn = ids.iter().filter(|id| id.len() == Id::new().as_str().len());
+    drawn.fold(text.to_owned(), |text, id| text.replace(id.as_str(), "id"))
+}
+
 /// Every number in a text that is said to be a time, as minutes.
 fn times(text: &str) -> Vec<(f64, String)> {
     let mut out = Vec::new();
@@ -208,7 +224,8 @@ fn no_time_that_nobody_knows_is_ever_told_as_a_number() {
             }
             assert!(Weights::new(&design, &Default::default()).is_some());
             let mut add = |name: &str, export: Export| {
-                texts.push((name.to_owned(), without_data(&String::from_utf8_lossy(&export.bytes))));
+                let text = without_data(&String::from_utf8_lossy(&export.bytes));
+                texts.push((name.to_owned(), without_ids(&text, &document)));
             };
             let diagram = DiagramOptions::default();
             add("documentation.md", document::markdown(&document, Stamp::from("2026-01-02")));
