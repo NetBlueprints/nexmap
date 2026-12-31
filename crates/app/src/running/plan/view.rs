@@ -531,7 +531,10 @@ impl Plan {
         match self.weights.all.first() {
             Some(own) => self.ask(own.thing, cx),
             None => {
-                let words = "Nothing here hangs on anything yet. Say what runs where first.";
+                let words = match self.design.planned_words() {
+                    None => "Nothing here hangs on anything yet. Say what runs where first.".to_owned(),
+                    Some(planned) => format!("Nothing else stops with any one of these. {planned}"),
+                };
                 self.say(words, Tone::Info, cx)
             }
         }

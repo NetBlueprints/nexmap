@@ -827,10 +827,18 @@ pub fn small_parts(document: &Document, covers: impl Fn(&Device) -> bool) -> Sma
             continue;
         }
         let length = cable.length_ft.filter(|l| l.is_finite() && *l > 0.).map(f64::to_bits);
-        *stock.entry((facts.family(), facts.words_in_list(), length)).or_default() += 1;
+        let name = if facts.family() == Family::Power { cord_words(&facts) } else { facts.words_in_list() };
+        *stock.entry((facts.family(), name, length)).or_default() += 1;
     }
     out.cables = in_lines(stock, false);
     out
+}
+
+/// "Power cord, C14 to C13", or that its plugs are not known.
+fn cord_words(facts: &Facts) -> String {
+    let words = facts.words();
+    let is_told = words != fit::cable::name(&CableKind::Power);
+    if is_told { words } else { format!("{words}, plugs not known") }
 }
 
 type Stock = BTreeMap<(Family, String, Option<u64>), usize>;
@@ -869,8 +877,14 @@ pub fn planned_cords(document: &Document, scope: Scope, unit: LengthUnit) -> Vec
             });
             let length = ends.as_ref().and_then(|(a, b)| lengths.between(a, b)).map(f64::to_bits);
             let as_drawn = ends.and_then(|(a, b)| facts(document, &RackCable::new(a, b, "")));
-            let name = as_drawn.filter(|f| f.family() == Family::Power).map(|f| f.words());
-            let name = name.unwrap_or_else(|| fit::cable::name(&CableKind::Power).to_owned());
+            let name = as_drawn.filter(|f| f.family() == Family::Power).map(|f| cord_words(&f));
+            let name = name.unwrap_or_else(|| {
+                let why = match power.has_strip(cord.feed) {
+                    true => "no free outlet".to_owned(),
+                    false => format!("no strip on feed {}", cord.feed),
+                };
+                format!("{}, plug and length not known: {why}", fit::cable::name(&CableKind::Power))
+            });
             *stock.entry((Family::Power, name, length)).or_default() += 1;
         }
     }

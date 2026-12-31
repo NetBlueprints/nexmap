@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use crate::{
     falls::{Course, Falls},
     lasts::SOMETIME,
-    net::{Doubt, Kind, Net, Root, State, Status, Upset, World},
+    net::{Doubt, Granted, Kind, Net, Root, State, Status, Upset, World},
 };
 
 /// What becomes of one thing.
@@ -61,6 +61,8 @@ pub struct Outcome {
     pub is_way_out: bool,
     /// What was asked about.
     pub asked: HashSet<usize>,
+    /// What the answer takes for granted.
+    pub granted: Granted,
 }
 
 /// How it goes in one world.
@@ -82,6 +84,7 @@ struct Run {
     away: Vec<usize>,
     course: Course,
     strays: (HashSet<usize>, bool),
+    granted: Granted,
 }
 
 fn run(net: &Net, upset: &Upset) -> Run {
@@ -103,6 +106,7 @@ fn run(net: &Net, upset: &Upset) -> Run {
         away: Vec::new(),
         course: Course { world: upset.world, moments: Vec::new() },
         strays: (HashSet::new(), false),
+        granted: Granted::default(),
     };
     let held = |n: usize| if let Kind::Ups { watt_hours } = net.nodes[n].kind { watt_hours } else { None };
     let mut left: Vec<f32> = (0..count).map(|n| held(n).unwrap_or(0.)).collect();
@@ -140,6 +144,7 @@ fn run(net: &Net, upset: &Upset) -> Run {
                 out.away = net.away(&state, &moment, &upset);
             }
         }
+        out.granted.extend(reach.granted());
         let fallen = reach.fallen();
         if !fallen.is_empty() {
             out.course.moments.push((round, now, fallen));
@@ -284,6 +289,8 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
     };
     let cut = (0..net.nodes.len()).map(cut).collect();
     let rest = in_use.iter().flat_map(|run| run.rest.iter().copied()).collect();
+    let mut granted = Granted::default();
+    in_use.iter_mut().for_each(|run| granted.extend(std::mem::take(&mut run.granted)));
     let courses: Vec<Course> = in_use.iter_mut().map(|run| std::mem::take(&mut run.course)).collect();
     let is_stray = |n: &usize| in_use.iter().all(|run| run.strays.0.contains(n));
     let mut strays: Vec<usize> = in_use[0].strays.0.iter().copied().filter(is_stray).collect();
@@ -306,6 +313,7 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
         strays,
         is_way_out: usual.strays.1,
         asked: upset.broken.clone(),
+        granted,
     }
 }
 

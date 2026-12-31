@@ -514,3 +514,26 @@ fn what_is_fed_over_its_network_cable_goes_with_the_switch() {
     let net = Net::new(&made.0);
     assert!(stops(&net, &["Switch"]).contains(&"Radio".to_owned()));
 }
+
+/// Of a UPS nobody knows how long it lasts, and it may be the first to be empty.
+#[test]
+fn a_time_that_nobody_knows_is_never_a_number() {
+    use nexmap_running::plan::{Ask, Design, Key, advice};
+    let said = |sizes: [f64; 2]| {
+        let mut m = Made::new();
+        for (i, wh) in sizes.into_iter().enumerate() {
+            let ups = m.ups(&format!("ups-0{}", i + 1), wh);
+            let host = m.device(DeviceType::Server, &format!("Host {i}"), 200.);
+            m.plug(&host, &ups);
+            m.service(&format!("Service {i}"), &[&Target::device(host)], &[]);
+        }
+        let design = Design::new(&m.0);
+        advice(&design, &Ask::new(&design, &[Key::Mains]).unwrap()).unwrap()
+    };
+    let end = "That is the time to shut things down in good order.";
+    let first = said([400., 900.]);
+    assert!(first.starts_with("The first battery is empty after ") && first.ends_with(end), "{first}");
+    let hours = first.strip_prefix("The first battery is").unwrap().strip_suffix(end).unwrap();
+    assert_eq!(said([400., 0.]), format!("ups-01 is{hours}How long ups-02 lasts is not known. {end}"));
+    assert_eq!(said([0., 0.]), "How long ups-01 and ups-02 last is not known.");
+}

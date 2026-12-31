@@ -30,7 +30,7 @@ A picture for a document, chat or slide.
 | **Weak points** | Marks single points of failure |
 | **Size** | 1 to 4 times, for PNG and JPG |
 
-Things on hidden layers are left out of every drawing. If there are some, the window says how many, and **Things on hidden layers** puts them in. A picture is at most 16,384 pixels on a side. If you ask for more, NexMap makes it smaller and says so.
+Things on hidden layers are left out of every drawing. If there are some, the window says how many, and **Things on hidden layers** puts them in. The [Sheet](sheet.md) and Lifelines go by everything there is, so devices on hidden layers are in them too, and the window says how many. A picture is at most 16,384 pixels on a side. If you ask for more, NexMap makes it smaller and says so.
 
 #### Addresses on a drawing
 
@@ -124,7 +124,7 @@ For the person at the rack: the drawing of each rack, room by room if you use [r
 
 ### Lines that look like passwords
 
-If your design holds lines that look like passwords, the export window says how many, and where, and can show all of them. **Keep them in this export** is off for the interactive page, the documentation, the lists for a spreadsheet, the safe copy and every file of the handoff package. It is on for the rest. Your project stays as it is. What you write in the export window itself, such as what to do if something goes wrong, is looked at while you type, and everything once more before a file is written. If that finds something new, NexMap shows it first and says beside the buttons that nothing is saved yet. Look at it, then save again. It looks as closely as for an import, so an ordinary line may be among them. If the project has a password of its own, the project file in a package goes along whole, with those lines in it. NexMap [cannot recognise every one](privacy.md#passwords-in-a-design), so look a page over before you share it.
+If your design holds lines that look like passwords, the export window says how many, and where, and can show all of them. They are left out of the file, whatever you export, unless you switch **Keep them in this export** on. Your project stays as it is. What somebody noted about a device is not in a picture, a parts list or on labels, so the window does not speak of it there. What you write in the export window itself, such as what to do if something goes wrong, is looked at while you type, and everything once more before a file is written. If that finds something new, NexMap shows it first and says beside the buttons that nothing is saved yet. Look at it, then save again. It looks as closely as for an import, so an ordinary line may be among them. If the project has a password of its own, the project file in a package goes along whole, with those lines in it. NexMap [cannot recognise every one](privacy.md#passwords-in-a-design), so look a page over before you share it.
 
 ### Lists for a spreadsheet
 

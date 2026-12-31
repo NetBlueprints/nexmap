@@ -637,7 +637,7 @@ fn nothing_new(choices: Choices) {
         keep_floors: _,
         keep_floor_pictures: _,
         configs: _,
-        leave_secrets: _,
+        keep_secrets: _,
         // Tested by itself below, as each kind of label has its own.
         label: _,
         // Puts names back that the drawing does not have. The window says so.
@@ -845,7 +845,7 @@ fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
             full.said.iter().filter(|(_, of)| is_own(of)).map(|(word, _)| word.clone()).collect()
         }
         Switch::Secrets => {
-            c.leave_secrets = Some(true);
+            c.keep_secrets = false;
             words(&["hunter2hunter"])
         }
     }
@@ -855,7 +855,7 @@ fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
 fn before(switch: Switch, on: &Choices) -> Choices {
     let mut c = on.clone();
     match switch {
-        Switch::Secrets => c.leave_secrets = Some(false),
+        Switch::Secrets => c.keep_secrets = true,
         Switch::Floors => c.keep_floors = true,
         Switch::FloorPictures => (c.keep_floors, c.keep_floor_pictures) = (true, true),
         _ => {}

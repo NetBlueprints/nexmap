@@ -69,6 +69,9 @@ pub fn short(minutes: f32) -> String {
 
 /// "13 minutes", "1 minute" and "1.5 hours"
 pub fn long(minutes: f32) -> String {
+    if minutes >= SOMETIME {
+        return "a time that is not known".into();
+    }
     match (hours(minutes), whole(minutes)) {
         (Some(hours), _) => format!("{hours} hours"),
         (_, 1) => "1 minute".into(),
@@ -92,5 +95,11 @@ mod tests {
         for (minutes, a, b) in said {
             assert_eq!((short(minutes).as_str(), long(minutes).as_str()), (a, b));
         }
+        // What stands for a time that nobody knows is never a number of hours.
+        assert_eq!(
+            (short(SOMETIME).as_str(), after(SOMETIME).as_str()),
+            ("later", "when the battery is empty")
+        );
+        assert_eq!(long(SOMETIME), "a time that is not known");
     }
 }

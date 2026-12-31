@@ -52,4 +52,8 @@ NexMap says that something stops only if that is certain. If the answer hangs on
 
 A button beside each leads to the place where you fill it in. What a device draws is under **Watts it draws** when you choose it. If only the size of a battery or what hangs on it is missing, NexMap still says what stops, and that nobody knows when.
 
-What is only planned is never told as newly affected: a line of its own says how many planned services would stop too.
+## What is only planned
+
+What is planned keeps nothing going: a spare that you have not bought yet cannot step in. It is not told as affected either. NexMap says how many planned devices are not counted, and how many planned services would stop too.
+
+A design for a new site is planned as a whole. As long as no device of yours is in use, NexMap answers for the finished job, and says so: *No device here is in use yet. This is how it will be once all that is planned is built.* The provider and its line are not devices of yours. Set the first device to **Active**, and the rule above holds. The [sheet](sheet.md), Rooms and everything you print go by the same rule.

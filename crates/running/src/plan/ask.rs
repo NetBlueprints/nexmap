@@ -13,8 +13,8 @@ use nexmap_model::DeviceType;
 use super::design::{Design, Is, Key};
 use crate::{
     falls::Falls,
-    lasts::{SOMETIME, after},
-    net::{Doubt, Root, Status, Upset},
+    lasts::{Lasts, SOMETIME, after, long},
+    net::{Doubt, Planned, Root, Status, Upset},
     what_if::{Fate, Outcome, what_if},
 };
 
@@ -106,6 +106,8 @@ pub struct Ask {
     pub tripped: Vec<usize>,
     /// Services that go on in another place than usual, and what that is.
     pub moved: Vec<(usize, usize)>,
+    /// What the answer takes for granted, a sentence each.
+    pub granted: Vec<String>,
 }
 
 /// Something that is not written down, in words, and where to write it.
@@ -229,6 +231,7 @@ impl Ask {
             alone: Vec::new(),
             perhaps: Vec::new(),
             away: Vec::new(),
+            granted: outcome.granted.words(&design.net),
         };
         ask.add_cut(design, &outcome);
         Some(ask)
@@ -368,7 +371,8 @@ impl Ask {
             falls => said.extend(falls.map(|falls| format!(" {falls}"))),
         }
         let more = [self.way_words(), self.no_line_words(design), open, design.missing()];
-        more.into_iter().flatten().for_each(|words| said += &format!(" {words}"));
+        let more = more.into_iter().flatten().chain(self.granted.iter().cloned());
+        more.for_each(|words| said += &format!(" {words}"));
         said
     }
 
@@ -600,6 +604,8 @@ impl Ask {
             1 => out.push("One service that is only planned would stop too.".into()),
             n => out.push(format!("{n} services that are only planned would stop too.")),
         }
+        // That nothing hangs on what is asked about can be because of these.
+        out.extend(design.net.planned.words().filter(|_| design.net.planned != Planned::All));
         // Whatever they need, nobody has said, so they are among those that go on.
         let is_bare = |i: &usize| {
             let own = &design.things[*i];
@@ -650,6 +656,7 @@ impl Ask {
             && self.away.is_empty()
             && self.strays.is_empty()
             && self.falls.is_none()
+            && self.granted.is_empty()
             && !(0..design.things.len()).any(|i| !self.is_broken(i) && self.end(i).is_finite())
     }
 
@@ -1032,6 +1039,43 @@ impl Weights {
     }
 }
 
+/// When the first battery is empty, as far as anybody can know. One of which that is not known may be
+/// empty before it, and none of them is the first then.
+fn first_empty(design: &Design, ask: &Ask) -> Option<String> {
+    let name = |ups: &usize| design.things[*ups].name.to_string();
+    type Empty<'a> = Vec<&'a (usize, f32)>;
+    let (known, open): (Empty, Empty) = ask.batteries.iter().partition(|b| b.1 < SOMETIME);
+    let first = known.into_iter().min_by(|a, b| a.1.total_cmp(&b.1));
+    let mut said = match first {
+        None if open.is_empty() => return None,
+        None => Vec::new(),
+        Some((_, minutes)) if open.is_empty() => {
+            vec![format!("The first battery is empty after {}.", long(*minutes))]
+        }
+        Some((ups, minutes)) => vec![format!("{} is empty after {}.", name(ups), long(*minutes))],
+    };
+    let mut unknown: Vec<String> = Vec::new();
+    for (ups, _) in open {
+        match design.lasts(*ups) {
+            Some(Lasts::AtMost(minutes)) => {
+                said.push(format!("{} is empty after {} at most.", name(ups), long(minutes)))
+            }
+            _ => unknown.push(name(ups)),
+        }
+    }
+    said.truncate(3);
+    let is_known = !said.is_empty();
+    match unknown.as_slice() {
+        [] => {}
+        [one] => said.push(format!("How long {one} lasts is not known.")),
+        all => said.push(format!("How long {} last is not known.", listed(all, 3))),
+    }
+    if is_known {
+        said.push("That is the time to shut things down in good order.".into());
+    }
+    Some(said.join(" "))
+}
+
 /// What would help, in one or two sentences. Nothing when little hangs on it.
 pub fn advice(design: &Design, ask: &Ask) -> Option<String> {
     let [broken] = ask.at.as_slice() else { return None };
@@ -1059,23 +1103,19 @@ pub fn advice(design: &Design, ask: &Ask) -> Option<String> {
             let bare = design.things.iter().enumerate().find(|(i, t)| {
                 matches!(t.is, Is::Machine(_)) && !design.children(*i).is_empty() && ask.end(*i) == 0.
             });
-            match (bare, ask.batteries.iter().map(|b| b.1).reduce(f32::min)) {
-                (Some((_, machine)), _) => format!(
+            match bare {
+                Some((_, machine)) => format!(
                     "{} is not on a battery. A UPS under it would keep what runs there going for a while.",
                     machine.name
                 ),
-                (None, Some(minutes)) => format!(
-                    "The first battery is empty after {}. That is the time to shut things down in good order.",
-                    crate::lasts::long(minutes)
-                ),
-                (None, None) => return None,
+                None => first_empty(design, ask)?,
             }
         }
         Is::Power(Some(_)) | Is::Strip(_) => {
             format!("Everything here hangs on {name}. A second supply for the busiest machine would keep it going.")
         }
         Is::Line => match design.count(|i| *i == Is::Line) {
-            1 => "There is one line. A second one of another kind, such as a mobile line, would keep what needs the internet going.".into(),
+            1 if design.net.granted().ways.is_empty() => "There is one line. A second one of another kind, such as a mobile line, would keep what needs the internet going.".into(),
             _ => return None,
         },
         Is::Machine(_) | Is::Host => match heaviest() {

@@ -16,7 +16,7 @@ use nexmap_model::{
 };
 use nexmap_running::{
     lasts::SOMETIME,
-    net::Doubt,
+    net::{Doubt, Planned},
     plan::{self, Ask, Carries, Is, Key, Need, Way, advice},
 };
 use nexmap_services::{Group, find};
@@ -2071,7 +2071,9 @@ impl Plan {
             .border_b_1()
             .border_color(border)
             .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(name))
-            .child(div().text_sm().text_color(muted).child(words));
+            .child(div().text_sm().text_color(muted).child(words))
+            .children(self.design.planned_words().map(|words| Self::quiet(words, cx).pt_1()))
+            .children(self.design.granted_words().map(|words| Self::quiet(words, cx).pt_1()));
         let heavy: Vec<Carries> = self
             .weights
             .all
@@ -2450,7 +2452,10 @@ impl Plan {
         }
         let parts = self.parts(ask, window, cx);
         let unsaid = self.unsaid(ask, window, cx);
-        let notes = ask.notes(&design);
+        let mut notes = ask.notes(&design);
+        if design.net.planned == Planned::All {
+            notes.extend(design.planned_words());
+        }
         let said = ask.sentence(&design);
         let who = match noticing {
             _ if people.is_empty() => "Nobody in this design uses anything yet.".to_owned(),

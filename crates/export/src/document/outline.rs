@@ -29,6 +29,7 @@ use nexmap_rack::{
     schedules::Scope,
     trace::Wiring,
 };
+use nexmap_running::net::Planned;
 
 use crate::{
     Stamp,
@@ -330,12 +331,16 @@ fn health(document: &Document, points: &[nexmap_engine::health::SinglePoint]) ->
                 vec![
                     device.map_or_else(|| p.device.to_string(), |d| display_name(d).to_owned()),
                     device.map_or("", |d| kind_label(d)).to_owned(),
-                    p.isolates.to_string(),
+                    match p.theirs {
+                        0 => p.isolates.to_string(),
+                        n => format!("{}, and {n} more at a provider", p.isolates),
+                    },
                 ]
             })
             .collect();
         section.table = Table::new(&["Device", "Type", "Devices cut off"], rows);
     }
+    section.bullets.extend(health.granted);
     Some(section)
 }
 
@@ -488,7 +493,11 @@ fn running(document: &Document) -> Option<Section> {
             ..Section::new("After a power cut")
         });
     }
-    let (mut heavy, more) = services::heaviest(document, 10);
+    let (mut heavy, more, planned, granted) = services::heaviest(document, 10);
+    // Where nothing in use hangs on anything, that is said if something planned would.
+    if let (true, Planned::Some(_), Some(words)) = (heavy.is_empty(), planned, planned.words()) {
+        section.sections.push(Section { intro: words, ..Section::new("What stops the most") });
+    }
     if !heavy.is_empty() {
         let intro =
             "What takes the most others with it when it stops, by services, then devices, then people.";
@@ -497,6 +506,8 @@ fn running(document: &Document) -> Option<Section> {
             1 => format!("{intro} One more takes others with it."),
             n => format!("{intro} {n} more take others with them."),
         };
+        let beside = planned.words().into_iter().chain(granted);
+        let intro = beside.fold(intro, |intro, words| format!("{intro} {words}"));
         let mut titles = vec![
             "If this stops",
             "Services that stop too",

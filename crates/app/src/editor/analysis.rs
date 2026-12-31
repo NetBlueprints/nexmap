@@ -176,6 +176,7 @@ impl Analysis {
                 conflicting_links: Vec::new(),
                 segments: 0,
                 scan_derived: false,
+                granted: Vec::new(),
             }),
             soundness: Soundness::default(),
             no_power: Rc::default(),

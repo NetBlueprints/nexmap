@@ -3,7 +3,11 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use nexmap_engine::{analyze_health, health::exits, topology::display_name};
+use nexmap_engine::{
+    analyze_health,
+    health::{exits, is_at_provider, is_outside},
+    topology::display_name,
+};
 use nexmap_model::{Device, DeviceType, Id};
 use nexmap_plan::{
     blast::{StressTest, Target},
@@ -339,6 +343,18 @@ pub(crate) fn advice(sums: &Sums, scope: Scope, lines: Vec<Line>) -> Advice {
             "All of it still hangs on {}. A second provider is a contract and nothing to draw, so it is not in the list.",
             display_name(provider)
         ));
+        // A modem in the middle of the network takes others with it by itself.
+        let boxes = only_providers(sums).into_iter().skip(1);
+        let hand_off = |d: &&Device| !is_outside(&d.device_type) && !is_at_provider(&d.device_type);
+        if let Some(own) = boxes.filter(hand_off).find(|_| weak_points(sums).is_empty()) {
+            let lost = sums.at(&own.id).map_or(0, |i| sums.base.devices[i].devices);
+            notes.push(format!(
+                "{} still {} on {}, and a second one of those needs a line of its own.",
+                plural(lost, "device"),
+                if lost == 1 { "hangs" } else { "hang" },
+                display_name(own)
+            ));
+        }
     }
     power_notes(sums, false, false, &mut notes);
     Advice { lines, notes }

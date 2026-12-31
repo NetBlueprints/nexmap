@@ -15,6 +15,8 @@ pub struct Found {
     pub field: String,
     /// The text has several lines.
     pub is_long: bool,
+    /// It is in what somebody noted about a thing, and not in a name or in what is drawn.
+    pub is_note: bool,
     pub secret: Secret,
 }
 
@@ -29,7 +31,7 @@ pub struct Place {
 impl fmt::Display for Place {
     /// "NAS, notes, line 2: password: …"
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Found { field, is_long, secret } = &self.found;
+        let Found { field, is_long, secret, .. } = &self.found;
         write!(f, "{}, {field}", self.of)?;
         if *is_long {
             write!(f, ", line {}", secret.line + 1)?;
@@ -154,6 +156,7 @@ fn look(value: &mut Value, care: Care, mut keep: impl FnMut(Found) -> bool) {
     visit(value, ("", ""), &mut |(of, name), parts, whole| {
         let field = if of.is_empty() { called(name) } else { format!("{of}, {}", called(name)) };
         let is_long = whole.trim_end().contains('\n');
+        let is_note = matches!(name, "notes" | "descriptionHtml" | "description");
         let mut found = secrets(whole, care);
         // Something newer may keep it under a name of its own.
         if found.is_empty() && is_kept_here && of.is_empty() && is_free(name) && names::is_odd(whole) {
@@ -168,7 +171,7 @@ fn look(value: &mut Value, care: Care, mut keep: impl FnMut(Found) -> bool) {
         if found.is_empty() {
             return;
         }
-        found.retain(|own| !keep(Found { field: field.clone(), is_long, secret: own.clone() }));
+        found.retain(|own| !keep(Found { field: field.clone(), is_long, is_note, secret: own.clone() }));
         if found.is_empty() {
             return;
         }

@@ -1,6 +1,9 @@
 //! How long a cable has to be, from where its two ports are.
 
-use std::cell::{OnceCell, RefCell};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashSet,
+};
 
 use nexmap_engine::LengthUnit;
 use nexmap_model::{Document, Id, Point, PortRef};
@@ -252,6 +255,68 @@ pub fn fill_lengths(document: &mut Document, unit: LengthUnit) -> usize {
         document.rack_cables.update(id.as_str(), |c| c.estimate(Some(*feet)));
     }
     found.len()
+}
+
+/// What became of the lengths of cables whose ports are drawn in another place now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Anew {
+    /// They were estimated, and are now estimated from the new place.
+    pub anew: usize,
+    /// Somebody typed them, so they stay, although the way is another one.
+    pub typed: usize,
+}
+
+impl Anew {
+    /// What is said about it, if anything.
+    pub fn words(self) -> Option<String> {
+        let anew = match self.anew {
+            0 => None,
+            1 => Some("1 cable now ends in another place, so its length is estimated anew.".to_owned()),
+            n => Some(format!("{n} cables now end in another place, so their lengths are estimated anew.")),
+        };
+        let typed = match self.typed {
+            0 => None,
+            1 => Some("1 length you typed stays. Look at it.".to_owned()),
+            n => Some(format!("{n} lengths you typed stay. Look at them.")),
+        };
+        let all: Vec<String> = anew.into_iter().chain(typed).collect();
+        (!all.is_empty()).then(|| all.join(" "))
+    }
+}
+
+/// Once the ports of these devices are in another order: a length that was estimated is estimated
+/// anew, in the unit it was in. One that somebody typed stays, as when a rack moves.
+pub fn measure_anew(before: &Document, after: &mut Document, devices: &HashSet<Id>) -> Anew {
+    let (was, now) = (Fleet::new(before), Fleet::new(after));
+    let (then, lengths) =
+        (Lengths::new(&was, LengthUnit::default()), Lengths::new(&now, LengthUnit::default()));
+    let mut found = Anew::default();
+    let mut new = Vec::new();
+    for cable in after.rack_cables.iter() {
+        let (a, b) = (&cable.a_end, &cable.b_end);
+        if !devices.contains(&a.device_id) && !devices.contains(&b.device_id) {
+            continue;
+        }
+        let old = before.rack_cables.get(cable.id.as_str()).filter(|old| old.length_ft == cable.length_ft);
+        let Some((old, feet)) = old.and_then(|old| Some((old, old.length_ft?))) else { continue };
+        let (Some(from), Some(to)) = (then.needed(&old.a_end, &old.b_end), lengths.needed(a, b)) else {
+            continue;
+        };
+        if from == to {
+            continue;
+        }
+        if old.is_estimated().unwrap_or_else(|| then.may_be_estimate(feet, &old.a_end, &old.b_end)) {
+            let unit = LengthUnit::ALL.into_iter().find(|unit| stock_length(feet, *unit) == feet);
+            new.push((cable.id.clone(), feet, stock_length(to, unit.unwrap_or_default())));
+        } else {
+            found.typed += 1;
+        }
+    }
+    for (id, feet, length) in new {
+        after.rack_cables.update(id.as_str(), |c| c.estimate(Some(length)));
+        found.anew += usize::from(feet != length);
+    }
+    found
 }
 
 #[cfg(test)]

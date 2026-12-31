@@ -9,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 
 use nexmap_engine::{
     graph::{Edge, Graph},
-    health::is_at_provider,
-    topology::display_name,
+    health::{OVER_A_VPN, is_at_provider, more_at_a_provider, own_ways, undrawn_lines},
+    topology::{display_name, is_tunnel},
 };
 use nexmap_model::{Document, Id};
 
@@ -39,6 +39,9 @@ pub struct Blast {
     pub already_cut_off: HashSet<Id>,
     /// Devices that still have a path, and what runs on at a provider without one.
     pub survived: HashSet<Id>,
+    /// Those of the survivors that stand at a provider and lost every path. They are told apart
+    /// and not counted.
+    pub theirs: HashSet<Id>,
     /// Links with a failed or isolated end.
     pub dead_links: HashSet<Id>,
     /// Links that carry traffic only now that it has to go another way.
@@ -47,6 +50,10 @@ pub struct Blast {
     pub destinations: Vec<Id>,
     /// True when the destination was chosen, false for any exit.
     pub chosen: bool,
+    /// The ways out of which the line is not drawn, where others count on them now.
+    pub undrawn: Vec<Id>,
+    /// One end of a VPN that is counted on has no way out by itself any more.
+    pub over_a_vpn: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +76,8 @@ pub struct Verdict {
 
 struct Wire {
     id: Id,
+    /// It is a VPN.
+    tunnel: bool,
     source: Option<usize>,
     target: Option<usize>,
 }
@@ -81,6 +90,10 @@ pub struct StressTest {
     wires: Vec<Wire>,
     neighbours: Vec<Vec<Edge>>,
     exits: Vec<usize>,
+    /// Those of the exits that have a way of their own beside a line. Nobody has one over a VPN.
+    own_ways: Vec<usize>,
+    /// The drawing has a way out, and a VPN.
+    has_vpn: bool,
     /// For a design that draws no way out: which part each device is in, and how many are
     /// in it. What is left of a part goes on as long as it is the larger piece.
     parts: Option<(Vec<usize>, Vec<usize>)>,
@@ -96,6 +109,8 @@ impl StressTest {
         let graph = Graph::new(doc);
         let neighbours = graph::neighbours(&graph);
         let (exits, drawn) = graph::exits(graph.devices(), &neighbours);
+        let own_ways = own_ways(graph.devices(), &neighbours);
+        let has_vpn = drawn && neighbours.iter().flatten().any(|e| e.tunnel);
         let parts = (!drawn).then(|| {
             let parts = graph.components();
             let mut sizes = vec![0; parts.len()];
@@ -115,12 +130,15 @@ impl StressTest {
                 .iter()
                 .map(|l| Wire {
                     id: l.id.clone(),
+                    tunnel: is_tunnel(l),
                     source: graph.position(l.source_id.as_str()),
                     target: graph.position(l.target_id.as_str()),
                 })
                 .collect(),
             neighbours,
             exits,
+            own_ways,
+            has_vpn,
             parts,
             theirs: graph.devices().iter().map(|d| is_at_provider(&d.device_type)).collect(),
         }
@@ -169,7 +187,10 @@ impl StressTest {
         }
         for (i, wire) in self.wires.iter().enumerate().filter(|(_, w)| !links.contains(&w.id)) {
             if let Some(found) = pair(wire).and_then(|pair| left.get_mut(&pair)) {
-                found.get_or_insert(i);
+                // As in [`graph::neighbours`], a VPN is the last to be taken.
+                if found.is_none_or(|old| self.wires[old].tunnel && !wire.tunnel) {
+                    *found = Some(i);
+                }
             }
         }
         let mut neighbours = self.neighbours.clone();
@@ -177,7 +198,9 @@ impl StressTest {
             for (from, to) in [(a, b), (b, a)] {
                 neighbours[from].retain_mut(|edge| {
                     let other = (edge.to == to).then(|| left[&(a, b)]);
-                    edge.link = other.flatten().unwrap_or(edge.link);
+                    if let Some(link) = other.flatten() {
+                        (edge.link, edge.tunnel) = (link, self.wires[link].tunnel);
+                    }
                     other != Some(None)
                 });
             }
@@ -204,21 +227,24 @@ impl StressTest {
             }
         }
 
-        let before = self.walk(&self.neighbours, destinations.iter().copied(), |_| true);
+        let before =
+            self.walk_out(&self.neighbours, &destinations, &vec![false; down.len()], chosen.is_none());
         let left = match &self.parts {
             Some((parts, sizes)) if chosen.is_none() => self.larger_pieces(joined, parts, sizes, &down),
             _ => destinations.clone(),
         };
-        let after = self.walk_without(joined, &left, &down);
+        let after = self.walk_out(joined, &left, &down, chosen.is_none());
         // Asked for the way to one device, it is about what is at a provider too.
         let counts = |i: usize| chosen.is_some() || !self.theirs[i];
-        let isolated =
-            |i: usize| !down[i] && before.hops[i].is_some() && after.hops[i].is_none() && counts(i);
+        let lost = |i: usize| !down[i] && before.hops[i].is_some() && after.hops[i].is_none();
+        let isolated = |i: usize| lost(i) && counts(i);
         let dead = |i: usize| down[i] || isolated(i);
 
         let mut blast = Blast {
             destinations: destinations.iter().map(|&i| self.ids[i].clone()).collect(),
             chosen: chosen.is_some(),
+            undrawn: self.counted_on(joined, &down, chosen.is_none()),
+            over_a_vpn: self.has_vpn && self.leans_on_a_vpn(joined, &down),
             ..Blast::default()
         };
         for (i, id) in self.ids.iter().enumerate() {
@@ -232,6 +258,9 @@ impl StressTest {
             } else if isolated(i) {
                 &mut blast.isolated
             } else {
+                if lost(i) {
+                    blast.theirs.insert(id.clone());
+                }
                 &mut blast.survived
             };
             set.insert(id.clone());
@@ -306,6 +335,58 @@ impl StressTest {
             }
         }
         from
+    }
+
+    /// The way out for each device that is not down. With `any`, whoever has a way of its own is no
+    /// way out over a VPN.
+    fn walk_out(&self, joined: &[Vec<Edge>], to: &[usize], down: &[bool], any: bool) -> Tree {
+        if !any || !self.has_vpn || self.own_ways.is_empty() {
+            return self.walk_without(joined, to, down);
+        }
+        let (own, lines): (Vec<usize>, Vec<usize>) = to.iter().partition(|i| self.own_ways.contains(i));
+        let mut out = self.walk_without(joined, &lines, down);
+        let near = self.walk_without(&self.by_themselves(joined), &own, down);
+        let is_shorter = |a: Option<usize>, b: Option<usize>| a.is_some() && (b.is_none() || a < b);
+        for i in 0..out.hops.len() {
+            if is_shorter(near.hops[i], out.hops[i]) {
+                (out.hops[i], out.back[i]) = (near.hops[i], near.back[i]);
+            }
+        }
+        out
+    }
+
+    /// What is joined without the VPNs.
+    fn by_themselves(&self, joined: &[Vec<Edge>]) -> Vec<Vec<Edge>> {
+        joined.iter().map(|own| own.iter().filter(|e| !e.tunnel).copied().collect()).collect()
+    }
+
+    /// The ways out of which nobody has drawn the line and that others get out by now, after they
+    /// had one that is drawn.
+    fn counted_on(&self, joined: &[Vec<Edge>], down: &[bool], any: bool) -> Vec<Id> {
+        if !any
+            || self.own_ways.is_empty()
+            || !down.contains(&true) && std::ptr::eq(joined, &*self.neighbours)
+        {
+            return Vec::new();
+        }
+        let lines: Vec<usize> = self.exits.iter().copied().filter(|i| !self.own_ways.contains(i)).collect();
+        let line = self.walk_without(joined, &lines, down);
+        let near = self.by_themselves(joined);
+        let is_needed = |way: &&usize| {
+            let own = self.walk_without(&near, &[**way], down);
+            (0..own.hops.len()).any(|i| i != **way && own.hops[i].is_some() && line.hops[i].is_none())
+        };
+        self.own_ways.iter().filter(is_needed).map(|i| self.ids[*i].clone()).collect()
+    }
+
+    /// Whether a VPN is still counted on of which one end had a way out by itself and has none now.
+    fn leans_on_a_vpn(&self, joined: &[Vec<Edge>], down: &[bool]) -> bool {
+        let up = vec![false; down.len()];
+        let had = self.walk_without(&self.by_themselves(&self.neighbours), &self.exits, &up);
+        let has = self.walk_without(&self.by_themselves(joined), &self.exits, down);
+        let lost = |i: usize| had.hops[i].is_some() && has.hops[i].is_none();
+        let mut ends = joined.iter().enumerate().flat_map(|(i, own)| own.iter().map(move |e| (i, e)));
+        ends.any(|(i, e)| e.tunnel && !down[i] && !down[e.to] && lost(i))
     }
 
     fn walk_without(&self, joined: &[Vec<Edge>], destinations: &[usize], down: &[bool]) -> Tree {
@@ -386,13 +467,18 @@ impl Blast {
         if already > 0 {
             counts.push_str(&format!(", {already} already cut off"));
         }
+        let theirs = more_at_a_provider(self.theirs.len());
         let (tone, sentence) = if self.destinations.is_empty() {
             (Tone::Idle, "There is no network to measure yet. Link some devices first.".to_owned())
         } else if self.destinations.iter().all(|id| self.failed.contains(id)) {
             let (what, whose) = if self.chosen { (place, "path to it") } else { ("Every exit", "way out") };
-            (Tone::Danger, format!("{what} is down: {} lost their {whose}.", plural(lost, "device")))
+            (Tone::Danger, format!("{what} is down: {} lost their {whose}.{theirs}", plural(lost, "device")))
         } else if lost > 0 {
-            (Tone::Danger, format!("{} isolated: no path to {place}.", plural(lost, "device")))
+            (Tone::Danger, format!("{} isolated: no path to {place}.{theirs}", plural(lost, "device")))
+        } else if !self.theirs.is_empty() {
+            let theirs = self.theirs.len();
+            let said = format!("No device of yours lost its path to {place}. {theirs} at a provider did.");
+            (Tone::Idle, said)
         } else {
             (Tone::Safe, format!("Holding: nothing lost its path to {place}."))
         };
@@ -400,6 +486,10 @@ impl Blast {
             0 => sentence,
             n => format!("{sentence} Traffic now uses {}.", plural(n, "backup link")),
         };
+        let name = |id: &Id| doc.devices.get(id.as_str()).map(display_name);
+        let undrawn: Vec<&str> = self.undrawn.iter().filter_map(name).collect();
+        let granted = undrawn_lines(&undrawn).into_iter().chain(self.over_a_vpn.then(|| OVER_A_VPN.into()));
+        let sentence = granted.fold(sentence, |said, more| format!("{said} {more}"));
         Verdict { tone, sentence, counts, destination }
     }
 }
@@ -490,10 +580,31 @@ mod tests {
     }
 
     #[test]
-    fn a_modem_handing_off_to_a_drawn_provider_is_not_an_exit() {
-        let doc = design("isp:ISP modem:ONT modem:LTE firewall:FW", "ISP-ONT ONT-FW LTE-FW");
+    fn a_modem_beside_a_drawn_provider_is_not_an_exit() {
+        let doc = design("isp:ISP modem:ONT modem:DSL firewall:FW", "ISP-ONT ONT-FW DSL-FW");
         let blast = fail(&doc, "");
-        assert_eq!(blast.destinations.into_iter().collect::<HashSet<_>>(), ids("ISP LTE"));
+        assert_eq!(blast.destinations, [Id::from("ISP")]);
+    }
+
+    /// A satellite terminal has a way of its own, unless the line comes through it. Whoever counts on
+    /// it is told that nobody has drawn that line.
+    #[test]
+    fn a_dish_beside_the_line_is_a_second_way_out() {
+        let two = "isp:ISP router:R1 satellite-terminal:DISH switch:SW end-user:PC";
+        let doc = design(two, "ISP-R1 R1-DISH R1-SW SW-PC");
+        let holds = fail(&doc, "ISP");
+        assert!(holds.isolated.is_empty());
+        assert_eq!(
+            holds.verdict(&doc).sentence,
+            "Holding: nothing lost its path to the network. The line behind DISH is not drawn. NexMap takes it that it works."
+        );
+        // Where the line itself still leads out, nothing hangs on that.
+        assert!(!fail(&doc, "SW").verdict(&doc).sentence.contains("not drawn"));
+        // A media converter only passes the line on, and a switch is a network of its own.
+        let through = "isp:ISP media-converter:BOX satellite-terminal:DISH router:R1";
+        assert_eq!(fail(&design(through, "ISP-BOX BOX-DISH DISH-R1"), "ISP").isolated, ids("BOX DISH R1"));
+        let behind = "isp:ISP switch:BOX satellite-terminal:DISH router:R1";
+        assert!(fail(&design(behind, "ISP-BOX BOX-DISH DISH-R1"), "ISP").isolated.is_empty());
     }
 
     #[test]
@@ -522,6 +633,38 @@ mod tests {
         let blast = fail(&doc, "FW");
         assert_eq!((blast.isolated, blast.survived), (ids("SW"), ids("ISP DB")));
         assert_eq!(fail_to(&doc, "FW", "SW").isolated, ids("ISP DB"));
+    }
+
+    /// Whoever sees only a number would take the rest for safe.
+    #[test]
+    fn what_a_provider_has_is_named_when_it_loses_its_path() {
+        let doc = design(
+            "isp:ISP firewall:FW switch:SW server:SRV managed-db:DB serverless:FN",
+            "ISP-FW FW-SW SW-SRV FW-DB DB-FN",
+        );
+        let said = |failed: &str, target: Option<&str>| match target {
+            Some(to) => fail_to(&doc, failed, to).verdict(&doc).sentence,
+            None => fail(&doc, failed).verdict(&doc).sentence,
+        };
+        assert_eq!(
+            said("FW", None),
+            "2 devices isolated: no path to the network. 2 more at a provider are not counted."
+        );
+        assert_eq!(said("DB", None), "No device of yours lost its path to the network. 1 at a provider did.");
+        assert_eq!(
+            said("ISP", None),
+            "Every exit is down: 3 devices lost their way out. 2 more at a provider are not counted."
+        );
+        assert_eq!(said("SW", None), "1 device isolated: no path to the network.");
+        // Asked for the way to one device, they are counted with the others.
+        assert_eq!(said("FW", Some("ISP")), "4 devices isolated: no path to ISP.");
+        let points = nexmap_engine::health::single_points(&doc);
+        assert_eq!((points[0].isolates, points[0].theirs), (2, 2));
+        let report = nexmap_engine::analyze_health(&doc);
+        assert_eq!(
+            report.issues[0].message,
+            "FW is a single point of failure. Losing it cuts off 2 devices. 2 more at a provider are not counted."
+        );
     }
 
     #[test]

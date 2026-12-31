@@ -823,3 +823,66 @@ fn a_service_without_a_place_is_no_reason_to_doubt_everything() {
         "Nothing else stops, as far as is written down. One service has no place, so nothing can be said about it."
     );
 }
+
+/// Gives every device and service of a design one status.
+fn all_of_it(document: &Document, status: Lifecycle) -> Document {
+    let mut out = document.clone();
+    for id in document.devices.ids() {
+        out.devices.update(id.as_str(), |d| d.status = Some(status.clone()));
+    }
+    for id in document.services.ids() {
+        out.services.update(id.as_str(), |s| s.status = Some(status.clone()));
+    }
+    out
+}
+
+/// All that anybody is told of what stops with each thing, and of what carries the most.
+fn told(document: &Document) -> Vec<String> {
+    let design = Design::new(document);
+    let ask = |i: usize| Ask::new(&design, &[design.things[i].key.clone()]);
+    let mut out: Vec<String> = Vec::new();
+    for ask in (0..design.things.len()).filter_map(ask) {
+        out.push(ask.sentence(&design));
+        out.extend(ask.notes(&design));
+        out.extend(ask.timing(&design));
+        out.extend(advice(&design, &ask));
+        out.extend(ask.moments(&design).iter().map(|m| format!("{m:?}")));
+        out.push(format!("{:?}", ask.back(&design)));
+    }
+    out.push(format!("{:?}", Weights::new(&design, &Arc::default()).unwrap().all));
+    out
+}
+
+/// A design that is planned as a whole is asked about as it will be, and says so once. With one
+/// device in use the rest is only planned.
+#[test]
+fn what_is_planned_as_a_whole_is_answered_as_it_will_be() {
+    for document in [examples::home(), examples::office(), samples::home()] {
+        let used = all_of_it(&document, Lifecycle::Active);
+        let mut planned = all_of_it(&document, Lifecycle::Planned);
+        assert_eq!(told(&used), told(&planned));
+        let words = Design::new(&planned).planned_words();
+        assert_eq!(
+            words.as_deref(),
+            Some("No device here is in use yet. This is how it will be once all that is planned is built.")
+        );
+        assert_eq!(Design::new(&used).planned_words(), None);
+        // The provider's line is none of ours, whether it is there or not.
+        let lines: Vec<Id> = planned
+            .devices
+            .iter()
+            .filter(|d| matches!(d.device_type, DeviceType::Isp | DeviceType::Cloud))
+            .map(|d| d.id.clone())
+            .collect();
+        for id in &lines {
+            planned.devices.update(id.as_str(), |d| d.status = None);
+        }
+        assert_eq!(told(&used), told(&planned));
+        assert_eq!(Design::new(&planned).planned_words(), words);
+        let is_switch = |d: &&Device| d.device_type == DeviceType::Switch;
+        let ours = planned.devices.iter().find(is_switch).unwrap().id.clone();
+        planned.devices.update(ours.as_str(), |d| d.status = Some(Lifecycle::Active));
+        let some = Design::new(&planned).planned_words().unwrap();
+        assert!(some.ends_with(" planned devices are not counted."), "{some}");
+    }
+}

@@ -5,7 +5,7 @@
 use std::cell::Cell;
 
 use gpui_kit::{
-    component::{Theme, WindowExt as _, notification::Notification},
+    component::{Theme, WindowExt as _, button::Button, notification::Notification},
     *,
 };
 
@@ -57,6 +57,18 @@ impl Strip {
 /// Shows a note of the app. Every one goes through here, so that its height is known.
 pub fn tell(note: Notification, window: &mut Window, cx: &mut App) {
     window.push_notification(note.content(|_, _, _| words().into_any_element()), cx);
+}
+
+/// The same for a note that stays until somebody has read it, with a button that takes it away. The
+/// kit's own cross shows only while the mouse is over it.
+pub fn tell_until_read(note: Notification, window: &mut Window, cx: &mut App) {
+    let note = note.autohide(false).action(|_, _, cx| {
+        Button::new("note-read")
+            .debug_selector(|| "note-read".into())
+            .label("OK")
+            .on_click(cx.listener(|note, _, window, cx| note.dismiss(window, cx)))
+    });
+    tell(note, window, cx);
 }
 
 /// The same for a note that is more than words: `inside` is all that it says.

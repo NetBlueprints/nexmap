@@ -18,7 +18,10 @@ use nexmap_rack::{
     areas,
     power::{kilos, kilowatts},
     reconcile::Settle,
-    schedules::{CableRow, Scope, bill_of_materials, cable_rows, power_cord_rows, power_source_rows},
+    schedules::{
+        CableRow, Scope, bill_of_materials, cable_rows, power_cord_rows, power_source_rows,
+        strip_cords_words, strips_without_cord,
+    },
 };
 
 use super::{
@@ -144,21 +147,26 @@ impl Table {
                     })
                     .collect::<Vec<_>>(),
             ),
-            Schedule::Cords => (
-                vec![
-                    words("Rack", 1.4),
-                    words("Device", 2.),
-                    code("Units", 0.8),
-                    code("Feed", 0.6),
-                    words("Strip", 1.6),
-                    code("Outlet", 1.),
-                    words("Cord", 0.8),
-                ],
-                power_cord_rows(document, scope)
-                    .into_iter()
-                    .map(|r| plain(vec![r.rack, r.device, r.units, r.feed, r.strip, r.outlet, r.cord.into()]))
-                    .collect(),
-            ),
+            Schedule::Cords => {
+                total = strip_cords_words(strips_without_cord(document, scope));
+                (
+                    vec![
+                        words("Rack", 1.4),
+                        words("Device", 2.),
+                        code("Units", 0.8),
+                        code("Feed", 0.6),
+                        words("Strip", 1.6),
+                        code("Outlet", 1.),
+                        words("Cord", 0.8),
+                    ],
+                    power_cord_rows(document, scope)
+                        .into_iter()
+                        .map(|r| {
+                            plain(vec![r.rack, r.device, r.units, r.feed, r.strip, r.outlet, r.cord.into()])
+                        })
+                        .collect(),
+                )
+            }
             Schedule::Sources => (
                 vec![
                     words("Rack", 1.3),
@@ -278,11 +286,12 @@ impl Table {
                 let said =
                     |known: bool, words: String| if known { format!(" · {words}") } else { String::new() };
                 total = Some(format!(
-                    "{} items{}{}{}{}{price}",
+                    "{} items{}{}{}{}{}{price}",
                     list.quantity,
                     // First what is not in it, as a narrow window cuts the rest off.
                     said(list.elsewhere > 0, format!("{} more outside it", list.elsewhere)),
                     said(list.uncabled > 0, format!("links without a cable: {}", list.uncabled)),
+                    said(list.loose_strips > 0, format!("strips without a cord: {}", list.loose_strips)),
                     said(list.watts > 0., kilowatts(list.watts)),
                     said(list.weight_kg > 0., kilos(list.weight_kg)),
                 ));

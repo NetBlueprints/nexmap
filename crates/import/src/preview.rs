@@ -12,6 +12,7 @@ use nexmap_model::{
     CanvasObject, Care, Device, DeviceType, Document, Face, Found, Id, Interface, Layer, Link, LinkMode,
     MAX_COORD, PortRef, RackCable, Subnet, Vlan, clear, hidden, is_secret_name, secrets, secrets_in, without,
 };
+use nexmap_rack::cabling::{Anew, measure_anew};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -300,6 +301,8 @@ pub struct Applied {
     pub changes: usize,
     /// Those of them that only changed what was there.
     pub updates: usize,
+    /// What became of the lengths of cables whose ports came into another order.
+    pub lengths: Anew,
 }
 
 /// How many objects the chosen changes would add.
@@ -557,13 +560,19 @@ impl Preview {
                 }
             }
         }
+        let mut sorted = HashSet::new();
         for edit in edits.iter().flatten() {
             if let Edit::OrderPorts { device } = &**edit {
                 had.insert(device, 0);
+                sorted.insert(device.clone());
             }
         }
+        let before = (!sorted.is_empty()).then(|| document.clone());
         for (device, settled) in had {
             document.devices.update(device.as_str(), |own| order_ports(own, settled));
+        }
+        if let Some(before) = before {
+            applied.lengths = measure_anew(&before, document, &sorted);
         }
         applied.changes = made.iter().filter(|m| **m).count();
         applied.updates = chosen.iter().zip(&made).filter(|(c, made)| **made && !c.adds()).count();
@@ -623,7 +632,7 @@ fn found_in(edit: &Edit) -> Vec<Found> {
     let care = Care::Strict;
     let text = |field: &str, text: &str| -> Vec<Found> {
         let found = secrets(text, care).into_iter();
-        found.map(|secret| Found { field: field.into(), is_long: false, secret }).collect()
+        found.map(|secret| Found { field: field.into(), is_long: false, is_note: false, secret }).collect()
     };
     match edit {
         Edit::AddDevice(own) => secrets_in(&**own, care),
@@ -653,7 +662,9 @@ fn cleared(edit: &Edit, keep: impl Fn(&Found) -> bool) -> Option<Edit> {
     let care = Care::Strict;
     let text = |field: &str, text: &String| -> Option<String> {
         let mut found = secrets(text, care);
-        found.retain(|own| !keep(&Found { field: field.into(), is_long: false, secret: own.clone() }));
+        found.retain(|own| {
+            !keep(&Found { field: field.into(), is_long: false, is_note: false, secret: own.clone() })
+        });
         (!found.is_empty()).then(|| without(text, &found))
     };
     Some(match edit {

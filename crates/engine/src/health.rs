@@ -29,6 +29,8 @@ pub struct HealthReport {
     pub segments: usize,
     /// Some links were guessed from a scan, so read the rest with care.
     pub scan_derived: bool,
+    /// What the numbers take for granted, a sentence each: see [`taken_for_granted`].
+    pub granted: Vec<String>,
 }
 
 /// What a single point of failure takes off the score when it cuts everything else off.
@@ -57,7 +59,9 @@ pub fn analyze_health(document: &Document) -> HealthReport {
             1 => "1 device".to_owned(),
             n => format!("{n} devices"),
         };
-        let message = format!("{name} is a single point of failure. Losing it cuts off {others}{as_drawn}.");
+        let theirs = more_at_a_provider(point.theirs);
+        let message =
+            format!("{name} is a single point of failure. Losing it cuts off {others}{as_drawn}.{theirs}");
         issues.push(Issue::new(Code::SinglePointOfFailure, message, [&point.device]));
     }
 
@@ -100,7 +104,54 @@ pub fn analyze_health(document: &Document) -> HealthReport {
         conflicting_links,
         segments,
         scan_derived,
+        granted: granted_in(devices, graph.all_edges()),
     }
+}
+
+/// What is said where an answer counts on a way to the internet of which the line is not drawn, by
+/// the names of the boxes: see [`own_ways`].
+pub fn undrawn_lines(names: &[&str]) -> Option<String> {
+    let (last, all) = names.split_last()?;
+    Some(match (all.len(), all) {
+        (0, _) => format!("The line behind {last} is not drawn. NexMap takes it that it works."),
+        (1..=3, _) => {
+            let all = all.join(", ");
+            format!("The lines behind {all} and {last} are not drawn. NexMap takes it that they work.")
+        }
+        (n, all) => {
+            let (all, more) = (all[..3].join(", "), n - 2);
+            format!("The lines behind {all} and {more} more are not drawn. NexMap takes it that they work.")
+        }
+    })
+}
+
+/// What is said where an answer counts somebody as reached over a VPN.
+pub const OVER_A_VPN: &str = "Sites are joined by a VPN here. NexMap takes it that the VPN still works. \
+    A VPN needs the internet line at both ends, so check the site whose line failed.";
+
+/// What every number about failures in a design takes for granted, a sentence each: lines that are
+/// not drawn, and VPNs. To be said once beside a list of them.
+pub fn taken_for_granted(document: &Document) -> Vec<String> {
+    let graph = Graph::new(document);
+    granted_in(graph.devices(), graph.all_edges())
+}
+
+fn granted_in(devices: &[&Device], edges: &[Vec<Edge>]) -> Vec<String> {
+    let names: Vec<&str> = own_ways(devices, edges).into_iter().map(|i| display_name(devices[i])).collect();
+    // Where nothing leads out, nothing is said to be reached from anywhere.
+    let is_vpn = edges.iter().flatten().any(|e| e.tunnel) && {
+        let mut seen = vec![false; devices.len()];
+        let mut stack = exits(devices, edges);
+        let mut found = false;
+        while let Some(at) = stack.pop() {
+            if !std::mem::replace(&mut seen[at], true) {
+                found |= edges[at].iter().any(|e| e.tunnel);
+                stack.extend(edges[at].iter().map(|e| e.to).filter(|&to| !seen[to]));
+            }
+        }
+        found
+    };
+    undrawn_lines(&names).into_iter().chain(is_vpn.then(|| OVER_A_VPN.to_owned())).collect()
 }
 
 /// Whether a cable in the racks joins two devices that no link joins, also over patch panels.
@@ -144,6 +195,15 @@ fn has_more_in_racks(document: &Document) -> bool {
     })
 }
 
+/// What is said beside a number of devices that lost their path, for those at a provider that did too.
+pub fn more_at_a_provider(theirs: usize) -> String {
+    match theirs {
+        0 => String::new(),
+        1 => " 1 more at a provider is not counted.".into(),
+        n => format!(" {n} more at a provider are not counted."),
+    }
+}
+
 /// Links of one port-channel must agree on VLANs and mode, or the bundle does
 /// not come up. Links side by side without one may well differ on purpose.
 fn conflicting_bundles(document: &Document) -> Vec<Issue> {
@@ -185,6 +245,8 @@ pub struct SinglePoint {
     pub device: Id,
     /// How many other devices lose the network with it.
     pub isolates: usize,
+    /// How many at a provider lose it too. They run on there and are not counted.
+    pub theirs: usize,
 }
 
 /// Devices whose failure cuts others off, worst first. The one meaning of a single point
@@ -203,13 +265,17 @@ pub fn single_points(document: &Document) -> Vec<SinglePoint> {
 }
 
 pub(crate) fn single_points_in(graph: &Graph) -> Vec<SinglePoint> {
-    let isolates = cut_off_by_each(graph, graph.all_edges().to_vec());
+    let lost = losses(graph.devices(), graph.all_edges().to_vec(), &[]).devices;
     let mut points: Vec<_> = graph
         .devices()
         .iter()
-        .zip(isolates)
-        .filter(|(device, isolates)| *isolates > 0 && !is_outside(&device.device_type))
-        .map(|(device, isolates)| SinglePoint { device: device.id.clone(), isolates })
+        .zip(lost)
+        .filter(|(device, loss)| loss.devices > 0 && !is_outside(&device.device_type))
+        .map(|(device, loss)| SinglePoint {
+            device: device.id.clone(),
+            isolates: loss.devices,
+            theirs: loss.theirs,
+        })
         .collect();
     // Equals go by their names, "SW-2" before "SW-10": an id says nothing to anybody, and is
     // another one in every copy.
@@ -260,12 +326,8 @@ pub(crate) fn weak_points_without(graph: &Graph, gone: usize) -> usize {
         }
     }
     let outside = |i: usize| is_outside(&graph.devices()[i].device_type);
-    cut_off_by_each(graph, edges).into_iter().enumerate().filter(|&(i, n)| n > 0 && !outside(i)).count()
-}
-
-/// How many devices each device cuts off when it fails.
-fn cut_off_by_each(graph: &Graph, edges: Vec<Vec<Edge>>) -> Vec<usize> {
-    losses(graph.devices(), edges, &[]).devices.into_iter().map(|loss| loss.devices).collect()
+    let lost = losses(graph.devices(), edges, &[]).devices;
+    lost.into_iter().enumerate().filter(|&(i, loss)| loss.devices > 0 && !outside(i)).count()
 }
 
 /// What is cut off when one thing fails: how many devices, and what they weigh together.
@@ -273,6 +335,8 @@ fn cut_off_by_each(graph: &Graph, edges: Vec<Vec<Edge>>) -> Vec<usize> {
 pub struct Loss {
     pub devices: usize,
     pub weight: usize,
+    /// What is at a provider and loses its path too. The other two leave it out.
+    pub theirs: usize,
 }
 
 /// What every single failure of a device or a link cuts off, worked out in one go.
@@ -291,30 +355,62 @@ pub struct Losses {
 /// Two links side by side are each other's backup, so whoever sees a port channel as one
 /// thing gives it one edge.
 pub fn losses(devices: &[&Device], mut edges: Vec<Vec<Edge>>, weights: &[usize]) -> Losses {
-    let exits = exits(devices, &edges);
+    let mut exits = exits(devices, &edges);
     let (root, drawn) = (devices.len(), !exits.is_empty());
+    // A way of its own at the other end of a VPN helps nobody here. Then it takes a second look.
+    let own = own_ways(devices, &edges);
+    let is_mixed = !own.is_empty() && edges.iter().flatten().any(|e| e.tunnel);
+    if is_mixed {
+        exits.retain(|i| !own.contains(i));
+    }
+    let mixed = is_mixed.then(|| (edges.clone(), exits.clone(), own));
     let real = edges.iter().flatten().map(|e| e.link + 1).max().unwrap_or(0);
     // Joining every exit to one extra root turns "cut off from all exits" into
     // the ordinary cut-vertex question.
     edges.push(Vec::with_capacity(exits.len()));
     for (i, exit) in exits.into_iter().enumerate() {
         let link = real + i;
-        edges[root].push(Edge { to: exit, link });
-        edges[exit].push(Edge { to: root, link });
+        edges[root].push(Edge { to: exit, link, tunnel: false });
+        edges[exit].push(Edge { to: root, link, tunnel: false });
     }
     let size = |i: usize| match devices.get(i) {
         Some(device) if is_at_provider(&device.device_type) => Size { all: 1, ..Size::default() },
         _ => Size { all: 1, devices: 1, weight: weights.get(i).copied().unwrap_or(1) },
     };
     let cuts = find_cuts(&edges, size, std::iter::once(root).chain(0..root));
+    // What nobody else can take is found by the lines alone. Of the rest, who still gets out by a way of
+    // its own is looked up.
+    let again = |loss: Loss, gone: Option<usize>, cut: Option<usize>| -> Loss {
+        let Some((edges, lines, own)) = &mixed else { return loss };
+        if loss == Loss::default() {
+            return loss;
+        }
+        let walk = |from: &[usize], tunnels: bool| {
+            let mut seen = vec![false; root];
+            let mut stack: Vec<usize> = from.iter().copied().filter(|i| Some(*i) != gone).collect();
+            while let Some(at) = stack.pop() {
+                if !std::mem::replace(&mut seen[at], true) {
+                    let on = edges[at].iter().filter(|e| (tunnels || !e.tunnel) && Some(e.link) != cut);
+                    stack.extend(on.map(|e| e.to).filter(|&to| !seen[to] && Some(to) != gone));
+                }
+            }
+            seen
+        };
+        let (line, way) = (walk(lines, true), walk(own, false));
+        let lost = |i: &usize| Some(*i) != gone && !line[*i] && !way[*i] && cuts.start[*i] == root;
+        let mut all = Size::default();
+        (0..root).filter(lost).for_each(|i| all += size(i));
+        all.loss()
+    };
     let of = |i: usize| match drawn {
-        true if cuts.start[i] == root => cuts.isolates[i].loss(),
+        true if cuts.start[i] == root => again(cuts.isolates[i].loss(), Some(i), None),
         // This part had no way out to begin with.
         true => Loss::default(),
         false => cuts.breaks_off[i].loss(),
     };
     let links = cuts.parted.iter().filter(|cut| cut.link < real).filter_map(|cut| match drawn {
-        true => (cuts.start[cut.beyond] == root).then_some((cut.link, cut.isolates.loss())),
+        true => (cuts.start[cut.beyond] == root)
+            .then(|| (cut.link, again(cut.isolates.loss(), None, Some(cut.link)))),
         false => Some((cut.link, cut.breaks_off.loss())),
     });
     Losses { devices: (0..root).map(of).collect(), links: links.collect() }
@@ -322,9 +418,11 @@ pub fn losses(devices: &[&Device], mut edges: Vec<Vec<Edge>>, weights: &[usize])
 
 /// Where a design meets the outside world: the devices a way out leads to.
 ///
-/// In a part that draws its way to the internet only that counts: a firewall behind a dead
-/// provider gets nobody out. Failing that it is a carrier's cloud, and failing that every
-/// device at the edge, such as a router or firewall. Only where there is none of these is it a
+/// In a part that draws its line to the internet that counts: a firewall behind a dead provider gets
+/// nobody out, and a modem or an ONT is gear like any other, whose own line would have to be drawn. The
+/// line is the provider, or a carrier's cloud where the part has none. Beside it only [`own_ways`]
+/// lead out. In a part without a line it is what hands off to one, such as a modem, and failing that
+/// every device at the edge, such as a router or firewall. Only where there is none of these is it a
 /// load balancer, the way in to an application drawn on its own. Beside a firewall it stands in
 /// the middle, and leads nobody out. A part with none of all these has no exit.
 pub fn exits(devices: &[&Device], edges: &[Vec<Edge>]) -> Vec<usize> {
@@ -333,32 +431,21 @@ pub fn exits(devices: &[&Device], edges: &[Vec<Edge>]) -> Vec<usize> {
     let linked: Vec<usize> = (0..devices.len()).filter(|&i| !edges[i].is_empty()).collect();
     let of =
         |wanted: &dyn Fn(usize) -> bool| linked.iter().copied().filter(|&i| wanted(i)).collect::<Vec<_>>();
-    let internet = of(&|i| match kind(i) {
-        Isp => true,
-        // Handing off to a drawn provider makes it part of the way out, not an exit.
-        Modem | Ont | SatelliteTerminal | InternetGateway => !edges[i].iter().any(|e| *kind(e.to) == Isp),
-        _ => false,
-    });
+    // Handing off to a drawn provider makes it part of the way out, not an exit.
+    let is_gateway = |i: usize| *kind(i) == InternetGateway && !edges[i].iter().any(|e| *kind(e.to) == Isp);
+    let lines = of(&|i| *kind(i) == Isp || is_gateway(i));
     let clouds = of(&|i| *kind(i) == Cloud);
+    let hand_off = of(&|i| matches!(kind(i), Modem | Ont | SatelliteTerminal));
     let edge = of(&|i| {
         matches!(
             kind(i),
-            Modem
-                | Ont
-                | SatelliteTerminal
-                | InternetGateway
-                | NatGateway
-                | VpnGateway
-                | Router
-                | SdwanEdge
-                | CellularRouter
-                | Firewall
+            InternetGateway | NatGateway | VpnGateway | Router | SdwanEdge | CellularRouter | Firewall
         )
     });
     let balancers = of(&|i| *kind(i) == LoadBalancer);
     let mut settled = vec![false; devices.len()];
     let mut exits = Vec::new();
-    for found in [internet, clouds, edge, balancers] {
+    for found in [lines, clouds, hand_off, edge, balancers] {
         let found: Vec<usize> = found.into_iter().filter(|&i| !settled[i]).collect();
         let mut stack = found.clone();
         exits.extend(found);
@@ -368,7 +455,73 @@ pub fn exits(devices: &[&Device], edges: &[Vec<Edge>]) -> Vec<usize> {
             }
         }
     }
+    exits.extend(own_ways(devices, edges));
     exits
+}
+
+/// Whether a kind of device only passes a line on, so that what is behind it hangs on that line.
+fn hands_on(kind: &DeviceType) -> bool {
+    use DeviceType::*;
+    matches!(
+        kind,
+        Modem
+            | Ont
+            | MediaConverter
+            | PoeInjector
+            | PatchPanel
+            | SatelliteTerminal
+            | BaseStation
+            | MicrowaveLink
+            | Olt
+            | Dslam
+            | OpticalMux
+            | NetworkTap
+    )
+}
+
+/// The satellite terminals and cellular routers that have a way to the internet of their own beside a
+/// line that is drawn in the same part of the network. One that a line comes through has none: it is
+/// linked to the line itself or over boxes that only pass it on. Nobody has drawn the line behind
+/// such a one, so whoever counts on it says so: see [`undrawn_lines`].
+pub fn own_ways(devices: &[&Device], edges: &[Vec<Edge>]) -> Vec<usize> {
+    use DeviceType::*;
+    let is = |i: usize, kind: DeviceType| devices[i].device_type == kind;
+    let is_own = |&i: &usize| is(i, SatelliteTerminal) || is(i, CellularRouter);
+    if !(0..devices.len()).any(|i| is_own(&i)) {
+        return Vec::new();
+    }
+    let isps: Vec<usize> = (0..devices.len()).filter(|&i| is(i, Isp)).collect();
+    let near_isp = spread(edges, isps.clone(), |_| true);
+    let clouds = (0..devices.len()).filter(|&i| is(i, Cloud) && !near_isp[i]);
+    let lines: Vec<usize> = isps.into_iter().chain(clouds).collect();
+    ways_beside(devices, edges, lines)
+}
+
+/// Which devices one of these lines comes to, directly or over boxes that only pass it on.
+pub fn on_a_line(devices: &[&Device], edges: &[Vec<Edge>], lines: &[usize]) -> Vec<bool> {
+    let passes = |i: usize| lines.contains(&i) || hands_on(&devices[i].device_type);
+    spread(edges, lines.to_vec(), passes)
+}
+
+/// The same beside these lines.
+pub fn ways_beside(devices: &[&Device], edges: &[Vec<Edge>], lines: Vec<usize>) -> Vec<usize> {
+    use DeviceType::*;
+    let near = spread(edges, lines.clone(), |_| true);
+    let behind = on_a_line(devices, edges, &lines);
+    let is_own = |i: &usize| matches!(devices[*i].device_type, SatelliteTerminal | CellularRouter);
+    (0..devices.len()).filter(is_own).filter(|&i| near[i] && !behind[i]).collect()
+}
+
+/// What is reached from some devices, going on only through those that `passes` accepts.
+fn spread(edges: &[Vec<Edge>], from: Vec<usize>, passes: impl Fn(usize) -> bool) -> Vec<bool> {
+    let mut seen = vec![false; edges.len()];
+    let mut stack = from;
+    while let Some(at) = stack.pop() {
+        if !std::mem::replace(&mut seen[at], true) && passes(at) {
+            stack.extend(edges[at].iter().map(|e| e.to).filter(|&to| !seen[to]));
+        }
+    }
+    seen
 }
 
 /// How much there is of a piece of the network.
@@ -426,7 +579,7 @@ impl std::ops::AddAssign for Size {
 
 impl Size {
     fn loss(self) -> Loss {
-        Loss { devices: self.devices, weight: self.weight }
+        Loss { devices: self.devices, weight: self.weight, theirs: self.all - self.devices }
     }
 
     fn less(self, part: Self) -> Self {

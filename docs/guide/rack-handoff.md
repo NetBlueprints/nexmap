@@ -23,7 +23,7 @@ Choose **Schedules** at the bottom right, or one of these commands:
 | List | Command | What it holds |
 | --- | --- | --- |
 | **Cables** | Show the cable schedule | Every cable: label, kind, both ends, units, length, the modules at its ends and the managers it runs through |
-| **Power cords** | Show the power cords | Which outlet each device plugs into. **Drawn** is a cord you drew, and **planned** one that counts as plugged in there. Cords into a transfer switch, a UPS or a strip are listed when they are known. An input of a transfer switch that has no cord yet, while the other one has, is **not plugged in**, with the outlet that is free for it |
+| **Power cords** | Show the power cords | Which outlet each device plugs into. **Drawn** is a cord you drew, and **planned** one that counts as plugged in there. Cords into a transfer switch, a UPS or a strip are listed when they are known. An input of a transfer switch that has no cord yet, while the other one has, is **not plugged in**, with the outlet that is free for it. The cord of a power strip itself is there only if you drew it, and the list says how many strips have none |
 | **Power strips** | Show the power strips | The rating and load of each strip and UPS, now and if the other feed fails. A UPS without a feed or a rating is listed too, and says what is missing |
 | **Materials** | Show the materials | [What to order](#what-to-order) |
 | **Rooms**, **Between rooms** | Show the rooms, Show the cables between rooms | [What each room holds, and the cables from one to another](rack-areas.md#cables-between-rooms) |
@@ -40,7 +40,8 @@ A project from elsewhere may have prices for its gear. **Materials** adds them u
 **Materials**, and **Parts list** in the export window, have one line for each make and model, each kind of [module](rack-cabling.md#something-in-between), and each kind and length of cable.
 
 - Gear without a model has its name from the library, such as **Cable manager (1U)** or **48-port PoE switch, 4 uplinks**. Where you changed its ports, the list says what is known: **Switch, 12 ports, 1U**.
-- **Planned, not drawn yet** marks power cords that your gear needs and nobody has drawn. Once you draw one, it is in the line of the cords that are there, and never in both. They are counted in racks with a power strip or a UPS that feeds a rack.
+- **Planned, not drawn yet** marks power cords that your gear needs and nobody has drawn. Once you draw one, it is in the line of the cords that are there, and never in both. They are counted in racks with a power strip or a UPS that feeds a rack. **Plug and length not known** stands where no outlet is free or a feed has no strip.
+- A power strip has a cord of its own, into a UPS or the wall. NexMap cannot know which, so it is counted only once you draw it. The list says how many strips have none, also in the file.
 - **AOC, too long for a DAC** is a cable that became an optical one because of its length. NexMap says so when that happens. A kind that you set for a cable or import stays.
 - The internet provider, and what runs in a cloud or on a machine, is no part and is not listed.
 - Racks, screws, cage nuts, jacks and boxes of cable are not in the list, so add what you need of them yourself.

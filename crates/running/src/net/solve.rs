@@ -88,19 +88,47 @@ pub(super) struct Groups {
     of: Vec<u32>,
     /// The groups with a line to the outside.
     outside: HashSet<u32>,
+    /// The same without the VPNs, where there are any.
+    near: Option<Near>,
+    /// The groups with a way of their own beside a line, by [`Self::by_itself`]: nobody has one over a
+    /// VPN.
+    ways: HashSet<u32>,
     /// How many devices are in each, by its first.
     pub(super) size: Vec<u32>,
     /// The internet itself is there, whatever becomes of the lines to it.
     has_internet: bool,
 }
 
+/// What is joined without the VPNs, and which of that has a line.
+#[derive(Clone, Debug, Default)]
+struct Near {
+    of: Vec<u32>,
+    outside: HashSet<u32>,
+}
+
 impl Groups {
+    /// The group without the VPNs.
+    pub(super) fn by_itself(&self, node: usize) -> u32 {
+        self.near.as_ref().map_or(self.of(node), |near| near.of.get(node).copied().unwrap_or(u32::MAX))
+    }
+
+    /// Whether a line that is drawn is reached.
+    pub(super) fn has_line(&self, node: usize) -> bool {
+        self.outside.contains(&self.of(node))
+    }
+
+    /// Whether there is a way out that leads over no VPN.
+    pub(super) fn is_out_by_itself(&self, node: usize) -> bool {
+        let own = self.by_itself(node);
+        self.ways.contains(&own) || self.near.as_ref().map_or(&self.outside, |n| &n.outside).contains(&own)
+    }
+
     pub(super) fn of(&self, node: usize) -> u32 {
         self.of.get(node).copied().unwrap_or(u32::MAX)
     }
 
     pub(super) fn is_out(&self, node: usize) -> bool {
-        self.outside.contains(&self.of(node))
+        self.has_line(node) || !self.ways.is_empty() && self.ways.contains(&self.by_itself(node))
     }
 
     pub(super) fn size(&self, node: usize) -> u32 {
@@ -357,32 +385,46 @@ impl Net {
         }
     }
 
+    /// Whether a lead is in, as far as it counts in this world.
+    pub(super) fn counts(&self, lead: usize, upset: &Upset) -> bool {
+        !upset.pulled.contains(&lead) && !(upset.world.worst && self.doubtful.contains(&lead))
+    }
+
     /// What is joined, over all ways that are there in this world.
     pub(super) fn groups(&self, state: &State, upset: &Upset) -> Groups {
-        let mut of: Vec<u32> = (0..self.nodes.len() as u32).collect();
-        for (i, lead) in self.leads.iter().enumerate().filter(|(_, l)| !l.power) {
-            let counts = !upset.pulled.contains(&i) && !(upset.world.worst && self.doubtful.contains(&i));
-            if counts && state.on(lead.from) && state.on(lead.to) {
-                let (a, b) = (first_of(&mut of, lead.from), first_of(&mut of, lead.to));
-                of[a.max(b)] = a.min(b) as u32;
+        let join = |tunnels: bool| {
+            let mut of: Vec<u32> = (0..self.nodes.len() as u32).collect();
+            for (i, lead) in self.leads.iter().enumerate().filter(|(_, l)| !l.power) {
+                let counts = self.counts(i, upset) && (tunnels || !self.tunnels.contains(&i));
+                if counts && state.on(lead.from) && state.on(lead.to) {
+                    let (a, b) = (first_of(&mut of, lead.from), first_of(&mut of, lead.to));
+                    of[a.max(b)] = a.min(b) as u32;
+                }
             }
-        }
-        for at in 0..of.len() {
-            of[at] = first_of(&mut of, at) as u32;
-        }
+            for at in 0..of.len() {
+                of[at] = first_of(&mut of, at) as u32;
+            }
+            of
+        };
+        let of = join(true);
+        let near = (!self.tunnels.is_empty()).then(|| join(false));
         // Where the internet itself is gone, no cloud has it either.
         let has_it = |n: &usize| match self.nodes[*n].kind {
             Kind::Line => self.lines.contains(n),
             _ => self.is_settled && !upset.no_internet && self.calm_of(upset.world).outside[*n],
         };
-        let outside = (0..of.len()).filter(|n| state.on(*n) && has_it(n)).map(|n| of[n]).collect();
+        let lines: Vec<usize> = (0..of.len()).filter(|n| state.on(*n) && has_it(n)).collect();
+        let outside = lines.iter().map(|n| of[*n]).collect();
+        let own = self.own_ways.iter().copied().filter(|n| state.on(*n) && !upset.no_internet);
+        let ways = own.map(|n| near.as_ref().unwrap_or(&of)[n]).collect();
+        let near = near.map(|of| Near { outside: lines.iter().map(|n| of[*n]).collect(), of });
         let mut size = vec![0; of.len()];
         for (i, node) in self.nodes.iter().enumerate().filter(|(i, _)| state.on(*i)) {
             if matches!(node.kind, Kind::Gear { .. } | Kind::Line) {
                 size[of[i] as usize] += 1;
             }
         }
-        Groups { of, outside, size, has_internet: !upset.no_internet }
+        Groups { of, outside, near, ways, size, has_internet: !upset.no_internet }
     }
 
     pub(crate) fn moment(&self, state: &State, upset: &Upset) -> Moment {
@@ -422,6 +464,9 @@ impl Net {
             let groups = &mut now.groups;
             groups.size[groups.of[*node] as usize] -= u32::from(is_gear);
             groups.of[*node] = (self.nodes.len() + node) as u32;
+            if let Some(near) = &mut groups.near {
+                near.of[*node] = (self.nodes.len() + node) as u32;
+            }
         }
         now
     }
@@ -436,6 +481,7 @@ impl Net {
         });
         let first = beside.next();
         self.nodes[node].kind != Kind::Line
+            && !self.own_ways.contains(&node)
             && !self.calm_of(upset.world).outside.get(node).is_some_and(|o| *o)
             && beside.all(|other| Some(other) == first)
     }
