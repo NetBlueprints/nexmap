@@ -14,6 +14,8 @@ use nexmap_running::plan::{Ask, Design, Key};
 mod away;
 #[path = "life_views/fast.rs"]
 mod fast;
+#[path = "life_views/late.rs"]
+mod late;
 #[path = "life_views/most.rs"]
 mod most;
 #[path = "life_paper/mod.rs"]
@@ -703,6 +705,8 @@ struct Ends {
     cut: Vec<End>,
     /// Of what is cut off at once: "without internet", or "cut off". `None` for the others.
     offline: Vec<Option<bool>>,
+    /// Told as a way out that is left alone and is none, or is one and told as cut off.
+    misplaced: Vec<usize>,
     parts: Parts,
 }
 
@@ -1011,6 +1015,7 @@ fn truth_in_turn(p: &Plan, turns: &[(f64, Broken)]) -> Ends {
         (used.iter().all(is_now) && p.devs[i].status == Status::Used).then_some(is_offline)
     };
     Ends {
+        misplaced: Vec::new(),
         offline: (0..p.devs.len()).map(word).collect(),
         parts: all_parts(p, &turns[0].1, &used, false),
         dev: (0..p.devs.len()).map(|i| join(0, i, p.devs[i].status)).collect(),
@@ -1219,7 +1224,8 @@ fn app(p: &Plan, design: &Design, b: &Broken) -> Option<Ends> {
         Some(i) if ask.end(i).is_finite() => End::Stops(f64::from(ask.end(i))),
         _ => End::GoesOn,
     };
-    // A way out that is left alone is cut off here, and has a place of its own in the app.
+    // A way out that is left alone is cut off here, and has a place of its own in the app. When it
+    // is alone is compared as for all others, and that nothing else is in that place by itself.
     let alone = |at: usize| ask.alone.iter().find(|own| own.1 == at).map(|own| own.0);
     let cut = |i: usize| match design.at(&Key::Device(id('d', i))) {
         Some(at) if alone(at).is_some() => match alone(at).flatten() {
@@ -1251,7 +1257,17 @@ fn app(p: &Plan, design: &Design, b: &Broken) -> Option<Ends> {
         Some(at) if ask.cut.contains(&at) || alone(at) == Some(Some(0.)) => Some(false),
         _ => None,
     };
+    let exits = strays::exits(p);
+    let is_misplaced = |i: &usize| {
+        let Some(at) = design.at(&Key::Device(id('d', *i))) else { return false };
+        let is_told = ask.cut.contains(&at)
+            || ask.offline.contains(&at)
+            || ask.cut_later.iter().any(|own| own.1 == at)
+            || is_perhaps(at);
+        if exits[*i] { is_told } else { alone(at).is_some() }
+    };
     Some(Ends {
+        misplaced: (0..p.devs.len()).filter(is_misplaced).collect(),
         offline: (0..p.devs.len()).map(word).collect(),
         parts: said_parts(&ask.falls, &|t| design.things[t].key.device().expect("a device").clone()),
         dev: (0..p.devs.len()).map(|i| end(Key::Device(id('d', i)))).collect(),
@@ -1812,6 +1828,9 @@ fn against(p: &Plan, b: &Broken, said: &Ends, own: &Ends) -> Vec<(String, End, E
         b.svc.contains(&i) || b.net && p.svcs[i].hosts.first() == Some(&To::Net)
     });
     row("p", &said.who, &own.who, &|_| false);
+    row("alone d", &vec![End::Off; said.misplaced.len()], &vec![End::GoesOn; said.misplaced.len()], &|_| {
+        false
+    });
     // Whether they notice, and when.
     row("notices p", &said.notice, &own.notice, &|_| false);
     let gone = |e: End| matches!(e, End::Stops(_) | End::Later);
@@ -1890,6 +1909,7 @@ fn compare(has: Has, rounds: usize, seed: u64) -> (usize, usize, usize, Kinds) {
     let (mut asked, mut answers, mut wrong, mut kinds) = (0, 0, 0, Kinds::new());
     let name = |(who, a, t): &(String, End, End)| {
         let what = match who.as_str() {
+            w if w.starts_with("alone") => "left alone or cut off",
             w if w.starts_with("cut") => "cut",
             w if w.starts_with("open") => "cut off or not",
             w if w.starts_with("later") => "cut later",
