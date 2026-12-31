@@ -664,3 +664,6 @@ fn the_details_of_a_project_stay_as_they_are(cx: &mut TestAppContext) {
     cx.update(|window, cx| home.update(cx, |h, cx| h.keep_typed(window, cx)));
     assert_eq!(read(cx), was);
 }
+
+#[path = "untouched/walk.rs"]
+mod walk;
