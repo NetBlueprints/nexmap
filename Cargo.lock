@@ -5070,6 +5070,7 @@ dependencies = [
  "nexmap-engine",
  "nexmap-model",
  "nexmap-picture",
+ "nexmap-plan",
  "nexmap-rack",
  "nexmap-running",
  "nexmap-services",

@@ -13,6 +13,7 @@ workspace = true
 nexmap-model.workspace = true
 nexmap-engine.workspace = true
 nexmap-picture.workspace = true
+nexmap-plan.workspace = true
 nexmap-rack.workspace = true
 nexmap-running.workspace = true
 nexmap-services.workspace = true

@@ -770,6 +770,98 @@ fn a_safe_copy_leaves_out_the_kinds_that_were_chosen(cx: &mut TestAppContext) {
     assert_eq!((copy.links.len(), copy.spots.len()), (design.links.len() - 2, design.spots.len() - 2));
 }
 
+/// The second copy would give away what the first did not have, and nobody would look again.
+#[gpui_kit::test]
+fn a_safe_copy_goes_without_what_the_one_before_went_without(cx: &mut TestAppContext) {
+    let design = nexmap_ground::samples::drawn();
+    let (bench, cx) = open(cx, design.clone());
+    let without = |view: &Entity<ExportWindow>, cx: &mut VisualTestContext| -> (Vec<String>, bool) {
+        view.read_with(cx, |v, _| {
+            (v.choices().leave_out.iter().cloned().collect(), !v.choices().keep_hardware)
+        })
+    };
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::SafeCopy);
+    assert_eq!(without(&view, cx), (vec![], false));
+    button(cx, "show-Cameras");
+    button(cx, "keep-hardware");
+    assert!(cx.debug_bounds("copy-as-before").is_none(), "it was chosen just now");
+    button(cx, "export-save");
+    bench.answer(cx, "One.nexmap");
+
+    // Also when one comes over from the package.
+    press(cx, "secondary-e");
+    bench.choose(cx, Kind::Package);
+    assert!(cx.debug_bounds("goes-along").is_some());
+    click(cx, "package-safe-copy");
+    let view = bench.exporting(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.choices().kind), Kind::SafeCopy);
+    assert_eq!(without(&view, cx), (vec!["Camera".to_owned()], true));
+    assert!(cx.debug_bounds("copy-as-before").is_some());
+
+    // What this one has all the same is in this one only.
+    button(cx, "show-Cameras");
+    button(cx, "keep-hardware");
+    assert!(cx.debug_bounds("copy-as-before").is_none());
+    button(cx, "export-save");
+    bench.answer(cx, "Two.nexmap");
+    let read = |name| fs::read_to_string(bench.out(name)).unwrap();
+    assert!(!read("One.nexmap").contains("camera") && read("Two.nexmap").contains("camera"));
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::SafeCopy);
+    assert_eq!(without(&view, cx), (vec!["Camera".to_owned()], true));
+
+    // It is kept on this computer, by project, and not in the project.
+    let places =
+        Places { data: bench.folder.path().join("data"), library: bench.folder.path().join("designs") };
+    let kept = Library::open(places).unwrap().0.setting("export").unwrap().unwrap();
+    let all = kept["safeCopyWithout"].as_object().unwrap();
+    assert_eq!(all.len(), 1, "{kept}");
+    assert_eq!(all.values().next().unwrap(), &serde_json::json!({ "kinds": ["Camera"], "makers": true }));
+    assert!(bench.design(cx) == design);
+}
+
+/// Whoever has sent a floor to the electrician sends the next one to somebody who needs all of it.
+#[gpui_kit::test]
+fn a_floor_says_what_is_as_the_last_time(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, nexmap_ground::samples::office());
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Floor);
+    let point = nexmap_model::DeviceType::AccessPoint.label();
+    let chosen = |view: &Entity<ExportWindow>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let c = v.choices();
+            (c.floor_leave_out.len(), c.floor_racks, c.floor_ratio)
+        })
+    };
+    button(cx, "floor-only");
+    for key in ["down", "down", "down", "enter"] {
+        press(cx, key);
+    }
+    view.update(cx, |v, cx| v.set(cx, |c| c.floor_ratio = Some(200)));
+    settle(cx);
+    let (kinds, racks, ratio) = chosen(&view, cx);
+    assert!(kinds > 3 && !racks && ratio == Some(200));
+    assert!(!view.read_with(cx, |v, _| v.choices().floor_leave_out.contains(point)));
+    assert!(cx.debug_bounds("floor-as-last").is_none(), "it was chosen just now");
+
+    press(cx, "escape");
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Floor);
+    assert_eq!(chosen(&view, cx), (kinds, false, Some(200)));
+    assert!(cx.debug_bounds("floor-as-last").is_some());
+    // One click for all of it. The scale stays.
+    click(cx, "floor-everything");
+    settle(cx);
+    assert_eq!(chosen(&view, cx), (0, true, Some(200)));
+    assert!(cx.debug_bounds("floor-as-last").is_none());
+    press(cx, "escape");
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Floor);
+    assert_eq!(chosen(&view, cx), (0, true, Some(200)));
+    assert!(cx.debug_bounds("floor-as-last").is_none(), "nothing is left out");
+}
+
 #[gpui_kit::test]
 fn a_floor_goes_out_with_only_the_cameras_and_access_points(cx: &mut TestAppContext) {
     let design = nexmap_ground::samples::office();

@@ -3,7 +3,7 @@
 use std::io::{Cursor, Write};
 
 use nexmap_engine::{LengthUnit, Severity, validate};
-use nexmap_model::Document;
+use nexmap_model::{Document, Id};
 use nexmap_rack::schedules::Scope as RackScope;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
@@ -33,6 +33,8 @@ pub struct PackageOptions {
     pub configs: bool,
     /// What the lengths of cables are in.
     pub unit: LengthUnit,
+    /// As in [`FloorOptions`].
+    pub photos: Vec<Id>,
     /// Put this in as the editable project instead of a plain copy, so that a
     /// protected project stays protected.
     pub project: Option<Vec<u8>>,
@@ -48,6 +50,7 @@ impl Default for PackageOptions {
             paper: Paper::A4,
             configs: true,
             unit: LengthUnit::default(),
+            photos: Vec::new(),
             project: None,
             buying: false,
         }
@@ -202,6 +205,7 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
                     paper: options.paper,
                     unit: options.unit,
                     names: diagram.labels,
+                    photos: options.photos.clone(),
                     date: diagram.date.clone(),
                     author: diagram.author.clone(),
                     ..FloorOptions::default()

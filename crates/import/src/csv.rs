@@ -865,6 +865,28 @@ impl Table {
         columns.filter(|(i, _)| !used.contains(i) && holds(*i)).map(|(_, h)| h.as_str()).collect()
     }
 
+    /// The column at the end of NexMap's own list of devices with the places that were set. The words
+    /// of `location` are read, and these are another thing.
+    fn own_places(&self) -> Option<usize> {
+        let keys: Vec<String> = self.headings.iter().map(|h| heading_key(h)).collect();
+        let is_own = self.kind == TableKind::Devices
+            && self.column(Field::Location).is_some()
+            && matches!(keys.as_slice(), [.., look, place] if look == "look" && place == "place");
+        is_own.then(|| keys.len() - 1)
+    }
+
+    /// Whether that column has something else than the design, so that somebody may wait for it.
+    fn says_other_places(&self, column: usize, document: &Document) -> bool {
+        let placed = nexmap_plan::places::placed(document);
+        let place = |id: &Id| placed.get(id).map_or("", String::as_str);
+        let known: HashSet<(&str, &str)> =
+            document.devices.iter().map(|d| (d.name.trim(), place(&d.id))).collect();
+        self.rows.iter().any(|row| {
+            let said = row.get(column).map_or("", |c| c.trim());
+            !said.is_empty() && !known.contains(&(self.cell(row, Field::Name).unwrap_or_default(), said))
+        })
+    }
+
     fn is_secret(&self, column: usize) -> bool {
         self.headings.get(column).is_some_and(|h| is_secret_name(h))
     }
@@ -995,7 +1017,15 @@ impl Table {
             TableKind::Vlans => self.plan_vlans(document, &mut plan),
             TableKind::Services => services::plan(self, document, &mut plan),
         }
-        let unused = self.unused_columns();
+        let mut unused = self.unused_columns();
+        if let Some(at) = self.own_places() {
+            unused.retain(|heading| *heading != self.headings[at]);
+            if self.says_other_places(at, document) {
+                plan.notes.add(
+                    "The column \"place\" says where NexMap had each device, and is not read. Set the place in NexMap.",
+                );
+            }
+        }
         if !unused.is_empty() {
             let named = unused.iter().take(20).map(|h| format!("\"{h}\"")).collect::<Vec<_>>().join(", ");
             let (these, are) = if unused.len() == 1 { ("column", "is") } else { ("columns", "are") };

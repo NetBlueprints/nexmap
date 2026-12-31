@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nexmap_model::{Device, Document, Entities, Id, Location, LocationKind};
+use nexmap_model::{Device, Document, Entities, Id, Location, LocationKind, SpotKind};
 
 use crate::{
     colour::{location_chain, location_path},
@@ -46,6 +46,20 @@ impl Located {
             .filter(|path| !path.is_empty())
             .unwrap_or_else(|| device.location.as_deref().unwrap_or_default().trim())
     }
+}
+
+/// Where each device was put, whatever words were typed for it: its place, or the floor it stands on
+/// if it is in none. Those that are nowhere are not in it.
+pub fn placed(doc: &Document) -> HashMap<&Id, String> {
+    let Located(paths) = Located::of(doc);
+    let path = |id: &Option<Id>| paths.get(id.as_ref()?).map(|p| p.trim()).filter(|p| !p.is_empty());
+    let on_floors = doc.spots.iter().filter(|s| s.what.kind == SpotKind::Device);
+    let floors = on_floors.filter_map(|s| {
+        Some((&s.what.id, path(&doc.floor_plans.get(s.floor_plan_id.as_str())?.location_id)?))
+    });
+    let floors: HashMap<&Id, &str> = floors.collect();
+    let of = |d: &Device| path(&d.location_id).or_else(|| floors.get(&d.id).copied()).map(str::to_owned);
+    doc.devices.iter().filter_map(|d| Some((&d.id, of(d)?))).collect()
 }
 
 /// One place in the tree as it is shown.

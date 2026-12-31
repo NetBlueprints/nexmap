@@ -250,3 +250,42 @@ fn what_is_open_in_the_list_of_services_stays_open() {
     assert_eq!((&open.start_order, open.open_place()), (&Some(StartOrder::Later), Some("Bakcup host")));
     assert!(open.needs.iter().any(|n| n.open_name() == Some("time server")), "{:?}", open.needs);
 }
+
+/// The last column of a list of devices changes nothing: the import says the same as without it. It is
+/// not taken for the words typed in `location`, and whoever has changed it is told.
+#[test]
+fn the_places_in_a_list_of_devices_change_nothing() {
+    let mut design = Document::new("Finch Lane");
+    let site = Location { id: "site".into(), ..Location::new("=Finch Lane", LocationKind::Site) };
+    let desk = Location { parent_id: Some("site".into()), ..Location::new("Reception", LocationKind::Room) };
+    let camera = |name: &str, words: &str, place: Option<&Id>| Device {
+        name: name.into(),
+        location: Some(words.to_owned()).filter(|w| !w.is_empty()),
+        location_id: place.cloned(),
+        ..Device::new(DeviceType::Camera, 0., 0., "l".into())
+    };
+    for device in [camera("CAM-1", "Entrance", Some(&desk.id)), camera("CAM-2", "", Some(&site.id))] {
+        design.devices.insert(device);
+    }
+    design.locations.extend([site, desk]);
+    let list = text(csv::inventory(&design, &Scope::Whole));
+    assert!(list.contains("Finch Lane/Reception"), "{list}");
+    let says = |list: &str| {
+        let preview = read(list, &design);
+        let changes: Vec<_> =
+            preview.changes.into_iter().map(|c| (c.on, c.label, c.from, c.to, c.about)).collect();
+        (changes, preview.left_out, preview.notes)
+    };
+    let bare: String = list.lines().map(|l| format!("{}\n", &l[..l.rfind(',').unwrap()])).collect();
+    let without = says(&bare);
+    assert_eq!(says(&list), without);
+    assert!(without.0.iter().all(|change| !change.0), "{:?}", without.0);
+    let notes = without.2;
+    let moved = says(&list.replace("/Reception", "/Kitchen")).2;
+    assert_eq!((&moved[..notes.len()], moved.len()), (&notes[..], notes.len() + 1), "{moved:?}");
+
+    let mut fresh = Document::new("Another");
+    read(&list, &fresh).apply(&mut fresh);
+    let words: Vec<_> = fresh.devices.iter().map(|d| (d.location.as_deref(), &d.location_id)).collect();
+    assert_eq!(words, [(Some("Entrance"), &None), (None, &None)]);
+}
