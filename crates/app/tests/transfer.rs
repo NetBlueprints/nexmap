@@ -833,6 +833,30 @@ fn a_safe_copy_goes_without_what_the_one_before_went_without(cx: &mut TestAppCon
     assert!(bench.design(cx) == design);
 }
 
+/// The second file for the same people had the names in it again.
+#[gpui_kit::test]
+fn names_that_were_off_stay_off_while_the_app_is_open(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, nexmap_ground::samples::office());
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Diagram);
+    assert!(view.read_with(cx, |v, _| v.choices().labels));
+    button(cx, "names");
+    assert!(cx.debug_bounds("names-as-last").is_none(), "it was chosen just now");
+    press(cx, "escape");
+    press(cx, "secondary-e");
+    for kind in [Kind::Diagram, Kind::Floor] {
+        let view = bench.choose(cx, kind);
+        assert!(view.read_with(cx, |v, _| !v.choices().labels && v.choices().names), "{kind:?}");
+        assert!(cx.debug_bounds("names-as-last").is_some(), "{kind:?}");
+    }
+    button(cx, "names");
+    assert!(cx.debug_bounds("names-as-last").is_none());
+    press(cx, "escape");
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Diagram);
+    assert!(view.read_with(cx, |v, _| v.choices().labels));
+}
+
 /// Whoever has sent a floor to the electrician sends the next one to somebody who needs all of it.
 #[gpui_kit::test]
 fn a_floor_says_what_is_as_the_last_time(cx: &mut TestAppContext) {
@@ -1991,8 +2015,10 @@ fn a_page_without_names_has_addresses_only_if_they_are_switched_on_again(cx: &mu
     assert!(!tells(cx, &one), "off with the names each time");
     button(cx, "addresses");
     press(cx, "escape");
-    // Neither that nor what was remembered counts the next time.
+    // The names stay off the next time, and the addresses go with them again.
     let two = page(cx);
+    assert!(!tells(cx, &two));
+    button(cx, "names");
     assert!(tells(cx, &two));
     button(cx, "names");
     assert!(!tells(cx, &two));
@@ -2037,7 +2063,6 @@ fn names_when_clicked_are_only_in_the_file_that_they_are_switched_on_for(cx: &mu
     assert!(tells(cx, &one));
     press(cx, "escape");
     let two = page(cx);
-    button(cx, "names");
     assert!(!tells(cx, &two), "off in a new window");
 }
 

@@ -325,6 +325,7 @@ impl ExportWindow {
                         Self::pick(cx, |c, v| c.cables = v),
                     ))
                     .child(toggle("rack-names", "Names", c.names, cx, Self::pick(cx, |c, v| c.names = v)))
+                    .children(as_last_words("rack-names-as-last", self.bare_as_last.1, cx))
                     .when(!c.names, |el| {
                         let words = match rack_texts(&self.design) {
                             0 => return el,
@@ -565,6 +566,7 @@ impl ExportWindow {
             .when(self.choices.kind == Kind::Inventory, |el| {
                 let words = "Where a device stands is in the column place. The column location has the words that somebody typed, which can be older.";
                 el.child(quiet(words, cx))
+                    .child(quiet("Names and addresses are always in this list. A safe copy has others in their place.", cx))
             });
         out.push(field("Columns", own, cx).into_any_element());
     }
@@ -683,6 +685,7 @@ impl ExportWindow {
                 .gap_1p5()
                 .child(eyebrow("Show", cx))
                 .child(toggle("names", "Names and labels", c.labels, cx, Self::pick(cx, Choices::show_names)))
+                .children(as_last_words("names-as-last", self.bare_as_last.0, cx))
                 .children(self.click_option(cx))
                 .when(!c.labels, |el| el.children(self.written_stays().map(|words| quiet(words, cx))))
                 .children(self.address_option(cx))
@@ -800,6 +803,7 @@ impl ExportWindow {
                 .gap_1p5()
                 .child(eyebrow("Show", cx))
                 .child(toggle("names", "Names", c.labels, cx, Self::pick(cx, |c, v| c.labels = v)))
+                .children(as_last_words("names-as-last", self.bare_as_last.0, cx))
                 .when(!c.labels, |el| {
                     el.child(quiet(
                         "Each thing says only what kind it is. Addresses, ports, places and your own pictures are left out.",
@@ -890,6 +894,7 @@ impl ExportWindow {
             .child(eyebrow("Show", cx))
             .children(kinds)
             .child(toggle("names", "Names", c.labels, cx, Self::pick(cx, |c, v| c.labels = v)))
+            .children(as_last_words("names-as-last", self.bare_as_last.0, cx))
             .when(!c.labels, |el| {
                 el.child(quiet(
                     "Each thing says only what kind it is. Rooms and floors have no names either.",
@@ -1550,6 +1555,11 @@ fn floors_have(design: &Document) -> &'static str {
         (true, false) => "Where things stand. No rooms are drawn.",
         (true, true) => "Only how large the floors are. No rooms are drawn, and nothing stands there.",
     }
+}
+
+/// Names that nobody has switched off in this window are off all the same, so that is said.
+fn as_last_words(id: &'static str, is_as_last: bool, cx: &App) -> Option<impl IntoElement> {
+    is_as_last.then(|| quiet("Off, as the last time.", cx).debug_selector(move || id.into()))
 }
 
 #[cfg(test)]

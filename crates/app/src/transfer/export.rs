@@ -96,6 +96,13 @@ struct LastFloors(HashMap<Id, (Kinds, bool, Option<u32>)>);
 
 impl Global for LastFloors {}
 
+/// Projects whose files last went out without names: on the drawing, and on the racks. Kept while the
+/// app is open, as whoever makes several files for the same people wants all of them so.
+#[derive(Default)]
+struct LastBare(HashMap<Id, (bool, bool)>);
+
+impl Global for LastBare {}
+
 /// Where to start.
 #[derive(Clone, Debug, Default)]
 pub struct Start {
@@ -156,6 +163,8 @@ pub struct ExportWindow {
     pub(super) before: Without,
     /// What is on the floors is as it was chosen the last time, and nobody has changed it here.
     pub(super) floors_as_last: bool,
+    /// The same for names that are off: on the drawing, and on the racks.
+    pub(super) bare_as_last: (bool, bool),
     /// Every kind of thing is offered to be left out, and not only cameras.
     pub(super) all_kinds: bool,
     /// How many pages the Sheet has on each paper, as far as it is known.
@@ -242,6 +251,9 @@ impl ExportWindow {
             (choices.floor_leave_out, choices.floor_racks, choices.floor_ratio) = own.clone();
         }
         let floors_as_last = last.is_some();
+        let bare = project.as_ref().and_then(|p| cx.try_global::<LastBare>()?.0.get(p).copied());
+        let bare = bare.unwrap_or_default();
+        (choices.labels, choices.names) = (!bare.0, !bare.1);
         // To leave something out does no harm, so that is as before. What puts more into a copy is
         // chosen for each.
         let before = project.as_ref().map(|p| addresses::copies_without(p, cx)).unwrap_or_default();
@@ -278,6 +290,7 @@ impl ExportWindow {
             all_secrets: false,
             before,
             floors_as_last,
+            bare_as_last: bare,
             all_kinds: false,
             sheet_pages: Vec::new(),
             drawn: None,
@@ -480,6 +493,12 @@ impl ExportWindow {
         if before != self.choices {
             let what = |c: &Choices| (c.floor_leave_out.clone(), c.floor_racks);
             self.floors_as_last &= what(&before) == what(&self.choices);
+            self.bare_as_last.0 &= !self.choices.labels;
+            self.bare_as_last.1 &= !self.choices.names;
+            if let Some(project) = self.project.clone() {
+                let bare = (!self.choices.labels, !self.choices.names);
+                cx.default_global::<LastBare>().0.insert(project, bare);
+            }
             self.keep_floors(cx);
             self.refresh(cx);
         }

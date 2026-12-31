@@ -34,7 +34,7 @@ Things on hidden layers are left out of every drawing. If there are some, the wi
 
 #### Addresses on a drawing
 
-**Addresses** is there for everything that draws the diagram: pictures, PDF, blueprint, the interactive page, the documentation and the handoff package. The first time it is as [the screen](settings.md) is. After that NexMap remembers what you chose, on this computer. In a drawing it goes with **Names and labels**, and it is not offered if no device has an address.
+**Addresses** is there for everything that draws the diagram: pictures, PDF, blueprint, the interactive page, the documentation and the handoff package. The first time it is as [the screen](settings.md) is. After that NexMap remembers what you chose, on this computer. It goes with **Names and labels**, and is not offered if no device has an address. If you switch names off, they stay off for this project until you close NexMap.
 
 Switched off, no address is in the file. In an interactive page an address within a name or a text becomes "[address]".
 

@@ -91,6 +91,11 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **A cable to a phone in another room counts as one that leaves the room**, in **Cables out** and in the list **Between
   rooms**, and the list of cables names the room of the phone. Until now only cables from rack to rack did.
 - **A safe copy says when the last one had the floor plans** and this one does not, and what a floor without rooms shows.
+- **Names that you switch off for an export stay off** for this project until you close NexMap, and the window says so. Before,
+  the next file had them again.
+- **A safe copy knows more ordinary gear**, such as FortiGate 60F, C9300-24P, ThinkPad T14, and printers of HP and cameras of
+  Axis, so there is less to look through.
+- **On KDE, closing the question for your password** in an update says that nothing was changed, as elsewhere on Linux.
 - **What there is to know about a saved file is all there to read.** It was cut off after a few lines, in the middle of a
   word. Search with Ctrl+K finds the handoff package too.
 - **A safe copy keeps the outlets of a power strip**, such as C13-1, so that cords, loads and the score are as in yours.

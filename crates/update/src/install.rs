@@ -871,7 +871,7 @@ fn through_helper(_: &mut Command, _: &Path) -> Option<io::Result<Output>> {
 }
 
 /// What it means that the administrator's part ended as it did. False if nobody could be
-/// asked for a password, or it was not the right one. `there` tells which version is in
+/// asked for a password. `there` tells which version is in
 /// place now.
 fn administered(
     code: Option<i32>,
@@ -882,6 +882,8 @@ fn administered(
     match code {
         // The person closed the question.
         Some(126) => return Err(Error::NotAllowed),
+        // KDE ends so where the person closed the question or did not know the password.
+        Some(127) if said.iter().any(|s| s.contains("Not authorized")) => return Err(Error::NotAllowed),
         Some(127) => return Ok(false),
         // It was changed after it was downloaded.
         Some(113) => return Err(Error::Damaged),
@@ -1206,6 +1208,10 @@ mod tests {
         assert!(matches!(ended(0, None), Err(Error::PackageDoesNotStart)));
         assert!(!ended(127, Some(&old)).unwrap());
         assert!(matches!(ended(126, Some(&old)), Err(Error::NotAllowed)));
+        let refused =
+            "Error executing command as another user: Not authorized\n\nThis incident has been reported.";
+        let refused = administered(Some(127), &[String::new(), refused.into()], &new, || Some(old.clone()));
+        assert!(matches!(refused, Err(Error::NotAllowed)));
         assert!(matches!(ended(115, Some(&old)), Err(Error::Busy)));
         assert!(matches!(ended(116, Some(&old)), Err(Error::DiskFull)));
     }

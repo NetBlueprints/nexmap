@@ -605,7 +605,16 @@ impl Panel {
                     text(3).into_any_element(),
                     text(4).into_any_element(),
                     text(5).into_any_element(),
-                    text(6).into_any_element(),
+                    // A room and what else is written down seldom fit.
+                    text(6)
+                        .id(SharedString::from(format!("device-place-{}", d.id)))
+                        .when(!device_value(d, 6).is_empty(), |el| {
+                            let all = SharedString::from(device_value(d, 6).to_owned());
+                            el.tooltip(move |window, cx| {
+                                component::tooltip::Tooltip::new(all.clone()).build(window, cx)
+                            })
+                        })
+                        .into_any_element(),
                     div().flex().child(badge(tone, status, cx)).into_any_element(),
                 ])
             },
