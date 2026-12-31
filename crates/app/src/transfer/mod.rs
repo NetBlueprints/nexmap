@@ -785,17 +785,14 @@ impl Transfer {
                     .into(),
             ),
             Card::Ready(file) => {
-                let mut said = save::size(file.bytes.len());
-                for note in &file.notes {
-                    said.push_str("  ·  ");
-                    said.push_str(note);
-                }
+                let said = std::iter::once(save::size(file.bytes.len())).chain(file.notes.iter().cloned());
+                let said = said.collect::<Vec<_>>().join("\n");
                 (Icon::Success, Tone::Good, format!("{} is ready", file.file_name).into(), said.into())
             }
             Card::Saved { path, notes } => {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let said = std::iter::once(save::place_of(path)).chain(notes.iter().cloned());
-                let said = said.collect::<Vec<_>>().join("  ·  ");
+                let said = said.collect::<Vec<_>>().join("\n");
                 (Icon::Success, Tone::Good, format!("Saved {name}").into(), said.into())
             }
             Card::Failed { title, why, .. } => (Icon::Error, Tone::Bad, title.clone(), why.clone()),
@@ -872,7 +869,16 @@ impl Transfer {
                     .flex_1()
                     .min_w_0()
                     .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(title))
-                    .child(bits::quiet(detail, cx).line_clamp(if below { 3 } else { 6 })),
+                    .child(
+                        // Never cut short. Under a window there is less room, and the rest is a
+                        // turn of the wheel away.
+                        div()
+                            .id(("card-words", id))
+                            .debug_selector(|| "card-words".into())
+                            .max_h(px(if below { 59. } else { 161. }))
+                            .overflow_y_scroll()
+                            .child(bits::quiet(detail, cx).debug_selector(|| "card-all".into()).pr_2()),
+                    ),
             )
             .children(action)
             .when(!matches!(card, Card::Working { .. }), |el| {

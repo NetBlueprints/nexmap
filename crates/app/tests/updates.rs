@@ -361,6 +361,7 @@ fn one_from_the_store_leaves_new_versions_to_it(cx: &mut TestAppContext) {
 mod installing {
     use std::{fs, os::unix::fs::PermissionsExt as _, path::PathBuf};
 
+    use gpui_kit::{ScrollDelta, ScrollEvent, point};
     use nexmap_app::updates::State;
 
     use super::*;
@@ -453,6 +454,17 @@ mod installing {
             let (over, card) = (bounds(cx, "updates").unwrap(), bounds(cx, "transfer-card").unwrap());
             let install = cx.update(|window, _| window.find("updates-install").bounds());
             assert!(install.bottom() <= over.bottom() && over.bottom() <= card.top(), "{over:?} {card:?}");
+            // All of what it says can be read.
+            let (seen, all) = (bounds(cx, "card-words").unwrap(), bounds(cx, "card-all").unwrap());
+            assert!(seen.bottom() <= card.bottom(), "{kind}: {seen:?} {card:?}");
+            cx.simulate_event(ScrollEvent {
+                position: seen.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-900.))),
+                ..Default::default()
+            });
+            settle(cx);
+            let end = bounds(cx, "card-all").unwrap();
+            assert_eq!(end.bottom(), seen.bottom(), "{kind}: {all:?} in {seen:?}");
         }
         assert!(bounds(cx, "notice").is_some(), "it waits behind the window");
         let at = cx.update(|window, _| window.find("updates-install").bounds().center());

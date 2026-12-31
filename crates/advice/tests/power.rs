@@ -899,3 +899,36 @@ fn nothing_is_offered_where_the_list_says_that_no_outlet_is_free() {
     let left = nexmap_rack::cabling::left_without(&document, &from, &to).unwrap();
     assert_eq!((left.0.device_id, left.1), (from.device_id, Feed::B));
 }
+
+/// Outlets of the kind `C13`, as the catalogue makes them, were left out of a safe copy, and with
+/// them the cords.
+#[test]
+fn a_safe_copy_says_the_same_about_power() {
+    let short = |document: &Document| {
+        let mut document = document.clone();
+        for id in document.devices.iter().map(|d| d.id.clone()).collect::<Vec<_>>() {
+            document.devices.update(id.as_str(), |d| {
+                for port in &mut d.interfaces {
+                    let kind = port.kind.take().map(|k| k.replace(" outlet", "").replace(" inlet", ""));
+                    port.kind = kind;
+                }
+            });
+        }
+        document
+    };
+    let said = |document: &Document| {
+        let all = analyse(document, Focus::default());
+        let parts = |r: &nexmap_rack::RackReport| {
+            let parts: Vec<_> = r.health.parts.iter().map(nexmap_rack::health::PartScore::percent).collect();
+            (r.health.score, parts)
+        };
+        (all.racks.iter().map(parts).collect::<Vec<_>>(), document.rack_cables.len())
+    };
+    for (name, json) in PROJECTS {
+        let document = nexmap_model::load(json.as_bytes()).unwrap().document;
+        for document in [short(&document), document] {
+            let copy = nexmap_plan::redact::redact(&document, Default::default()).document;
+            assert_eq!(said(&copy), said(&document), "{name}");
+        }
+    }
+}

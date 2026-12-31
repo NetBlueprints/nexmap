@@ -91,6 +91,9 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **A cable to a phone in another room counts as one that leaves the room**, in **Cables out** and in the list **Between
   rooms**, and the list of cables names the room of the phone. Until now only cables from rack to rack did.
 - **A safe copy says when the last one had the floor plans** and this one does not, and what a floor without rooms shows.
+- **What there is to know about a saved file is all there to read.** It was cut off after a few lines, in the middle of a
+  word. Search with Ctrl+K finds the handoff package too.
+- **A safe copy keeps the outlets of a power strip**, such as C13-1, so that cords, loads and the score are as in yours.
 - **A safe copy warns of more in the words about your gear**: names of your devices, racks and places, and circuit numbers
   by their right name. It says that names of ports that say more than which one it is become "port 3".
 - **The export window says which column of the list of devices holds**: `place`, and not the older words in `location`.

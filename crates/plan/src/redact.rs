@@ -1067,11 +1067,13 @@ fn is_channel(text: &str) -> bool {
 fn is_medium(text: &str) -> bool {
     const MEDIA: &str = " ethernet copper fiber fibre wifi wi-fi wireless dac aoc rj45 rj-45 cat5 cat5e cat6 \
         cat6a cat7 cat8 sfp sfp+ sfp28 qsfp qsfp+ qsfp28 qsfp-dd lc sc om1 om2 om3 om4 om5 os1 os2 smf mmf \
-        serial vpn tunnel power console usb coax dsl lte 5g satellite ";
+        serial vpn tunnel power console usb coax dsl lte 5g satellite c5 c6 c7 c8 c13 c14 c15 c16 c19 c20 \
+        schuko nema ";
     if CONNECTORS.iter().any(|(_, words)| words.contains(&text)) {
         return true;
     }
     let text = text.to_lowercase();
+    let text = text.strip_prefix("iec ").unwrap_or(&text);
     !text.contains(char::is_whitespace) && MEDIA.contains(&format!(" {text} ")) && !text.is_empty()
 }
 
@@ -1150,7 +1152,13 @@ fn port_name(text: &str, address: impl FnOnce(&Option<String>) -> Option<String>
             && before.iter().all(|n| is_digits(n, 3))
             && last.split(['.', ':', 's', 'f']).all(|n| is_digits(n, 4))
     };
-    let fits = numbers().any(|n| n.is_empty() || slots(n));
+    // `C13-2` on a strip, and `C13` in a panel of ports from A1 to D24.
+    let spot = || {
+        let (at, number) = lower.split_once(['-', ' ']).unwrap_or((&lower, "1"));
+        at.strip_prefix(|c: char| c.is_ascii_lowercase()).is_some_and(|n| is_digits(n, 2))
+            && is_digits(number, 3)
+    };
+    let fits = numbers().any(|n| n.is_empty() || slots(n)) || spot();
     (fits && !name.is_empty()).then(|| name.to_owned())
 }
 
@@ -1718,10 +1726,24 @@ mod tests {
             "eth0.100",
             "WAN",
             "SFP+ 2",
+            "C13-24",
+            "C19 1",
+            "C13",
+            "D24",
         ] {
             assert_eq!(port_name(name, Clone::clone).as_deref(), Some(name));
         }
-        for name in ["uplink to bank", "Gi1/0/24 ACME", "port-leeds", "", "p12345", "room 4b"] {
+        for name in [
+            "uplink to bank",
+            "Gi1/0/24 ACME",
+            "port-leeds",
+            "",
+            "p12345",
+            "room 4b",
+            "c1300",
+            "c13-acme",
+            "b2-55501",
+        ] {
             assert_eq!(port_name(name, Clone::clone), None, "{name}");
         }
         for speed in ["10G", "2.5 Gbps", "1000BASE-T", "10GBASE-SR", "4x25G", "100 Mbit/s", "1 Gb/s"] {
@@ -1736,6 +1758,10 @@ mod tests {
         for not in ["", "0", "4095", "010", "-", "10-20-30", "555 0123"] {
             assert!(!is_vlan_list(not), "{not}");
         }
+        for plug in ["C13", "C14", "c19", "C20", "IEC C14", "Schuko", "C13 outlet"] {
+            assert!(is_medium(plug), "{plug}");
+        }
+        assert!(!is_medium("C13 ACME") && !is_medium("iec acme") && !is_medium("c1"));
         assert!(is_medium("Fibre") && is_medium("cat6a") && !is_medium("lc sc") && !is_medium("leeds"));
         assert!(is_channel("Po1") && is_channel("port-channel 12") && !is_channel("po acme"));
     }
