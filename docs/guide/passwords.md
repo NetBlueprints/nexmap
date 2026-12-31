@@ -35,17 +35,22 @@ Run **Protect with a password** again, and choose **Change it** or **Remove it**
 
 Want to ask a vendor or a forum about your network, without telling them whose it is? Choose **Save a safe copy**, or **Safe copy** in the export window. The copy is a project with the same shape and none of the identity.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/safecopy-dark.webp"><img src="images/safecopy-light.webp" alt="What becomes of each device's name in a safe copy, and lists of what is replaced, left out and kept"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/safecopy-dark.webp"><img src="images/safecopy-light.webp" alt="What a safe copy replaces, leaves out and keeps, words about gear that you can let through, and what becomes of each device's name"></picture>
 
 | Replaced | Left out | Kept |
 | --- | --- | --- |
 | The project's name | The [logo](logo.md) and the organisation, serial numbers, asset tags, owners | The layout and the cabling |
 | Names of devices, racks, places and zones | Circuit numbers, VLAN names, descriptions, notes | Port names such as Gi1/0/24, VLAN numbers, speeds |
-| Every address, also where it is the name of a port. What shared a subnet still does | Pictures, rules and prices | Makers and models, if you like |
+| Every address, also where it is the name of a port. What shared a subnet still does | Pictures, rules and prices | Makers and models that NexMap knows, if you like |
+| Makers, models and parts that NexMap does not know, with a word such as "a model" | | The last number of an address |
 
-You see what each name becomes before you save. The new addresses are random each time, so nobody can work out the real ones.
+You see what each name becomes before you save. The new addresses are random each time. Whoever knows one of your ranges can guess those next to it.
 
-**Keep makers and models** is on at first, because a vendor may need them. They also say which known faults your gear has. Turn it off for a public place.
+The last number of an address stays: 10.1.2.25 still ends in .25, and an IPv6 address that ends in ::25 still does. A long ending of an IPv6 address is replaced.
+
+**Keep makers and models** is on at first, because a vendor may need them. What is built in, such as disks and memory, goes along too: its kind, how many there are, and its size. They also say which known faults your gear has. Turn it off for a public place.
+
+Anything can be written in these fields, such as "NAS (Anna)". So only names that NexMap has in its own lists stay by themselves. The others are listed under **Words about your gear**, each with a switch that is off. If one seems to hold an address, a serial number or a name, NexMap may say so, but it does not find everything. Read the list yourself, and switch on only what others may see.
 
 > [!NOTE]
 > Someone who already knows your network may still recognise its shape. Look at the copy before you send it.

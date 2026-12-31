@@ -2,7 +2,7 @@
 //! touches the interface, so all of it runs on another thread.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -33,7 +33,7 @@ use nexmap_export::{
 use nexmap_model::{Care, Document, Id, Logos, Projection, to_json};
 use nexmap_plan::{
     colour::ColourBy,
-    redact::{Dropped, RedactOptions, redact},
+    redact::{Dropped, RedactOptions, Redacted, Unknown, redact},
 };
 use nexmap_rack::{Fleet, joining::Colours, schedules::Scope as RackScope};
 use nexmap_running::plan::Arranged;
@@ -362,6 +362,9 @@ pub struct Choices {
     pub syntaxes: HashMap<Id, Syntax>,
     pub label: LabelChoices,
     pub keep_hardware: bool,
+    /// Words about gear that NexMap does not know and that go into a safe copy all the same, in
+    /// small letters.
+    pub keep_words: BTreeSet<String>,
     pub sealed: Sealed,
     /// `YYYY-MM-DD`, where the person is.
     pub date: String,
@@ -421,6 +424,7 @@ impl Default for Choices {
                 page: 0,
             },
             keep_hardware: true,
+            keep_words: BTreeSet::new(),
             sealed: Sealed::Plain,
             date: Timestamp::now().to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d").to_string(),
             author: String::new(),
@@ -683,6 +687,16 @@ pub(super) fn racked(reach: &Reach) -> RackScope<'_> {
     }
 }
 
+/// The design without its identity.
+fn safe(design: &Document, choices: &Choices) -> Redacted {
+    let options = RedactOptions {
+        keep_hardware: choices.keep_hardware,
+        known: super::known::makers_and_models(),
+        chosen: choices.keep_words.clone(),
+    };
+    redact(design, options)
+}
+
 /// Makes the finished file.
 pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
     let clean = choices.leaves_secrets().then(|| whole.without_secrets(Care::Strict));
@@ -773,7 +787,7 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
             package::handoff(design, &options).map_err(words)?
         }
         Kind::SafeCopy => {
-            let copy = redact(design, RedactOptions { keep_hardware: choices.keep_hardware }).document;
+            let copy = safe(design, choices).document;
             Export {
                 file_name: file_name(&copy.project.name, "nexmap"),
                 media_type: "application/json",
@@ -863,6 +877,7 @@ pub enum View {
     SafeCopy {
         became: Vec<(SharedString, SharedString)>,
         dropped: Dropped,
+        unknown: Vec<Unknown>,
         devices: usize,
     },
     Nothing(SharedString, SharedString),
@@ -1100,12 +1115,17 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
         }
         Kind::Package => View::Files(contents(design, choices)),
         Kind::SafeCopy => {
-            let copy = redact(design, RedactOptions { keep_hardware: choices.keep_hardware });
+            let copy = safe(design, choices);
             let became = design.devices.iter().take(200).filter_map(|d| {
                 let name = copy.names.get(&d.id)?;
                 Some((SharedString::from(display_name(d).to_owned()), name.clone().into()))
             });
-            View::SafeCopy { became: became.collect(), dropped: copy.dropped, devices: design.devices.len() }
+            View::SafeCopy {
+                became: became.collect(),
+                dropped: copy.dropped,
+                unknown: copy.unknown,
+                devices: design.devices.len(),
+            }
         }
     })
 }
@@ -1355,6 +1375,62 @@ mod tests {
         let made = make(&design, &Choices { kind: Kind::SafeCopy, ..Default::default() }).unwrap();
         assert!(!made.file_name.contains("Harbour"));
         assert!(!String::from_utf8(made.bytes).unwrap().contains("Harbour"));
+    }
+
+    /// Some people call a port by its address. A drawing without names is the same then as one where
+    /// they call it by any other word of their own.
+    #[test]
+    fn without_names_no_port_is_named_by_an_address() {
+        let mut design = nexmap_running::examples::office();
+        for key in ["office-server-room-24u", "office-idf-12u"] {
+            nexmap_rack::templates::template(key).unwrap().add_to(&mut design).unwrap();
+        }
+        let named = |name: &str| {
+            let mut design = design.clone();
+            for id in design.devices.ids().cloned().collect::<Vec<Id>>() {
+                design.devices.update(id.as_str(), |x| {
+                    x.interfaces.iter_mut().for_each(|p| p.name = name.into());
+                });
+            }
+            for id in design.links.ids().cloned().collect::<Vec<Id>>() {
+                design.links.update(id.as_str(), |l| {
+                    (l.source_interface, l.target_interface) = (Some(name.into()), Some(name.into()));
+                });
+            }
+            design
+        };
+        let [address, mac, words, ordinary] =
+            ["lan 10.77.41.7", "02:4b:1d:77:19:2b", "Cellar", "Gi1/0/77"].map(named);
+        let mut said = 0;
+        let mut wrong = Vec::new();
+        for kind in [Kind::Diagram, Kind::Pdf, Kind::Plan, Kind::RackDrawing] {
+            for rack_picture in [RackPicture::Svg, RackPicture::Pdf] {
+                for pages in [Pages::One, Pages::Sheets, Pages::Areas] {
+                    for projection in [Drawn::Flat, Drawn::Iso, Drawn::Blueprint] {
+                        let bare = Choices {
+                            kind,
+                            picture: Picture::Svg,
+                            rack_picture,
+                            pages,
+                            projection,
+                            addresses: true,
+                            labels: false,
+                            names: false,
+                            ..Default::default()
+                        };
+                        assert!(bare.hides_names());
+                        let [a, b, c, d] =
+                            [&address, &mac, &words, &ordinary].map(|d| make(d, &bare).unwrap().bytes);
+                        said += usize::from(c != d);
+                        if a != b || b != c {
+                            wrong.push(format!("{kind:?} {rack_picture:?} {pages:?} {projection:?}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        assert!(said > 0, "a port with an ordinary name keeps it");
     }
 
     #[test]

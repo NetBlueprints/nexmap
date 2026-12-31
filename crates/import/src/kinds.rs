@@ -243,6 +243,23 @@ pattern! {
     STENCIL_RACK = r"\brack\b|\bcabinet\b";
 }
 
+/// The makers that a description is searched for.
+pub const MAKERS: [&str; 13] = [
+    "Cisco",
+    "Arista",
+    "Juniper",
+    "Aruba",
+    "MikroTik",
+    "Ubiquiti",
+    "Fortinet",
+    "Palo Alto Networks",
+    "Huawei",
+    "Dell",
+    "Extreme Networks",
+    "Netgear",
+    "TP-Link",
+];
+
 /// The maker a model or software description names.
 pub(crate) fn vendor(text: &str) -> Option<&'static str> {
     let text = text.to_lowercase();
@@ -426,6 +443,11 @@ pub(crate) fn type_from_stencil(name: &str) -> Option<DeviceType> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_of_makers_is_the_one_that_is_searched_for() {
+        assert!(MAKERS.iter().all(|maker| vendor(maker) == Some(maker)));
+    }
 
     #[test]
     fn a_look_is_fitted_only_where_the_words_say_so() {

@@ -218,7 +218,13 @@ fn by_view<'a>(document: &Document, devices: &[&'a Device]) -> Parts<'a> {
 
 /// An area for each part that holds devices, and one for what is in none. `None` when
 /// that does not split the design.
-fn plan_areas(document: &Document, devices: &[&Device], whole: &Scope, cut: &Cut) -> Option<Vec<Area>> {
+fn plan_areas(
+    document: &Document,
+    devices: &[&Device],
+    options: &DiagramOptions,
+    cut: &Cut,
+) -> Option<Vec<Area>> {
+    let whole = &options.scope;
     let parts = match cut {
         Cut::Zones => by_zone(document, devices),
         Cut::Sites(split) => by_site(split, devices),
@@ -251,7 +257,10 @@ fn plan_areas(document: &Document, devices: &[&Device], whole: &Scope, cut: &Cut
         let device = document.devices.get(id.as_str());
         let named = iface.and_then(|i| device?.interface(i.as_str())).map(|i| i.name.as_str());
         let name = device.map_or("", |d| d.name.as_str());
-        names::short(&format!("{name} {}", filled(named).or(filled(typed)).unwrap_or_default()), 80)
+        let port = filled(named).or(filled(typed)).unwrap_or_default();
+        // Without names nobody looks for an address here, which some people call a port by.
+        let plain = (!options.labels && !port.is_empty()).then(|| nexmap_plan::redact::plain_port(port));
+        names::short(&format!("{name} {}", plain.as_deref().unwrap_or(port)), 80)
     };
     for l in document.links.iter() {
         let (Some(&a), Some(&b)) = (area_of.get(&l.source_id), area_of.get(&l.target_id)) else { continue };
@@ -592,7 +601,7 @@ pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOp
         let drawn: HashSet<&Id> = devices.iter().map(|d| &d.id).collect();
         sites::split_where(document, level, |d| drawn.contains(&d.id))
     };
-    let areas = |cut: Cut| plan_areas(document, &devices, &options.scope, &cut).map(|areas| (cut, areas));
+    let areas = |cut: Cut| plan_areas(document, &devices, options, &cut).map(|areas| (cut, areas));
     let split = match print.pages {
         // Places say more than zones, once most devices have one.
         Pages::Auto => {
@@ -944,7 +953,7 @@ mod tests {
     fn a_page_for_each_zone_lists_what_leaves_it_at_both_ends() {
         let d = zoned();
         let devices: Vec<&Device> = d.devices.iter().collect();
-        let areas = plan_areas(&d, &devices, &Scope::Whole, &Cut::Zones).unwrap();
+        let areas = plan_areas(&d, &devices, &DiagramOptions::default(), &Cut::Zones).unwrap();
         let names: Vec<&str> = areas.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["Floor", "Floor (2)", "Everything else"]);
         assert_eq!(areas.iter().map(|a| a.crossings.len()).collect::<Vec<_>>(), [1, 2, 1]);
@@ -1003,7 +1012,7 @@ mod tests {
         let devices: Vec<&Device> =
             whole.spots.iter().filter_map(|(id, _)| d.devices.get(id.as_str())).collect();
         let split = sites::split(&d, Level::Site);
-        let areas = plan_areas(&d, &devices, &Scope::Whole, &Cut::Sites(split.clone())).unwrap();
+        let areas = plan_areas(&d, &devices, &DiagramOptions::default(), &Cut::Sites(split.clone())).unwrap();
         assert_eq!(areas.len(), 11);
         for d in &devices {
             assert_eq!(areas.iter().filter(|a| a.ids.contains(&d.id)).count(), 1, "{}", d.name);
@@ -1059,7 +1068,7 @@ mod tests {
         assert_eq!(titles[..4], ["Overview", "All", "Close", "Extra"], "{titles:?}");
         let shown = as_viewed(&d);
         let devices: Vec<&Device> = shown.devices.iter().filter(|d| !d.is_parked()).collect();
-        let areas = plan_areas(&shown, &devices, &Scope::Whole, &Cut::Views).unwrap();
+        let areas = plan_areas(&shown, &devices, &DiagramOptions::default(), &Cut::Views).unwrap();
         assert!(devices.iter().all(|d| areas.iter().filter(|a| a.ids.contains(&d.id)).count() == 1));
         assert!(areas[1].ids.contains("rs-core1") && areas[2].ids.contains("b1-cam"));
     }

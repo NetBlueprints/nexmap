@@ -299,7 +299,7 @@ impl ExportWindow {
                 );
                 out.push(
                     quiet(
-                        "They say what the gear is, which a vendor may need. They also say which faults it has.",
+                        "And what is built in, such as disks. A vendor may need them. They also say which faults your gear has.",
                         cx,
                     )
                     .into_any_element(),
@@ -693,7 +693,7 @@ impl ExportWindow {
                 .children(fields.iter().chain([&qr]).map(|(id, name, of)| {
                     let of = *of;
                     let change = Self::pick(cx, move |c: &mut Choices, v| *of(&mut c.label.fields) = v);
-                    toggle(id, *name, *of(&mut now), cx, change)
+                    toggle(*id, *name, *of(&mut now), cx, change)
                 }))
                 .when(self.design.logos().has_picture(), |el| {
                     let change = Self::pick(cx, |c, v| c.label.logo = v);

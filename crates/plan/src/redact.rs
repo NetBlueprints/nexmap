@@ -9,9 +9,10 @@
 //! match and duplicates are still duplicates, so the copy checks like the original.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     hash::{BuildHasher, RandomState},
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    sync::Arc,
 };
 
 use nexmap_engine::{
@@ -22,10 +23,16 @@ use nexmap_model::*;
 
 use crate::text::type_label;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RedactOptions {
-    /// Keep makers and models. They say what the gear is, but also which bugs it has.
+    /// Keep makers and models, and what is built in. They say what the gear is, but also which bugs
+    /// it has. Only words in one of the two lists below stay, as anything can be written there:
+    /// "NAS (Anna)" cannot be told from a model.
     pub keep_hardware: bool,
+    /// Names of makers and models that everybody knows, in small letters.
+    pub known: Arc<HashSet<String>>,
+    /// Others that somebody looked at and wants to keep, in small letters.
+    pub chosen: BTreeSet<String>,
 }
 
 /// What was left out altogether.
@@ -43,11 +50,124 @@ pub struct Dropped {
     pub people: usize,
 }
 
+/// Words about the gear that are not in [`RedactOptions::known`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unknown {
+    pub text: String,
+    /// What it seems to hold, such as "an address".
+    pub tells: Option<&'static str>,
+}
+
 pub struct Redacted {
     pub document: Document,
     /// New device names by their old ids, for showing what became what.
     pub names: HashMap<Id, String>,
     pub dropped: Dropped,
+    /// Each once, in their order, also those that were chosen.
+    pub unknown: Vec<Unknown>,
+}
+
+/// Every text that says whose gear it is, in small letters, and what it is.
+struct Owners(Vec<(String, &'static str)>);
+
+impl Owners {
+    fn of(doc: &Document) -> Self {
+        let mut it = Self(Vec::new());
+        for d in doc.devices.iter() {
+            let serial = [&d.serial, &d.asset_tag].map(|own| (own, "a serial number"));
+            let name = [&d.owner, &d.hostname].map(|own| (own, "a name"));
+            let all = serial.into_iter().chain(name);
+            it.0.extend(all.filter_map(|(own, what)| Some((word(own.as_deref()?), what))));
+        }
+        let circuits = doc.links.iter().filter_map(|l| l.circuit_id.as_deref());
+        it.0.extend(circuits.map(|own| (word(own), "a serial number")));
+        it.0.push((word(&doc.project.name), "a name"));
+        // "NAS (Anna)" is about Anna Field.
+        for name in doc.people.iter().map(|p| p.name.clone()).chain([doc.logos().organisation]) {
+            let words = name.split(|c: char| !c.is_alphanumeric());
+            it.0.extend(words.chain([name.as_str()]).map(|own| (word(own), "a name")));
+        }
+        it.0.retain(|(own, _)| own.chars().count() > 2);
+        it
+    }
+
+    /// What words about gear hold beside what gear it is, as far as that can be told.
+    fn tells(&self, text: &str) -> Option<&'static str> {
+        let lower = word(text);
+        let whole = |own: &str| {
+            let ends = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+            lower.match_indices(own).any(|(at, _)| {
+                ends(lower[..at].chars().last()) && ends(lower[at + own.len()..].chars().next())
+            })
+        };
+        let parts = || text.split_whitespace();
+        if addresses(text).next().is_some() || parts().any(is_hardware_address) {
+            Some("an address")
+        } else if text.contains('@') {
+            Some("an e-mail address")
+        } else if parts().any(is_page) {
+            Some("a web address")
+        } else if let Some((_, what)) = self.0.iter().find(|(own, _)| whole(own)) {
+            Some(what)
+        } else {
+            has_long_number(text).then_some("a long number")
+        }
+    }
+}
+
+fn word(text: &str) -> String {
+    text.trim().to_lowercase()
+}
+
+/// Addresses and ranges in a text, wherever they stand in it.
+fn addresses(text: &str) -> impl Iterator<Item = (IpAddr, Option<u8>)> {
+    let part = |c: char| c.is_ascii_hexdigit() || matches!(c, '.' | ':' | '/');
+    text.split(move |c| !part(c)).filter(|t| t.contains(['.', ':'])).filter_map(|token| {
+        let read = |t: &str| {
+            parse_ip(t).map(|ip| (ip, None)).or_else(|| parse_ip_with_prefix(t).map(|(ip, n)| (ip, Some(n))))
+        };
+        let token = token.trim_end_matches(['.', '/']);
+        // "fe10.0.0.1" and "10.0.0.1:443" are one as well.
+        let own = token.trim_start_matches(|c: char| !c.is_ascii_digit());
+        let bare = own.split([':', '/']).next().unwrap_or(own);
+        read(token).or_else(|| read(token.trim_end_matches(':'))).or_else(|| read(own)).or_else(|| read(bare))
+    })
+}
+
+/// A MAC address in any of the ways to write one.
+fn is_hardware_address(text: &str) -> bool {
+    let text = text.trim_matches(|c: char| !c.is_ascii_hexdigit());
+    let parts: Vec<&str> = text.split([':', '-', '.']).collect();
+    let hex = |long: usize| parts.iter().all(|p| p.len() == long && p.bytes().all(|b| b.is_ascii_hexdigit()));
+    matches!(parts.len(), 6 | 8) && hex(2)
+        || matches!(parts.len(), 3 | 4) && hex(4)
+        || parts.len() == 1 && hex(12)
+}
+
+/// An address on the web or the name of a host.
+fn is_page(text: &str) -> bool {
+    let text = text.trim_matches(|c: char| !c.is_alphanumeric());
+    let host = text.split(['/', ':']).next().unwrap_or(text);
+    let named = host.rsplit_once('.').is_some_and(|(before, last)| {
+        before.ends_with(char::is_alphanumeric) && last.len() > 1 && last.chars().all(char::is_alphabetic)
+    });
+    text.contains("://") || named
+}
+
+/// A number to call or to order by, also with spaces or dashes in it. "C9300-48P" has none.
+fn has_long_number(text: &str) -> bool {
+    let (mut run, mut all, mut gap) = (0, 0, 0);
+    text.chars().any(|c| {
+        if c.is_ascii_digit() {
+            (run, all, gap) = (run + 1, all + 1, 0);
+        } else {
+            (run, gap) = (0, gap + 1);
+            if gap > 2 || !matches!(c, ' ' | '-' | '/' | '.' | '(' | ')') {
+                all = 0;
+            }
+        }
+        run > 5 || all > 7
+    })
 }
 
 /// Replaces addresses so that every "is inside this range" stays true.
@@ -248,6 +368,8 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
     }
 
     let mut new_names = HashMap::new();
+    let owners = Owners::of(doc);
+    let mut unknown: BTreeMap<String, Unknown> = BTreeMap::new();
     for d in doc.devices.iter() {
         let device_type = known(&d.device_type, DeviceType::ALL).unwrap_or(DeviceType::Generic);
         let name = names.next(type_label(&device_type));
@@ -276,22 +398,32 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
                 other: Other::new(),
             })
             .collect();
-        let hardware = |text: &Option<String>| {
+        let mut hardware = |text: &Option<String>, instead: Option<&str>| {
             let text = text.as_deref().filter(|_| options.keep_hardware)?.trim();
-            (!text.is_empty()).then(|| text.chars().take(80).collect())
+            let own = word(text);
+            if own.is_empty() || options.known.contains(&own) {
+                return (!own.is_empty()).then(|| text.to_owned());
+            }
+            let stays = options.chosen.contains(&own);
+            unknown
+                .entry(own)
+                .or_insert_with(|| Unknown { text: text.to_owned(), tells: owners.tells(text) });
+            if stays { Some(text.to_owned()) } else { instead.map(str::to_owned) }
         };
-        // What is inside goes with the makers. The rest of what a machine says about itself is
-        // names, and what a network may reach is nobody else's business.
+        let (vendor, model) = (hardware(&d.vendor, Some("a maker")), hardware(&d.model, Some("a model")));
         let inside = d.hardware.iter().filter(|_| options.keep_hardware).filter_map(|h| {
+            let kind = known(&h.kind, HardwareKind::ALL)?;
+            let size = h.size.as_deref().filter(|size| is_size(size));
             Some(Hardware {
                 count: h.count,
-                size: hardware(&h.size),
+                size: size.map(str::to_owned).or_else(|| hardware(&h.size, None)),
                 ..Hardware::new(
-                    known(&h.kind, HardwareKind::ALL)?,
-                    hardware(&Some(h.name.clone())).unwrap_or_default(),
+                    kind.clone(),
+                    hardware(&Some(h.name.clone()), Some(built_in(&kind))).unwrap_or_default(),
                 )
             })
         });
+        let hardware = inside.collect();
         out.devices.insert(Device {
             id: ids.add(&d.id),
             name,
@@ -299,8 +431,8 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
             look: d.look.as_deref().and_then(|look| device_type.look(look)).map(|look| look.key.to_owned()),
             width: d.width,
             height: d.height,
-            vendor: hardware(&d.vendor),
-            model: hardware(&d.model),
+            vendor,
+            model,
             location_id: ids.opt(&d.location_id),
             management_ip: address(&d.management_ip),
             icon_scale: d.icon_scale,
@@ -345,7 +477,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
                 })
                 .collect(),
             redundancy: d.redundancy.as_ref().and_then(|v| known(v, Redundancy::ALL)),
-            hardware: inside.collect(),
+            hardware,
             interfaces,
             ..Device::new(device_type, d.x, d.y, layer(&ids, &d.layer_id))
         });
@@ -446,7 +578,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
             }
         }
     }
-    Redacted { document: out, names: new_names, dropped }
+    Redacted { document: out, names: new_names, dropped, unknown: unknown.into_values().collect() }
 }
 
 /// A word from a fixed set. One this version does not know could be anything.
@@ -474,6 +606,31 @@ fn is_vlan_list(text: &str) -> bool {
         None => number(entry.trim()),
     };
     text.len() <= 200 && text.split([',', ';']).all(entry)
+}
+
+fn built_in(kind: &HardwareKind) -> &'static str {
+    match kind {
+        HardwareKind::Processor => "a processor",
+        HardwareKind::Memory => "memory",
+        HardwareKind::Disk => "a disk",
+        HardwareKind::Graphics => "a graphics card",
+        HardwareKind::Network => "a network card",
+        HardwareKind::Board => "a board",
+        HardwareKind::Other(_) => "a part",
+    }
+}
+
+/// How much something holds or how fast it is, such as "8 TB" or "2x 480 GB", and nothing else.
+fn is_size(text: &str) -> bool {
+    let text = text.to_lowercase().replace(' ', "");
+    let amount = |n: &str| {
+        let (whole, part) = n.split_once('.').unwrap_or((n, "0"));
+        is_digits(whole, 5) && is_digits(part, 2)
+    };
+    let unit = text.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | 'x'));
+    let numbers = &text[..text.len() - unit.len()];
+    let units = "kb mb gb tb pb kib mib gib tib pib k m g t gbe gbps gbit/s mhz ghz w cores threads";
+    numbers.split('x').count() < 3 && numbers.split('x').all(amount) && units.split(' ').any(|u| u == unit)
 }
 
 fn is_digits(text: &str, most: usize) -> bool {
@@ -544,6 +701,12 @@ fn is_speed(text: &str) -> bool {
         })
 }
 
+/// What a port is called where names are left out: its name if that describes hardware, and never an
+/// address.
+pub fn plain_port(name: &str) -> String {
+    port_name(name, |_| None).unwrap_or_else(|| "port".into())
+}
+
 /// A port name that describes hardware ("Gi1/0/24"), not a place or a customer. An address in its
 /// place, also after a word as in "lan 10.0.0.1", becomes what it is elsewhere in the copy.
 fn port_name(text: &str, address: impl FnOnce(&Option<String>) -> Option<String>) -> Option<String> {
@@ -583,8 +746,6 @@ fn port_name(text: &str, address: impl FnOnce(&Option<String>) -> Option<String>
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use nexmap_engine::ip::parse_host;
     use serde_json::{Value, json};
 
@@ -743,10 +904,96 @@ mod tests {
     #[test]
     fn makers_and_models_stay_only_when_asked_for() {
         let vendor = |keep_hardware| {
-            let copy = redact(&secret(), RedactOptions { keep_hardware }).document;
-            copy.devices.at(0).unwrap().vendor.clone()
+            let known = Arc::new([private("vendor").to_lowercase()].into());
+            let copy = redact(&secret(), RedactOptions { keep_hardware, known, ..Default::default() });
+            copy.document.devices.at(0).unwrap().vendor.clone()
         };
         assert_eq!((vendor(true), vendor(false)), (Some(private("vendor")), None));
+    }
+
+    /// Anything can be written there, so only what everybody knows stays by itself.
+    #[test]
+    fn words_about_gear_stay_only_if_they_are_known_or_chosen() {
+        let mut doc = Document::new("Harbour House");
+        let layer = doc.layers.at(0).unwrap().id.clone();
+        let part =
+            |kind, name: &str, size: &str| Hardware { size: Some(size.into()), ..Hardware::new(kind, name) };
+        doc.devices.insert(Device {
+            vendor: Some("Synology".into()),
+            model: Some("DS920+ (Anna)".into()),
+            serial: Some("X4Q-77".into()),
+            hardware: vec![
+                part(HardwareKind::Disk, "Disk X4Q-77", "8 TB"),
+                part(HardwareKind::Memory, "Next to 10.0.0.4", "for Anna"),
+            ],
+            ..Device::new(DeviceType::Nas, 0., 0., layer)
+        });
+        let copy = |options: RedactOptions| {
+            let made = redact(&doc, options);
+            let d = made.document.devices.at(0).unwrap().clone();
+            let words: Vec<_> = d.hardware.iter().map(|h| (h.name.clone(), h.size.clone())).collect();
+            (d.vendor, d.model, words, made.unknown)
+        };
+        let some = |text: &str| Some(text.to_owned());
+        let known: Arc<HashSet<String>> = Arc::new(["synology".to_owned()].into());
+        let on = RedactOptions { keep_hardware: true, known, ..Default::default() };
+
+        let (vendor, model, inside, unknown) = copy(on.clone());
+        assert_eq!((vendor, model), (some("Synology"), some("a model")));
+        assert_eq!(inside, [("a disk".to_owned(), some("8 TB")), ("memory".to_owned(), None)]);
+        let told: Vec<_> = unknown.iter().map(|u| (u.text.as_str(), u.tells)).collect();
+        assert_eq!(
+            told,
+            [
+                ("Disk X4Q-77", Some("a serial number")),
+                ("DS920+ (Anna)", None),
+                ("for Anna", None),
+                ("Next to 10.0.0.4", Some("an address")),
+            ]
+        );
+        // Somebody looked at it. It is still in the list, so that it can be taken back.
+        let (_, model, _, unknown) =
+            copy(RedactOptions { chosen: ["ds920+ (anna)".into()].into(), ..on.clone() });
+        assert_eq!((model, unknown.len()), (some("DS920+ (Anna)"), 4));
+        let (vendor, model, inside, unknown) = copy(RedactOptions { keep_hardware: false, ..on });
+        assert_eq!((vendor, model, inside.len(), unknown.len()), (None, None, 0, 0));
+    }
+
+    #[test]
+    fn what_words_about_gear_hold_is_told_where_it_can_be() {
+        let mut doc = Document::new("Harbour House");
+        doc.people.insert(Person::new("Anna Field", PersonKind::Person));
+        let owners = Owners::of(&doc);
+        for (text, what) in [
+            ("Router (10.1.2.3)", "an address"),
+            ("NIC 00-11-22-33-44-55", "an address"),
+            ("from it@example.net", "an e-mail address"),
+            ("see https://example.net/x", "a web address"),
+            ("nas.example.net", "a web address"),
+            ("NAS (Anna)", "a name"),
+            ("field-nas", "a name"),
+            ("harbour house switch", "a name"),
+            ("bought 2026-12-24", "a long number"),
+            ("0201 555 0123", "a long number"),
+        ] {
+            assert_eq!(owners.tells(text), Some(what), "{text}");
+        }
+        for text in [
+            "Catalyst 9300-48P",
+            "DL380 Gen11",
+            "CCR2004-16G-2S+",
+            "Savannah 3",
+            "PowerEdge R750",
+            "ST12000NM0127",
+        ] {
+            assert_eq!(owners.tells(text), None, "{text}");
+        }
+        for size in ["8 TB", "2x 480 GB", "1.92TB", "64 GiB", "3.2 GHz", "10G"] {
+            assert!(is_size(size), "{size}");
+        }
+        for not in ["", "8", "TB", "for Anna", "8 TB Anna", "10.20.30.4", "2x3x4 GB", "123456 GB"] {
+            assert!(!is_size(not), "{not}");
+        }
     }
 
     #[test]

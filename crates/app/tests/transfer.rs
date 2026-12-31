@@ -627,16 +627,60 @@ fn a_safe_copy_holds_no_name_or_address_of_the_original(cx: &mut TestAppContext)
     let mut design = office();
     design.project.name = "Harbour House".into();
     let addresses: Vec<String> = design.devices.iter().filter_map(|d| d.management_ip.clone()).collect();
+    let names: Vec<String> = design.devices.iter().map(|d| d.name.clone()).collect();
     let (bench, cx) = open(cx, design);
     press(cx, "secondary-e");
     bench.choose(cx, Kind::SafeCopy);
     button(cx, "export-save");
     bench.answer(cx, "Copy.nexmap");
     let text = fs::read_to_string(bench.out("Copy.nexmap")).unwrap();
-    assert!(!text.contains("Harbour") && !text.contains("SW-1"));
+    // Whole values, as "SW-1" can also be a part of an id that was drawn at random.
+    let has = |own: &str| text.contains(&format!("\"{own}\""));
+    assert!(!text.contains("Harbour") && !names.iter().any(|name| has(name)));
     // An address may be drawn again by chance, but not all of them.
-    assert!(addresses.iter().any(|a| !text.contains(&format!("\"{a}\""))));
+    assert!(addresses.iter().any(|a| !has(a)));
     assert!(nexmap_model::load(text.as_bytes()).is_ok());
+}
+
+/// Anything can be written there, so a person looks at it first.
+#[gpui_kit::test]
+fn a_safe_copy_lists_words_about_gear_that_nobody_knows(cx: &mut TestAppContext) {
+    let mut design = office();
+    let ids: Vec<_> = design.devices.ids().take(3).cloned().collect();
+    for (id, (vendor, model)) in ids.iter().zip([
+        ("Dell", "PowerEdge R750"),
+        ("Synology", "DS920+ (Anna)"),
+        ("Quarry IT", "Box 10.1.2.3"),
+    ]) {
+        design
+            .devices
+            .update(id.as_str(), |d| (d.vendor, d.model) = (Some(vendor.into()), Some(model.into())));
+    }
+    let (bench, cx) = open(cx, design);
+    let save = |bench: &Bench, cx: &mut VisualTestContext, name: &str| {
+        button(cx, "export-save");
+        bench.answer(cx, name);
+        let made = fs::read_to_string(bench.out(name)).unwrap();
+        press(cx, "secondary-e");
+        made
+    };
+    press(cx, "secondary-e");
+    bench.choose(cx, Kind::SafeCopy);
+    assert!(cx.debug_bounds("unknown-gear").is_some());
+    let first = save(&bench, cx, "First.nexmap");
+    assert!(first.contains("PowerEdge R750") && first.contains("Synology") && first.contains("a model"));
+    assert!(!first.contains("Anna") && !first.contains("Quarry") && !first.contains("10.1.2.3"));
+
+    // In the order of the letters: the box, the one with a name, the maker.
+    bench.choose(cx, Kind::SafeCopy);
+    button(cx, "keep-word-1");
+    let one = save(&bench, cx, "One.nexmap");
+    assert!(one.contains("DS920+ (Anna)") && !one.contains("Quarry") && !one.contains("10.1.2.3"));
+    let view = bench.choose(cx, Kind::SafeCopy);
+    button(cx, "keep-words");
+    view.read_with(cx, |v, _| assert_eq!(v.choices().keep_words.len(), 3));
+    button(cx, "keep-words");
+    view.read_with(cx, |v, _| assert!(v.choices().keep_words.is_empty()));
 }
 
 /// The smallest picture there is, with these words beside it.

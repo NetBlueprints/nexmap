@@ -45,7 +45,6 @@ pub use actions::*;
 pub(crate) use analysis::Analysis;
 pub use canvas::{Canvas, CanvasEvent};
 pub(crate) use fields::port_words;
-#[cfg(test)]
 pub(crate) use hardware::HARDWARE;
 pub(crate) use inspector::worked_out;
 pub use lesson::Step as LessonStep;

@@ -35,6 +35,7 @@ pub use compose::{
 pub use csv::{Field, Table, TableKind};
 pub use error::ImportError;
 pub use graph::Graph;
+pub use kinds::MAKERS;
 pub use merge::{Match, MatchedBy, Output, PastedDevice, Target};
 pub use nexmap_picture::{Picture, is_picture};
 pub use preview::{
