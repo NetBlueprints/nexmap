@@ -14,6 +14,10 @@ What goes dark is marked, and the line at the top counts it, with the reasons. *
 
 A rack that has no power strip yet gives no answer. The line then says how many units are *not known*, whether they have one cord or two. Add a strip, and you know.
 
+The test counts strips, UPS units and gear that are planned or out of use as if they were in use. Where there are some, it says how many right beside the answer, such as **1 planned device counts here as if it were in use.** [Lifelines](what-stops.md) leaves them out, so it can say that something stops where this test says that it stays on.
+
+The score, the loads, the watts and the weight of a rack count planned gear on purpose, because they are for planning: they show whether the rack can take it.
+
 ## Say which feed gear is on
 
 Choose a device. Under **Power** in its details:

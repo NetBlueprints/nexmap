@@ -1455,8 +1455,10 @@ impl RackDesigner {
             }
             out = out.child(fact("Outlets", format!("{} of {} used", strip.outlets_used, strip.outlets), cx));
         }
+        let mut answered = false;
         for failure in &work.analysis.failures {
             if let Some(fate) = report.power.fate(&device.id, failure) {
+                answered = true;
                 let tone = match fate.loses_power {
                     true => Tone::Bad,
                     false if failure.unknown.contains(&device.id) => Tone::Neutral,
@@ -1473,6 +1475,11 @@ impl RackDesigner {
                         ),
                 );
             }
+        }
+        if let Some(words) = report.power.not_in_use.words().filter(|_| answered) {
+            let muted = cx.theme().muted_foreground;
+            let words = div().text_xs().text_color(muted).child(words);
+            out = out.child(words.debug_selector(|| "rack-not-in-use".into()));
         }
         out
     }

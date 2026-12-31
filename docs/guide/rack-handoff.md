@@ -54,7 +54,7 @@ A list of one rack or room says how many things of your project stand outside it
 **Export** in the rack designer starts with the rack you are looking at, and holds only racks. **Take the whole design** goes to the [sheet](sheet.md), which has the network and the services as well.
 
 - **Rack drawing** has every rack from the front and the back, as PDF, PNG or SVG. Each [kind of cable](rack-cabling.md#kinds-of-cable) has its own form, and a key below the racks names those that are there, so a print in black and white says the same. Cables to other racks are not drawn. Each rack has a line below it that counts them and names those racks, and the cable list has them all.
-- **Install packet** has that, and then every cable, power cord and part. Each cable and cord has one box to tick. The heading tells cables between gear in racks from those to things outside them. Racks in [rooms](rack-areas.md#print-it) come room by room, after a list of contents.
+- **Install packet** has that, and then every cable, power cord and part. Each cable and cord has one box to tick. Above the power strips it says how many of the devices behind the loads are only planned or out of use. The heading tells cables between gear in racks from those to things outside them. Racks in [rooms](rack-areas.md#print-it) come room by room, after a list of contents.
 - [Labels](rack-labels.md) go on the cables, devices and panels.
 
 [Export](export.md) explains the choices each has.

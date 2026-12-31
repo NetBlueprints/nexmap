@@ -22,7 +22,8 @@ use crate::{
     ordering,
     placement::Slot,
     power::{
-        BOTH_FEEDS, Load, LoadState, Plug, PowerCord, RackPower, StripLoad, is_outlet, kilowatts, leads,
+        BOTH_FEEDS, Load, LoadState, NotInUse, Plug, PowerCord, RackPower, StripLoad, is_outlet, kilowatts,
+        leads,
     },
     trace::{Wiring, compare_with_diagram},
 };
@@ -366,6 +367,16 @@ fn status(load: &Load, verb: &str) -> String {
         LoadState::FailsOnFailure => format!("{verb} if {other} fails"),
         LoadState::Over => "over its rating".into(),
     }
+}
+
+/// What to say beside the loads when a feed fails: how much of what they count is not in use.
+pub fn power_not_in_use(document: &Document, scope: Scope) -> Option<String> {
+    let (fleet, leads) = (Fleet::new(document), leads(document));
+    let mut all = NotInUse::default();
+    for rack in scope.racks(&fleet) {
+        all.join(&RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads).not_in_use);
+    }
+    all.words()
 }
 
 /// Every strip, feed A first, then the rated UPS units on each feed, with their

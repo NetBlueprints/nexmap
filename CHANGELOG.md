@@ -116,6 +116,9 @@ And this is new:
 
 ### Fixed
 
+- **The test of a feed in the racks counts what is planned or out of use as if it were in use**, so it could say that
+  nothing loses power because of a strip that is not there yet. It still counts them, and now says how many right beside
+  the answer, in 2D, in 3D, in the details of a device, and above the power strips in the install packet. Lifelines leaves them out.
 - **The documentation and the interactive page say where a device is as the inventory does**: the place you set, and the
   words you typed or imported only where there is none. They always said the words, also after you had set a room.
 - **Cable lengths go by where the port is.** They were taken from the lowest unit of each device, so a cord to the top of a

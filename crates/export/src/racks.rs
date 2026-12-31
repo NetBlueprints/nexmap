@@ -1552,7 +1552,11 @@ fn packet_pages(
     }
     let sources = schedules::power_source_rows(document, scope);
     if !sources.is_empty() {
-        flow.section("Power strips and UPS", "The load on each now, and if the other feed fails.");
+        let mut about = "The load on each now, and if the other feed fails.".to_owned();
+        if let Some(counted) = schedules::power_not_in_use(document, scope) {
+            about += &format!(" {counted}");
+        }
+        flow.section("Power strips and UPS", &about);
         let rows: Vec<Vec<Cell>> = sources
             .into_iter()
             .map(|r| {
@@ -1639,6 +1643,28 @@ mod tests {
         let mut out = Vec::new();
         d.each_text(&mut |t| out.push(t.text.as_str()));
         out
+    }
+
+    /// The packet prints what each strip carries if the other feed fails, and what that counts.
+    #[test]
+    fn the_packet_says_what_the_loads_count_that_is_not_in_use() {
+        let mut d = office();
+        let mut strip = d.devices.iter().find(|d| d.rack_id.is_some()).unwrap().clone();
+        strip.id = "own strip".into();
+        (strip.device_type, strip.look) = (nexmap_model::DeviceType::Ups, Some("strip".into()));
+        strip.power_feed = Some(nexmap_model::PowerFeed::B);
+        let rack = strip.rack_id.clone().unwrap();
+        d.devices.insert(strip);
+        let said = |d: &Document, scope| {
+            let pages = packet_pages(d, scope, Paper::A4, &"2026-01-02".into(), LengthUnit::Metres);
+            let all: Vec<&str> = pages.iter().flat_map(words).collect();
+            let all = all.join(" ");
+            assert!(all.contains("if the other feed fails."), "{all}");
+            all.contains("1 planned device counts here as if it were in use.")
+        };
+        assert!(!said(&d, Scope::All));
+        d.devices.update("own strip", |d| d.status = Some(nexmap_model::Lifecycle::Planned));
+        assert!(said(&d, Scope::All) && said(&d, Scope::Rack(rack.as_str())));
     }
 
     #[test]
