@@ -23,6 +23,7 @@ Where everything stands: your floor plans, with your devices and racks on them.
   A rack asks how high it is, and is in Racks as well.
 - **The rooms of your list are the rooms you draw.** If you imported devices with their rooms, choose the name of a room as
   you draw it, and all that belongs there does. What stood there before is written into the room in the same step.
+  A room that the list calls by its building and floor too gets only its own name under them.
 - **Search all floors at once** for a device, a rack, a room or somebody, by name, address or serial number. Enter goes
   there. What is not placed yet is found too, and a chosen device says what it is joined to, such as "Switch 1 port 7",
   also over a patch panel, and a switch names what is at the other end. A click goes there, and **Back to** returns.
@@ -112,6 +113,8 @@ And this is new:
 
 ### Fixed
 
+- **The documentation and the interactive page say where a device is as the inventory does**: the place you set, and the
+  words you typed or imported only where there is none. They always said the words, also after you had set a room.
 - **Cable lengths go by where the port is.** They were taken from the lowest unit of each device, so a cord to the top of a
   tall power strip came out far too short, and one to the outlet beside it too long. The way is now measured from port to
   port, as the cable is drawn in 3D, plus slack, so the length of a new cable can differ from that of one like it that you

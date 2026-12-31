@@ -114,7 +114,7 @@ The page also has the [sheet](sheet.md) in one column, and shows it first on a p
 
 ### Documentation
 
-The design in writing: the [sheet](#sheet) as a drawing, inventory, what runs here, what stops the most and into which parts the network falls, in which order to start it after a power cut, addresses, ports, racks, rules and findings. It is called as-built once no device is planned any more. As a web page, which also prints well, or as Markdown for a wiki.
+The design in writing: the [sheet](#sheet) as a drawing, inventory, what runs here, what stops the most and into which parts the network falls, in which order to start it after a power cut, addresses, ports, racks, rules and findings. The inventory goes by the place that was set for a device, and by its words where there is none. The document is called as-built once no device is planned any more. As a web page, which also prints well, or as Markdown for a wiki.
 
 ### Install packet
 
@@ -132,7 +132,7 @@ These are CSV files. They open in any spreadsheet. The preview shows only the fi
 
 | List | Rows |
 | --- | --- |
-| **Devices** | Every device with all its details |
+| **Devices** | Every device with all its details. The `location` column holds the words as typed, not the room that was set. |
 | **Links** | Every connection |
 | **Ports** | Every port with its device, connector, module, speed, VLAN, address, side and part. It can be [imported](import-spreadsheets.md#ports) again. |
 | **Rules** | Every rule, whether it holds or matches no device, and what breaks it |

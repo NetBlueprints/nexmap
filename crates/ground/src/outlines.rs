@@ -83,13 +83,39 @@ pub fn draw(doc: &mut Document, plan: &Id, corners: &[Point], room: Option<&Id>)
 
 /// Makes a new room on the floor of a plan, for an outline to be of. A plan of no floor gives
 /// one that is in nothing.
+///
+/// A list often says all of "Finch Lane, Ground floor, Reception". Under that floor the room is
+/// only "Reception", and the one of that name that is there already is taken. The words of the
+/// list still mean it; where they would not, it is called what they say.
 pub fn new_room(doc: &mut Document, plan: &Id, name: &str) -> Result<Id, Refusal> {
     let plan = doc.floor_plans.get(plan.as_str()).ok_or(Refusal::NoPlan)?;
     let parent_id = plan.location_id.clone().filter(|id| doc.locations.contains(id.as_str()));
-    let room = Location { parent_id, ..Location::new(name.trim(), LocationKind::Room) };
-    let id = room.id.clone();
-    doc.locations.insert(room);
-    Ok(id)
+    let name = name.trim();
+    let short = parent_id.as_ref().map_or(name, |floor| places::without_parents(doc, floor, name));
+    let make = |doc: &mut Document, name: &str| {
+        let room = Location { parent_id: parent_id.clone(), ..Location::new(name, LocationKind::Room) };
+        let id = room.id.clone();
+        doc.locations.insert(room);
+        id
+    };
+    if short == name {
+        return Ok(make(doc, name));
+    }
+    let there = doc.locations.iter().find(|l| {
+        l.kind == LocationKind::Room
+            && l.parent_id == parent_id
+            && places::plainly(&l.name) == places::plainly(short)
+    });
+    let there = there.map(|l| l.id.clone());
+    let is_new = there.is_none();
+    let id = there.unwrap_or_else(|| make(doc, short));
+    if places::Names::of(doc).find(name) == Some(&id) {
+        return Ok(id);
+    }
+    if is_new {
+        doc.locations.remove(id.as_str());
+    }
+    Ok(make(doc, name))
 }
 
 /// Says which room an outline is of, or that nobody knows.

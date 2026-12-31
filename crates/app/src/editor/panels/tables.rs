@@ -61,8 +61,8 @@ pub struct State {
     rows: Vec<Id>,
     /// What the rows were worked out for.
     made_for: Option<Rows>,
-    /// The paths of the places, for the devices listed.
-    paths: HashMap<Id, String>,
+    /// Where the devices listed are.
+    located: places::Located,
     /// What is known of each rack, a value for each column.
     racks: HashMap<Id, RackRow>,
     /// A field of a subnet or VLAN to point out, after jumping here from a check.
@@ -156,7 +156,7 @@ fn some(text: &Option<String>) -> &str {
     text.as_deref().unwrap_or_default()
 }
 
-fn device_value<'a>(paths: &'a HashMap<Id, String>, d: &'a Device, column: usize) -> &'a str {
+fn device_value<'a>(located: &'a places::Located, d: &'a Device, column: usize) -> &'a str {
     match column {
         0 => display_name(d),
         1 => art(&d.device_type).label(),
@@ -164,10 +164,7 @@ fn device_value<'a>(paths: &'a HashMap<Id, String>, d: &'a Device, column: usize
         3 => some(&d.role),
         4 => some(&d.vendor),
         5 => some(&d.model),
-        6 => {
-            let path = d.location_id.as_ref().and_then(|id| paths.get(id));
-            path.map_or_else(|| some(&d.location), String::as_str)
-        }
+        6 => located.say(d),
         _ => d.status.as_ref().unwrap_or(&Lifecycle::Active).as_str(),
     }
 }
@@ -262,8 +259,8 @@ impl Panel {
                 rows.into_iter().map(|l| l.id.clone()).collect()
             }
             Of::Devices => {
-                let paths: HashMap<Id, String> = places::paths(document).into_iter().collect();
-                let value = |d, c| device_value(&paths, d, c);
+                let located = places::Located::of(document);
+                let value = |d, c| device_value(&located, d, c);
                 let mut rows: Vec<&Device> = document
                     .devices
                     .iter()
@@ -273,7 +270,7 @@ impl Panel {
                     rows.sort_by(|a, b| order(value(a, c), value(b, c), down));
                 }
                 let rows = rows.into_iter().map(|d| d.id.clone()).collect();
-                self.tables.paths = paths;
+                self.tables.located = located;
                 rows
             }
             Of::Racks => {
@@ -578,7 +575,7 @@ impl Panel {
             count,
             |this, id, document, cx| {
                 let d = document.devices.get(id.as_str())?;
-                let device_value = |d, i| device_value(&this.tables.paths, d, i);
+                let device_value = |d, i| device_value(&this.tables.located, d, i);
                 let muted = cx.theme().muted_foreground;
                 let text = |i: usize| div().truncate().text_xs().child(device_value(d, i).to_owned());
                 let (tone, status) = match d.status.as_ref().unwrap_or(&Lifecycle::Active) {

@@ -12,6 +12,7 @@ use std::{
 use base64::Engine as _;
 use nexmap_engine::topology::display_name;
 use nexmap_model::{Device, Document, Id};
+use nexmap_plan::places::Located;
 use sha2::{Digest as _, Sha256};
 
 use crate::{
@@ -38,6 +39,7 @@ fn e(text: &str) -> String {
 /// What the page tells of a device.
 struct Tells<'a> {
     names: bool,
+    located: Located,
     addresses: bool,
     /// What is in the file, where that is not everything.
     only: Option<HashSet<&'a Id>>,
@@ -66,7 +68,7 @@ fn details(
         ("Address", device.management_ip.as_deref().filter(|_| tells.addresses), true),
         ("Model", Some(make.as_str()), false),
         ("Role", device.role.as_deref(), false),
-        ("Location", device.location.as_deref().filter(|_| tells.names), false),
+        ("Location", tells.names.then(|| tells.located.say(device)), false),
         ("Status", Some(status), false),
     ] {
         if let Some(value) = filled(value) {
@@ -192,6 +194,7 @@ pub fn html(document: &Document, options: &DiagramOptions) -> Export {
     let hidden = layers::hidden(document);
     let tells = Tells {
         names,
+        located: Located::of(document),
         addresses: options.addresses,
         only: (part || !hidden.is_empty()).then(|| scene.spots.iter().map(|(id, _)| *id).collect()),
     };

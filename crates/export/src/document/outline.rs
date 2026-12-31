@@ -17,6 +17,7 @@ use nexmap_engine::{
 use nexmap_model::{Device, DeviceType, Document, Id, Lifecycle, PortRef, Rack, Subnet};
 use nexmap_plan::{
     colour::parse_vlan_list,
+    places::Located,
     sites::{self, Level},
 };
 use nexmap_rack::{
@@ -351,7 +352,8 @@ fn inventory(document: &Document) -> Option<Section> {
     if document.devices.is_empty() {
         return None;
     }
-    let place = |d: &Device| filled(d.location.as_deref()).unwrap_or_default().to_owned();
+    let located = Located::of(document);
+    let place = |d: &Device| located.say(d).to_owned();
     let mut groups: BTreeMap<String, Vec<&Device>> = BTreeMap::new();
     document.devices.iter().for_each(|d| groups.entry(place(d)).or_default().push(d));
     let table = |devices: &mut Vec<&Device>| {
@@ -365,7 +367,7 @@ fn inventory(document: &Document) -> Option<Section> {
                     own(&d.vendor),
                     own(&d.model),
                     own(&d.role),
-                    own(&d.location),
+                    place(d),
                     own(&d.management_ip),
                     d.status.as_ref().map_or("active", |s| s.as_str()).to_owned(),
                     own(&d.serial),
