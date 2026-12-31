@@ -90,6 +90,8 @@ For printing or sending. Choose the **Paper** (A4, A3 or Letter), **Landscape** 
 
 The preview shows each page. Turn them with the arrows below it, or with <kbd>Left</kbd> and <kbd>Right</kbd> once an arrow has the keyboard. Under the title it says how large names will be on paper. Under 6 points they are too small to read. NexMap then says so, and **Show it** goes to such a page. Larger paper helps, and so does splitting more finely.
 
+Without **Names and labels**, links between pages say "VLAN A", as the legend does.
+
 Names in Latin and Cyrillic letters are text in the file, so they can be searched and copied. Greek, Arabic, Hebrew, Chinese, Japanese, Korean and other scripts are drawn as shapes, and so are names with emoji in them. They look right, but most readers cannot find or copy them. That goes for every PDF that NexMap makes.
 
 **Rack-only gear** says whether gear that belongs only in a rack is drawn. The lists of the documentation and the handoff package have it either way. Hiding it on the screen makes no difference to a file.

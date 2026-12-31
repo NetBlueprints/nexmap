@@ -252,7 +252,7 @@ fn mark(
 }
 
 /// All text in a file: packed files and streams are unpacked, and the letters of a PDF read.
-fn words(bytes: &[u8]) -> String {
+pub(super) fn words(bytes: &[u8]) -> String {
     let mut out = String::new();
     if bytes.starts_with(b"PK") {
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
@@ -414,7 +414,7 @@ fn string(bytes: &[u8], from: usize) -> (Vec<u8>, usize) {
 }
 
 /// The words of a text that are marked.
-fn marks(text: &str) -> BTreeSet<String> {
+pub(super) fn marks(text: &str) -> BTreeSet<String> {
     let words = text.split(|c: char| !c.is_ascii_alphanumeric()).map(str::to_ascii_lowercase);
     words.filter(|w| w.starts_with('q') && w.ends_with('x') && w.len() > 3).collect()
 }

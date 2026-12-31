@@ -800,7 +800,7 @@ pub fn say_left_out(floors: &[String]) -> Option<String> {
 }
 
 /// What a floor is called on paper. Without names it only has a number.
-fn title(document: &Document, plan: &FloorPlan, options: &FloorOptions) -> String {
+pub fn title(document: &Document, plan: &FloorPlan, options: &FloorOptions) -> String {
     if options.names {
         return plans::in_full(document, plan);
     }

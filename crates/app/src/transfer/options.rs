@@ -496,7 +496,9 @@ impl ExportWindow {
             return Some(switch.into_any_element());
         }
         let words = match self.choices.logo && !self.choices.labels {
-            true => "Names are off, so the diagram has no logo. The project file in the package keeps it.",
+            true => {
+                "Names are off, so the drawings have no logo. The documents and the project file in the package keep it."
+            }
             false => "The project file in the package keeps its logo.",
         };
         Some(div().flex().flex_col().gap_1().child(switch).child(quiet(words, cx)).into_any_element())

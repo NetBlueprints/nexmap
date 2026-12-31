@@ -993,7 +993,10 @@ fn floors_cut(design: &Document, choices: &Choices, floors: &[Id]) -> (Document,
     let out = crate::ground::flat(&out);
     let lost =
         before.iter().filter_map(|id| out.floor_plans.get(id.as_str()).filter(|p| p.picture.is_none()));
-    let lost = lost.map(|p| nexmap_ground::plans::told_apart(design, p));
+    let lost = lost.map(|p| match choices.labels {
+        true => nexmap_ground::plans::told_apart(design, p),
+        false => floors::title(design, p, &choices.floors()),
+    });
     let lost = lost.map(|name| {
         format!("The picture under {name} could not be cut to what is shown, so it is left out.")
     });
