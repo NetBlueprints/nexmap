@@ -1,0 +1,199 @@
+//! A design that nobody has built yet, and times that nobody knows: what the papers say.
+
+#![allow(clippy::unwrap_used)]
+
+use nexmap_engine::LengthUnit;
+use nexmap_export::{
+    Export, Stamp, csv,
+    diagram::DiagramOptions,
+    document,
+    onesheet::{
+        self, SheetOptions,
+        read::Facts,
+        stops::{self, Stops},
+    },
+    services::{self, PlanOptions},
+    viewer,
+};
+use nexmap_model::*;
+use nexmap_rack::schedules::Scope;
+use nexmap_running::{
+    examples, lasts,
+    net::Net,
+    plan::{Ask, Design, Weights, advice},
+    samples,
+    tale::{Mishap, Tale, words},
+};
+
+fn all_of_it(document: &Document, status: Lifecycle) -> Document {
+    let mut out = document.clone();
+    for id in document.devices.ids() {
+        out.devices.update(id.as_str(), |d| d.status = Some(status.clone()));
+    }
+    for id in document.services.ids() {
+        out.services.update(id.as_str(), |s| s.status = Some(status.clone()));
+    }
+    out
+}
+
+/// What the Sheet says of what stops, with all of its numbers, and of each battery.
+fn sheet(document: &Document) -> (String, Vec<String>) {
+    let facts = Facts::read(document);
+    let mut tolls = stops::weigh(&facts);
+    tolls.planned = None;
+    let cuts = (0..facts.batteries.len()).map(|b| stops::cut_words(&facts, b)).collect();
+    (format!("{tolls:?}"), cuts)
+}
+
+#[test]
+fn the_sheet_of_a_plan_says_what_will_stop() {
+    const ALL: &str =
+        "No device here is in use yet. This is how it will be once all that is planned is built.";
+    for document in [examples::home(), examples::office(), samples::home()] {
+        let (used, planned) =
+            (all_of_it(&document, Lifecycle::Active), all_of_it(&document, Lifecycle::Planned));
+        assert_eq!(sheet(&used), sheet(&planned));
+        let text = |export: Export| String::from_utf8(export.bytes).unwrap();
+        let stamp = || Stamp::from("2026-01-02");
+        let (paper, plan) =
+            (text(document::markdown(&used, stamp())), text(document::markdown(&planned, stamp())));
+        assert!(!paper.contains(ALL) && plan.contains(ALL));
+        let page = |d| text(viewer::html(d, &DiagramOptions::default()));
+        assert!(!page(&used).contains(ALL) && page(&planned).contains(ALL));
+    }
+}
+
+/// With one device in use the rest keeps nothing going, and nothing says so without a word on it.
+#[test]
+fn what_is_not_counted_is_said_where_nothing_seems_to_hang_on_anything() {
+    let mut document = all_of_it(&examples::office(), Lifecycle::Planned);
+    let switch = document.devices.iter().find(|d| d.device_type == DeviceType::Switch).unwrap().id.clone();
+    document.devices.update(switch.as_str(), |d| d.status = None);
+    let words = Design::new(&document).planned_words().unwrap();
+    assert!(words.ends_with(" planned devices are not counted."), "{words}");
+    let text = |export: Export| String::from_utf8(export.bytes).unwrap();
+    for made in [
+        text(document::markdown(&document, Stamp::from("2026-01-02"))),
+        text(viewer::html(&document, &DiagramOptions::default())),
+    ] {
+        assert!(made.contains(&words));
+    }
+    assert_eq!(stops::weigh(&Facts::read(&document)).planned, Some(words));
+}
+
+/// The text without the fonts and pictures in it, where any number can stand by chance.
+fn without_data(text: &str) -> String {
+    let mut parts = text.split("base64,");
+    let first = parts.next().unwrap_or_default().to_owned();
+    parts.fold(first, |all, part| {
+        all + part.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || "+/=".contains(c))
+    })
+}
+
+/// Every number in a text that is said to be a time, as minutes.
+fn times(text: &str) -> Vec<(f64, String)> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find(|c: char| c.is_ascii_digit()).map(|i| i + from) {
+        let end = text[at..].find(|c: char| !c.is_ascii_digit() && c != '.').map_or(text.len(), |i| i + at);
+        let number = text[at..end].trim_end_matches('.').parse::<f64>().unwrap_or(0.);
+        let unit = text[end..].trim_start_matches([' ', '\u{a0}']);
+        let word: String = unit.chars().take_while(|c| c.is_alphabetic()).collect();
+        let minutes = match word.as_str() {
+            "h" | "hour" | "hours" => Some(60.),
+            "min" | "minute" | "minutes" => Some(1.),
+            _ => None,
+        };
+        let around: String = text[at..].chars().take(60).collect();
+        out.extend(minutes.map(|m| (number * m, around)));
+        from = end;
+    }
+    out
+}
+
+/// A UPS of which nobody has written down what it holds lasts for a time that nobody knows. Inside
+/// that is a number, and it must never get out: neither where somebody asks nor into any file.
+#[test]
+fn no_time_that_nobody_knows_is_ever_told_as_a_number() {
+    assert_eq!(
+        times("after 16666667 hours, 12.5 min").iter().map(|t| t.0).collect::<Vec<_>>(),
+        [1000000020., 12.5]
+    );
+    let mut seen = 0;
+    for (known, document) in [
+        (0, examples::office()),
+        (1, examples::office()),
+        (0, examples::home()),
+        (1, examples::home()),
+        (0, samples::home()),
+    ] {
+        for status in [Lifecycle::Active, Lifecycle::Planned] {
+            let mut document = all_of_it(&document, status);
+            // One more UPS, so that one can be known and another not.
+            let layer = document.layers.at(0).unwrap().id.clone();
+            let mut more = Device::new(DeviceType::Ups, 0., 0., layer.clone());
+            more.name = "Second UPS".into();
+            let host = Device { name: "Far host".into(), ..Device::new(DeviceType::Server, 0., 0., layer) };
+            document.plugs.insert(Plug::new(host.id.clone(), Some(more.id.clone())));
+            document.services.insert(Service {
+                runs_on: vec![Target::device(host.id.clone())],
+                ..Service::new("Far service")
+            });
+            document.devices.insert(more);
+            document.devices.insert(host);
+            let is_ups = |d: &&Device| d.device_type == DeviceType::Ups;
+            let all: Vec<Id> = document.devices.iter().filter(is_ups).map(|d| d.id.clone()).collect();
+            for (n, id) in all.iter().enumerate() {
+                document.devices.update(id.as_str(), |d| d.battery_wh = (n < known).then_some(300.));
+            }
+            let mut texts: Vec<(String, String)> = Vec::new();
+            let design = Design::new(&document);
+            let facts = Facts::read(&document);
+            for (i, thing) in design.things.iter().enumerate() {
+                let mut own = vec![design.battery_words(i).0];
+                own.extend(design.battery_words(i).1);
+                own.extend(design.lasts(i).map(|l| l.short()));
+                if let Some(ask) = Ask::new(&design, std::slice::from_ref(&thing.key)) {
+                    own.push(ask.sentence(&design));
+                    own.extend(ask.timing(&design));
+                    own.extend(ask.notes(&design));
+                    own.extend(advice(&design, &ask));
+                    let ends = ask.ends.iter().filter(|e| e.is_finite());
+                    own.extend(ends.flat_map(|e| [lasts::short(*e), lasts::after(*e)]));
+                }
+                own.extend(Stops::new(&facts, std::slice::from_ref(&thing.key)).map(|s| s.words(&facts).1));
+                texts.push((format!("the Plan, {}", thing.name), own.join("\n")));
+            }
+            let net = Net::new(&document);
+            let tale = Tale::happen(&net, Mishap::Outage, 0., &Tale::calm(&net));
+            for clock in [0., 2., 20., 200., 1e6] {
+                let said = words(&net, &tale, clock);
+                texts.push((format!("Rooms at {clock}"), format!("{} {}", said.what, said.then)));
+            }
+            assert!(Weights::new(&design, &Default::default()).is_some());
+            let mut add = |name: &str, export: Export| {
+                texts.push((name.to_owned(), without_data(&String::from_utf8_lossy(&export.bytes))));
+            };
+            let diagram = DiagramOptions::default();
+            add("documentation.md", document::markdown(&document, Stamp::from("2026-01-02")));
+            add("documentation.html", document::html(&document, &diagram));
+            add("services.csv", services::table(&document));
+            add("services.svg", services::svg(&document, &PlanOptions::default()));
+            add("sheet.svg", onesheet::svg(&document, &SheetOptions::default()));
+            add("page.html", viewer::html(&document, &diagram));
+            add("power sources", csv::power_sources(&document, Scope::All));
+            add("power cords", csv::power_cords(&document, Scope::All));
+            add("parts", csv::bill_of_materials(&document, Scope::All, LengthUnit::Metres));
+            for (name, text) in &texts {
+                for inner in ["1000000000", "16666667", "999999999", "NaN"] {
+                    assert!(!text.contains(inner), "{name}: {inner}");
+                }
+                for (minutes, around) in times(text) {
+                    seen += 1;
+                    assert!(minutes < 60. * 24. * 40., "{name}: {around}");
+                }
+            }
+        }
+    }
+    assert!(seen > 20, "no times found: {seen}");
+}

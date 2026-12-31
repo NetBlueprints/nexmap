@@ -29,6 +29,7 @@ use nexmap_rack::{
     schedules::Scope,
     trace::Wiring,
 };
+use nexmap_running::net::Planned;
 
 use crate::{
     Stamp,
@@ -488,7 +489,11 @@ fn running(document: &Document) -> Option<Section> {
             ..Section::new("After a power cut")
         });
     }
-    let (mut heavy, more) = services::heaviest(document, 10);
+    let (mut heavy, more, planned) = services::heaviest(document, 10);
+    // Where nothing in use hangs on anything, that is said if something planned would.
+    if let (true, Planned::Some(_), Some(words)) = (heavy.is_empty(), planned, planned.words()) {
+        section.sections.push(Section { intro: words, ..Section::new("What stops the most") });
+    }
     if !heavy.is_empty() {
         let intro =
             "What takes the most others with it when it stops, by services, then devices, then people.";
@@ -497,6 +502,7 @@ fn running(document: &Document) -> Option<Section> {
             1 => format!("{intro} One more takes others with it."),
             n => format!("{intro} {n} more take others with them."),
         };
+        let intro = planned.words().map_or_else(|| intro.clone(), |planned| format!("{intro} {planned}"));
         let mut titles = vec![
             "If this stops",
             "Services that stop too",

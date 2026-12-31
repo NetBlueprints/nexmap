@@ -658,6 +658,11 @@ impl Design {
         self.node(thing).is_some_and(|n| self.net.status[n] == Status::Planned)
     }
 
+    /// What to say where all of it is only planned, or some of it, and is not counted.
+    pub fn planned_words(&self) -> Option<String> {
+        self.net.planned.words()
+    }
+
     /// What is not written down, and where to do that.
     pub(super) fn unsaid(&self, doubt: Doubt, thing: usize) -> Unsaid {
         let name = |n: usize| self.net.nodes.get(n).map_or("", |n| n.name.trim());

@@ -9,7 +9,10 @@ use std::{
 use base64::Engine as _;
 use nexmap_art::{Look, Theme};
 use nexmap_model::{Document, Id, Rect};
-use nexmap_running::plan::{Is, Key};
+use nexmap_running::{
+    net::Planned,
+    plan::{Is, Key},
+};
 
 use super::{
     draw::Colours,
@@ -368,11 +371,17 @@ impl Page<'_> {
             self.title("Without power");
             let _ = write!(self.out, "<p>{}</p>", e(off));
         }
+        let planned = tolls.planned.as_ref().map(|words| format!("<p class=\"quiet\">{}</p>", e(words)));
         if tolls.all.is_empty() && tolls.wide.is_empty() {
+            if let Some(planned) = planned {
+                self.title("If it stops");
+                self.out.push_str(&planned);
+            }
             return;
         }
         self.out.push_str("<div class=\"keep\">");
         self.title("If it stops");
+        self.out.extend(planned);
         if let Some(why) = &tolls.missing {
             let _ = write!(self.out, "<p class=\"quiet\">At least that. {}</p>", e(why));
         }
@@ -736,6 +745,10 @@ impl Page<'_> {
         }
         if !unasked.is_empty() {
             let _ = write!(self.out, "<i data-unasked=\"{}\"></i>", list(unasked));
+        }
+        // Nothing may seem to hang on something only because what does is not there yet.
+        if let (Some(words), Planned::Some(_)) = (design.planned_words(), design.net.planned) {
+            let _ = write!(self.out, "<i data-planned=\"{}\"></i>", e(&words));
         }
         for thing in named {
             let _ = write!(self.out, "<i data-n=\"{thing}\">{}</i>", e(&design.things[thing].name));

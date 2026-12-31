@@ -8,6 +8,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use nexmap_art::Look;
+use nexmap_engine::health::is_at_provider;
 use nexmap_model::{DeviceType, Document, Id, Lifecycle};
 use nexmap_rack::{
     gear::{is_pdu, needs_power_cord},
@@ -137,6 +138,32 @@ impl From<Option<&Lifecycle>> for Status {
     }
 }
 
+/// How much of a design is only planned.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Planned {
+    #[default]
+    None,
+    /// So many devices, beside others that are in use. Nothing in use counts on them.
+    Some(usize),
+    /// All that is ours. Then everything is answered as it will be, and counts as there.
+    All,
+}
+
+impl Planned {
+    /// What to say of it, once.
+    pub fn words(self) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Some(1) => Some("One planned device is not counted.".into()),
+            Self::Some(n) => Some(format!("{n} planned devices are not counted.")),
+            Self::All => Some(
+                "No device here is in use yet. This is how it will be once all that is planned is built."
+                    .into(),
+            ),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Want {
     any: Vec<Goal>,
@@ -163,6 +190,8 @@ pub struct Net {
     /// By node.
     pub status: Vec<Status>,
     has_planned: bool,
+    /// How much of the design is only planned.
+    pub planned: Planned,
     by_device: HashMap<Id, usize>,
     by_service: HashMap<Id, usize>,
     /// By node: what it runs on, or the devices somebody is at. Any that works will do.
@@ -355,7 +384,7 @@ impl Net {
                 content: String::new(),
             });
         }
-        net.has_planned = net.status.contains(&Status::Planned);
+        net.settle_planned();
         net.supplies = vec![1; net.nodes.len()];
         let wires = net.data(document);
         net.power(document, &wires);
@@ -375,6 +404,32 @@ impl Net {
         net.find_unclear(document);
         net.busy(document);
         net
+    }
+
+    /// The one place that says which devices count as there. What is planned keeps nothing going
+    /// that is in use. Where nothing of ours is in use yet, the whole design is a plan, and all of it
+    /// counts. The provider and its line are none of ours, and without any device it goes by the
+    /// services.
+    fn settle_planned(&mut self) {
+        let is_ours = |n: &usize| {
+            let node = &self.nodes[*n];
+            node.device.is_some()
+                && node.kind != Kind::Line
+                && !node.sort.as_ref().is_some_and(is_at_provider)
+        };
+        let count = |all: &[usize], status| all.iter().filter(|n| self.status[**n] == status).count();
+        let mut own: Vec<usize> = (0..self.nodes.len()).filter(is_ours).collect();
+        let planned = count(&own, Status::Planned);
+        if own.is_empty() {
+            own = self.services.iter().map(|s| s.node).collect();
+        }
+        if count(&own, Status::Planned) > 0 && count(&own, Status::InUse) == 0 {
+            self.planned = Planned::All;
+            self.status.iter_mut().filter(|s| **s == Status::Planned).for_each(|s| *s = Status::InUse);
+        } else if planned > 0 {
+            self.planned = Planned::Some(planned);
+        }
+        self.has_planned = self.status.contains(&Status::Planned);
     }
 
     /// The node of a device.

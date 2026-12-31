@@ -1168,7 +1168,10 @@ impl Rooms {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(said.what),
                                 )
-                                .child(quiet(said.then, cx).text_sm().line_height(px(20.))),
+                                .child(quiet(said.then, cx).text_sm().line_height(px(20.)))
+                                .children(
+                                    self.design.planned_words().map(|words| quiet(words, cx).text_sm()),
+                                ),
                         ),
                     )
                     .children(below.map(|below| section().child(below)))

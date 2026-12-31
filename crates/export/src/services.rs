@@ -11,6 +11,7 @@ use std::{
 use nexmap_art::{Cmd, Detail, Look, Rgb, Theme, model, service::symbol};
 use nexmap_images::OpenPicture;
 use nexmap_model::{Document, Id, Picture, Point, Rect, Running, Service, Target, TargetKind};
+use nexmap_running::net::Planned;
 use nexmap_running::plan::{
     Arranged, Ask, Carries, Design, Is, Key, PAGE, Part, Sheet, Spot, Weights, heading, kind_name, lay,
     lay_some, need_list, need_words, purpose_of,
@@ -997,8 +998,9 @@ pub(crate) fn after_a_power_cut(document: &Document) -> (Vec<Vec<String>>, Optio
     (ask.back(&design).into_iter().enumerate().map(row).collect(), ask.circle_words(&design))
 }
 
-/// What takes the most with it, the worst first, with the parts that the network falls into, and how many more take something with them.
-pub(crate) fn heaviest(document: &Document, most: usize) -> (Vec<Vec<String>>, usize) {
+/// What takes the most with it, the worst first, with the parts that the network falls into, how many more take something
+/// with them, and what to say of what is only planned.
+pub(crate) fn heaviest(document: &Document, most: usize) -> (Vec<Vec<String>>, usize, Planned) {
     let design = Design::new(document);
     let weights = Weights::until(&design, &crate::progress::stopper());
     crate::progress::check();
@@ -1024,7 +1026,7 @@ pub(crate) fn heaviest(document: &Document, most: usize) -> (Vec<Vec<String>>, u
         ]
     };
     let more = rows.clone().count().saturating_sub(most);
-    (rows.take(most).map(row).collect(), more)
+    (rows.take(most).map(row).collect(), more, design.net.planned)
 }
 
 /// Every service with everything that is written down about it, for a spreadsheet.

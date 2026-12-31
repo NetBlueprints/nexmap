@@ -87,10 +87,10 @@ pub enum Pairs {
     Tight,
 }
 
-/// What is off before anything stops, under all that does.
-fn without_power(b: &mut Block, tolls: &Tolls) {
-    if let Some(off) = &tolls.off {
-        let high = b.lines((0., b.h + 14.), off, b.w, 3, BODY, None);
+/// What is off before anything stops and what is only planned, under all that stops.
+fn beside_it(b: &mut Block, tolls: &Tolls) {
+    for words in [&tolls.off, &tolls.planned].into_iter().flatten() {
+        let high = b.lines((0., b.h + 14.), words, b.w, 3, BODY, None);
         b.h += high + 6.;
     }
 }
@@ -870,7 +870,7 @@ impl<'a> Lay<'a> {
             let words = "Nothing here takes much else with it, as far as is written down.";
             b.text(0., 26., words, w, QUIET, None);
             b.h = 32.;
-            without_power(&mut b, tolls);
+            beside_it(&mut b, tolls);
             return b;
         }
         if let Some(words) = tolls.alone() {
@@ -900,7 +900,7 @@ impl<'a> Lay<'a> {
             b.spots.push(Spot { at: rect(x, 14., cw, 46.), what: foot.what, asks: true, words });
         }
         b.h = 60.;
-        without_power(&mut b, tolls);
+        beside_it(&mut b, tolls);
         b
     }
 
@@ -2395,8 +2395,10 @@ impl Lay<'_> {
         // What is where has its place under the backbone, as long as there is not too much of it.
         let columns = ((inner + 10.) / 260.).floor().max(1.) as usize;
         let list = 16. + (tiles.len().div_ceil(columns) as f64 * 100.).min((bottom - y) * 0.42);
-        let foot =
-            74. + if tolls.off.is_some() { 30. } else { 0. } + if tiles.is_empty() { 0. } else { list };
+        let foot = 74.
+            + if tolls.off.is_some() { 30. } else { 0. }
+            + if tolls.planned.is_some() { 20. } else { 0. }
+            + if tiles.is_empty() { 0. } else { list };
         self.brief = true;
         let mut made = Vec::new();
         let base = self.groups.len();

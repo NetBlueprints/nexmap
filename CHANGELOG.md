@@ -62,10 +62,12 @@ These were wrong, and are right now:
 - **When the only router fails and no internet line is drawn**, everything behind it was called cut off. Now it says that
   these devices no longer reach a router, and that nobody can know what that means for the internet.
 - **Devices and cords that are only planned** counted as if they were there already, so a second switch that you had not
-  bought yet kept everything going. Now they keep nothing going, and are not counted as stopping either.
+  bought yet kept everything going. Now they keep nothing going, and are not counted as stopping either. NexMap says how
+  many it has not counted. If no device of yours is in use yet, the whole design is a plan, and the answer is for the
+  finished job. NexMap says that too.
 - **A service whose needs have no machine yet** was said to go on, whatever failed. Now it says that this is not known.
 - **A UPS without a size** got one that NexMap had guessed, and showed minutes that nobody had measured. Now it says that the
-  time is not known.
+  time is not known. If one battery is known and another is not, it names both.
 - **A device whose watts are not written down** counted as drawing nothing, so a battery seemed to last longer than it does.
   Now NexMap says "at most", or that the time is not known.
 - **A UPS or a power strip that gets too much to carry** when another one fails went on in the answer. Now it gives out, and

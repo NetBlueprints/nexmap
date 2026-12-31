@@ -13,8 +13,8 @@ use nexmap_model::DeviceType;
 use super::design::{Design, Is, Key};
 use crate::{
     falls::Falls,
-    lasts::{SOMETIME, after},
-    net::{Doubt, Root, Status, Upset},
+    lasts::{Lasts, SOMETIME, after, long},
+    net::{Doubt, Planned, Root, Status, Upset},
     what_if::{Fate, Outcome, what_if},
 };
 
@@ -600,6 +600,8 @@ impl Ask {
             1 => out.push("One service that is only planned would stop too.".into()),
             n => out.push(format!("{n} services that are only planned would stop too.")),
         }
+        // That nothing hangs on what is asked about can be because of these.
+        out.extend(design.net.planned.words().filter(|_| design.net.planned != Planned::All));
         // Whatever they need, nobody has said, so they are among those that go on.
         let is_bare = |i: &usize| {
             let own = &design.things[*i];
@@ -1032,6 +1034,43 @@ impl Weights {
     }
 }
 
+/// When the first battery is empty, as far as anybody can know. One of which that is not known may be
+/// empty before it, and none of them is the first then.
+fn first_empty(design: &Design, ask: &Ask) -> Option<String> {
+    let name = |ups: &usize| design.things[*ups].name.to_string();
+    type Empty<'a> = Vec<&'a (usize, f32)>;
+    let (known, open): (Empty, Empty) = ask.batteries.iter().partition(|b| b.1 < SOMETIME);
+    let first = known.into_iter().min_by(|a, b| a.1.total_cmp(&b.1));
+    let mut said = match first {
+        None if open.is_empty() => return None,
+        None => Vec::new(),
+        Some((_, minutes)) if open.is_empty() => {
+            vec![format!("The first battery is empty after {}.", long(*minutes))]
+        }
+        Some((ups, minutes)) => vec![format!("{} is empty after {}.", name(ups), long(*minutes))],
+    };
+    let mut unknown: Vec<String> = Vec::new();
+    for (ups, _) in open {
+        match design.lasts(*ups) {
+            Some(Lasts::AtMost(minutes)) => {
+                said.push(format!("{} is empty after {} at most.", name(ups), long(minutes)))
+            }
+            _ => unknown.push(name(ups)),
+        }
+    }
+    said.truncate(3);
+    let is_known = !said.is_empty();
+    match unknown.as_slice() {
+        [] => {}
+        [one] => said.push(format!("How long {one} lasts is not known.")),
+        all => said.push(format!("How long {} last is not known.", listed(all, 3))),
+    }
+    if is_known {
+        said.push("That is the time to shut things down in good order.".into());
+    }
+    Some(said.join(" "))
+}
+
 /// What would help, in one or two sentences. Nothing when little hangs on it.
 pub fn advice(design: &Design, ask: &Ask) -> Option<String> {
     let [broken] = ask.at.as_slice() else { return None };
@@ -1059,16 +1098,12 @@ pub fn advice(design: &Design, ask: &Ask) -> Option<String> {
             let bare = design.things.iter().enumerate().find(|(i, t)| {
                 matches!(t.is, Is::Machine(_)) && !design.children(*i).is_empty() && ask.end(*i) == 0.
             });
-            match (bare, ask.batteries.iter().map(|b| b.1).reduce(f32::min)) {
-                (Some((_, machine)), _) => format!(
+            match bare {
+                Some((_, machine)) => format!(
                     "{} is not on a battery. A UPS under it would keep what runs there going for a while.",
                     machine.name
                 ),
-                (None, Some(minutes)) => format!(
-                    "The first battery is empty after {}. That is the time to shut things down in good order.",
-                    crate::lasts::long(minutes)
-                ),
-                (None, None) => return None,
+                None => first_empty(design, ask)?,
             }
         }
         Is::Power(Some(_)) | Is::Strip(_) => {

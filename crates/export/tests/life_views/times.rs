@@ -85,7 +85,6 @@ fn wrong_times(p: &Plan) -> Vec<(&'static str, String)> {
 /// "What would help" and all other sentences, for designs with batteries of which the size or the
 /// load is not written down.
 #[test]
-#[ignore = "the first battery is said to be empty after 16666667 hours (plan/ask.rs, advice)"]
 fn no_time_that_nobody_knows_is_a_number() {
     let open = Has { unknown_watts: true, unknown_battery: true, ..PLAIN };
     let mut kinds = Kinds::new();

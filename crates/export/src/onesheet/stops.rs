@@ -63,6 +63,8 @@ pub struct Tolls {
     pub missing: Option<String>,
     /// What has no power before anything stops.
     pub off: Option<String>,
+    /// That all of it is planned, or how much is and does not count.
+    pub planned: Option<String>,
     services: usize,
     devices: usize,
 }
@@ -99,6 +101,7 @@ impl Tolls {
             devices: f.gear.len(),
             missing: design.missing(),
             off: design.without_power(),
+            planned: design.planned_words(),
             most: (
                 known.values().map(|w| w.0.services).max().unwrap_or(0),
                 known.values().map(|w| w.0.dark.max(w.0.lost).max(w.1.len())).max().unwrap_or(0),
@@ -308,14 +311,14 @@ pub fn cut_words(f: &Facts, battery: usize) -> String {
     // As everywhere else, by all that hangs on it.
     let said = f.gear[own.gear].thing.map(|t| (design.lasts(t), design.battery_words(t).1));
     let (lasts, why) = said.unwrap_or_default();
-    let lasts = match lasts {
+    let long = match lasts {
         Some(Lasts::For(m)) => format!(" for about {}", nexmap_running::lasts::long(m)),
         Some(Lasts::AtMost(m)) => format!(" for {} at most", nexmap_running::lasts::long(m)),
-        _ => String::new(),
+        _ => " for a while".into(),
     };
     let some = |all: &[usize]| list(&all.iter().map(name).collect::<Vec<_>>(), 4);
     let mut out =
-        format!("In a power cut {} {} on{lasts}", some(&on), if on.len() == 1 { "goes" } else { "go" });
+        format!("In a power cut {} {} on{long}", some(&on), if on.len() == 1 { "goes" } else { "go" });
     if gone.is_empty() {
         out += ".";
     } else {
@@ -330,8 +333,10 @@ pub fn cut_words(f: &Facts, battery: usize) -> String {
             out += &format!(" Then nobody reaches {}.", if on.len() == 1 { "it" } else { "them" });
         }
     }
-    if let Some(why) = why {
-        out += &format!(" {why}");
+    match (why, lasts) {
+        (Some(why), _) => out += &format!(" {why}"),
+        (None, Some(Lasts::For(_))) => {}
+        (None, _) => out += " How long is not known.",
     }
     out
 }
