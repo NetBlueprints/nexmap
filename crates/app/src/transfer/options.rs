@@ -517,7 +517,9 @@ impl ExportWindow {
         let count = rack_only(&self.design).count();
         (count > 0).then(|| {
             let on = if self.has_lists() { " on the drawing" } else { "" };
-            let name = format!("Rack-only gear{on} ({count})");
+            // Nobody without a rack knows what is only in one.
+            let gear = if self.design.racks.is_empty() { "Gear made for racks" } else { "Rack-only gear" };
+            let name = format!("{gear}{on} ({count})");
             let choose = Self::pick(cx, |c, v| c.rack_gear = v);
             toggle("rack-gear", name, self.choices.rack_gear, cx, choose).into_any_element()
         })
@@ -965,6 +967,8 @@ impl ExportWindow {
     /// of it, with one click for that.
     fn as_last_time(&self, which: &str, gone: usize, cx: &Context<Self>) -> AnyElement {
         let gone = count(gone, "thing is left out", "things are left out");
+        let ratio = self.choices.floor_ratio.map(|r| floors::say_ratio(r, self.choices.unit));
+        let scale = ratio.map(|r| format!(" The scale is {r}.")).unwrap_or_default();
         let all = Self::pick(cx, |c, ()| {
             c.floor_leave_out.clear();
             c.floor_racks = true;
@@ -975,7 +979,7 @@ impl ExportWindow {
             .flex_col()
             .items_start()
             .gap_1p5()
-            .child(remark(Tone::Info, format!("{which}, as last time. {gone}."), cx).w_full())
+            .child(remark(Tone::Info, format!("{which}, as last time. {gone}.{scale}"), cx).w_full())
             .child(
                 Button::new("floor-everything")
                     .debug_selector(|| "floor-everything".into())
@@ -1074,7 +1078,7 @@ impl ExportWindow {
     }
 
     /// What floor plans give away, of the kinds that go along.
-    fn floors_show(&self) -> String {
+    pub fn floors_show(&self) -> String {
         let goes = |kind: nexmap_model::DeviceType| {
             let mut all = self.design.devices.iter().filter(|d| d.device_type == kind);
             all.any(|d| !self.choices.leave_out.contains(kinds::kind_of(d)))
@@ -1087,7 +1091,18 @@ impl ExportWindow {
             (false, true) => " That shows where doors are watched, too.",
             (false, false) => "",
         };
-        format!("The shape of the rooms, and where things stand.{too}")
+        let what = match (self.design.room_outlines.is_empty(), self.design.spots.is_empty()) {
+            (false, false) => "The shape of the rooms, and where things stand.",
+            (false, true) => "The shape of the rooms.",
+            (true, false) => "Where things stand. No rooms are drawn.",
+            (true, true) => "Only how large the floors are. No rooms are drawn, and nothing stands there.",
+        };
+        // They show where cameras are, so each copy is asked again, and nobody misses them unsaid.
+        let off = match self.before.had_floors && !self.choices.keep_floors {
+            true => " The last copy had them. This one only has them if you turn this on.",
+            false => "",
+        };
+        format!("{what}{too}{off}")
     }
 
     /// What this copy goes without because copies before it did.

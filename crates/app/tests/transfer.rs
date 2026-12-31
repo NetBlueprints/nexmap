@@ -715,7 +715,11 @@ fn a_safe_copy_has_floors_only_when_asked_for_and_of_a_page_only_what_is_shown(c
         bench.answer(cx, name);
         nexmap_model::load(fs::read_to_string(bench.out(name)).unwrap().as_bytes()).unwrap().document
     };
-    bench.choose(cx, Kind::SafeCopy);
+    let last_had = |view: &Entity<ExportWindow>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.floors_show()).contains("The last copy had them.")
+    };
+    let view = bench.choose(cx, Kind::SafeCopy);
+    assert!(!last_had(&view, cx));
     let none = save(&bench, cx, "None.nexmap");
     assert!(none.floor_plans.is_empty() && none.spots.is_empty() && none.assets.is_empty());
     press(cx, "secondary-e");
@@ -724,10 +728,13 @@ fn a_safe_copy_has_floors_only_when_asked_for_and_of_a_page_only_what_is_shown(c
     settle(cx);
     let plans = save(&bench, cx, "Plans.nexmap");
     assert!(plans.floor_plans.len() == 1 && !plans.spots.is_empty() && plans.assets.is_empty());
+    // They are off again, and that is said until they are on.
     press(cx, "secondary-e");
     let view = bench.choose(cx, Kind::SafeCopy);
+    assert!(!view.read_with(cx, |v, _| v.choices().keep_floors) && last_had(&view, cx));
     view.update(cx, |v, cx| v.set(cx, |c| (c.keep_floors, c.keep_floor_pictures) = (true, true)));
     settle(cx);
+    assert!(!last_had(&view, cx));
     let all = save(&bench, cx, "All.nexmap");
     assert_eq!(all.assets.len(), 1);
     assert!(!title(&all));

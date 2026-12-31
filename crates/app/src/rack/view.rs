@@ -327,6 +327,8 @@ pub struct RackDesigner {
     pub(super) own_colour: bool,
     /// How many cables were made last, for the label of the next.
     pub(super) made: usize,
+    /// Kinds of gear that got their usual ports and were told of, which is news once.
+    pub(super) outfitted: Vec<nexmap_model::DeviceType>,
     /// The question what goes in between two ports.
     pub(super) asking: Option<super::between::Asking>,
     pub(super) deciding: Option<super::moves::Deciding>,
@@ -492,6 +494,7 @@ impl RackDesigner {
             listed: None,
             own_colour: false,
             made: 0,
+            outfitted: Vec::new(),
             asking: None,
             deciding: None,
             trace: None,
@@ -1482,6 +1485,12 @@ impl RackDesigner {
             }
             self.offer_front(Moving { cable: cable.clone(), plug, origin: end }, meant, &far);
         }
+        if let Some(words) = self.ends_at_a_panel(&cable) {
+            match &mut self.notice {
+                Some(notice) => notice.text = format!("{} {words}", notice.text).into(),
+                None => self.say_done(format!("Connected. {words}"), cx),
+            }
+        }
         Some(cable)
     }
 
@@ -1535,6 +1544,9 @@ impl RackDesigner {
                     self.choose_cable(cable.id.clone(), cx);
                 } else {
                     self.placing = None;
+                    // The way of the cable before is not that of this one.
+                    self.cable = None;
+                    self.unfollow(cx);
                     self.cable_from = Some(port);
                     cx.notify();
                 }

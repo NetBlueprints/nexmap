@@ -79,6 +79,10 @@ Move cables without surprises, order what is missing, and bring in the list of s
 
 ### And more
 
+- **A phone that you connect to a patch panel is not on the network yet**, and NexMap says which panel port to join to the
+  switch next. That gear got its usual ports is said once for each kind.
+- **A safe copy says when the last one had the floor plans** and this one does not, and what a floor without rooms shows.
+- **An exported floor says the scale it still has from the last time.** That a photo may be off is easier to read on paper.
 - **A project you have clicked has an Open button** right where it is, besides the one at the bottom.
 - **Gear that is cabled in a rack and has no link on the diagram** has a button in its details that draws it.
 - **A new project says "Nothing to save yet"** until there is something in it, and no longer "Saved".

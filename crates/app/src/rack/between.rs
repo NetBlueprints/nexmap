@@ -217,9 +217,13 @@ impl RackDesigner {
         }
         self.notice = None;
         self.tell(&made, pairs.len(), cx);
+        let first = given.first().and_then(|id| self.floor.device(id));
         if self.notice.is_none()
-            && let Some(name) = given.first().and_then(|id| self.floor.device(id)).map(|d| d.name.clone())
+            && let Some((name, kind)) = first.map(|d| (d.name.clone(), d.device_type.clone()))
+            && !self.outfitted.contains(&kind)
+            && !made.cables.first().is_some_and(|c| self.ends_at_a_panel(c).is_some())
         {
+            self.outfitted.push(kind);
             let who = if given.len() > 1 { format!("{name} and the other end") } else { name };
             self.say_done(
                 format!(

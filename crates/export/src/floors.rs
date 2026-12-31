@@ -436,9 +436,12 @@ impl Pen<'_> {
                     false => FOREIGN,
                 };
                 let foreign = if self.pictured { foreign.map(str::to_owned).to_vec() } else { Vec::new() };
+                // On a photo, what is measured may be wrong, and that is no small print.
+                let warns = foreign.first().is_some_and(|f| f == PHOTO[0]);
                 for (n, words) in own.into_iter().chain(foreign).enumerate() {
                     let y = y + 40. + 12. * n as f64;
-                    self.text(Text::new(x, y, 9.5, words).colour(MUTED));
+                    let colour = if warns { INK } else { MUTED };
+                    self.text(Text::new(x, y, 9.5, words).colour(colour));
                 }
                 let ink = mix(WHITE, INK, 0.8);
                 let part = long / f64::from(parts);

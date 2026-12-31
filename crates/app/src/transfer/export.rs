@@ -496,7 +496,8 @@ impl ExportWindow {
     pub(super) fn keep_without(&self, cx: &mut App) {
         if let Some(project) = self.project.as_ref().filter(|_| self.choices.kind == Kind::SafeCopy) {
             let (kinds, makers) = (self.choices.leave_out.clone(), !self.choices.keep_hardware);
-            addresses::keep_copies_without(project, Without { kinds, makers }, cx);
+            let had_floors = self.choices.keep_floors;
+            addresses::keep_copies_without(project, Without { kinds, makers, had_floors }, cx);
         }
     }
 

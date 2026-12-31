@@ -25,6 +25,8 @@ const COPIES: &str = "safeCopyWithout";
 pub(super) struct Without {
     pub kinds: Kinds,
     pub makers: bool,
+    /// The last one had the floor plans, which the next one only has when somebody says so.
+    pub had_floors: bool,
 }
 
 impl Without {
@@ -33,6 +35,7 @@ impl Without {
         Self {
             kinds: kinds.filter_map(|k| k.as_str().map(str::to_owned)).collect(),
             makers: stored["makers"] == true,
+            had_floors: stored["hadFloors"] == true,
         }
     }
 }
@@ -91,9 +94,14 @@ pub(super) fn keep_copies_without(project: &Id, without: Without, cx: &mut App) 
     let before = all.clone();
     all.kinds.extend(without.kinds);
     all.makers |= without.makers;
+    all.had_floors = without.had_floors;
     if *all != before {
         let one = |(project, own): (&String, &Without)| {
-            (project.clone(), json!({ "kinds": own.kinds, "makers": own.makers }))
+            let mut stored = json!({ "kinds": own.kinds, "makers": own.makers });
+            if own.had_floors {
+                stored["hadFloors"] = true.into();
+            }
+            (project.clone(), stored)
         };
         let copies = Value::Object(own.copies.iter().map(one).collect());
         cx.set_global(own);

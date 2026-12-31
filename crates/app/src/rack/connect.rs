@@ -24,6 +24,7 @@ use nexmap_rack::{
     moves::move_all,
     placement::{Slot, belongs_in_a_rack},
     power::nearest_outlet,
+    trace::{TraceEnd, Wiring},
 };
 
 use super::{
@@ -320,6 +321,20 @@ impl RackDesigner {
             _ => ("patch in front", "at the back"),
         };
         format!("{device} port {front} has its {own}. This cable is {other}, in port {behind}.")
+    }
+
+    /// What is left to do where a cable from a room ends at a panel with nothing on its other side.
+    pub(super) fn ends_at_a_panel(&self, cable: &Id) -> Option<String> {
+        let document = self.document();
+        let cable = document.rack_cables.get(cable.as_str())?;
+        let room = [&cable.a_end, &cable.b_end].into_iter().find(|end| is_from_a_room(document, end))?;
+        let run = Wiring::around(document, room).trace(room);
+        let last = run.hops.last().filter(|_| run.end == TraceEnd::Open)?;
+        if document.devices.get(last.port.device_id.as_str())?.device_type != DeviceType::PatchPanel {
+            return None;
+        }
+        let (panel, port) = self.port_name(&last.port);
+        Some(format!("Now join {panel} port {port} to the switch."))
     }
 
     /// Says why a cable that was let go over gear went in no port.

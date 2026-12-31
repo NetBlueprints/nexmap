@@ -1295,6 +1295,7 @@ fn a_cable_to_gear_without_ports_gives_it_the_usual_ones_in_one_step(cx: &mut Te
         assert_eq!(session.read_with(cx, |s, _| s.document().rack_cables.len()), 1, "{from} to {to}");
         assert!(ports("web", cx) > 0);
         assert!(view.read_with(cx, |v, _| v.notice_words()).unwrap().contains("usual ports"));
+        assert!(view.read_with(cx, |v, _| v.chosen_cables().len()) == 1);
         session.update(cx, |s, cx| s.undo(cx));
         settle(cx);
         assert_eq!(session.read_with(cx, |s, _| s.document().rack_cables.len()), 0);
@@ -1581,6 +1582,9 @@ fn a_phone_goes_to_the_back_of_a_panel_and_to_the_front_when_somebody_says_so(cx
     view.update(cx, |v, cx| v.connect(port("one", 0), port("panel", 0), cx));
     settle(cx);
     assert_eq!(cables(&session, cx), [(port("one", 0), backs[0].clone())]);
+    // The phone has no network yet.
+    let said = view.read_with(cx, |v, _| v.notice_words()).unwrap_or_default();
+    assert!(said.ends_with("Now join panel port 1 to the switch."), "{said}");
     button(cx, "rack-notice-offer");
     assert_eq!(cables(&session, cx), [(port("one", 0), port("panel", 0))]);
     session.update(cx, |s, cx| s.undo(cx));
