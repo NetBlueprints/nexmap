@@ -7,7 +7,9 @@ use std::{
 };
 
 use nexmap_engine::LengthUnit;
-use nexmap_model::{Device, Document, Id, Location, LocationKind, PortRef, Rack, RackCable};
+use nexmap_model::{
+    Device, Document, Id, Location, LocationKind, PortRef, Rack, RackCable, RoomOutline, Spot, SpotKind,
+};
 
 use crate::{
     Fleet,
@@ -203,7 +205,83 @@ pub fn within(document: &Document, place: Option<&Id>) -> String {
     names.join(" / ")
 }
 
-/// Whether a cable's ends are in different areas. Its length cannot be told from the row.
+/// The room each end of a cable is in: that of its rack, or where something outside the racks is, such
+/// as a phone.
+pub struct Rooms<'a> {
+    fleet: &'a Fleet<'a>,
+    spots: HashMap<&'a Id, &'a Spot>,
+}
+
+impl<'a> Rooms<'a> {
+    pub fn new(fleet: &'a Fleet<'a>) -> Self {
+        let spots = fleet.document.spots.iter().filter(|s| s.what.kind == SpotKind::Device);
+        Self { fleet, spots: spots.map(|s| (&s.what.id, s)).collect() }
+    }
+
+    /// The area of the rack it is in.
+    fn of_rack(&self, device: &Id) -> Option<&'a Area> {
+        let rack = self.fleet.device(device).filter(|d| self.fleet.is_mounted(d))?.rack_id.as_ref()?;
+        self.fleet.areas().get(self.fleet.area_at(self.fleet.place_of(rack.as_str())?)?)
+    }
+
+    /// Where something is that is in no rack: the room drawn round it, or else the place that was set,
+    /// unless it stands on another floor.
+    fn outside(&self, device: &Id) -> Option<&'a Id> {
+        let document = self.fleet.document;
+        let own = self.fleet.device(device).filter(|d| !self.fleet.is_mounted(d))?;
+        let set = own.location_id.as_ref().filter(|id| document.locations.contains(id.as_str()));
+        let spot = self.spots.get(device);
+        let floor = spot.and_then(|s| document.floor_plans.get(s.floor_plan_id.as_str()));
+        let floor = floor.and_then(|plan| plan.location_id.as_ref());
+        let drawn = spot.and_then(|s| document.outline_at(&s.floor_plan_id, s.at())?.location_id.as_ref());
+        let is_drawn = |id: &Id| {
+            let own = |o: &RoomOutline| Some(&o.floor_plan_id) == spot.map(|s| &s.floor_plan_id);
+            document.room_outlines.iter().any(|o| own(o) && o.location_id.as_ref() == Some(id))
+        };
+        let set = set.filter(|id| floor.is_none_or(|floor| is_in(document, id, floor) && !is_drawn(id)));
+        let place = drawn.or(set).or(floor)?;
+        room_of(document, place).or_else(|| document.locations.get(place.as_str())).map(|l| &l.id)
+    }
+
+    /// What the room of a device is called, as far as that is known.
+    pub fn name(&self, device: &Id) -> Option<String> {
+        let place = match self.of_rack(device) {
+            Some(area) => area.place.as_ref(),
+            None => Some(self.outside(device)?),
+        };
+        Some(name(self.fleet.document, place))
+    }
+
+    /// Whether a cable leaves one room for another. If all that is known of one end is the floor that
+    /// the other room is on, nobody can tell.
+    pub fn are_apart(&self, a: &Id, b: &Id) -> bool {
+        let document = self.fleet.document;
+        let place = |id: &Id| match self.of_rack(id) {
+            Some(area) => Some(area.place.as_ref()),
+            None => self.outside(id).map(Some),
+        };
+        match (self.of_rack(a), self.of_rack(b), place(a), place(b)) {
+            (Some(a), Some(b), ..) => a != b,
+            (.., Some(Some(a)), Some(Some(b))) => !is_in(document, a, b) && !is_in(document, b, a),
+            _ => false,
+        }
+    }
+}
+
+/// Whether a place is another one, or somewhere in it.
+fn is_in(document: &Document, inner: &Id, outer: &Id) -> bool {
+    let mut seen = HashSet::new();
+    let mut next = Some(inner);
+    while let Some(id) = next.filter(|id| seen.insert(*id)) {
+        if id == outer {
+            return true;
+        }
+        next = document.locations.get(id.as_str()).and_then(|l| l.parent_id.as_ref());
+    }
+    false
+}
+
+/// Whether a cable goes from a rack to one in another area. Its length cannot be told from the row.
 pub fn is_between(fleet: &Fleet, cable: &RackCable) -> bool {
     let area = |id: &Id| {
         let rack = fleet.device(id).filter(|d| fleet.is_mounted(d))?.rack_id.as_ref()?;
@@ -272,7 +350,11 @@ pub fn area_rows(document: &Document) -> Vec<AreaRow> {
             row
         })
         .collect();
-    for cable in document.rack_cables.iter().filter(|c| is_between(&fleet, c)) {
+    let rooms = Rooms::new(&fleet);
+    for cable in document.rack_cables.iter() {
+        if !rooms.are_apart(&cable.a_end.device_id, &cable.b_end.device_id) {
+            continue;
+        }
         for end in [&cable.a_end, &cable.b_end] {
             let rack = fleet.device(&end.device_id).and_then(|d| d.rack_id.as_ref());
             let area = rack.and_then(|r| fleet.area_at(fleet.place_of(r.as_str())?));
@@ -901,6 +983,46 @@ mod tests {
         assert_eq!((listed[0].from_area.as_str(), listed[0].to_area.as_str()), ("server", "reception"));
         assert_eq!(listed[0].length, "");
         assert_eq!(cables_between(&doc, Scope::All, LengthUnit::Metres).len(), 2);
+    }
+
+    #[test]
+    fn a_cable_to_a_phone_in_another_room_leaves_the_room() {
+        let mut doc = office();
+        let mut phone = |id: &str, place: Option<&str>| {
+            doc.devices.insert(Device {
+                location_id: place.map(Into::into),
+                ..with_ports(racked(id, nexmap_model::DeviceType::IpPhone, 1, 1), 1)
+            });
+            doc.devices.update(id, |d| (d.rack_id, d.ru) = (None, None));
+        };
+        phone("desk", Some("reception"));
+        phone("beside", Some("row"));
+        phone("house", Some("hq"));
+        phone("lost", None);
+        for (i, id) in ["desk", "beside", "house", "lost"].into_iter().enumerate() {
+            let port = format!("{id}-0");
+            doc.rack_cables.insert(cable(&format!("to-{id}"), ("sa", &format!("sa-{i}")), (id, &port)));
+        }
+        // Only that to the desk: one is beside the rack, and of two nobody knows the room.
+        let runs = |doc: &Document| -> Vec<_> { area_rows(doc).iter().map(|r| r.runs).collect() };
+        assert_eq!(runs(&doc), [2, 2, 1]);
+        let rows = cable_rows(&doc, Scope::All, LengthUnit::Metres);
+        let to = |doc: &Document, id: &str| {
+            let rows = cable_rows(doc, Scope::All, LengthUnit::Metres);
+            rows.into_iter().find(|r| r.cable.as_str() == id).unwrap().to_area
+        };
+        assert_eq!(rows.iter().filter(|r| r.is_between()).count(), 3);
+        let all = ["to-desk", "to-beside", "to-house", "to-lost"].map(|id| to(&doc, id));
+        assert_eq!(all, ["reception", "server", "hq", ""]);
+        // Where it stands counts, and not what was once set.
+        let plan = nexmap_model::FloorPlan::new(Some("hq".into()), 90., 50.);
+        let corners = [(0., 0.), (20., 0.), (20., 20.), (0., 20.)].map(|(x, y)| nexmap_model::Point { x, y });
+        let room = RoomOutline::new(plan.id.clone(), Some("server".into()), corners.into());
+        let what = nexmap_model::SpotThing::device("desk".into());
+        doc.spots.insert(Spot::new(plan.id.clone(), what, nexmap_model::Point { x: 9., y: 9. }));
+        doc.floor_plans.insert(plan);
+        doc.room_outlines.insert(room);
+        assert_eq!((to(&doc, "to-desk").as_str(), runs(&doc)[0]), ("server", 1));
     }
 
     /// Every room with its racks, without the devices that are nowhere.

@@ -967,7 +967,10 @@ fn racks(document: &Document) -> Option<Section> {
             );
             section.bullets.extend(runs.iter().take(MOST_RUNS).map(|r| {
                 let label = if r.label.is_empty() { String::new() } else { format!("{}: ", r.label) };
-                format!("{label}{} ({}) to {} ({}, {})", r.from, r.from_rack, r.to, r.to_rack, r.to_area)
+                // A phone is in no rack.
+                let there = [r.to_rack.as_str(), &r.to_area].into_iter().filter(|w| !w.is_empty());
+                let there = there.collect::<Vec<_>>().join(", ");
+                format!("{label}{} ({}) to {} ({there})", r.from, r.from_rack, r.to)
             }));
             if runs.len() > MOST_RUNS {
                 let more = runs.len() - MOST_RUNS;

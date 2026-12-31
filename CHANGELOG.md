@@ -78,7 +78,10 @@ Move cables without surprises, order what is missing, and bring in the list of s
 ### And more
 
 - **A phone that you connect to a patch panel is not on the network yet**, and NexMap says which panel port to join to the
-  switch next. A panel port with a patch in front says that its back is free for the phone. That gear got its usual ports is said once for each kind.
+  switch next. A panel port with a patch in front says that its back is free for the phone. That gear got its usual ports is
+  said once for each kind.
+- **A cable to a phone in another room counts as one that leaves the room**, in **Cables out** and in the list **Between
+  rooms**, and the list of cables names the room of the phone. Until now only cables from rack to rack did.
 - **A safe copy says when the last one had the floor plans** and this one does not, and what a floor without rooms shows.
 - **An exported floor says the scale it still has from the last time.** That a photo may be off is easier to read on paper.
 - **A project you have clicked has an Open button** right where it is, besides the one at the bottom.

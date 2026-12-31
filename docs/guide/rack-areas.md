@@ -108,7 +108,7 @@ NexMap cannot tell how far one room is from another. So it does not estimate the
 | List | Command | What it holds |
 | --- | --- | --- |
 | **Rooms** | Show the rooms | Racks, units, power, weight, cables to other rooms and the note |
-| **Between rooms** | Show the cables between rooms | Every cable that leaves one room for another, with both ends and its length |
+| **Between rooms** | Show the cables between rooms | Every cable that leaves one room for another, with both ends and its length. One to a phone or a camera too, if you said where that is |
 
 They are under **Schedules**. **This room** limits the other lists to the room of the rack.
 

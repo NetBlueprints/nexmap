@@ -15,7 +15,7 @@ use nexmap_model::{Device, DeviceType, Document, Id, Interface, Link, PortRef, P
 
 use crate::{
     Fleet,
-    areas::area_of,
+    areas::{Rooms, area_of},
     cabling::Lanes,
     gear::{Feed, feed_of_source, figure, is_pdu, is_rack_ups, is_transfer_switch, positive},
     joining::{CableStock, facts, feed_of, planned_cords, small_parts},
@@ -79,7 +79,7 @@ pub struct CableRow {
     /// "to IDF-2" in one rack's list, "MDF → IDF-2" otherwise. Empty for a cable
     /// that stays in its rack.
     pub cross_rack: String,
-    /// The areas of the two ends, where the racks have places.
+    /// The rooms of the two ends, as far as they are known.
     pub from_area: String,
     pub to_area: String,
     /// One number when both ends agree, "10/20" when they do not.
@@ -141,6 +141,7 @@ pub fn cable_rows(document: &Document, scope: Scope, unit: LengthUnit) -> Vec<Ca
     let fleet = Fleet::new(document);
     let lanes = Lanes::new(&fleet);
     let wiring = Wiring::new(document);
+    let rooms = Rooms::new(&fleet);
     let mounted = |end: &PortRef| fleet.device(&end.device_id).filter(|d| fleet.is_mounted(d));
     let rack_of = |end: &PortRef| mounted(end).and_then(|d| document.racks.get(d.rack_id.as_ref()?.as_str()));
     let covered = |c: &&RackCable| {
@@ -175,12 +176,7 @@ pub fn cable_rows(document: &Document, scope: Scope, unit: LengthUnit) -> Vec<Ca
             }
             _ => String::new(),
         };
-        let area = |end: &PortRef| fleet.area_at(fleet.place_of(rack_of(end)?.id.as_str())?);
-        let (from_area, to_area) = (area(near), area(far));
-        let called = |area: Option<usize>| {
-            area.and_then(|i| fleet.areas().get(i))
-                .map_or(String::new(), |a| crate::areas::name(document, a.place.as_ref()))
-        };
+        let area = |end: &PortRef| rooms.name(&end.device_id).unwrap_or_default();
         let vlan = match (port(near).and_then(|p| p.vlan), port(far).and_then(|p| p.vlan)) {
             (Some(a), Some(b)) if a != b => format!("{a}/{b}"),
             (a, b) => a.or(b).map_or(String::new(), |v| v.to_string()),
@@ -205,9 +201,9 @@ pub fn cable_rows(document: &Document, scope: Scope, unit: LengthUnit) -> Vec<Ca
             to_rack: rack(far),
             to_units: units(far),
             cross_rack,
-            between: from_area.is_some() && to_area.is_some() && from_area != to_area,
-            from_area: called(from_area),
-            to_area: called(to_area),
+            between: rooms.are_apart(&near.device_id, &far.device_id),
+            from_area: area(near),
+            to_area: area(far),
             vlan,
             length: cable.length_ft.map_or(String::new(), |feet| unit.number(feet)),
             kind: known.as_ref().filter(|f| f.kind.is_some()).map_or(String::new(), Facts::words_in_list),
