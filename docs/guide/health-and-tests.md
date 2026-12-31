@@ -38,7 +38,7 @@ A **single point of failure** is a device whose loss cuts others off from every 
 
 What stands at a provider does not count as cut off here either, as in the stress test.
 
-Health looks at the diagram only. If your racks have a cable between two devices that no link joins on the diagram, it says *as drawn on the diagram* beside the number, because less may be cut off in truth. **What stops if…?** in [Lifelines](what-stops.md) looks at both.
+Health looks at the diagram only. If your racks join two devices that the diagram does not, also over a patch panel, it says *as drawn on the diagram* beside the number, because in truth more or fewer devices may be cut off. **What stops if…?** in [Lifelines](what-stops.md) looks at both.
 
 | Score | Word |
 | --- | --- |

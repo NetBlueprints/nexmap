@@ -356,3 +356,28 @@ fn a_cable_that_is_only_in_the_racks_is_not_counted_and_that_is_said() {
     let more = said(chain(new().cable(("a", "1"), ("c", "1"))));
     assert_eq!(more, format!("{plain}, as drawn on the diagram."));
 }
+
+/// A desk is linked to its port on the panel, and from there a cable in the rack goes to the switch.
+#[test]
+fn a_cable_from_a_panel_that_a_desk_is_linked_to_is_more_than_the_drawing() {
+    let ports = |d: &mut Device| d.interfaces = vec![crate::testing::port("1", None)];
+    let design = |cabled: bool, drawn: bool| {
+        let mut all =
+            ["a", "b", "c"].iter().fold(Design::new(), |d, id| d.device(DeviceType::Switch, id, ports));
+        all = all.device(DeviceType::PatchPanel, "panel", ports).device(DeviceType::EndUser, "desk", |_| {});
+        all = all.links(&[("a", "b"), ("b", "c")]);
+        all = all.link_with("panel", "desk", |l| l.source_iface_id = Some("1".into()));
+        all = if cabled { all.cable(("c", "1"), ("panel", "1")) } else { all };
+        if drawn { all.link("c", "panel") } else { all }
+    };
+    let said = |design: Design| {
+        let report = analyze_health(&design.0);
+        let about = |i: &&Issue| i.message.starts_with("b is a single point of failure.");
+        report.issues.iter().find(about).unwrap().message.clone()
+    };
+    let plain = "b is a single point of failure. Losing it cuts off 2 devices";
+    assert_eq!(said(design(false, false)), format!("{plain}."));
+    assert_eq!(said(design(true, false)), format!("{plain}, as drawn on the diagram."));
+    // Where the drawing leads there itself, nothing is missing on it.
+    assert!(!said(design(true, true)).contains("as drawn"));
+}

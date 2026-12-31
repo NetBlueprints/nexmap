@@ -160,7 +160,9 @@ fn has_more_in_racks(document: &Document) -> bool {
         let device = document.devices.get(end.device_id.as_str())?;
         Some((device, device.interface(end.iface_id.as_str())?))
     };
-    let is_panel = |end: &PortRef| port(end).is_some_and(|(d, _)| d.device_type == DeviceType::PatchPanel);
+    let panel =
+        |id: &Id| document.devices.get(id.as_str()).is_some_and(|d| d.device_type == DeviceType::PatchPanel);
+    let is_panel = |end: &PortRef| port(end).is_some() && panel(&end.device_id);
     let gives_power = |end: &PortRef| port(end).is_some_and(|(d, p)| connector(d, p).is_power());
     let mut beside: HashMap<&PortRef, Vec<&PortRef>> = HashMap::new();
     for cable in document.rack_cables.iter() {
@@ -170,10 +172,46 @@ fn has_more_in_racks(document: &Document) -> bool {
         beside.entry(&cable.a_end).or_default().push(&cable.b_end);
         beside.entry(&cable.b_end).or_default().push(&cable.a_end);
     }
+    let links = || document.links.iter().filter(|l| !carries_power(l));
+    // The last stretch behind a panel is often a link of the diagram, to an outlet in a room.
+    let mut behind: HashMap<PortRef, Vec<&Id>> = HashMap::new();
+    let mut at_panel: HashMap<&Id, Vec<&Id>> = HashMap::new();
+    for link in links() {
+        let (source, target) =
+            ((&link.source_id, &link.source_iface_id), (&link.target_id, &link.target_iface_id));
+        for ((id, port), (other, _)) in [(source, target), (target, source)] {
+            if panel(id) {
+                at_panel.entry(id).or_default().push(other);
+                if let Some(iface_id) = port.clone().filter(|_| !panel(other)) {
+                    behind.entry(PortRef { device_id: id.clone(), iface_id }).or_default().push(other);
+                }
+            }
+        }
+    }
+    // Whether the drawing itself leads from a panel to a device, over panels alone.
+    let leads_to = |from: &Id, to: &Id| {
+        let (mut seen, mut next) = (HashSet::from([from.clone()]), vec![from.clone()]);
+        while let Some(at) = next.pop() {
+            if at == *to {
+                return true;
+            }
+            next.extend(
+                at_panel
+                    .get(&at)
+                    .into_iter()
+                    .flatten()
+                    .map(|i| (*i).clone())
+                    .filter(|i| seen.insert(i.clone())),
+            );
+        }
+        false
+    };
     // Where a run that starts at a port comes out. A panel hands it on to its other face.
     let ends = |from: &PortRef| -> Vec<Id> {
         let (mut seen, mut next, mut out) = (HashSet::from([from.clone()]), vec![from.clone()], Vec::new());
         while let Some(at) = next.pop() {
+            let linked = behind.get(&at).filter(|_| !leads_to(&at.device_id, &from.device_id));
+            out.extend(linked.into_iter().flatten().map(|to| (*to).clone()));
             let face = port(&at).filter(|_| is_panel(&at)).and_then(|(_, p)| p.through_to.clone());
             let face = face.map(|iface_id| PortRef { device_id: at.device_id.clone(), iface_id });
             for to in beside.get(&at).into_iter().flatten().map(|to| (*to).clone()).chain(face) {
@@ -187,8 +225,7 @@ fn has_more_in_racks(document: &Document) -> bool {
         out
     };
     let pair = |a: &Id, b: &Id| if a < b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) };
-    let links = document.links.iter().filter(|l| !carries_power(l));
-    let drawn: HashSet<(Id, Id)> = links.map(|l| pair(&l.source_id, &l.target_id)).collect();
+    let drawn: HashSet<(Id, Id)> = links().map(|l| pair(&l.source_id, &l.target_id)).collect();
     let starts = beside.keys().filter(|p| !is_panel(p));
     starts.into_iter().any(|from| {
         ends(from).iter().any(|to| *to != from.device_id && !drawn.contains(&pair(to, &from.device_id)))
