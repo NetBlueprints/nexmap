@@ -83,6 +83,19 @@ pub(crate) const HEADINGS: Headings = &[
         ],
     ),
     (
+        Field::MovesTo,
+        &[
+            "can_move_to",
+            "moves_to",
+            "failover_to",
+            "failover_host",
+            "standby_host",
+            "secondary_host",
+            "ausweichserver",
+            "uitwijk",
+        ],
+    ),
+    (
         Field::Needs,
         &[
             "needs",
@@ -113,6 +126,18 @@ pub(crate) const HEADINGS: Headings = &[
             "necesita",
             "connects_to",
             "uses",
+        ],
+    ),
+    (
+        Field::Better,
+        &[
+            "better_with",
+            "works_better_with",
+            "nice_to_have",
+            "optional_needs",
+            "optional_dependencies",
+            "goes_on_without",
+            "wünschenswert",
         ],
     ),
     (
@@ -407,6 +432,8 @@ pub(super) struct Wanted {
     pub names: Vec<String>,
     /// They stood with strokes between them, which can mean either.
     pub stroke: bool,
+    /// How many of them it takes, where that is more than one.
+    pub least: u32,
     pub optional: bool,
     /// What stood in brackets.
     pub about: Option<String>,
@@ -418,40 +445,121 @@ pub(super) fn wanted(cell: &str, is_known: &dyn Fn(&str) -> bool) -> Vec<Wanted>
         return vec![Wanted { names: vec![cell.trim().to_owned()], ..Wanted::default() }];
     }
     let mut out = Vec::new();
-    for piece in outside_brackets(cell, &[',', ';', '\n', '\r', '•', '|']) {
-        let (name, optional, about) = bare(&piece);
-        if is_nothing(&name) {
-            continue;
+    for part in outside_brackets(cell, &[';', '\n', '\r', '•', '|']) {
+        // A name with a comma in it stands between stronger marks.
+        let is_name = is_known(part.trim());
+        let mut pieces = if is_name { vec![part] } else { outside_brackets(&part, &[',']) };
+        // "two of a, b, c" goes on to the end.
+        let at = pieces.iter().position(|p| !is_known(p.trim()) && counted(p).is_some());
+        let several = at.and_then(|at| Some((at, several_of(&pieces[at..], is_known)?)));
+        if let Some((at, _)) = several {
+            pieces.truncate(at);
         }
-        let one = |names: Vec<String>| Wanted { names, optional, about: about.clone(), stroke: false };
-        if is_known(&name) {
-            out.push(one(vec![name]));
-            continue;
-        }
-        let either = between(&name, &[" or ", " oder ", " ou ", " of "]);
-        // "Point of sale" has the Dutch word for it in the middle.
-        if either.len() > 1 && (!name.contains(" of ") || either.iter().any(|n| is_known(n))) {
-            out.push(one(either));
-            continue;
-        }
-        let several = between(&name, &[" and ", " und ", " et ", " en ", " y ", "&", "+"]);
-        if several.len() > 1 && several.iter().any(|n| is_known(n)) {
-            out.extend(several.into_iter().map(|n| one(vec![n])));
-            continue;
-        }
-        let strokes = strokes(&name);
-        if strokes.len() > 1 && strokes.iter().any(|n| is_known(n)) {
-            out.push(Wanted { stroke: true, ..one(strokes) });
-            continue;
-        }
-        let words: Vec<String> = name.split_whitespace().map(str::to_owned).collect();
-        if words.len() > 1 && words.iter().all(|n| is_known(n)) {
-            out.extend(words.into_iter().map(|n| one(vec![n])));
-            continue;
-        }
-        out.push(one(vec![name]));
+        out.extend(pieces.iter().flat_map(|piece| wanted_in(piece, is_known)));
+        out.extend(several.into_iter().flat_map(|(_, all)| all));
     }
     out
+}
+
+/// What is needed by a piece of a cell that has no comma in it.
+fn wanted_in(piece: &str, is_known: &dyn Fn(&str) -> bool) -> Vec<Wanted> {
+    let (name, optional, about) = bare(piece);
+    if is_nothing(&name) {
+        return Vec::new();
+    }
+    let one = |names: Vec<String>| Wanted { names, optional, about: about.clone(), ..Wanted::default() };
+    let each = |names: Vec<String>| names.into_iter().map(|n| one(vec![n])).collect();
+    if is_known(&name) {
+        return vec![one(vec![name])];
+    }
+    let either = between(&name, &EITHER);
+    // "Point of sale" has the Dutch word for it in the middle.
+    if either.len() > 1 && (!name.contains(" of ") || either.iter().any(|n| is_known(n))) {
+        return vec![one(either)];
+    }
+    let several = between(&name, &BOTH);
+    if several.len() > 1 && several.iter().any(|n| is_known(n)) {
+        return each(several);
+    }
+    let strokes = strokes(&name);
+    if strokes.len() > 1 && strokes.iter().any(|n| is_known(n)) {
+        return vec![Wanted { stroke: true, ..one(strokes) }];
+    }
+    let words: Vec<String> = name.split_whitespace().map(str::to_owned).collect();
+    if words.len() > 1 && words.iter().all(|n| is_known(n)) {
+        return each(words);
+    }
+    vec![one(vec![name])]
+}
+
+const EITHER: [&str; 4] = [" or ", " oder ", " ou ", " of "];
+const BOTH: [&str; 7] = [" and ", " und ", " et ", " en ", " y ", "&", "+"];
+
+/// The text without this word before it, however that is written.
+fn after<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+    let is_there = text.get(..word.len()).is_some_and(|t| t.eq_ignore_ascii_case(word));
+    is_there.then(|| text[word.len()..].trim_start())
+}
+
+/// "at least two of DC01" as two, and the rest of it.
+fn counted(piece: &str) -> Option<(u32, &str)> {
+    const COUNTS: [&[&str]; 6] = [
+        &["one", "any", "either", "eine", "einer", "eines", "een", "un", "une", "uno"],
+        &["two", "zwei", "twee", "deux", "dos"],
+        &["three", "drei", "drie", "trois", "tres"],
+        &["four", "vier", "quatre", "cuatro"],
+        &["five", "fünf", "vijf", "cinq", "cinco"],
+        &["six", "sechs", "zes", "seis"],
+    ];
+    let text = piece.trim_start_matches(['-', '*', '•', '–', '·', '>', ' ']);
+    if let Some(rest) = after(text, "either ") {
+        return Some((1, after(rest, "of ").unwrap_or(rest)));
+    }
+    let ahead = ["at least ", "any ", "mindestens ", "minstens ", "au moins ", "al menos "];
+    // "Any of" is a count, and "any two of" has one.
+    let text =
+        ahead.iter().find_map(|w| after(text, w).filter(|t| after(t, "of ").is_none())).unwrap_or(text);
+    let (count, rest) = text.split_once(' ')?;
+    let word = count.to_lowercase();
+    let is_word = |all: &&[&str]| all.contains(&word.as_str());
+    let named = || COUNTS.iter().position(is_word).map(|i| i as u32 + 1);
+    let count = word.parse().ok().filter(|n| *n > 0).or_else(named)?;
+    let rest = ["out of ", "of ", "von ", "van ", "de "].iter().find_map(|w| after(rest.trim_start(), w))?;
+    let rest = ["these ", "these: "].iter().find_map(|w| after(rest, w)).unwrap_or(rest);
+    Some((count, rest))
+}
+
+/// "two of a, b, c", if that is what these pieces say. `None` where it is only a name.
+fn several_of(pieces: &[String], is_known: &dyn Fn(&str) -> bool) -> Option<Vec<Wanted>> {
+    let (first, rest) = pieces.split_first()?;
+    let (least, first) = counted(first)?;
+    let mut all = Wanted::default();
+    for piece in [first].into_iter().chain(rest.iter().map(String::as_str)) {
+        let (name, optional, about) = bare(piece);
+        all.optional |= optional;
+        all.about = all.about.or(about);
+        // ", or c"
+        let parts = if is_known(&name) { vec![name] } else { between(&format!(" {name}"), &EITHER) };
+        for part in parts {
+            let parts = if is_known(&part) { vec![part] } else { between(&format!(" {part}"), &BOTH) };
+            for part in parts {
+                all.names.extend(if is_known(&part) { vec![part] } else { strokes(&part) });
+            }
+        }
+    }
+    all.names.retain(|n| !is_nothing(n));
+    let known = all.names.iter().filter(|n| is_known(n)).count();
+    // "One of a kind" is a name.
+    let is_first = all.names.first().is_some_and(|n| is_known(n));
+    if all.names.len() < 2 || !is_first && known * 2 <= all.names.len() {
+        return None;
+    }
+    if least as usize >= all.names.len() {
+        let each = all.names.iter().map(|n| Wanted { names: vec![n.clone()], ..all.clone() });
+        return Some(each.collect());
+    }
+    all.least = least;
+    Some(vec![all])
 }
 
 /// Splits at these signs where they are not between brackets.
@@ -642,13 +750,14 @@ mod tests {
 
     fn said(cell: &str) -> Vec<String> {
         let known = |t: &str| {
-            ["DC01", "DC02", "Backup and restore", "Mail", "Files", "DNS"]
+            ["DC01", "DC02", "Backup and restore", "Mail", "Files", "Files, old", "DNS"]
                 .iter()
                 .any(|k| k.eq_ignore_ascii_case(t))
         };
         let one = |w: Wanted| {
             let sign = if w.stroke { "/" } else { "|" };
-            format!("{}{}", w.names.join(sign), if w.optional { "?" } else { "" })
+            let least = if w.least > 1 { format!("{}: ", w.least) } else { String::new() };
+            format!("{least}{}{}", w.names.join(sign), if w.optional { "?" } else { "" })
         };
         wanted(cell, &known).into_iter().map(one).collect()
     }
@@ -659,6 +768,7 @@ mod tests {
             ("DNS, DC01; mail", &["DNS", "DC01", "mail"][..]),
             ("Backup and restore, DNS", &["Backup and restore", "DNS"]),
             ("DC01 and SQL", &["DC01", "SQL"]),
+            ("Files, old; DNS", &["Files, old", "DNS"]),
             ("Rock & Roll", &["Rock & Roll"]),
             ("- DC01\n- Mail (optional)\n", &["DC01", "Mail?"]),
             ("DC01 or DC02", &["DC01|DC02"]),
@@ -671,6 +781,14 @@ mod tests {
             ("DNS?", &["DNS"]),
             ("???", &["???"]),
             ("Printing - optional", &["Printing?"]),
+            ("two of DC01, DC02, DNS; Mail", &["2: DC01|DC02|DNS", "Mail"]),
+            ("DNS, 2 of DC01, DC02 or DC03", &["DNS", "2: DC01|DC02|DC03"]),
+            ("twee van DC01/DC02/DC03 (optional)", &["2: DC01|DC02|DC03?"]),
+            ("one of these: DC01, DC02", &["DC01|DC02"]),
+            ("either DC01 or DC02", &["DC01|DC02"]),
+            ("two of DC01, DC02", &["DC01", "DC02"]),
+            ("One of everything", &["One of everything"]),
+            ("One of a kind, DNS", &["One of a kind", "DNS"]),
         ] {
             assert_eq!(said(cell), all, "{cell}");
         }

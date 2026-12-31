@@ -14,6 +14,7 @@ nexmap-model.workspace = true
 nexmap-engine.workspace = true
 nexmap-picture.workspace = true
 nexmap-rack.workspace = true
+nexmap-running.workspace = true
 nexmap-services.workspace = true
 quick-xml = { version = "0.43.0", default-features = false }
 regex = { version = "1.13.2", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }

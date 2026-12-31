@@ -141,8 +141,19 @@ fn the_list_of_services_is_read_back_the_same() {
     let told = |list: &str| {
         let preview = read(list, &Document::new("Told"));
         let table = table(&preview);
-        let kept =
-            ["name", "kind", "runs_on", "address", "ports", "needs", "looked_after_by", "status", "notes"];
+        let kept = [
+            "name",
+            "kind",
+            "runs_on",
+            "address",
+            "ports",
+            "needs",
+            "looked_after_by",
+            "status",
+            "notes",
+            "better_with",
+            "can_move_to",
+        ];
         let kept: Vec<usize> =
             kept.iter().map(|k| table.headings().iter().position(|h| h == k).unwrap()).collect();
         table
@@ -155,6 +166,60 @@ fn the_list_of_services_is_read_back_the_same() {
     for (before, after) in told(&list).iter().zip(told(&back)) {
         assert_eq!(*before, after);
     }
+}
+
+/// How many it takes, what it goes on without, and where else it can run.
+#[test]
+fn how_much_is_needed_is_read_back_the_same() {
+    use nexmap_model::{Need, Service, Target};
+    let mut from = Document::new("Three of a kind");
+    let [one, two, three, cache] = ["DNS 1", "DNS 2", "DNS 3", "Cache"].map(|name| {
+        let made = Service::new(name);
+        let target = Target::service(made.id.clone());
+        from.services.insert(made);
+        target
+    });
+    let [host, spare] = ["host-1", "host-2"].map(|name| {
+        let mut made = Device::new(DeviceType::Server, 0., 0., "l".into());
+        made.name = name.into();
+        let target = Target::device(made.id.clone());
+        from.devices.insert(made);
+        target
+    });
+    let of = |any: &[&Target], at_least, optional| Need {
+        at_least,
+        optional,
+        ..Need::new(any.iter().map(|t| (*t).clone()).collect::<Vec<_>>())
+    };
+    let mut mail = Service::new("Mail");
+    mail.runs_on = vec![host.clone(), spare.clone()];
+    mail.needs = vec![
+        of(&[&one, &two, &three], Some(2), None),
+        of(&[&host], None, None),
+        of(&[&cache], None, Some(true)),
+    ];
+    let mut shop = Service::new("Shop");
+    shop.runs_on = vec![host.clone()];
+    shop.needs = vec![of(&[&one, &two], None, Some(true)), of(&[&cache, &three], Some(2), None)];
+    from.services.insert(mail);
+    from.services.insert(shop);
+
+    let list = text(nexmap_export::services::table(&from));
+    let same = read(&list, &from);
+    assert_eq!((same.questions.len(), same.changes.as_slice()), (0, [].as_slice()), "{list}");
+    let mut to = Document::new("Back");
+    let preview = read(&list, &to);
+    assert_eq!((preview.questions.len(), preview.left_out.len()), (0, 0), "{list}");
+    preview.apply(&mut to);
+    let own = |name: &str| to.services.iter().find(|s| s.name == name).unwrap();
+    let told = |name: &str| {
+        let one = |n: &Need| (n.any_of.len(), n.at_least, n.is_optional());
+        own(name).needs.iter().map(one).collect::<Vec<_>>()
+    };
+    assert_eq!(told("Mail"), [(3, Some(2), false), (1, None, false), (1, None, true)]);
+    // "Cache and DNS 3" are two needs, which says the same.
+    assert_eq!(told("Shop"), [(1, None, false), (1, None, false), (2, None, true)]);
+    assert_eq!((own("Mail").runs_on.len(), own("Shop").runs_on.len()), (2, 1));
 }
 
 /// The order to start in, the word of the table, and names that nobody has explained.

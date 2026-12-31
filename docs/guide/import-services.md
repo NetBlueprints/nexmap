@@ -27,7 +27,9 @@ Names of columns are found in English, German, French, Spanish and Dutch, and al
 | **Name** (needed) | service, application, system, software, VM, Dienst, Anwendung |
 | **Type** | type, kind, category. Any name that Lifelines knows. |
 | **Runs on** | runs on, host, server, machine, installed on, where |
+| **Can move to** | can move to, failover to, standby host |
 | **Needs** | needs, depends on, dependencies, requires, braucht |
+| **Better with** | better with, nice to have |
 | **Owner** | owner, looked after by, responsible, contact, team |
 | **Priority** | priority, criticality, importance, tier |
 | **Start again** | start order, boot order, restart order. The lowest number comes first. |
@@ -42,7 +44,7 @@ A cell that spans several rows counts for each of them. If your table leaves **R
 
 ## Several things in one cell
 
-`DNS, DC01; mail` are three needs, and so are three lines in one cell, with or without dashes. `DNS or DC02` is one need that either can meet. `(optional)` behind a name makes it something the service works better with. `Internet` is the internet. A dash, `none` and `n/a` are nothing, and `?` and `TBD` are named as not known yet.
+`DNS, DC01; mail` are three needs, and so are three lines in one cell, with or without dashes. `DNS or DC02` is one need that either can meet. `(optional)` behind a name makes it something the service works better with, as in a column **Better with**. `two of DC01, DC02, DC03` is one need that takes two of them, and goes on to the end of the line or the next semicolon. `Internet` is the internet. A dash, `none` and `n/a` are nothing, and `?` and `TBD` are named as not known yet.
 
 A stroke, as in `DC01/DC02`, can mean both or either. NexMap asks once for the whole table.
 
@@ -84,4 +86,4 @@ Import it as often as you like: nothing comes twice. What your design does not k
 What looks like a password is left out and named, as [everywhere](privacy.md#passwords-in-a-design).
 
 > [!TIP]
-> The list of services under **Export** has the same columns. Take it along, let others fill it in, and bring it back.
+> The list of services under **Export** has these columns too. Take it along, let others fill it in, and bring it back.

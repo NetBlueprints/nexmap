@@ -30,7 +30,9 @@ fn told(doc: &Document) -> Vec<String> {
         let on: Vec<String> = s.runs_on.iter().map(name).collect();
         let needs = s.needs.iter().map(|n| {
             let sign = if n.is_optional() { "?" } else { "" };
-            n.any_of.iter().map(name).collect::<Vec<_>>().join("|") + sign
+            n.at_least.map(|least| format!("{least} of ")).unwrap_or_default()
+                + &n.any_of.iter().map(name).collect::<Vec<_>>().join("|")
+                + sign
         });
         let keepers = s.keepers.iter().map(|k| doc.people.get(k.as_str()).unwrap().name.clone());
         let parts =
@@ -121,6 +123,85 @@ fn what_is_left_out_leaves_no_loose_end() {
     let mut doc = empty();
     preview.apply(&mut doc);
     assert_eq!(told(&doc), ["DNS: pi; ; ", "Files: ; DNS; IT team", "Print: ; Files; "]);
+}
+
+const COUNTED: &str = "Service;Runs on;Can move to;Needs;Better with\n\
+    DNS 1;hv1;;;\n\
+    DNS 2;hv2;;;\n\
+    DNS 3;hv3;;;\n\
+    Cache;hv1;;;\n\
+    Mail;hv1;hv2, hv3;at least two of DNS 1, DNS 2 or DNS 3;Cache\n\
+    Shop;;hv2;any of DNS 1, DNS 2;\n\
+    Till;hv1;;\"2 von DNS 1, DNS 2\";\n";
+
+#[test]
+fn how_many_it_takes_and_where_it_moves_are_read() {
+    let (doc, preview) = import_file(COUNTED.as_bytes(), "services.csv", &empty());
+    assert_eq!(open(&preview), Vec::<&str>::new());
+    let all = told(&doc);
+    assert_eq!(all[4], "Mail: hv1>hv2>hv3; 2 of DNS 1|DNS 2|DNS 3,Cache?; ");
+    // Where it moves to is not where it runs.
+    assert_eq!(all[5], "Shop: ; DNS 1|DNS 2; ");
+    assert!(preview.left_out.iter().any(|t| t.starts_with("Row 7: ") && t.contains("hv2")));
+    assert_eq!(all[6], "Till: hv1; DNS 1,DNS 2; ");
+    let line = preview.changes.iter().find(|c| c.label == "Mail").unwrap();
+    assert_eq!(
+        line.to,
+        "runs on hv1, then hv2, then hv3 · needs two of DNS 1, DNS 2, DNS 3 · works better with Cache"
+    );
+    let again = read(COUNTED.as_bytes(), Some("services.csv"), &doc).unwrap();
+    assert!(again.changes.is_empty(), "{:?}", again.changes);
+
+    // One is not two, and what it goes on without is not what it needs.
+    let other = COUNTED
+        .replace("at least two of", "one of")
+        .replace(";any of DNS 1, DNS 2;", ";;any of DNS 1, DNS 2");
+    let mut changed = read(other.as_bytes(), Some("services.csv"), &doc).unwrap();
+    let lines: Vec<_> =
+        changed.changes.iter().map(|c| (c.label.as_str(), c.from.as_deref(), c.to.as_str(), c.on)).collect();
+    assert_eq!(
+        lines,
+        [
+            ("Mail needs", Some("two of DNS 1, DNS 2, DNS 3"), "DNS 1 or DNS 2 or DNS 3", false),
+            ("Shop needs", Some("DNS 1 or DNS 2"), "DNS 1 or DNS 2 (optional)", false),
+        ]
+    );
+    for change in &mut changed.changes {
+        change.on = true;
+    }
+    let mut doc = doc;
+    changed.apply(&mut doc);
+    assert_eq!(told(&doc)[4], "Mail: hv1>hv2>hv3; DNS 1|DNS 2|DNS 3,Cache?; ");
+    assert_eq!(told(&doc)[5], "Shop: ; DNS 1|DNS 2?; ");
+    assert!(read(other.as_bytes(), Some("services.csv"), &doc).unwrap().changes.is_empty());
+}
+
+/// Two of three cannot be said while one of them is not known, and a second machine is not the
+/// first one only because that is spelt wrong.
+#[test]
+fn half_an_answer_is_none() {
+    let csv = COUNTED
+        .replace("or DNS 3;Cache", "or DSN 3;Cache")
+        .replace("Till;hv1;;", "Till;hv1.example.net, hv3;;");
+    let (doc, preview) = import_file(csv.as_bytes(), "services.csv", &empty());
+    assert_eq!(open(&preview), ["hv1.example.net", "DSN 3"]);
+    let own = |name: &str| doc.services.iter().find(|s| s.name == name).unwrap();
+    assert_eq!(own("Mail").needs.iter().find_map(|n| n.open_name()), Some("two of DNS 1, DNS 2, DSN 3"));
+    assert_eq!((own("Till").runs_on.len(), own("Till").open_place()), (0, Some("hv1.example.net")));
+    assert!(preview.left_out.iter().any(|t| t.contains("hv3")), "{:?}", preview.left_out);
+
+    let mut again = read(csv.as_bytes(), Some("services.csv"), &doc).unwrap();
+    assert!(again.changes.is_empty(), "{:?}", again.changes);
+    let id = |name: &str| again.questions.iter().find(|q| q.name == name).unwrap().offers[0].meant.clone();
+    let (host, dns) = (id("hv1.example.net"), id("DSN 3"));
+    answer(&mut again, &doc, "hv1.example.net", host);
+    answer(&mut again, &doc, "DSN 3", dns);
+    let mut doc = doc;
+    again.apply(&mut doc);
+    let all = told(&doc);
+    assert_eq!(all[4], "Mail: hv1>hv2>hv3; Cache?,2 of DNS 1|DNS 2|DNS 3; ");
+    assert_eq!(all[6], "Till: hv1>hv3; DNS 1,DNS 2; ");
+    assert!(read(csv.as_bytes(), Some("services.csv"), &doc).unwrap().changes.is_empty());
 }
 
 #[test]
@@ -341,8 +422,7 @@ fn school() -> Vec<u8> {
     vsdx::workbook(&[("Info", &[&["As of autumn"]], &[]), ("Dienste", &rows, &[])])
 }
 
-/// Every messy table comes in with few questions, twice without doubling anything, and shows each
-/// thing that somebody changes in it later.
+/// Every messy table comes in with few questions, and twice without doubling anything.
 #[test]
 fn messy_tables_of_forty_services() {
     let machines = import_file(SERVICES_MACHINES.as_bytes(), "vms.csv", &empty()).0;
@@ -385,6 +465,68 @@ fn messy_tables_of_forty_services() {
         again.apply(&mut doc);
         let last = read(&bytes, Some(file), &doc).unwrap();
         assert!(last.changes.is_empty(), "{file}: {:?}", last.changes);
+    }
+}
+
+/// Somebody moves one service, adds a need and hands one on, in each of the messy tables.
+#[test]
+fn a_changed_messy_table_shows_was_and_now() {
+    let machines = import_file(SERVICES_MACHINES.as_bytes(), "vms.csv", &empty()).0;
+    let said = |before: &str, after: &str, design: &Document| -> Vec<String> {
+        assert_ne!(before, after);
+        let mut doc = import_file(before.as_bytes(), "a.csv", design).0;
+        let mut preview = read(after.as_bytes(), Some("a.csv"), &doc).unwrap();
+        let one = |c: &nexmap_import::Change| {
+            let was = c.from.as_ref().map(|from| format!("{from} > ")).unwrap_or_default();
+            format!("{}: {was}{}{}", c.label, c.to, if c.on { "" } else { " (off)" })
+        };
+        let lines = preview.changes.iter().map(one).collect();
+        preview.changes.iter_mut().for_each(|c| c.on = true);
+        preview.apply(&mut doc);
+        let last = read(after.as_bytes(), Some("a.csv"), &doc).unwrap();
+        assert!(last.changes.is_empty(), "{:?}", last.changes);
+        lines
+    };
+    let school = SERVICES_SCHOOL
+        .replace(
+            "Papercut\tSRV-FILE\tDruckserver, SQL Server",
+            "Papercut\tSRV-APP\tDruckserver, SQL Server, DNS",
+        )
+        .replace("DHCP\tSRV-DC01\tDNS\tHr. Lindqvist", "DHCP\tSRV-DC01\tDNS\tFr. Okafor");
+    let wiki = SERVICES_WIKI.replace("CI runners\tkrypton\tGitea", "CI runners\targon\tGitea, Redis");
+    let company = SERVICES_COMPANY
+        .replace("Payroll;vm-erp-01;ERP + ERP database;Lena Vogt", "Payroll;vm-web;ERP;Lena Vogt");
+    let lines = [
+        said(SERVICES_SCHOOL, &school, &empty()),
+        said(SERVICES_WIKI, &wiki, &empty()),
+        said(SERVICES_COMPANY, &company, &machines),
+    ];
+    assert_eq!(
+        lines,
+        [
+            &[
+                "DHCP looked after by: Hr. Lindqvist > Fr. Okafor (off)",
+                "Papercut runs on: SRV-FILE > SRV-APP (off)",
+                "Papercut needs as well: DNS",
+            ][..],
+            &["CI runners runs on: krypton > argon (off)", "CI runners needs as well: Redis"],
+            &[
+                "Payroll runs on: VM-ERP-01 > VM-WEB (off)",
+                "Payroll needs only: ERP, ERP database > ERP (off)",
+            ],
+        ]
+    );
+}
+
+/// Nobody needs three hundred things, and what is not read is said.
+#[test]
+fn more_than_can_be_read_is_said() {
+    let all: Vec<String> = (0..300).map(|n| format!("app {n}")).collect();
+    let csv = format!("Service,Runs on,Needs\nEverything,\"{}\",\"{}\"\n", all.join(";"), all.join(";"));
+    let preview = read(csv.as_bytes(), Some("a.csv"), &empty()).unwrap();
+    for (what, most) in [("needs", 200), ("places", 20)] {
+        let words = format!("Row 2: only the first {most} {what} are read.");
+        assert!(preview.left_out.contains(&words), "{words} in {:?}", preview.left_out);
     }
 }
 

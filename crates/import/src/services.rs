@@ -15,6 +15,8 @@ use nexmap_model::{
     StartOrder, Target, TargetKind, carries_others,
 };
 
+use nexmap_running::plan::{need_list, need_words};
+
 use crate::{
     csv::{Field, Table, heading_row_is},
     kinds::{guess_type, named_kind},
@@ -210,6 +212,8 @@ struct Row {
     own: Service,
     spots: Vec<Spot>,
     needs: String,
+    /// What it goes on without.
+    better: String,
     /// The names in it, as they are looked for.
     named: HashSet<String>,
     owner: String,
@@ -328,16 +332,14 @@ impl Reader<'_, '_> {
             let name = table.short(row, Field::Name).filter(|_| !table.is_filled(i, Field::Name));
             let Some(name) = name else {
                 // More lines of the service above, as beside a cell that spans several rows.
-                let more = [Field::Needs, Field::Notes].map(text);
+                let more = [Field::Needs, Field::Notes, Field::Better].map(text);
                 let filled = row.iter().filter(|c| !c.trim().is_empty()).count();
                 match self.rows.last_mut() {
                     // "FINANCE" above the rows of a department.
-                    _ if filled < 2 && more[0].is_empty() => titles.push(n),
+                    _ if filled < 2 && more[0].is_empty() && more[2].is_empty() => titles.push(n),
                     Some(last) if more.iter().any(|t| !t.is_empty()) => {
-                        if last.needs.len() < limits::MAX_TEXT {
-                            last.needs.push('\n');
-                            last.needs.push_str(&more[0]);
-                        }
+                        add_lines(&mut last.needs, &more[0]);
+                        add_lines(&mut last.better, &more[2]);
                         let has_room = last.own.notes.as_ref().is_none_or(|t| t.len() < limits::MAX_TEXT);
                         let more = long(&more[1]).filter(|m| has_room && last.own.notes.as_ref() != Some(m));
                         if let Some(more) = more {
@@ -396,6 +398,7 @@ impl Reader<'_, '_> {
                 own,
                 spots: Vec::new(),
                 needs: text(Field::Needs),
+                better: text(Field::Better),
                 named: HashSet::new(),
                 owner: text(Field::Owner),
                 order: text(Field::StartOrder),
@@ -403,7 +406,8 @@ impl Reader<'_, '_> {
                 same: None,
             });
             if let Some(last) = self.rows.last_mut() {
-                last.spots = vec![Spot { name: place, way: Vec::new() }];
+                let cell = |name| Spot { name, way: Vec::new() };
+                last.spots = vec![cell(place), cell(text(Field::MovesTo))];
             }
         }
         if !titles.is_empty() {
@@ -457,7 +461,11 @@ impl Reader<'_, '_> {
     fn carriers(&self) -> Vec<Thing> {
         let mut out: Vec<Thing> = self.document.devices.iter().map(device_thing).collect();
         let carries = |kind: &Option<String>| kind.as_deref().is_some_and(carries_others);
-        out.extend(self.document.services.iter().filter(|s| carries(&s.kind)).map(|s| self.service_thing(s)));
+        // What something runs on already is one too, whatever kind it is.
+        let on: HashSet<&Id> =
+            self.document.services.iter().flat_map(|s| &s.runs_on).filter_map(Target::service_id).collect();
+        let own = self.document.services.iter().filter(|s| carries(&s.kind) || on.contains(&s.id));
+        out.extend(own.map(|s| self.service_thing(s)));
         let there: HashSet<String> =
             out.iter().filter(|t| matches!(t.meant, Meant::Service(_))).map(|t| key(&t.name)).collect();
         let rows = self.rows.iter().filter(|r| carries(&r.own.kind) && !there.contains(&r.key()));
@@ -500,9 +508,24 @@ impl Reader<'_, '_> {
             if is_open(cell) {
                 open.push(row.n);
             }
-            let mut spots = spots(cell, &known);
-            spots.truncate(MOST_SPOTS);
-            all.push(spots);
+            let mut home = spots(cell, &known);
+            let moves = row.spots.get(1).map_or(Vec::new(), |s| spots(&s.name, &known));
+            if home.is_empty() && !moves.is_empty() {
+                self.plan.left_out.add(format!(
+                    "Row {}: that it can move to {} is left out, as nothing says where it runs.",
+                    row.n,
+                    tidy(&row.spots[1].name, 60)
+                ));
+            } else {
+                home.extend(moves);
+            }
+            if home.len() > MOST_SPOTS {
+                home.truncate(MOST_SPOTS);
+                self.plan
+                    .left_out
+                    .add(format!("Row {}: only the first {MOST_SPOTS} places are read.", row.n));
+            }
+            all.push(home);
         }
         if !open.is_empty() {
             self.plan.notes.add(format!("Where they run is not known yet in {}.", in_rows(&open)));
@@ -592,8 +615,19 @@ impl Reader<'_, '_> {
             found.insert(own, meant);
         }
         for (i, spots) in all.into_iter().enumerate() {
-            let on = spots.iter().filter_map(|spot| place_of(&spot.name, &spot.way, &index, &found));
-            let mut on: Vec<Meant> = on.collect();
+            let known = |spot: &Spot| place_of(&spot.name, &spot.way, &index, &found);
+            // Where it moves to is not where it runs, so that waits for the first.
+            let is_open = spots.first().is_some_and(|s| known(s).is_none());
+            let mut on: Vec<Meant> = spots.iter().filter(|_| !is_open).filter_map(known).collect();
+            if is_open && spots.iter().skip(1).any(|s| known(s).is_some()) {
+                let rest: Vec<&str> = spots.iter().skip(1).map(|s| s.name.as_str()).collect();
+                self.plan.left_out.add(format!(
+                    "Row {}: {} is left out until you say what \"{}\" is.",
+                    self.rows[i].n,
+                    tidy(&rest.join(", "), 60),
+                    tidy(&spots[0].name, 60)
+                ));
+            }
             on.retain(|m| !matches!(m, Meant::LeaveOut) && *m != Meant::Row(self.rows[i].n));
             let targets: Vec<Target> = on.iter().filter_map(|m| self.target(m)).collect();
             for target in targets {
@@ -802,10 +836,8 @@ impl Reader<'_, '_> {
                 to.n, row.n, to.own.name
             ));
             gone.insert(row.id().clone(), to.id().clone());
-            if to.needs.len() < limits::MAX_TEXT {
-                to.needs.push('\n');
-                to.needs.push_str(&row.needs);
-            }
+            add_lines(&mut to.needs, &row.needs);
+            add_lines(&mut to.better, &row.better);
             to.is_bare &= row.is_bare;
             if to.owner.is_empty() {
                 to.owner = row.owner;
@@ -897,12 +929,18 @@ impl Reader<'_, '_> {
         let index = Index::new(self.things());
         let on: Vec<Option<Target>> = self.rows.iter().map(|r| r.own.runs_on.first().cloned()).collect();
         let known = |t: &str| index.has(t) || is_internet(t);
+        let left_out = &mut self.plan.left_out;
         let all: Vec<Vec<Wanted>> = self
             .rows
             .iter()
             .map(|r| {
                 let mut all = wanted(&r.needs, &known);
-                all.truncate(limits::MAX_COMPOSE_LIST);
+                all.extend(wanted(&r.better, &known).into_iter().map(|w| Wanted { optional: true, ..w }));
+                let most = limits::MAX_COMPOSE_LIST;
+                if all.len() > most {
+                    left_out.add(format!("Row {}: only the first {most} needs are read.", r.n));
+                    all.truncate(most);
+                }
                 all
             })
             .collect();
@@ -934,7 +972,9 @@ impl Reader<'_, '_> {
             let named = all
                 .iter()
                 .flat_map(|w| w.names.iter().chain([&w.names.join("/")]).map(|n| key(n)).collect::<Vec<_>>());
-            self.rows[i].named = named.collect();
+            let counted = |w: &Wanted| tidy(&need_words(&w.names, w.least), limits::MAX_NAME);
+            let of = all.iter().filter(|w| w.least > 1).map(|w| key(&counted(w)));
+            self.rows[i].named = named.chain(of).collect();
             let mut unknown: Vec<(String, bool, Option<String>)> = Vec::new();
             for own in all {
                 let each: Vec<Vec<String>> = match (own.stroke, &stroke) {
@@ -961,6 +1001,11 @@ impl Reader<'_, '_> {
                             _ => {}
                         }
                     }
+                    // Two of three say nothing while one of them is not known.
+                    if own.least > 1 && !left.is_empty() {
+                        unknown.push((counted(&own), own.optional, own.about.clone()));
+                        continue;
+                    }
                     if need.any_of.is_empty() {
                         // It is kept by its name, so that it can be asked about later as well.
                         if !left.is_empty() {
@@ -977,6 +1022,7 @@ impl Reader<'_, '_> {
                     if needs.iter().any(|n| same_all(&n.any_of, &need.any_of)) {
                         continue;
                     }
+                    need.at_least = Some(own.least.min(need.any_of.len() as u32)).filter(|n| *n > 1);
                     need.optional = own.optional.then_some(true);
                     need.notes = own.about.as_deref().and_then(short);
                     needs.push(need);
@@ -1316,11 +1362,46 @@ impl Reader<'_, '_> {
             }
         }
         let has = |all: &[Need], need: &Need| {
-            all.iter().any(|n| match need.open_name() {
+            let is_all = |n: &Need| n.at_least.unwrap_or(1) as usize >= n.any_of.len();
+            let is_one = |n: &Need| match need.open_name() {
                 Some(name) => n.is_called(name),
                 None => same_all(&n.any_of, &need.any_of),
-            })
+            };
+            // "a and b" is one need or two, and says the same.
+            let is_in = |t: &Target| all.iter().any(|n| is_all(n) && n.any_of.iter().any(|o| same(o, t)));
+            all.iter().any(is_one) || !need.any_of.is_empty() && is_all(need) && need.any_of.iter().all(is_in)
         };
+        let mut other = there.needs.to_vec();
+        let mut terms: Vec<(Need, Need)> = Vec::new();
+        for need in &mut other {
+            let Some(own) =
+                own.needs.iter().find(|n| !n.any_of.is_empty() && same_all(&n.any_of, &need.any_of))
+            else {
+                continue;
+            };
+            let before = need.clone();
+            let least = |n: &Need| n.at_least.unwrap_or(1).max(1);
+            if own.any_of.len() > 1 && least(own) != least(need) {
+                need.at_least = own.at_least;
+            }
+            // A name alone does not say that it cannot go on without.
+            if own.is_optional() || self.table.column(Field::Better).is_some() {
+                need.optional = own.is_optional().then_some(true);
+            }
+            if least(&before) != least(need) || before.is_optional() != need.is_optional() {
+                terms.push((before, need.clone()));
+            }
+        }
+        if !terms.is_empty() {
+            let (before, now): (Vec<Need>, Vec<Need>) = terms.into_iter().unzip();
+            out.push((
+                "terms",
+                "needs",
+                was(needs_in_words(&before, names)),
+                needs_in_words(&now, names),
+                ServiceValue::Needs(other),
+            ));
+        }
         let new = own.needs.iter().filter(|n| !has(&there.needs, n)).cloned();
         let (open, new): (Vec<Need>, Vec<Need>) = new.partition(|n| n.open_name().is_some());
         // Names of the table that were open in the design, and have an answer now.
@@ -1511,6 +1592,14 @@ fn person(text: &str) -> (String, Option<String>) {
     }
 }
 
+/// More lines of a cell, as long as there is room.
+fn add_lines(cell: &mut String, more: &str) {
+    if !more.is_empty() && cell.len() < limits::MAX_TEXT {
+        cell.push('\n');
+        cell.push_str(more);
+    }
+}
+
 fn same(a: &Target, b: &Target) -> bool {
     (&a.kind, &a.id) == (&b.kind, &b.id)
 }
@@ -1532,11 +1621,15 @@ fn needs_in_words(all: &[Need], names: &HashMap<Id, String>) -> String {
 }
 
 fn needs_in_words_of(all: &[&Need], names: &HashMap<Id, String>) -> String {
-    let one = |n: &&Need| match n.open_name() {
-        Some(name) => format!("“{name}”"),
-        None => n.any_of.iter().map(|t| name_of(t, names)).collect::<Vec<_>>().join(" or "),
+    let one = |n: &&Need| {
+        let all: Vec<String> = n.any_of.iter().map(|t| name_of(t, names)).collect();
+        let words = match n.open_name() {
+            Some(name) => format!("“{name}”"),
+            None => need_words(&all, n.at_least.unwrap_or(1)),
+        };
+        if n.is_optional() { format!("{words} (optional)") } else { words }
     };
-    all.iter().map(one).collect::<Vec<_>>().join(", ")
+    need_list(&all.iter().map(one).collect::<Vec<_>>())
 }
 
 fn port_in_words(own: &ServicePort) -> String {
@@ -1547,7 +1640,8 @@ fn port_in_words(own: &ServicePort) -> String {
 
 /// A new service in the words of the typed list.
 fn in_words(own: &Service, names: &HashMap<Id, String>) -> String {
-    let (better, needs): (Vec<Need>, Vec<Need>) = own.needs.iter().cloned().partition(Need::is_optional);
+    let (mut better, needs): (Vec<Need>, Vec<Need>) = own.needs.iter().cloned().partition(Need::is_optional);
+    better.iter_mut().for_each(|n| n.optional = None);
     let on: Vec<String> = own.runs_on.iter().map(|t| name_of(t, names)).collect();
     let keepers: Vec<String> = own.keepers.iter().filter_map(|id| names.get(id).cloned()).collect();
     let said = |words: &str, text: String| (!text.is_empty()).then(|| format!("{words}{text}"));
