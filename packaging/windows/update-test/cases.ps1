@@ -113,7 +113,7 @@ PressInstall; Finish; IsUpdated
 
 Begin "A damaged download"
 StartOver; Go; [void](UntilSaid '^ready')
-function Damage($file) { $open = [IO.File]::OpenWrite($file); $open.Position = 500000; $open.WriteByte(1); $open.WriteByte(2); $open.Close() }
+function Damage($file) { $open = [IO.File]::Open($file, 'Open', 'ReadWrite'); $open.Position = 500000; $was = $open.ReadByte(); $open.Position = 500000; $open.WriteByte($was -bxor 1); $open.Close() }
 $file = Join-Path $downloads "nexmap-$To-windows-x86_64-setup.exe"
 Damage $file; PressInstall; Finish
 Is "it ends with" (Last) 'error The download was damaged*'
