@@ -135,6 +135,12 @@ impl Real {
         }
         let names = doc.people.iter().map(|p| &p.name).chain([&doc.project.name]);
         it.owners.extend(names.map(|name| (word(name), "a name")));
+        // "NAS (Anna)" is about Anna Field.
+        let people = doc.people.iter().map(|p| p.name.clone()).chain([doc.logos().organisation]);
+        for name in people {
+            let words = name.split(|c: char| !c.is_alphanumeric());
+            it.owners.extend(words.map(|own| (word(own), "a name")));
+        }
         it.owners.retain(|(own, _)| own.chars().count() > 2);
         it
     }
@@ -268,6 +274,7 @@ pub struct AddressMapper {
     /// The ranges that begin within a last octet, by the three before it: where in them they begin, and
     /// how many addresses they have. An address stays in the smallest range that it is in.
     small: HashMap<u32, Vec<(u32, u32)>>,
+    /// The ranges within a /64.
     small_v6: CidrIndex<()>,
     /// What was settled about a bit so that nothing real is drawn: how many bits are before it,
     /// and which.
@@ -288,7 +295,7 @@ impl AddressMapper {
                     let net = u32::from(net);
                     small.entry(net >> 8).or_default().push((net & 0xff, 1 << (32 - prefix)));
                 }
-                (IpAddr::V6(_), 113..128) => small_v6.insert(range, ()),
+                (IpAddr::V6(_), 65..128) => small_v6.insert(range, ()),
                 _ => {}
             }
         }
@@ -455,50 +462,79 @@ impl AddressMapper {
         *self.octets.entry(octet).or_insert_with(|| self.free.pop().unwrap_or(octet))
     }
 
-    /// Another last number for an address that was set by hand, drawn for each subnet, so that one that
-    /// is guessed tells nothing about the others. It is never 0, which means the range itself. In a very
-    /// small range it stays, and nothing else gets into one.
-    fn short_end(&self, ip: Ipv6Addr) -> Ipv6Addr {
-        let subnet = u128::from(ip) >> 16;
-        let at = |end: u16| Ipv6Addr::from(subnet << 16 | u128::from(end));
-        let stays = |end: u16| {
-            let ip = at(end).into();
-            end == 0 || means_the_same(ip) || self.small_v6.matches(ip).next().is_some()
+    /// Another ending in the same range. How long it is stays, by 16 bits each, so that a short one is
+    /// still easy to read. The ending 0 means the range itself, so it stays, and nothing else becomes
+    /// it. Nothing gets into a smaller range either.
+    fn ending(&self, ip: Ipv6Addr) -> Ipv6Addr {
+        let bits = u128::from(ip);
+        let inmost = |bits: u128| {
+            self.small_v6.best(Ipv6Addr::from(bits).into()).map_or(64, |(range, _)| u32::from(range.prefix()))
         };
-        // Mixes the two halves with each other, which never makes one of two.
-        let mix = |end: u16| {
-            (0..6).fold(end, |end, round| {
-                let [left, right] = end.to_be_bytes();
-                u16::from_be_bytes([right, left ^ self.secret.hash_one(("end", subnet, round, right)) as u8])
-            })
-        };
-        let mut end = u128::from(ip) as u16;
-        if !stays(end) {
-            end = mix(end);
-            while stays(end) {
-                end = mix(end);
-            }
+        let prefix = inmost(bits);
+        let room = 128 - prefix;
+        let start = bits >> room << room;
+        let own = bits ^ start;
+        if own == 0 || means_the_same(ip.into()) {
+            return ip;
         }
-        at(end)
+        let long = (128 - own.leading_zeros()).next_multiple_of(16).min(room);
+        let least = if long > 16 { 1 << ((long - 1) / 16 * 16) } else { 1 };
+        let fits = |own: u128| {
+            let new = start | own;
+            own >= least && !means_the_same(Ipv6Addr::from(new).into()) && inmost(new) == prefix
+        };
+        // One becomes another each time, and never two the same, so this comes to one that fits.
+        let mut new = self.mixed(own, start, prefix, long);
+        while !fits(new) {
+            new = self.mixed(new, start, prefix, long);
+        }
+        Ipv6Addr::from(start | new)
+    }
+
+    /// Mixes the two halves of a number of `long` bits with each other, which never makes one of two.
+    fn mixed(&self, number: u128, start: u128, prefix: u32, long: u32) -> u128 {
+        let low = long.div_ceil(2);
+        let (mut a, mut b) = (number >> low, number & ((1 << low) - 1));
+        let drawn = |round: u32, half: u128, bits: u32| {
+            u128::from(self.secret.hash_one(("ending", start, prefix, long, round, half))) & ((1 << bits) - 1)
+        };
+        for round in 0..4 {
+            a ^= drawn(2 * round, b, long - low);
+            b ^= drawn(2 * round + 1, a, low);
+        }
+        a << low | b
+    }
+
+    /// Replaces where the smaller ranges begin that an address is in. The zeros after the start of a
+    /// range stay, so that the range itself does not become an address in it.
+    fn starts(&self, bits: u128) -> u128 {
+        let ranges = self.small_v6.matches(Ipv6Addr::from(bits).into());
+        let begin: Vec<u32> = ranges.map(|(range, _)| range.prefix().into()).chain([64]).collect();
+        (65..128).fold(bits, |out, bit| {
+            // The smallest range that is told by the bits before this one.
+            let from = begin.iter().find(|begin| **begin <= bit).copied().unwrap_or(64);
+            let before = bits >> (128 - bit);
+            let begun = before & ((1 << (bit - from)) - 1) != 0;
+            out ^ (u128::from(begun && self.turns(128, bit, before)) << (127 - bit))
+        })
     }
 
     fn map_v6(&self, ip: Ipv6Addr) -> Ipv6Addr {
-        let bits = u128::from(ip);
-        let short = (bits >> 16) & 0xffff_ffff_ffff == 0;
-        let link_local = ip.is_unicast_link_local();
         if means_the_same(ip.into()) {
             return ip;
         }
-        let bits = if short { self.short_end(ip).into() } else { bits };
+        let link_local = ip.is_unicast_link_local();
+        let local = link_local || ip.is_unique_local();
+        let bits = u128::from(self.ending(ip));
         // All of fe80::/64 starts the same for everybody.
         let kept = match link_local {
             true if (bits >> 64) & 0xffff_ffff_ffff == 0 => 64,
             true => 16,
-            false => 8,
+            false if local => 8,
+            false => 0,
         };
-        let local = link_local || ip.is_unique_local();
-        // A hardware address can hide in the lower half. A short one was set by hand.
-        let mapped = self.flip(bits, 128, if local { kept } else { 0 }, if short { 64 } else { 128 });
+        let mapped = self.flip(bits, 128, kept, 64);
+        let mapped = mapped >> 64 << 64 | u128::from(self.starts(bits) as u64);
         if local {
             return mapped.into();
         }
@@ -1375,7 +1411,7 @@ mod tests {
     #[test]
     fn what_words_about_gear_hold_is_told_where_it_can_be() {
         let mut doc = Document::new("Harbour House");
-        doc.people.insert(Person::new("Anna", PersonKind::Person));
+        doc.people.insert(Person::new("Anna Field", PersonKind::Person));
         let real = Real::of(&doc);
         for (text, what) in [
             ("Router (10.1.2.3)", "an address"),
@@ -1384,6 +1420,7 @@ mod tests {
             ("see https://example.net/x", "a web address"),
             ("nas.example.net", "a web address"),
             ("NAS (Anna)", "a name"),
+            ("field-nas", "a name"),
             ("harbour house switch", "a name"),
             ("bought 2026-12-24", "a long number"),
             ("0201 555 0123", "a long number"),
@@ -1426,6 +1463,12 @@ mod tests {
             "0.0.0.0/0",
             "fd00:1:2::/48",
             "fd00:1:2:3::/64",
+            "fd00:1:2:3::/80",
+            "fd00:1:2:3::/96",
+            "fd00:1:2:3::40/122",
+            "fd00:1:2:3::1:0/112",
+            "fd00:1:2:3::1:80/121",
+            "fd00:1:2:3:9::/80",
         ];
         for seed in 0..40 {
             let ranges = nets.iter().filter_map(|n| Cidr::parse(n));
@@ -1438,6 +1481,10 @@ mod tests {
                 hosts.insert(format!("203.0.{}.{c}", b % 4));
                 hosts.insert(format!("172.{}.{b}.{c}", 16 + a % 16));
                 hosts.insert(format!("fd00:1:{}:{}::{c:x}", a % 4, b % 4));
+                hosts.insert(format!("fd00:1:2:3::{c:x}"));
+                hosts.insert(format!("fd00:1:2:3::{:x}:{c:x}", 1 + a % 2));
+                hosts.insert(format!("fd00:1:2:3:{:x}::{b:x}:{c:x}", 8 + a % 2));
+                hosts.insert(format!("fd00:1:2:3:{a:x}aa:{b:x}ff:fe00:{c:x}"));
             }
             for net in nets {
                 let new = Cidr::parse(&map.map(net).unwrap()).unwrap();
@@ -1511,6 +1558,28 @@ mod tests {
         assert!(Cidr::parse(&net).unwrap().contains(parse_ip(&host).unwrap()));
         let short = map.map("2a02:1234:5678:9abc::25/64").unwrap();
         assert!(!short.ends_with(":25/64") && !short.ends_with("::/64"), "{short}");
+    }
+
+    /// Every ending in a small range is one of that range again, and another one where there is room.
+    #[test]
+    fn an_ipv6_ending_is_shuffled_within_its_range() {
+        for prefix in 113..128 {
+            let range = Cidr::parse(&format!("fd00:1:2:3::4:0/{prefix}")).unwrap();
+            let mut map = AddressMapper::new([range]);
+            let new = Cidr::parse(&map.map(&range.to_string()).unwrap()).unwrap();
+            let all = (1u32 << (128 - prefix)).min(300);
+            let (mut seen, mut same) = (HashSet::new(), 0);
+            for host in 0..all {
+                let text = format!("fd00:1:2:3::4:{host:x}");
+                let Some(IpAddr::V6(ip)) = map.map(&text).and_then(|t| parse_ip(&t)) else {
+                    panic!("{text}")
+                };
+                assert!(new.contains(ip.into()) && seen.insert(ip), "{ip} in {new}");
+                assert_eq!(IpAddr::V6(ip) == new.network(), host == 0);
+                same += u32::from(u128::from(ip) as u16 == host as u16);
+            }
+            assert!(all < 100 || same < 12, "{same} of {all} in a /{prefix}");
+        }
     }
 
     /// People write addresses where the name of a port belongs, and numbers where a VLAN does.

@@ -988,9 +988,9 @@ fn floors_cut(design: &Document, choices: &Choices, floors: &[Id]) -> (Document,
     }
     let before: Vec<Id> =
         out.floor_plans.iter().filter(|p| p.picture.is_some()).map(|p| p.id.clone()).collect();
-    // A drawing in a drawing would still have what is covered on it. The others become pixels anyway.
-    let svg = choices.rack_picture == RackPicture::Svg;
-    let out = if svg { crate::ground::flat(&out) } else { crate::ground::only_shown(&out) };
+    // A drawing in a file would still have what is covered on it, and a picture the colours that it has
+    // under its clear parts.
+    let out = crate::ground::flat(&out);
     let lost =
         before.iter().filter_map(|id| out.floor_plans.get(id.as_str()).filter(|p| p.picture.is_none()));
     let lost = lost.map(|p| nexmap_ground::plans::told_apart(design, p));

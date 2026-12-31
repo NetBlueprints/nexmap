@@ -109,9 +109,10 @@ And this is new:
   as Gi1/0/3, keep them.
 - **A safe copy keeps only makers and models that NexMap knows**, and lists the others, so that you choose which may be
   seen. Anything can be written there, such as "NAS (Anna)". Parts that are built in go the same way.
-- **A new address or name in a safe copy is never one that your project has**, not even by chance. The last numbers of
-  IPv6 addresses are shuffled for each subnet, and the window says how many things on hidden layers are in the copy.
-- **A floor saved as an SVG has its page as a picture**, so what is covered or hidden on the page is not in the file.
+- **A new address or name in a safe copy is never one that your project has**, not even by chance. The endings of
+  IPv6 addresses are shuffled within each range, and the window says how many things on hidden layers are in the copy.
+- **A floor saved as a PDF or SVG has its page as a picture of what you see**, so what is covered or hidden on the page is
+  not in the file, and neither are the colours under clear parts.
 - **Cable lengths go by where the port is.** They were taken from the lowest unit of each device, so a cord to the top of a
   tall power strip came out far too short, and one to the outlet beside it too long. The way is now measured from port to
   port, as the cable is drawn in 3D, plus slack, so the length of a new cable can differ from that of one like it that you
