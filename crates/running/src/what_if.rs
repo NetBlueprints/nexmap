@@ -232,6 +232,21 @@ impl Run {
         }
         None
     }
+
+    /// Whether a battery is used at all can hang on what gave out behind it, or on the other source
+    /// of what it carries.
+    fn gave_behind(&self, net: &Net, node: usize) -> Option<Doubt> {
+        let mut next = vec![node];
+        let mut seen: HashSet<usize> = HashSet::from([node]);
+        while let Some(at) = next.pop() {
+            if let Some(doubt) = self.doubt(at).or_else(|| self.gave_way(net, at)) {
+                return Some(doubt);
+            }
+            let onto = net.leads.iter().filter(|l| l.power && l.from == at).map(|l| l.to);
+            next.extend(onto.filter(|n| seen.insert(*n)));
+        }
+        None
+    }
 }
 
 /// Lets trouble run its course, also after the batteries are empty. What is not written down is
@@ -277,7 +292,8 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
             let worst = || all.iter().filter(|run| end(run).is_finite());
             let doubt = worst().find_map(|run| run.doubt(node));
             let doubt = doubt.or_else(|| worst().find_map(|run| run.gave_way(net, node)));
-            Fate::NotKnown(doubt.unwrap_or(Doubt::Cable(node)))
+            let doubt = doubt.or_else(|| all.iter().find_map(|run| run.gave_behind(net, node)));
+            Fate::NotKnown(doubt.unwrap_or(Doubt::Other(node)))
         } else {
             let same = all.iter().all(|run| (end(run) - first).abs() < 1e-3);
             Fate::Stops {

@@ -49,6 +49,8 @@ pub enum Doubt {
     Drawn(usize, usize),
     /// What this gives power to draws more than is written down, and may be too much for it.
     Load(usize),
+    /// Something else that this hangs on.
+    Other(usize),
 }
 
 /// Where something is for the network.
@@ -627,7 +629,7 @@ impl Net {
         // Only out of reach because nobody has written down how it is reached.
         let doubtful = worst && enough(false);
         let missed = want.any.iter().copied().find(|g| !met(*g, worst) && (!doubtful || met(*g, false)));
-        let doubt = missed.filter(|_| doubtful).map(|goal| self.doubt_of(from, goal, state, upset));
+        let doubt = missed.filter(|_| doubtful).map(|goal| self.doubt_of(node, from, goal, state, upset));
         let because = missed.and_then(|goal| match goal {
             // It runs, and what it is opened through does not.
             Goal::Service(n) if is_person && self.is_met(from, goal, state, upset, now, worst) => {
@@ -639,11 +641,26 @@ impl Net {
         Err(Missed { because, doubt })
     }
 
+    /// Of a service and what it runs on, the one of which nobody has said where it runs.
+    fn placeless(&self, service: usize) -> usize {
+        let mut at = service;
+        while let Some(under) = self.hosts[at].iter().find(|h| self.first[**h].contains(&Root::Unknown)) {
+            at = *under;
+        }
+        at
+    }
+
     /// What nobody has written down about the way from one of these places to something.
-    fn doubt_of(&self, from: &[Root], goal: Goal, state: &State, upset: &Upset) -> Doubt {
+    fn doubt_of(&self, node: usize, from: &[Root], goal: Goal, state: &State, upset: &Upset) -> Doubt {
+        // Where it runs itself decides about all that it reaches.
+        if from.contains(&Root::Unknown) {
+            return Doubt::Place(self.placeless(node));
+        }
         let to: Vec<Root> = match goal {
             Goal::Device(n) => vec![Root::Device(n)],
-            Goal::Service(n) if state.places[n].contains(&Root::Unknown) => return Doubt::Place(n),
+            Goal::Service(n) if state.places[n].contains(&Root::Unknown) => {
+                return Doubt::Place(self.placeless(n));
+            }
             Goal::Service(n) => state.places[n].clone(),
             Goal::Outside => vec![Root::Outside],
         };
@@ -668,7 +685,15 @@ impl Net {
         let device = |r: &Root| if let Root::Device(d) = r { Some(*d) } else { None };
         let ends = to.iter().chain(from).filter_map(device);
         let alone = ends.min_by_key(|d| (calm.is_out(*d), calm.size(*d)));
-        alone.map_or(Doubt::Cable(0), Doubt::Cable)
+        alone.map_or(Doubt::Other(node), Doubt::Cable)
+    }
+
+    /// Whether something in use is not joined to this, neither by what is cabled nor by what is only drawn.
+    pub(crate) fn is_apart(&self, node: usize) -> bool {
+        let world = World::new(false, false, self.status[node] == Status::Planned);
+        let calm = self.calm_of(world);
+        let counts = |n: &usize| calm.up[*n] && matches!(self.nodes[*n].kind, Kind::Gear { .. } | Kind::Line);
+        (0..self.nodes.len()).filter(counts).any(|n| calm.groups.of(n) != calm.groups.of(node))
     }
 
     /// Whether gear still works, and if not, what it missed.

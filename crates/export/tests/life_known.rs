@@ -22,6 +22,8 @@ mod late;
 mod mixed;
 #[path = "life_views/most.rs"]
 mod most;
+#[path = "life_views/open.rs"]
+mod open;
 #[path = "life_paper/mod.rs"]
 mod paper;
 #[path = "life_views/planned.rs"]

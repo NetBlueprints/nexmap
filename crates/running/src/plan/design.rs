@@ -673,11 +673,25 @@ impl Design {
         (!all.is_empty()).then(|| all.join(" "))
     }
 
+    /// Whether any link or cable goes to it, joined to the rest or not.
+    fn has_cable(&self, node: usize) -> bool {
+        let (Some(document), Some(own)) = (&self.document, &self.net.nodes[node].device) else {
+            return false;
+        };
+        document.links.iter().any(|l| l.source_id == *own || l.target_id == *own)
+            || document.rack_cables.iter().any(|c| c.a_end.device_id == *own || c.b_end.device_id == *own)
+    }
+
     /// What is not written down, and where to do that.
     pub(super) fn unsaid(&self, doubt: Doubt, thing: usize) -> Unsaid {
         let name = |n: usize| self.net.nodes.get(n).map_or("", |n| n.name.trim());
         let (words, at) = match doubt {
-            Doubt::Cable(n) => (format!("No cable is drawn to {}.", name(n)), n),
+            Doubt::Cable(n) if !self.has_cable(n) => (format!("No cable is drawn to {}.", name(n)), n),
+            Doubt::Cable(n) if self.net.is_apart(n) => {
+                (format!("{} is not joined to the rest of the design.", name(n)), n)
+            }
+            Doubt::Cable(n) => (format!("How {} reaches the internet is not drawn.", name(n)), n),
+            Doubt::Other(n) => (format!("Something that {} hangs on is not written down.", name(n)), n),
             Doubt::Place(n) => (format!("Nobody has said where {} runs.", name(n)), n),
             Doubt::Drawn(a, b) => {
                 (format!("{} and {} are drawn as joined, but not cabled in the racks.", name(a), name(b)), a)

@@ -1014,7 +1014,7 @@ fn first_lower(text: &str) -> String {
 
 fn lower_first(text: &str) -> String {
     // A name keeps its capital, and "No cable" is none.
-    let is_word = text.starts_with("No ") || text.starts_with("What ") || text.starts_with("Nobody ");
+    let is_word = ["No ", "What ", "Nobody ", "How ", "Something "].iter().any(|w| text.starts_with(w));
     let mut chars = text.chars();
     match chars.next() {
         Some(first) if is_word => first.to_lowercase().chain(chars).collect(),

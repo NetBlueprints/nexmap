@@ -55,6 +55,7 @@ People notice as soon as the first thing they use is gone, whether it stops or i
 NexMap says that something stops only if that is certain. If the answer hangs on something that is not written down, it says **Not known** and names it:
 
 - a link on the diagram has no cable in the racks, although the gear at both ends is cabled to something else,
+- a device has no cable, or its part of the network is not joined to the rest,
 - a service has no machine,
 - it is not known what a device draws, and a UPS or a power strip could be overloaded by it.
 

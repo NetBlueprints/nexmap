@@ -10,10 +10,10 @@ use super::*;
 
 /// How much of it there can be.
 #[derive(Clone, Copy)]
-struct Wild {
+pub struct Wild {
     /// More than one strip or UPS in use on a feed, and transfer switches in the rack.
-    many: bool,
-    rated: bool,
+    pub many: bool,
+    pub rated: bool,
 }
 
 /// Strips and UPSes, gear on them, and cords at random. In use, planned and out of use.
@@ -101,7 +101,7 @@ fn is_cable(p: &Plan, n: usize) -> bool {
 }
 
 /// Without the cords of gear in a rack that cannot be cables.
-fn with_cables(p: &Plan) -> Plan {
+pub fn with_cables(p: &Plan) -> Plan {
     let mut out = Plan { plugs: vec![], ..p.clone() };
     for plug in &p.plugs {
         out.plugs.push(*plug);
@@ -136,7 +136,7 @@ fn undrawn(p: &Plan, d: usize, feed: u8) -> Option<Option<usize>> {
 }
 
 /// The design with supplies and inlets, and its cords drawn as cables from an inlet to an outlet.
-fn cabled(p: &Plan) -> Document {
+pub fn cabled(p: &Plan) -> Document {
     let rest = p.plugs.iter().filter(|c| p.devs[c.0].rack.is_none()).copied().collect();
     let mut doc = document(&Plan { plugs: rest, ..p.clone() });
     let port = |name: String, kind: &str| Interface { kind: Some(kind.into()), ..Interface::new(name) };
@@ -318,6 +318,14 @@ fn against_sheet(p: &Plan, doc: &Document, own: &Plan) -> Vec<(String, String)> 
                 format!("{line}, named {named:?} of {all:?}"),
             ));
         }
+        // Whatever is in use, also a strip or a service.
+        let all = ends.dev.iter().zip(p.devs.iter().map(|d| d.status));
+        let all = all.chain(ends.svc.iter().zip(p.svcs.iter().map(|s| s.status)));
+        let is_open = all.into_iter().any(|(e, s)| s == Status::Used && *e == End::NotKnown);
+        if said.is_open != is_open {
+            let kind = if is_open { "open, and not said" } else { "said to be open, and it is known" };
+            out.push((kind.into(), line.clone()));
+        }
         if said.dark == 0 && stop == 0 && open > 0 && said.fine.starts_with("Nothing stops. Everything") {
             out.push(("all clear, and it is not known".into(), line));
         }
@@ -341,7 +349,7 @@ fn has_tied(p: &Plan) -> bool {
 }
 
 /// Leaves only so many outlets on each strip and UPS, those in use by a cable and some more.
-fn few_outlets(doc: &mut Document, dice: &mut Dice) {
+pub fn few_outlets(doc: &mut Document, dice: &mut Dice) {
     let taken: std::collections::HashSet<Id> =
         doc.rack_cables.iter().flat_map(|c| [c.a_end.iface_id.clone(), c.b_end.iface_id.clone()]).collect();
     for own in doc.devices.ids().cloned().collect::<Vec<_>>() {
@@ -488,22 +496,18 @@ fn wrong(p: &Plan, wild: Wild, few: u64) -> Vec<(String, String)> {
 }
 
 /// The design of one round, in every second of two rounds with few outlets.
-fn drawn(dice: &mut Dice, n: usize) -> (Plan, Wild, u64) {
+pub fn drawn(dice: &mut Dice, n: usize) -> (Plan, Wild, u64) {
     let wild = Wild { many: n % 2 == 1, rated: n % 3 == 2 };
     let few = if n % 4 > 1 { 1 + dice.roll(1000) as u64 } else { 0 };
     (some(dice, wild), wild, few)
 }
-
-/// Known, and in a test of its own below.
-const UNKNOWN_AS_CLEAR: &str = "all clear, and it is not known";
 
 #[test]
 fn the_sheet_the_plan_and_the_calculation_agree_about_feeds() {
     let mut dice = Dice(31);
     for n in 0..rounds(600) {
         let (p, wild, few) = drawn(&mut dice, n);
-        let mut found = wrong(&p, wild, few);
-        found.retain(|f| !f.0.ends_with(UNKNOWN_AS_CLEAR));
+        let found = wrong(&p, wild, few);
         assert!(found.is_empty(), "round {n}, few {few}: {found:?}\n{}", tell(&p));
     }
 }

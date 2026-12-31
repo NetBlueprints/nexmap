@@ -204,7 +204,7 @@ impl Net {
             (!is_beside, !at.iter().any(|d| groups.of(*d) == groups.of(lead.from)))
         };
         let lead = all.into_iter().min_by_key(near).map(|l| &self.leads[l]);
-        lead.map_or(Doubt::Cable(node), |l| Doubt::Drawn(l.from, l.to))
+        lead.map_or(Doubt::Other(node), |l| Doubt::Drawn(l.from, l.to))
     }
 }
 

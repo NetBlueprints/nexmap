@@ -1059,3 +1059,82 @@ fn what_is_planned_is_said_of_the_same_devices_beside_health() {
     }
     assert!(seen[1] > 5 && seen[2] > 2, "{seen:?}");
 }
+
+/// What is said of one thing where the answer about another is open.
+fn why(document: &Document, asked: &str, about: &str) -> String {
+    let design = Design::new(document);
+    let ask = Ask::new(&design, &[key(&design, asked)]).unwrap();
+    let thing = at(&design, about);
+    let own = ask.unsaid(&design).into_iter().find(|u| u.which.contains(&thing));
+    own.map(|u| u.words).unwrap_or_default()
+}
+
+/// A service on a machine uses one on the access point. How the two are joined is not drawn.
+fn apart(links: &[(usize, usize)]) -> Document {
+    let mut document = Document::new("Apart");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    let kinds = [
+        (DeviceType::Router, "Router 1"),
+        (DeviceType::Router, "Router 2"),
+        (DeviceType::AccessPoint, "AP"),
+        (DeviceType::Server, "Server"),
+    ];
+    let ids: Vec<Id> = kinds
+        .into_iter()
+        .map(|(kind, name)| {
+            let own = Device { name: name.into(), ..Device::new(kind, 0., 0., layer.clone()) };
+            let id = own.id.clone();
+            document.devices.insert(own);
+            id
+        })
+        .collect();
+    for (a, b) in links {
+        document.links.insert(Link::new(ids[*a].clone(), ids[*b].clone(), layer.clone()));
+    }
+    let mut films = Service::new("Films");
+    films.runs_on = vec![Target::device(ids[3].clone())];
+    films.needs = vec![nexmap_model::Need::new([Target::device(ids[2].clone())])];
+    document.services.insert(films);
+    document
+}
+
+#[test]
+fn no_cable_is_said_only_of_what_has_none() {
+    // The access point has nothing, and then it has a router that is joined to nothing else.
+    assert_eq!(why(&apart(&[(0, 3)]), "Router 1", "Films"), "No cable is drawn to AP.");
+    let two = why(&apart(&[(0, 3), (0, 1)]), "Router 1", "Films");
+    assert_eq!(two, "No cable is drawn to AP.");
+    let document = apart(&[(0, 3), (1, 2)]);
+    let words = why(&document, "Router 1", "Films");
+    assert!(words.ends_with(" is not joined to the rest of the design."), "{words}");
+    // It leads to a device that can be joined, as before.
+    let design = Design::new(&document);
+    let ask = Ask::new(&design, &[key(&design, "Router 1")]).unwrap();
+    let place = design.things[ask.unsaid(&design)[0].at.unwrap()].key.clone();
+    assert!(matches!(place, Key::Device(_)));
+}
+
+#[test]
+fn what_is_joined_to_everything_lacks_only_the_way_out() {
+    let mut document = apart(&[(0, 1), (1, 2), (1, 3)]);
+    let id = service(&document, "Films");
+    document.services.update(id.as_str(), |s| s.needs = vec![nexmap_model::Need::new([Target::internet()])]);
+    let router = device(&document, "Router 1");
+    document.devices.update(router.as_str(), |d| d.device_type = DeviceType::Switch);
+    let other = device(&document, "Router 2");
+    document.devices.update(other.as_str(), |d| d.device_type = DeviceType::Switch);
+    assert_eq!(why(&document, "Router 1", "Films"), "How Server reaches the internet is not drawn.");
+}
+
+#[test]
+fn a_service_without_a_place_is_what_is_not_written_down() {
+    let mut document = apart(&[(0, 1), (0, 2), (0, 3)]);
+    let id = service(&document, "Films");
+    let mut under = Service::new("Containers");
+    under.kind = Some("docker".into());
+    let host = under.id.clone();
+    document.services.insert(under);
+    // The access point is joined to all there is. Where the containers run is what is open.
+    document.services.update(id.as_str(), |s| s.runs_on = vec![Target::service(host.clone())]);
+    assert_eq!(why(&document, "Router 1", "Films"), "Nobody has said where Containers runs.");
+}
