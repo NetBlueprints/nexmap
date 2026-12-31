@@ -797,7 +797,7 @@ impl ExportWindow {
         let replaced = vec![
             "The project's name".to_owned(),
             "Names of devices, racks, places and zones".to_owned(),
-            "Every address. What shared a subnet still does".to_owned(),
+            "Every address, also as the name of a port. What shared a subnet still does".to_owned(),
         ];
         let mut stays =
             vec!["The layout and the cabling".to_owned(), "Port names, VLAN numbers and speeds".to_owned()];

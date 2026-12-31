@@ -40,8 +40,8 @@ Want to ask a vendor or a forum about your network, without telling them whose i
 | Replaced | Left out | Kept |
 | --- | --- | --- |
 | The project's name | The [logo](logo.md) and the organisation, serial numbers, asset tags, owners | The layout and the cabling |
-| Names of devices, racks, places and zones | Circuit numbers, VLAN names, descriptions, notes | Port names, VLAN numbers, speeds |
-| Every address. What shared a subnet still does | Pictures, rules and prices | Makers and models, if you like |
+| Names of devices, racks, places and zones | Circuit numbers, VLAN names, descriptions, notes | Port names such as Gi1/0/24, VLAN numbers, speeds |
+| Every address, also where it is the name of a port. What shared a subnet still does | Pictures, rules and prices | Makers and models, if you like |
 
 You see what each name becomes before you save. The new addresses are random each time, so nobody can work out the real ones.
 

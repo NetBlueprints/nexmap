@@ -2,6 +2,13 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.7.4
+
+### Fixed
+
+- **A safe copy replaces an address that is the name of a port too**, or that stands at the end of a cable, such as
+  "lan 10.0.0.1". A hardware address there goes, and so does anything in the VLAN field of a cable that is no list of VLANs.
+
 ## 0.7.3
 
 Small things that the last tests of 0.7.2 found.
