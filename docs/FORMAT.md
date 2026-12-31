@@ -57,7 +57,7 @@ A project with a password is an envelope around that object, encrypted:
 | 12 | `services`, `people` and `plugs`, and `batteryWh` on a UPS. All may be absent. |
 | 13 | On a device `hostname`, `system`, `hardware`, `pools` and `wifi`. On a port `taggedVlans`. On a link `poe`, `speedDown` and `speedUp`. On a VLAN and a subnet `mayReach`. On a service `publicName`, `reach`, `throughId`, `poolId` and `size`. A subnet whose `cidr` is empty. All may be absent. |
 | 14 | `floorPlans`, `roomOutlines` and `spots`. On a cable `estimatedFt` and `givenFt`: the length that NexMap estimated, or the one that somebody gave. Either counts only while `lengthFt` says the same, as an older version may change that and keep these. With neither, nobody knows which it is. On a service `project` and `container`: what a Compose file called them. All may be absent, and a file with nothing else of format 14 is written in an older one, which opens with these fields and keeps them. |
-| 15 | On a service `startOrder`, `priority` and `runsOnNamed`. On a need `named`. On a cable `notes` and `status`. `purchases`: what somebody said of the list of what to buy. All may be absent. |
+| 15 | On a service `startOrder`, `priority` and `runsOnNamed`. On a need `named`. On a cable `notes` and `status`. `purchases`: what somebody said of the list of what to buy. On the project `labelScheme`. All may be absent. |
 
 The id of a picture is `sha256-` and the hash of its bytes in hexadecimal. A picture whose hash is another is not shown. Whatever
 shows a picture refers to its id, and is named in `pictures_shown` in [`pictures.rs`](../crates/model/src/pictures.rs):
@@ -132,6 +132,8 @@ Of format 15:
   not there any more is shown as one that has left it. `color` is a word, such as "Blue". `have` is what lies in stock and
   `spare` what to have over: pieces, or feet where `kind` is "Cable in the wall". `note` is anybody's. An entry with `own`
   is a line that somebody added for what no design knows, with its `name` and `quantity`.
+- `labelScheme` of the project is the pattern that cables were last numbered by, such as `{panel}-{port}`. It is only there
+  to be offered again: the labels themselves stand on the cables, and nothing changes them when it changes.
 
 A design is written in the lowest format that holds it: 8 to 15. 0.1.0 and 0.2.0 refuse
 every format above 8, and go on opening a design that has nothing newer. 0.3.0 to 0.5.0 open

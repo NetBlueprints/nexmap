@@ -325,7 +325,12 @@ impl Table {
         }
     }
 
-    fn is_cables(&self) -> bool {
+    /// The cables of its lines, in their order.
+    pub(super) fn cables(&self) -> impl Iterator<Item = Id> {
+        self.rows.iter().filter_map(|r| r.cable.clone())
+    }
+
+    pub(super) fn is_cables(&self) -> bool {
         matches!(self.kind, Schedule::Cables | Schedule::Between)
     }
 
@@ -453,6 +458,7 @@ impl RackDesigner {
         if !self.alone {
             kinds.push((Schedule::Compare, "Diagram"));
         }
+        let cables = table.as_ref().filter(|t| t.is_cables()).map(|t| t.rows.len());
         let additions = table.as_ref().map(|t| t.additions.clone()).filter(|a| a.len() > 1);
         let count = table.as_ref().map_or(String::new(), |t| t.rows.len().to_string());
         Some(
@@ -519,26 +525,21 @@ impl RackDesigner {
                         )
                         .child(div().flex_1())
                         .when(long && schedule == Schedule::Cables, |el| {
-                            el.child(
-                                Button::new("rack-fill-lengths")
-                                    .ghost()
-                                    .small()
-                                    .label("Estimate lengths")
-                                    .tooltip("Fills in every length that is missing")
-                                    .on_click(cx.listener(|this, _, _, cx| this.estimate_lengths(cx))),
-                            )
-                            .when(!self.alone, |el| {
+                            el.when(!self.alone, |el| {
                                 el.child(
                                     Button::new("rack-patch")
                                         .ghost()
                                         .small()
-                                        .label("Patch from the diagram")
+                                        .label("Patch")
+                                        .accessibility_label("Patch from the diagram")
+                                        .tooltip("Patch from the diagram: a cable for every link")
                                         .on_click(
                                             cx.listener(|this, _, window, cx| this.open_patch(window, cx)),
                                         ),
                                 )
                             })
                         })
+                        .children(cables.filter(|_| long).map(|n| self.many_button(n, cx)))
                         .when_some(additions, |el, ways| {
                             el.child(
                                 Button::new("rack-settle-all")
@@ -570,6 +571,8 @@ impl RackDesigner {
                                 .on_click(cx.listener(|this, _, _, cx| this.show_schedule(None, cx))),
                         ),
                 )
+                // Where the line above has no room for it, it gets one of its own.
+                .children(cables.filter(|_| !long).map(|n| self.render_many_bar(n, cx)))
                 .children((schedule == Schedule::Materials).then(|| self.render_materials_bar(cx)))
                 .child(div().flex_1().min_h_0().child(body)),
         )
@@ -608,7 +611,6 @@ impl RackDesigner {
             }))
             .when(table.kind == Schedule::Compare, |el| el.child(div().w(px(WAYS)).flex_none()))
             .when(table.kind == Schedule::Materials, |el| el.child(div().w(px(REMOVE)).flex_none()));
-        let chosen = self.cable.clone();
         let this = cx.entity().downgrade();
         let is_materials = table.kind == Schedule::Materials;
         // The line that is being typed is there before the list has it.
@@ -639,7 +641,7 @@ impl RackDesigner {
                                     RackDesigner::settle_button(&this, i, n, way, &about)
                                 })
                                 .collect();
-                            let on = row.cable.is_some() && row.cable == chosen;
+                            let on = row.cable.as_ref().is_some_and(|c| designer.is_chosen(c));
                             let colour = row.colour.as_ref().map(|c| hex(c).unwrap_or(muted));
                             let label: SharedString = row.cells.join(", ").into();
                             let (at, here) = (i, this.clone());
@@ -650,6 +652,7 @@ impl RackDesigner {
                             let (this, cable, area) = (this.clone(), row.cable.clone(), row.area.clone());
                             div()
                                 .id(("rack-row", i))
+                                .debug_selector(move || format!("rack-row-{i}"))
                                 .role(Role::Row)
                                 .aria_label(label)
                                 .aria_selected(on)
@@ -675,8 +678,17 @@ impl RackDesigner {
                                     })
                                 })
                                 .when(cable.is_some() || area.is_some() || !objects.is_empty(), |el| {
-                                    el.tab_index(0).cursor_pointer().on_click(move |_, _, cx| {
+                                    el.tab_index(0).cursor_pointer().on_click(move |event, _, cx| {
+                                        let held = event.modifiers();
+                                        let (range, add) = (held.shift, held.secondary(cx));
                                         let _ = this.update(cx, |this, cx| match (&cable, &area) {
+                                            (Some(cable), _) if table_kind == Schedule::Compare => {
+                                                this.choose_cable(cable.clone(), cx);
+                                            }
+                                            (Some(cable), _) if range => {
+                                                this.choose_cables_to(cable.clone(), cx);
+                                            }
+                                            (Some(cable), _) if add => this.toggle_cable(cable.clone(), cx),
                                             (Some(cable), _) => this.choose_cable(cable.clone(), cx),
                                             (_, Some(place)) => this.choose_area(place.clone(), cx),
                                             _ => this.show_pair(&objects, cx),

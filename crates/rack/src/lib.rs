@@ -27,6 +27,7 @@ pub mod models;
 pub mod mounting;
 pub mod moves;
 pub mod notes;
+pub mod numbering;
 pub mod onto_diagram;
 pub mod ordering;
 pub mod parts;

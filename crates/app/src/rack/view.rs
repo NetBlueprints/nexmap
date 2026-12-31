@@ -294,6 +294,8 @@ pub struct RackDesigner {
     /// The list of rooms comes back once what was opened from it is done.
     pub(super) listing: bool,
     pub(super) cable: Option<Id>,
+    /// Those that are chosen together with that one.
+    pub(super) beside: Vec<Id>,
     pub(super) gesture: Gesture,
     pub(super) hover: Option<Hit>,
     pub(super) pointer: gpui_kit::Point<Pixels>,
@@ -462,6 +464,7 @@ impl RackDesigner {
             side: Side::Front,
             cable: None,
             picked: Vec::new(),
+            beside: Vec::new(),
             renaming: None,
             popup: None,
             right: None,
@@ -624,6 +627,7 @@ impl RackDesigner {
         if self.cable.as_ref().is_some_and(|c| !self.document().rack_cables.contains(c.as_str())) {
             self.cable = None;
         }
+        self.beside.retain(|c| self.floor.document.rack_cables.contains(c.as_str()));
         if self.note.as_ref().is_some_and(|n| !self.document().objects.contains(n.as_str())) {
             self.note = None;
         }
@@ -1372,9 +1376,14 @@ impl RackDesigner {
     }
 
     pub(super) fn delete(&mut self, cx: &mut Context<Self>) {
-        if let Some(cable) = self.cable.take() {
-            if self.edit("Delete cable", cx, |d| {
-                d.rack_cables.remove(cable.as_str());
+        if self.cable.is_some() {
+            let cables = self.chosen_cables();
+            self.cable = None;
+            let step = if cables.len() == 1 { "Delete cable" } else { "Delete cables" };
+            if self.edit(step, cx, |d| {
+                for cable in &cables {
+                    d.rack_cables.remove(cable.as_str());
+                }
             }) {
                 audio::play(Sound::Disconnect, cx);
             }
@@ -1491,6 +1500,7 @@ impl RackDesigner {
         self.session.update(cx, |s, cx| s.select(HashSet::new(), false, cx));
         let end = self.document().rack_cables.get(cable.as_str()).map(|c| c.a_end.clone());
         self.cable = Some(cable);
+        self.beside.clear();
         self.note = None;
         self.area = None;
         self.picked.clear();

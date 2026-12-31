@@ -160,17 +160,18 @@ pub fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mu
             left -= long(index);
         }
     }
-    if let Some(id) = &look.cable
-        && let Some(cord) =
+    for id in &look.chosen {
+        if let Some(cord) =
             scene.room.cords.iter().position(|cord| cord.id == *id).and_then(|i| cords.get_mut(i))
-    {
-        cord.1.get_or_insert(f32::INFINITY);
+        {
+            cord.1.get_or_insert(f32::INFINITY);
+        }
     }
     let mut artist = Artist::new(scene, bounds, c);
     artist.failure = failure;
     artist.cords = cords.into();
     artist.kinds = kinds;
-    artist.busy = look.trace.is_some() || look.cable.is_some() || look.lit.is_some();
+    artist.busy = look.trace.is_some() || !look.chosen.is_empty() || look.lit.is_some();
     artist.room();
     artist.finish(bounds, window, cx);
 }

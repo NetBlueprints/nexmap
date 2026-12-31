@@ -31,6 +31,7 @@ use super::{
     bits::{key, tool},
     connect::PortDialog,
     floor::{Faces, Floor},
+    many::ManyForm,
     paint,
     room_list::{HomeForm, RoomList},
     rooms::{ChooseForm, DeleteForm, NameForm},
@@ -62,6 +63,8 @@ pub enum Dialog {
     Home(HomeForm),
     /// All rooms.
     Rooms(RoomList),
+    /// Lengths or labels for many cables.
+    Many(ManyForm),
 }
 
 /// The cables that a plan would add, and what goes in between where that takes something.
@@ -543,6 +546,17 @@ impl RackDesigner {
                     1040.,
                     self.render_rooms(list, wide, cx).into_any_element(),
                     None,
+                )
+            }
+            Dialog::Many(form) => {
+                let (title, about) = Self::many_title(form);
+                let tall = (f32::from(size.height) - 480.).clamp(140., 420.);
+                (
+                    title,
+                    about,
+                    840.,
+                    self.render_many(form, tall, cx).into_any_element(),
+                    Some(Self::many_action(form, cx).into_any_element()),
                 )
             }
             Dialog::Ports(dialog) => {

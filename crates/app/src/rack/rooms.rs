@@ -938,6 +938,10 @@ impl RackDesigner {
         match (chosen.next(), chosen.next(), self.cable.clone()) {
             (Some(one), None, _) => return self.start_naming(Named::Device(one), window, cx),
             (Some(_), Some(_), _) => return self.refuse("Choose one device to give it another name.", cx),
+            (None, _, Some(_)) if !self.beside.is_empty() => {
+                return self
+                    .refuse("Choose one cable to give it another label, or number them together.", cx);
+            }
             (None, _, Some(cable)) => return self.start_naming(Named::Cable(cable), window, cx),
             _ => {}
         }
@@ -1200,6 +1204,11 @@ impl RackDesigner {
             }
             Some(Hit::Device(id)) => self.choose_for_menu(id, cx),
             Some(Hit::Port(port)) => self.choose_for_menu(port.device_id, cx),
+            Some(Hit::Cable(cable)) if self.is_chosen(&cable) && !self.beside.is_empty() => vec![
+                Entry::new("Estimate the lengths anew\u{2026}", Icon::Measure, Self::open_lengths),
+                Entry::new("Number them\u{2026}", Icon::Tag, Self::open_numbers),
+                Entry::danger("Delete cables", |this, _, cx| this.delete(cx)),
+            ],
             Some(Hit::Cable(cable)) => {
                 self.choose_cable(cable, cx);
                 vec![Entry::danger("Delete cable", |this, _, cx| this.delete(cx))]

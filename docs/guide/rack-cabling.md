@@ -142,6 +142,7 @@ Click it. The details have its **Label**, **Kind**, **Length**, **Note** and **C
 | To | Do this |
 | --- | --- |
 | [Move one end](rack-moves.md) | Drag it out of its port to another, free or in use, or choose **Move** and click the port |
+| [Number many at once](rack-labels.md#number-the-cables) | **Change all** over the list of cables, then **Number them** |
 | Take it out | <kbd>Delete</kbd>, or **Delete cable** |
 
 ## Follow a run
@@ -158,7 +159,9 @@ Put a horizontal manager within three units of the gear, and cords go through it
 
 ## Lengths
 
-**Estimate cable lengths** fills in every cable that has none. It measures the way from port to port as the cable is drawn in 3D: out to the side, up or down, and over the racks to another one. An outlet at the top of a tall power strip counts from up there. It allows 30 cm for slack, and rounds up to lengths that are sold: 0.5, 1, 1.5, 2, 3, 5 metres and so on, or 1, 2, 3, 5, 7, 10 feet. It never changes a length that is there already, whether you typed it or an earlier version of NexMap estimated it. To have one estimated anew, empty its **Length** and choose **Estimate cable lengths** again.
+**Estimate cable lengths** fills in every cable that has none. It measures the way from port to port as the cable is drawn in 3D. It allows 30 cm for slack, and rounds up to lengths that are sold: 0.5, 1, 1.5, 2, 3, 5 metres and so on, or 1, 2, 3, 5, 7, 10 feet. It never changes a length that is there already.
+
+**Estimate many cable lengths anew** does that after you have moved things. It is also under **Change all** over the list of cables. You see every new length first, and those that somebody typed stay unless you tick them. For only some, choose them in the list with <kbd>Ctrl</kbd> or <kbd>Shift</kbd> held.
 
 Lengths are in metres, or in feet where people use feet. **Cable lengths** in the [settings](settings.md#canvas) changes that. A length keeps its real size when you do: 10 ft becomes 3.05 m. You can also type the unit, such as `10 ft` or `3 m`, whichever you use.
 

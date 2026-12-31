@@ -65,6 +65,8 @@ actions!(
         WirePanel,
         EditPorts,
         EstimateLengths,
+        EstimateAnew,
+        NumberCables,
         ShowCables,
         ShowCords,
         ShowStrips,
@@ -322,6 +324,8 @@ impl RackDesigner {
             .on_action(cx.listener(|this, _: &PatchFromDiagram, window, cx| this.open_patch(window, cx)))
             .on_action(cx.listener(|this, _: &WirePanel, _, cx| this.wire_selected(cx)))
             .on_action(cx.listener(|this, _: &EstimateLengths, _, cx| this.estimate_lengths(cx)))
+            .on_action(cx.listener(|this, _: &EstimateAnew, window, cx| this.open_lengths(window, cx)))
+            .on_action(cx.listener(|this, _: &NumberCables, window, cx| this.open_numbers(window, cx)))
             .on_action(cx.listener(|this, _: &ShowCables, _, cx| this.open_list(Schedule::Cables, cx)))
             .on_action(cx.listener(|this, _: &ShowCords, _, cx| this.open_list(Schedule::Cords, cx)))
             .on_action(cx.listener(|this, _: &ShowStrips, _, cx| this.open_list(Schedule::Sources, cx)))

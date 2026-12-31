@@ -329,7 +329,10 @@ impl RackDesigner {
             }
             Some(Hit::Cable(cable)) => {
                 audio::play(Sound::Select, cx);
-                self.choose_cable(cable.clone(), cx);
+                match add {
+                    true => self.toggle_cable(cable.clone(), cx),
+                    false => self.choose_cable(cable.clone(), cx),
+                }
             }
             Some(Hit::Plate(index)) => {
                 let index = *index;
@@ -554,7 +557,12 @@ impl RackDesigner {
                     self.follow(&end, cx);
                 }
             }
-            _ => match self.cable.as_ref().and_then(|c| self.document().rack_cables.get(c.as_str())) {
+            _ => match self
+                .cable
+                .as_ref()
+                .filter(|_| self.beside.is_empty())
+                .and_then(|c| self.document().rack_cables.get(c.as_str()))
+            {
                 Some(cable) => {
                     let end = cable.a_end.clone();
                     self.follow(&end, cx);
@@ -776,7 +784,7 @@ impl RackDesigner {
             cables: self.cables,
             kinds: self.kinds(),
             selection: self.session.read(cx).selection().clone(),
-            cable: self.cable.clone(),
+            chosen: self.chosen_cables(),
             lifted,
             note: self.note.clone(),
             hover: self.hover.clone(),
@@ -1698,7 +1706,7 @@ impl crate::beneath::Beneath for RackDesigner {
         format!(
             "{camera} {chosen:?} {:?} {:?} {revision:?} {}",
             self.picked,
-            self.cable,
+            self.chosen_cables(),
             self.popup.is_some()
         )
     }

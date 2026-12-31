@@ -76,6 +76,38 @@ fn with_an_earlier_version(this: &mut RackDesigner, cx: &mut Context<RackDesigne
     }
 }
 
+/// The site as somebody took it over: a few lengths were typed, and a few cables have a label.
+fn half_labelled() -> Document {
+    let mut document = site();
+    let ids: Vec<Id> = document.rack_cables.ids().cloned().collect();
+    for (i, id) in ids.iter().enumerate() {
+        document.rack_cables.update(id.as_str(), |c| {
+            c.label = (i % 9 == 4).then(|| format!("OLD-{:02}", i / 9 + 1));
+            match i % 7 {
+                2 => c.give_length(Some(15.)),
+                0 | 3 => c.estimate(Some(35.)),
+                _ => {}
+            }
+        });
+    }
+    document
+}
+
+/// The cables of the first rack, with the window for all lengths or all labels.
+fn many(this: &mut RackDesigner, numbers: Option<&str>, window: &mut Window, cx: &mut Context<RackDesigner>) {
+    this.show_single(true, cx);
+    this.show_schedule(Some(Schedule::Cables), cx);
+    match numbers {
+        None => this.open_lengths(window, cx),
+        Some(pattern) => {
+            this.open_numbers(window, cx);
+            if !pattern.is_empty() {
+                this.put_pattern(pattern, window, cx);
+            }
+        }
+    }
+}
+
 /// A rack with one power strip, and gear that has a second supply with nowhere to go.
 fn one_feed() -> Document {
     let mut document = Document::new("Harbour House");
@@ -174,6 +206,21 @@ pub fn shots() -> Vec<Shot> {
     add("empty-small", 880., 600., || Document::new("Harbour House"), |_, _, _| {});
     add("single", 1440., 900., site, |this, _, cx| this.show_single(true, cx));
     add("row", 1440., 900., site, |_, _, _| {});
+    for (size, width, height) in [("", 1440., 900.), ("-small", 880., 600.)] {
+        add(&format!("many-lengths{size}"), width, height, half_labelled, |t, w, cx| many(t, None, w, cx));
+        add(&format!("many-numbers{size}"), width, height, half_labelled, |t, w, cx| {
+            many(t, Some(""), w, cx)
+        });
+        add(&format!("many-chosen{size}"), width, height, half_labelled, |this, _, cx| {
+            this.show_single(true, cx);
+            this.show_schedule(Some(Schedule::Cables), cx);
+            let some = this.document().rack_cables.ids().take(5).cloned().collect();
+            this.choose_cables(some, cx);
+        });
+    }
+    add("many-panel", 1440., 900., half_labelled, |t, w, cx| many(t, Some("{panel}-{port}"), w, cx));
+    add("many-twice", 1440., 900., half_labelled, |t, w, cx| many(t, Some("P-{port}"), w, cx));
+    add("many-wrong", 1440., 900., half_labelled, |t, w, cx| many(t, Some("{panle}-{port}"), w, cx));
     add("row-small", 880., 600., site, |_, _, _| {});
     add("cable-to-drawn", 1240., 780., drawn_in_rack, |this, _, cx| {
         this.show_single(true, cx);

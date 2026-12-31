@@ -732,6 +732,7 @@ impl Document {
                 description: String::new(),
                 units: "px".into(),
                 logo: None,
+                label_scheme: None,
                 other: Map::new(),
             },
             layers: [Layer::new("Default", 0.)].into_iter().collect(),

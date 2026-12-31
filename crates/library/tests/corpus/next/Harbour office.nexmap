@@ -27,6 +27,7 @@
         ]
       }
     },
+    "labelScheme": "{panel}-{port}",
     "fromElsewhere": {
       "of": "project",
       "deep": [

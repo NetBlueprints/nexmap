@@ -1664,6 +1664,9 @@ pub struct ProjectMeta {
     /// Since format 11.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<Logo>,
+    /// The pattern that cables were last numbered by, such as `{panel}-{port}`. Since format 15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_scheme: Option<String>,
     #[serde(flatten)]
     pub other: Other,
 }

@@ -254,6 +254,53 @@ pub fn fill_lengths(document: &mut Document, unit: LengthUnit) -> usize {
     found.len()
 }
 
+/// What NexMap would say of the length of a cable, beside what is there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Estimate {
+    pub cable: Id,
+    pub now: Option<f64>,
+    /// `None` where nobody can tell, such as between two rooms.
+    pub new: Option<f64>,
+    /// Whether somebody typed the one that is there. `None` if it is from before NexMap noted that.
+    pub typed: Option<bool>,
+}
+
+impl Estimate {
+    /// Whether the length would change. One that is right stays as it is, typed or not.
+    pub fn changes(&self) -> bool {
+        self.new.is_some_and(|new| self.now.is_none_or(|now| (now - new).abs() > 1e-6))
+    }
+}
+
+pub fn estimates(document: &Document, cables: &[Id], unit: LengthUnit) -> Vec<Estimate> {
+    let fleet = Fleet::new(document);
+    let lengths = Lengths::new(&fleet, unit);
+    let cables = cables.iter().filter_map(|id| document.rack_cables.get(id.as_str()));
+    cables
+        .map(|c| Estimate {
+            cable: c.id.clone(),
+            now: c.length_ft,
+            new: lengths.between(&c.a_end, &c.b_end),
+            typed: match (c.length_ft, c.is_estimated()) {
+                (None, _) => Some(false),
+                (_, Some(estimated)) => Some(!estimated),
+                (Some(feet), None) if lengths.may_be_estimate(feet, &c.a_end, &c.b_end) => Some(false),
+                _ => None,
+            },
+        })
+        .collect()
+}
+
+/// Estimates these lengths anew, whoever they are from. Returns how many have changed.
+pub fn estimate_anew(document: &mut Document, cables: &[Id], unit: LengthUnit) -> usize {
+    let mut found = estimates(document, cables, unit);
+    found.retain(Estimate::changes);
+    for own in &found {
+        document.rack_cables.update(own.cable.as_str(), |c| c.estimate(own.new));
+    }
+    found.len()
+}
+
 #[cfg(test)]
 mod tests {
     use LengthUnit::{Feet, Metres};
@@ -403,6 +450,42 @@ mod tests {
         assert_eq!(move_end(&mut doc, old.as_str(), Plug::B, at("pb", "pb-o4"), Feet), Ok(true));
         assert_eq!(move_end(&mut doc, typed.as_str(), Plug::B, at("pb", "pb-o5"), Feet), Ok(false));
         assert_eq!((length(&doc, &old), length(&doc, &typed)), (Some(2.), Some(11.)));
+    }
+
+    #[test]
+    fn estimating_anew_says_what_was_typed_and_changes_only_what_is_asked_for() {
+        let gear = ["a", "b", "c"].map(|id| with_ports(racked(id, DeviceType::Server, 10, 1), 4));
+        let mut doc = document([rack("r1", 42)], gear, []);
+        doc.devices.update("c", |d| (d.rack_id, d.ru) = (None, None));
+        let mut join = |i: usize, to: &str| {
+            connect(&mut doc, at("a", &format!("a-{i}")), at(to, &format!("{to}-{i}")), "#000", Feet).unwrap()
+        };
+        let ids = [join(0, "b"), join(1, "b"), join(2, "b"), join(3, "c")];
+        doc.devices.update("b", |d| d.ru = Some(40));
+        doc.rack_cables.update(ids[1].as_str(), |c| c.give_length(Some(16.)));
+        // From before NexMap noted who said it.
+        doc.rack_cables.update(ids[2].as_str(), |c| {
+            c.estimate(None);
+            c.length_ft = Some(17.);
+        });
+        let found = estimates(&doc, &ids, Feet);
+        assert_eq!(
+            found.iter().map(|e| e.typed).collect::<Vec<_>>(),
+            [Some(false), Some(true), None, Some(false)]
+        );
+        assert_eq!(found.iter().map(Estimate::changes).collect::<Vec<_>>(), [true, true, true, false]);
+        let right = found[0].new;
+        assert_eq!(estimate_anew(&mut doc, &[ids[0].clone(), ids[3].clone()], Feet), 1);
+        let length = |doc: &Document, i: usize| doc.rack_cables.get(ids[i].as_str()).unwrap().length_ft;
+        assert_eq!([0, 1, 2, 3].map(|i| length(&doc, i)), [right, Some(16.), Some(17.), None]);
+        // Asked for, a typed one goes too, and is an estimate from then on.
+        assert_eq!(estimate_anew(&mut doc, &ids, Feet), 2);
+        assert_eq!([0, 1, 2].map(|i| length(&doc, i)), [right; 3]);
+        assert_eq!(doc.rack_cables.get(ids[1].as_str()).unwrap().is_estimated(), Some(true));
+        // One that somebody typed and that is right stays theirs.
+        doc.rack_cables.update(ids[0].as_str(), |c| c.give_length(right));
+        assert_eq!(estimate_anew(&mut doc, &ids, Feet), 0);
+        assert_eq!(doc.rack_cables.get(ids[0].as_str()).unwrap().is_estimated(), Some(false));
     }
 
     #[test]

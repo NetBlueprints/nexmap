@@ -92,7 +92,8 @@ pub struct Look {
     /// Which kinds of cable show, and in what colours.
     pub kinds: Rc<Kinds>,
     pub selection: HashSet<Id>,
-    pub cable: Option<Id>,
+    /// The cables that are chosen.
+    pub chosen: Vec<Id>,
     /// A cable with one end in the hand. The lead in the hand stands for it.
     pub lifted: Option<Id>,
     /// The chosen note.
@@ -452,7 +453,7 @@ fn crossings(pen: &mut Pen, floor: &Floor, look: &Look, work: &Work, c: &Palette
         let Some([a, b]) = path.gap.and_then(|at| path.points.get(at..at + 2)) else { continue };
         let Some(cable) = floor.document.rack_cables.get(path.cable.as_str()) else { continue };
         let live = look.trace.as_ref().is_some_and(|t| t.cables.contains(&path.cable))
-            || look.cable.as_ref() == Some(&path.cable);
+            || look.chosen.contains(&path.cable);
         let mark = work.marks.get(&path.cable).unwrap_or(&UNKNOWN);
         let shown = look.kinds.of(mark.family);
         if shown == Shown::Hidden && !live {
@@ -937,7 +938,7 @@ fn near<'a>(floor: &Floor, look: &Look, work: &'a Work, c: &Palette, visible: &R
             let cable = floor.document.rack_cables.get(path.cable.as_str())?;
             let mark = marks.get(&path.cable).copied().unwrap_or(UNKNOWN);
             let shown = look.kinds.of(mark.family);
-            if shown == Shown::Hidden && look.cable.as_ref() != Some(&path.cable) {
+            if shown == Shown::Hidden && !look.chosen.contains(&path.cable) {
                 return None;
             }
             // Many cables have few colours, and working one out takes a moment.
@@ -984,7 +985,7 @@ fn name_lines(spans: &[(f32, f32)]) -> Vec<usize> {
 
 /// Whether something else is looked at, so that all other cables step back.
 fn is_busy(look: &Look) -> bool {
-    look.trace.is_some() || look.cable.is_some() || look.lit.is_some()
+    look.trace.is_some() || !look.chosen.is_empty() || look.lit.is_some()
 }
 
 /// How large the bends of a cable are, in pixels.
@@ -1047,7 +1048,7 @@ fn cables(pen: &mut Pen, floor: &Floor, look: &Look, work: &Work, c: &Palette, v
 
 /// Whether a cable is the chosen one, or on the run that is followed.
 fn is_live(look: &Look, one: &Near) -> bool {
-    look.cable.as_ref() == Some(&one.path.cable)
+    look.chosen.contains(&one.path.cable)
         || look.trace.as_ref().is_some_and(|t| t.cables.contains(&one.path.cable))
 }
 
@@ -1314,7 +1315,7 @@ fn signs(pen: &mut Pen, look: &Look, near: &[Near], width: f32, busy: bool, c: &
         };
         let middle = pen.at(at);
         let ground = Bounds::centered_at(middle, self::size(px(size * 1.35), px(size * 1.35)));
-        if !ground.intersects(&pen.bounds) || look.cable.is_some() {
+        if !ground.intersects(&pen.bounds) || !look.chosen.is_empty() {
             continue;
         }
         pen.window.paint_quad(
@@ -2008,7 +2009,7 @@ impl Look {
             cables: false,
             kinds: Rc::default(),
             selection: HashSet::new(),
-            cable: None,
+            chosen: Vec::new(),
             lifted: None,
             note: None,
             hover: None,

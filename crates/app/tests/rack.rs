@@ -1750,3 +1750,161 @@ fn a_cable_says_for_itself_whether_it_is_there(cx: &mut TestAppContext) {
         assert_eq!(status(cx), wanted);
     }
 }
+
+/// A panel, a switch and a server, with a cable from each of the first three ports of the panel to
+/// the switch, and one from the switch to the server. The second has a length that somebody typed.
+fn patched() -> Document {
+    let mut document = design();
+    device(&mut document, "pp", "patch-24", "r1", 11);
+    document.devices.update("pp", |d| {
+        for (i, port) in d.interfaces.iter_mut().enumerate() {
+            port.id = format!("pp-{i}").as_str().into();
+            port.through_to = None;
+        }
+    });
+    let ends = [("pp", 0, 2), ("pp", 1, 0), ("pp", 2, 1), ("srv", 0, 3)];
+    for (i, (from, at, to)) in ends.into_iter().enumerate() {
+        let cable = nexmap_model::RackCable::new(port(from, at), port("sw", to), "#2563eb");
+        document.rack_cables.insert(nexmap_model::RackCable { id: format!("c{i}").as_str().into(), ..cable });
+    }
+    document.rack_cables.update("c0", |c| c.estimate(Some(40.)));
+    document.rack_cables.update("c1", |c| c.give_length(Some(16.)));
+    document
+}
+
+fn labels_and_lengths(session: &Entity<Session>, cx: &mut VisualTestContext) -> Vec<(String, f64)> {
+    session.read_with(cx, |s, _| {
+        let cables = s.document().rack_cables.iter();
+        cables.map(|c| (c.label.clone().unwrap_or_default(), c.length_ft.unwrap_or(0.))).collect()
+    })
+}
+
+fn press(cx: &mut VisualTestContext, name: &'static str, modifiers: Modifiers) {
+    let at = cx.debug_bounds(name).unwrap_or_else(|| panic!("no {name}")).center();
+    cx.simulate_click(at, modifiers);
+    settle(cx);
+}
+
+#[gpui_kit::test]
+fn all_lengths_are_shown_before_they_are_written_and_a_typed_one_stays(cx: &mut TestAppContext) {
+    let (session, view, _, cx) = open(patched(), cx);
+    let before = labels_and_lengths(&session, cx);
+    let open = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.update(cx, |v, cx| v.open_lengths(window, cx)));
+        settle(cx);
+    };
+    open(cx);
+    let words = view.read_with(cx, |v, _| v.many_words());
+    assert_eq!(words.len(), 4, "{words:?}");
+    assert!(words[0].contains("Somebody typed this"), "what was typed comes first: {words:?}");
+    assert_eq!(labels_and_lengths(&session, cx), before, "nothing is written yet");
+    press(cx, "rack-write-many", Modifiers::default());
+    let after = labels_and_lengths(&session, cx);
+    assert_eq!(after[1].1, 16.);
+    assert!([0, 2, 3].iter().all(|i| after[*i].1 > 0. && after[*i].1 < 16.), "{after:?}");
+    let said = view.read_with(cx, |v, _| v.notice_words()).unwrap();
+    assert!(said.contains("3 lengths") && said.contains("typed stays"), "{said}");
+
+    // Ticked, it goes too. Each is one step to take back.
+    open(cx);
+    press(cx, "rack-many-held", Modifiers::default());
+    press(cx, "rack-write-many", Modifiers::default());
+    assert!(labels_and_lengths(&session, cx)[1].1 < 16.);
+    session.update(cx, |s, cx| s.undo(cx));
+    assert_eq!(labels_and_lengths(&session, cx), after);
+    session.update(cx, |s, cx| s.undo(cx));
+    assert_eq!(labels_and_lengths(&session, cx), before);
+}
+
+#[gpui_kit::test]
+fn cables_are_numbered_by_a_pattern_that_says_what_is_there_twice(cx: &mut TestAppContext) {
+    let mut document = patched();
+    document.rack_cables.update("c2", |c| c.label = Some("P-01".into()));
+    let (session, view, _, cx) = open(document, cx);
+    view.update(cx, |v, cx| v.show_schedule(Some(Schedule::Cables), cx));
+    settle(cx);
+    let open = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| view.update(cx, |v, cx| v.open_numbers(window, cx)));
+        settle(cx);
+    };
+    let labels = |cx: &mut VisualTestContext| -> Vec<String> {
+        labels_and_lengths(&session, cx).into_iter().map(|(label, _)| label).collect()
+    };
+    open(cx);
+    // What cannot be read is said, and nothing can be written.
+    cx.simulate_keystrokes("secondary-a");
+    settle(cx);
+    cx.simulate_input("P-{prt}");
+    settle(cx);
+    assert!(cx.debug_bounds("rack-pattern-said").is_some());
+    press(cx, "rack-write-many", Modifiers::default());
+    assert_eq!(labels(cx), ["", "", "P-01", ""]);
+
+    cx.update(|window, cx| view.update(cx, |v, cx| v.put_pattern("P-{port}", window, cx)));
+    settle(cx);
+    let words = view.read_with(cx, |v, _| v.many_words());
+    assert!(words[0].ends_with("–, P-01 (Twice)"), "{words:?}");
+    assert!(words[2].ends_with("P-01, – (Keeps its label)"), "{words:?}");
+    assert!(words[3].contains("no patch panel at either end"), "{words:?}");
+    // Ticked, the one with a label gets the number of its port, and nothing is there twice.
+    press(cx, "rack-many-held", Modifiers::default());
+    assert!(!view.read_with(cx, |v, _| v.many_words()).join(" ").contains("Twice"));
+    press(cx, "rack-write-many", Modifiers::default());
+    assert_eq!(labels(cx), ["P-01", "P-02", "P-03", ""]);
+    session.read_with(cx, |s, _| {
+        assert_eq!(s.document().project.label_scheme.as_deref(), Some("P-{port}"));
+    });
+
+    // The rest gets another pattern, and the others are left alone.
+    open(cx);
+    cx.update(|window, cx| view.update(cx, |v, cx| v.put_pattern("UP-{number:01}", window, cx)));
+    settle(cx);
+    press(cx, "rack-write-many", Modifiers::default());
+    assert_eq!(labels(cx), ["P-01", "P-02", "P-03", "UP-01"]);
+    session.update(cx, |s, cx| s.undo(cx));
+    session.update(cx, |s, cx| s.undo(cx));
+    assert_eq!(labels(cx), ["", "", "P-01", ""]);
+    session.read_with(cx, |s, _| assert_eq!(s.document().project.label_scheme, None));
+}
+
+#[gpui_kit::test]
+fn several_cables_are_chosen_in_the_list_and_changed_together(cx: &mut TestAppContext) {
+    let (session, view, _, cx) = open(patched(), cx);
+    view.update(cx, |v, cx| v.show_schedule(Some(Schedule::Cables), cx));
+    settle(cx);
+    let chosen = |cx: &mut VisualTestContext| {
+        let mut all = view.read_with(cx, |v, _| v.chosen_cables());
+        all.sort();
+        all.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    let shift = Modifiers { shift: true, ..Modifiers::default() };
+    press(cx, "rack-row-0", Modifiers::default());
+    press(cx, "rack-row-2", shift);
+    assert_eq!(chosen(cx), ["c0", "c1", "c2"]);
+    // Shorter again from where it began, and then one more and one less.
+    press(cx, "rack-row-1", shift);
+    assert_eq!(chosen(cx), ["c0", "c1"]);
+    let control = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    press(cx, "rack-row-3", control);
+    press(cx, "rack-row-0", control);
+    assert_eq!(chosen(cx), ["c1", "c3"]);
+    press(cx, "rack-numbers", Modifiers::default());
+    cx.update(|window, cx| view.update(cx, |v, cx| v.put_pattern("K{number}", window, cx)));
+    settle(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.many_words()).len(), 2);
+    press(cx, "rack-write-many", Modifiers::default());
+    let labels: Vec<String> = labels_and_lengths(&session, cx).into_iter().map(|(l, _)| l).collect();
+    assert_eq!(labels, ["", "K1", "", "K2"]);
+    // They go together too, in one step.
+    cx.simulate_keystrokes("delete");
+    settle(cx);
+    session.read_with(cx, |s, _| assert_eq!(s.document().rack_cables.len(), 2));
+    session.update(cx, |s, cx| s.undo(cx));
+    session.read_with(cx, |s, _| assert_eq!(s.document().rack_cables.len(), 4));
+    // One alone is one again, and with one chosen the window is for all.
+    press(cx, "rack-row-1", Modifiers::default());
+    assert_eq!(chosen(cx), ["c1"]);
+    cx.update(|window, cx| view.update(cx, |v, cx| v.open_numbers(window, cx)));
+    settle(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.many_words()).len(), 4);
+}

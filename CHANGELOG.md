@@ -30,11 +30,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - **The note of a port, such as "Till 1", goes with its cable**, and is in the list of cables, the install packet, on labels
   and in Find. A cable has a note of its own too.
 - **F2 renames the chosen device**, and labels the chosen cable.
-
 - **The list of materials says what is left to order.** Choose what is there already: nothing, what an earlier version had, or
   what you marked as there. The list says how much it takes as there, and why.
 - **Type your stock, spares and notes** right in the list, and add lines for what the design cannot know, such as cage nuts.
 - **Cable in the wall** is one line for each kind, with the length of all runs together.
+- **Number many cables at once** by a pattern such as `{panel}-{port}`. You see every label before it is written, and which
+  would be there twice. Cables that have a label keep it, unless you tick them.
+- **Estimate many lengths anew** after a clean-up. Lengths that somebody typed are named and stay, unless you tick them.
+- **Choose several cables** in the list or in the racks with Ctrl or Shift, to change or delete them together.
 - **Prices, stock and buying notes stay with you.** The handoff package leaves them out unless you switch them on, and a
   copied change log leaves out prices.
 

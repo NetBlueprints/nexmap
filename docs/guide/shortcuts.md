@@ -220,6 +220,8 @@ These work in the rack designer, in 3D too.
 | Patch from the diagram | - | - |
 | Paste a parts list | - | - |
 | Estimate cable lengths | - | - |
+| Estimate many cable lengths anew | - | - |
+| Number the cables | - | - |
 | Show the cable schedule | - | - |
 | Show the power cords | - | - |
 | Show the power strips | - | - |

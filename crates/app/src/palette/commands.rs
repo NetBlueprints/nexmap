@@ -351,6 +351,8 @@ commands! {
         "Patch from the diagram" Cable Nothing "links cables make add" => rack::PatchFromDiagram;
         "Paste a parts list" Paste Nothing "mount add gear bill of materials" => rack::PasteParts;
         "Estimate cable lengths" Measure Nothing "feet metres meters missing" => rack::EstimateLengths;
+        "Estimate many cable lengths anew" Measure Nothing "again replace typed feet metres meters all" => rack::EstimateAnew;
+        "Number the cables" Tag Nothing "label pattern scheme many all names" => rack::NumberCables;
         "Show the cable schedule" Table Nothing "list patch cables" => rack::ShowCables;
         "Show the power cords" Power Nothing "schedule list outlets" => rack::ShowCords;
         "Show the power strips" Ups Nothing "schedule list pdu load" => rack::ShowStrips;

@@ -387,6 +387,7 @@ portLayouts[]: object
 project.createdAt: text
 project.description: text
 project.id: text
+project.labelScheme: text
 project.logo.dark: text
 project.logo.light: text
 project.logo.organisation: text

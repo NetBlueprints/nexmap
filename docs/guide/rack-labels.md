@@ -19,6 +19,33 @@ NexMap makes labels for cables, devices and patch panels from what your design s
 > [!WARNING]
 > Print at 100%, not "fit to page". Otherwise the labels do not line up. Try it on plain paper first, and hold it against a sheet.
 
+## Number the cables
+
+A label is only as good as the number on it. NexMap can give one to many cables at once, by a pattern:
+
+1. Open the list of cables below the racks. To number only some, choose them there with <kbd>Ctrl</kbd> or <kbd>Shift</kbd> held (<kbd>Cmd</kbd> on a Mac).
+2. Choose **Change all**, then **Number them**. The command is **Number the cables**.
+3. Take one of the examples, or type your own pattern. Words in braces are filled in for each cable.
+4. Look through the list, and choose **Write**. One **Undo** takes it all back.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/number-cables-dark.webp"><img src="images/number-cables-light.webp" alt="The window with a pattern, and a list of cables with the label each has now and the one it would get"></picture>
+
+| Part | Gives |
+| --- | --- |
+| `{panel}` and `{port}` | The patch panel and its port, such as PP-01 and 07 |
+| `{from}` and `{from-port}` | The device and the port at the first end |
+| `{to}` and `{to-port}` | The same for the second end |
+| `{rack}` | The rack the panel is in |
+| `{number:001}` | Counts up from 001, and passes over numbers that are taken. `{number:101}` starts at 101 |
+
+- A cable that has a label keeps it, unless you tick it.
+- A cable that has no such part, such as one without a patch panel, stays as it is, and the list says why. Number those with another pattern afterwards.
+- If two cables would get the same label, NexMap names them. A cable in front of a panel and the one behind it do, by `{panel}-{port}`. Whether that is what you want is up to you.
+
+The project remembers the pattern for the next time. Later changes to the design do not change the labels.
+
+## Where labels come from
+
 Cables and ports come from the [rack designer](rack-cabling.md). Without racks, you can still label devices.
 
 [<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-labels-and-lists-dark.webp"><img src="images/film-labels-and-lists-light.webp" alt="Film, no sound: the list of cables, the list of what to buy, and a label for one end of a cable"></picture>](https://nexmap.xyz/docs/desktop/rack-labels/#film-labels-and-lists)

@@ -353,6 +353,7 @@ pub fn maximal(name: &str) -> Document {
             organisation: text("Kestrel Harbour Works"),
             other: unknown("logo"),
         }),
+        label_scheme: text("{panel}-{port}"),
         other: unknown("project"),
     };
     let layer = |name: &str, order| Layer {

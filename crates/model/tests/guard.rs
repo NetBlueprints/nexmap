@@ -26,7 +26,7 @@ const FORMATS: &[(u32, u64)] = &[
     (12, 0x2924_6250_f220_b65e),
     (13, 0x5895_151e_6ef1_73f0),
     (14, 0x8431_4f62_cff8_ccb1),
-    (15, 0xb538_f6cb_d069_a7db),
+    (15, 0x40d2_e54c_4c6f_fe6a),
 ];
 
 const WHAT_TO_DO: &str = "
@@ -151,8 +151,10 @@ fn the_sample_design_has_every_field() {
         description: _,
         units: _,
         logo,
+        label_scheme,
         other: more,
     } = project;
+    assert!(label_scheme.is_some());
     let logo = logo.as_ref().unwrap();
     assert!(logo.light.is_some() && logo.dark.is_some() && logo.organisation.is_some());
     assert!(document.logos().light.is_some() && document.logos().dark.is_some());

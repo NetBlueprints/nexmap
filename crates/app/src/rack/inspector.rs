@@ -66,6 +66,8 @@ pub enum Target {
     /// Racks chosen together.
     Racks(Vec<Id>),
     Cable(Id),
+    /// Cables chosen together.
+    Cables(Vec<Id>),
     /// An area, by its place. `None` is for the racks without one.
     Area(Option<Id>),
     /// A note has fields of its own, as its text runs over several lines.
@@ -214,6 +216,9 @@ fn figures(model: &Model) -> String {
 impl RackDesigner {
     fn target(&self, cx: &App) -> Target {
         if let Some(cable) = &self.cable {
+            if !self.beside.is_empty() {
+                return Target::Cables(self.chosen_cables());
+            }
             return Target::Cable(cable.clone());
         }
         if let Some(note) = &self.note {
@@ -235,7 +240,7 @@ impl RackDesigner {
         use Field::*;
         match target {
             Target::Nothing | Target::Note(_) => vec![],
-            Target::Area(None) | Target::Racks(_) => vec![],
+            Target::Area(None) | Target::Racks(_) | Target::Cables(_) => vec![],
             Target::Area(Some(_)) => vec![AreaName, AreaNote],
             Target::Rack(id) => {
                 let mut fields = vec![Name, Height, MaxWatts, MaxWeight, Depth, Notes];
@@ -485,7 +490,7 @@ impl RackDesigner {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         match target {
-            Target::Nothing | Target::Note(_) | Target::Racks(_) => {}
+            Target::Nothing | Target::Note(_) | Target::Racks(_) | Target::Cables(_) => {}
             Target::Rack(id) => {
                 let id = id.clone();
                 let value = value.to_owned();
@@ -700,6 +705,7 @@ impl RackDesigner {
             Target::Device(id) => self.render_device(&id, cx),
             Target::Several(ids) => self.render_several(&ids, cx),
             Target::Cable(id) => self.render_cable(&id, cx),
+            Target::Cables(ids) => self.render_cables(&ids, cx),
             Target::Note(id) => self.render_note(&id, cx),
         }
     }

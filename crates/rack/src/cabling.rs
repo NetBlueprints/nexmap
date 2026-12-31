@@ -31,7 +31,7 @@ use crate::{
 
 mod lengths;
 mod ways;
-pub use lengths::{Lengths, fill_lengths, stock_length, stock_lengths};
+pub use lengths::{Estimate, Lengths, estimate_anew, estimates, fill_lengths, stock_length, stock_lengths};
 pub(crate) use ways::{End, Way, Ways};
 
 /// A horizontal manager holds the cords of gear up to this many units away.

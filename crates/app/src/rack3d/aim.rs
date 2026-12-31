@@ -128,7 +128,7 @@ impl RackDesigner {
                 continue;
             }
             let run = self.trace.as_ref().is_some_and(|(t, ..)| t.cables.contains(&own.id));
-            let lit = run || self.cable.as_ref() == Some(&own.id);
+            let lit = run || self.is_chosen(&own.id);
             let shown = self.kinds.of(own.family);
             if shown == Shown::Hidden && !lit {
                 continue;

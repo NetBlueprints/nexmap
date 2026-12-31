@@ -205,6 +205,7 @@ fn format_of(document: &Document) -> u32 {
         || document.people.iter().any(|p| is_named(&p.needs))
         || document.rack_cables.iter().any(|c| c.notes.is_some() || c.status.is_some())
         || !document.purchases.is_empty()
+        || document.project.label_scheme.is_some()
     {
         return 15;
     }
@@ -869,6 +870,7 @@ const PROJECT: &[(&str, Rule)] = &[
     ("updatedAt", Text),
     ("description", TextOr("")),
     ("units", TextOr("px")),
+    ("labelScheme", Text),
 ];
 
 /// All the tables above, by what they are of.
