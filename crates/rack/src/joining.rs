@@ -26,6 +26,8 @@ use crate::{
     layout::face_size,
     parts::{self, is_management, own_side},
     placement::{Fixing, Slot, Space},
+    power::{PowerCord, RackPower, leads},
+    schedules::Scope,
 };
 
 /// The word for joining two ports without what belongs between them.
@@ -92,6 +94,15 @@ pub struct Mark {
     pub colour: &'static str,
     /// The feed of a power cord.
     pub feed: Option<crate::Feed>,
+}
+
+/// How many cables that were there became optical ones by their new length alone.
+pub fn turned_optical(before: &Document, after: &Document) -> usize {
+    let is = |document: &Document, cable: &RackCable| {
+        facts(document, cable).is_some_and(|f| f.past_dac_m.is_some())
+    };
+    let pairs = after.rack_cables.iter().filter_map(|c| Some((before.rack_cables.get(c.id.as_str())?, c)));
+    pairs.filter(|(was, now)| was != now && is(after, now) && !is(before, was)).count()
 }
 
 /// What every cable is. Worked out once for a drawing.
@@ -780,6 +791,15 @@ pub struct CableStock {
     pub family: Family,
     pub length_ft: Option<f64>,
     pub count: usize,
+    /// A power cord that the plan counts on and nobody has drawn.
+    pub planned: bool,
+}
+
+impl CableStock {
+    /// "Power cord, C14 to C13, planned, not drawn yet"
+    pub fn words(&self) -> String {
+        if self.planned { format!("{}, planned, not drawn yet", self.name) } else { self.name.clone() }
+    }
 }
 
 /// Counts modules and cables. The legs of one breakout cable are one cable.
@@ -794,7 +814,7 @@ pub fn small_parts(document: &Document, covers: impl Fn(&Device) -> bool) -> Sma
         }
     }
     let mut legs: HashSet<&PortRef> = HashSet::new();
-    let mut stock: BTreeMap<(Family, String, Option<u64>), usize> = BTreeMap::new();
+    let mut stock = Stock::new();
     for cable in document.rack_cables.iter() {
         let there = [&cable.a_end, &cable.b_end]
             .iter()
@@ -807,18 +827,54 @@ pub fn small_parts(document: &Document, covers: impl Fn(&Device) -> bool) -> Sma
             continue;
         }
         let length = cable.length_ft.filter(|l| l.is_finite() && *l > 0.).map(f64::to_bits);
-        *stock.entry((facts.family(), facts.words(), length)).or_default() += 1;
+        *stock.entry((facts.family(), facts.words_in_list(), length)).or_default() += 1;
     }
-    out.cables = stock
-        .into_iter()
-        .map(|((family, name, length), count)| CableStock {
-            name,
-            family,
-            length_ft: length.map(f64::from_bits),
-            count,
-        })
-        .collect();
+    out.cables = in_lines(stock, false);
     out
+}
+
+type Stock = BTreeMap<(Family, String, Option<u64>), usize>;
+
+fn in_lines(stock: Stock, planned: bool) -> Vec<CableStock> {
+    let line = |((family, name, length), count): ((Family, String, Option<u64>), usize)| CableStock {
+        name,
+        family,
+        length_ft: length.map(f64::from_bits),
+        count,
+        planned,
+    };
+    stock.into_iter().map(line).collect()
+}
+
+/// The power cords that gear in racks with strips needs and nobody has drawn: each as it would be
+/// with its estimated length, so that it stays the same line once it is drawn. One for which no
+/// outlet is free is needed too.
+pub fn planned_cords(document: &Document, scope: Scope, unit: LengthUnit) -> Vec<CableStock> {
+    let (fleet, leads) = (Fleet::new(document), leads(document));
+    let lengths = Lengths::new(&fleet, unit);
+    let mut stock = Stock::new();
+    for rack in scope.racks(&fleet) {
+        let power = RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads);
+        if power.strips_and_switches().next().is_none() {
+            continue;
+        }
+        // As in the list of cords: with only a transfer switch, nothing says where the others go.
+        let is_told = |c: &&PowerCord| c.plug.is_some() || !power.strips.is_empty();
+        for cord in power.cords.iter().chain(power.into_switches()).filter(|c| !c.drawn).filter(is_told) {
+            let ends = power.outlet_for(cord).and_then(|plug| {
+                let device = fleet.device(&cord.device)?;
+                let inlet = device.ports_of(cord.supply.as_ref()?).next()?;
+                let from = PortRef { device_id: device.id.clone(), iface_id: inlet.id.clone() };
+                Some((from, PortRef { device_id: plug.strip.clone(), iface_id: plug.port.clone() }))
+            });
+            let length = ends.as_ref().and_then(|(a, b)| lengths.between(a, b)).map(f64::to_bits);
+            let as_drawn = ends.and_then(|(a, b)| facts(document, &RackCable::new(a, b, "")));
+            let name = as_drawn.filter(|f| f.family() == Family::Power).map(|f| f.words());
+            let name = name.unwrap_or_else(|| fit::cable::name(&CableKind::Power).to_owned());
+            *stock.entry((Family::Power, name, length)).or_default() += 1;
+        }
+    }
+    in_lines(stock, true)
 }
 
 /// The end of a breakout cable that has the one large plug.

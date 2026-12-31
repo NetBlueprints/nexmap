@@ -55,6 +55,12 @@ On the left, NexMap lists every device it found, and the one in your design it t
 
 If the output has no name in it, NexMap takes the device you had selected.
 
+## The order of the ports
+
+NexMap puts the ports of a device in the order of their numbers, whatever the output names first: `Gi1/0/1`, `Gi1/0/2` and so on, then the uplinks, then the next unit of a stack.
+
+A device you imported with an older version may have them in another order, and so in the wrong holes of its picture. Paste its output again. If it differs, the list has **Order of the ports**. With cables on the device it is not ticked. Tick it, and every cable and link stays in the port it has. Only the picture changes, and how long a cable has to be, so [estimate the lengths](rack-cabling.md#lengths) again.
+
 ## Conflicts
 
 If your design says something else, that is a **Conflict**. It is not ticked. Tick it to believe the switch. If two commands disagree with each other, NexMap uses the one closer to the live state, and says so.

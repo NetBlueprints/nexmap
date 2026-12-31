@@ -294,6 +294,13 @@ pub fn shots() -> Vec<Shot> {
         choose(t, cx, |c| c.reach = Reach::Selection);
     });
 
+    for (name, size) in [("parts-one-rack", WIDE), ("parts-one-rack-small", SMALL)] {
+        add(name, size, harbour, Plain, |t, w, cx| {
+            open(Kind::PartsList, t, w, cx);
+            let rack = harbour().racks.at(0).map(|r| r.id.clone());
+            choose(t, cx, |c| c.reach = rack.map_or(Reach::All, Reach::Rack));
+        });
+    }
     add("import", WIDE, harbour, Nowhere, |t, w, cx| t.import(None, w, cx));
     add("import-plan", WIDE, harbour, Nowhere, |t, w, cx| t.import_all(plans(), w, cx));
     add("import-plan-small", SMALL, harbour, Nowhere, |t, w, cx| t.import_all(plans(), w, cx));

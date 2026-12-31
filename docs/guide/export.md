@@ -114,7 +114,7 @@ The page also has the [sheet](sheet.md) in one column, and shows it first on a p
 
 ### Documentation
 
-The design as built: the [sheet](#sheet) as a drawing, inventory, what runs here, what stops the most and into which parts the network falls, in which order to start it after a power cut, addresses, ports, racks, rules and findings. As a web page, which also prints well, or as Markdown for a wiki.
+The design in writing: the [sheet](#sheet) as a drawing, inventory, what runs here, what stops the most and into which parts the network falls, in which order to start it after a power cut, addresses, ports, racks, rules and findings. It is called as-built once no device is planned any more. As a web page, which also prints well, or as Markdown for a wiki.
 
 ### Install packet
 
@@ -124,7 +124,7 @@ For the person at the rack: the drawing of each rack, room by room if you use [r
 
 ### Lines that look like passwords
 
-If your design holds lines that look like passwords, the export window says how many, and where, and can show all of them. **Keep them in this export** is off for the interactive page, the documentation and the safe copy, and on for the rest. Your project stays as it is. What you write in the export window itself, such as what to do if something goes wrong, is looked at while you type, and everything once more before a file is written. If that finds something new, NexMap shows it first and says beside the buttons that nothing is saved yet. Look at it, then save again. It looks as closely as for an import, so an ordinary line may be among them. If the project has a password of its own, the project file in a package goes along whole. NexMap [cannot recognise every one](privacy.md#passwords-in-a-design), so look a page over before you share it.
+If your design holds lines that look like passwords, the export window says how many, and where, and can show all of them. **Keep them in this export** is off for the interactive page, the documentation, the lists for a spreadsheet, the safe copy and every file of the handoff package. It is on for the rest. Your project stays as it is. What you write in the export window itself, such as what to do if something goes wrong, is looked at while you type, and everything once more before a file is written. If that finds something new, NexMap shows it first and says beside the buttons that nothing is saved yet. Look at it, then save again. It looks as closely as for an import, so an ordinary line may be among them. If the project has a password of its own, the project file in a package goes along whole, with those lines in it. NexMap [cannot recognise every one](privacy.md#passwords-in-a-design), so look a page over before you share it.
 
 ### Lists for a spreadsheet
 
@@ -140,7 +140,9 @@ These are CSV files. They open in any spreadsheet. The preview shows only the fi
 | **Power cords** | Which device plugs into which outlet, and whether that cord is drawn or planned |
 | **Power strips** | The load on every strip and UPS |
 | **Services** | Every service with its machine, address, ports, needs, backup and all else that is [written down](services.md#what-the-next-person-has-to-know) |
-| **Parts list** | What to order: one row for each make and model, each kind of module, and each kind and length of cable |
+| **Parts list** | [What to order](rack-handoff.md#what-to-order): gear, modules and cables |
+
+A list of one rack or room has its name in the file name.
 
 ### Typed list
 

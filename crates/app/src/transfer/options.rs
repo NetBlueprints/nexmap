@@ -19,7 +19,7 @@ use nexmap_export::{
 };
 use nexmap_ground::plans;
 use nexmap_model::{
-    DeviceType, Document, Id, LocationKind, ObjectContent, Spot, SpotKind, SpotThing, look_like,
+    DeviceType, Document, Id, LocationKind, ObjectContent, Spot, SpotKind, SpotThing, left_out, look_like,
 };
 use nexmap_plan::{
     colour::ColourBy,
@@ -155,7 +155,11 @@ impl ExportWindow {
                 .flex()
                 .flex_col()
                 .gap_1p5()
-                .child(remark(Tone::Warning, look_like(self.secrets.len()), cx))
+                .child(if c.leaves_secrets() {
+                    remark(Tone::Info, left_out(self.secrets.len()), cx)
+                } else {
+                    remark(Tone::Warning, look_like(self.secrets.len()), cx)
+                })
                 .children(self.secrets.iter().take(shown).map(|w| quiet(w.clone(), cx)))
                 .when(more > 0, |el| {
                     el.child(
@@ -175,9 +179,8 @@ impl ExportWindow {
                 .child(toggle("keep-secrets", "Keep them in this export", !c.leaves_secrets(), cx, choose))
                 .child(quiet("Your project stays as it is. Not every password can be recognised.", cx))
                 .when(kind == Kind::Package && matches!(c.sealed, Sealed::Protected(_)), |el| {
-                    let words =
-                        "The project file in the package has a password of its own. It goes along whole.";
-                    el.child(remark(Tone::Info, words, cx))
+                    let words = "The project file in the package has a password of its own. It goes along whole, with these lines in it.";
+                    el.child(remark(Tone::Warning, words, cx))
                 });
             out.push(field("Passwords", own, cx).into_any_element());
         }
@@ -229,6 +232,29 @@ impl ExportWindow {
         }
         if kind.reach() != Cut::Whole {
             out.push(self.render_reach(cx));
+            let outside = c.outside(&self.design);
+            if outside > 0 {
+                let words = match outside {
+                    1 => "1 thing of the project stands outside it, and is not in this file.".to_owned(),
+                    n => format!("{n} things of the project stand outside it, and are not in this file."),
+                };
+                let own = div()
+                    .debug_selector(|| "export-outside".into())
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_1p5()
+                    .child(remark(Tone::Info, words, cx).w_full())
+                    .child(
+                        Button::new("export-everything")
+                            .debug_selector(|| "export-everything".into())
+                            .outline()
+                            .small()
+                            .label("Include everything")
+                            .on_click(cx.listener(|this, _, _, cx| this.set(cx, |c| c.reach = Reach::All))),
+                    );
+                out.push(own.into_any_element());
+            }
         }
         self.column_options(&mut out, cx);
         let drawn = match kind {
@@ -547,7 +573,9 @@ impl ExportWindow {
     fn render_reach(&self, cx: &Context<Self>) -> AnyElement {
         let kind = self.choices.kind;
         let racks_only = kind.reach() == Cut::Racks;
-        let all = if racks_only || kind == Kind::Labels { "All racks" } else { "The whole design" };
+        // These two list what stands outside the racks as well.
+        let only_racks = racks_only && !matches!(kind, Kind::PartsList | Kind::InstallPacket);
+        let all = if only_racks || kind == Kind::Labels { "All racks" } else { "The whole design" };
         let mut picks: Vec<(Reach, SharedString)> = vec![(Reach::All, all.into())];
         if !racks_only && self.selected > 0 {
             picks.push((Reach::Selection, format!("What is selected ({})", self.selected).into()));

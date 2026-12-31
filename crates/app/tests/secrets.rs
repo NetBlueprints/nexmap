@@ -654,7 +654,27 @@ fn an_export_says_what_it_holds(cx: &mut TestAppContext) {
     let whole = Choices { kind: Kind::Documentation, leave_secrets: Some(false), ..Choices::default() };
     assert!(holds(&whole), "it is up to the person");
     let list = Choices { kind: Kind::Inventory, ..Choices::default() };
-    assert!(holds(&list) && !holds(&Choices { leave_secrets: Some(true), ..list }));
+    assert!(!holds(&list) && holds(&Choices { leave_secrets: Some(false), ..list }));
+    // Every file of a package, the lists and the project in it too.
+    let package = Choices { kind: Kind::Package, scale: 1, ..Choices::default() };
+    let with = |choices: &Choices| {
+        let made = transfer::make_as(&document, choices).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(made.bytes)).unwrap();
+        let mut out = Vec::new();
+        for i in 0..zip.len() {
+            let (mut file, mut bytes) = (zip.by_index(i).unwrap(), Vec::new());
+            std::io::Read::read_to_end(&mut file, &mut bytes).unwrap();
+            if String::from_utf8_lossy(&bytes).contains(MARK) {
+                out.push(file.name().unwrap().to_string());
+            }
+        }
+        out
+    };
+    assert_eq!(with(&package), Vec::<String>::new());
+    let kept = with(&Choices { leave_secrets: Some(false), ..package });
+    for name in ["project.nexmap", "inventory.csv", "documentation.html"] {
+        assert!(kept.iter().any(|n| n == name), "{name} of {kept:?}");
+    }
     cx.update(|window, cx| window.dispatch_action(Box::new(nexmap_app::editor::Export), cx));
     settle(cx);
     settle(cx);

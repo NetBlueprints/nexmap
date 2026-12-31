@@ -1012,7 +1012,7 @@ impl RackDesigner {
                 })
                 .child(div().flex().gap_2().children(self.field(Field::Lift, "Above the floor, mm", cx)))
                 .child(fact("Top edge", millimetres(mounting::lift(rack) + mounting::tall(rack)), cx))
-                .child(fact("The wall holds about", format!("{whole:.0} kg, rack and gear"), cx));
+                .child(fact("Hangs on the wall", format!("about {whole:.0} kg, rack and gear"), cx));
         }
         out
     }

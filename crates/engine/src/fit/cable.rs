@@ -182,8 +182,9 @@ pub fn parse(text: &str) -> Option<CableKind> {
         _ if has(&["om5"]) => CableKind::Om5,
         _ if has(&["om4", "mmf", "multimode"]) => CableKind::Om4,
         _ if has(&["smf", "singlemode", "os1", "os2"]) => CableKind::Os2,
-        _ if has(&["dac", "directattach", "twinax"]) => CableKind::Dac,
+        // A list says of one that it is "AOC, too long for a DAC".
         _ if has(&["aoc", "activeoptical"]) => CableKind::Aoc,
+        _ if has(&["dac", "directattach", "twinax"]) => CableKind::Dac,
         _ if has(&["breakout"]) => CableKind::Breakout,
         _ if has(&["stack"]) => CableKind::Stacking,
         _ if has(&["power"]) => CableKind::Power,
@@ -228,10 +229,7 @@ pub fn kind_between(
         return Some(CableKind::Console);
     }
     let speeds = [gbps(a.0, a.1), gbps(b.0, b.1)];
-    let speed = match speeds {
-        [Some(a), Some(b)] => Some(a.min(b)),
-        [a, b] => a.or(b),
-    };
+    let speed = slower(speeds);
     let glass = kinds.iter().find_map(|c| match c {
         Fibre(fibre) => Some(fibre.mode),
         _ => None,
@@ -267,6 +265,14 @@ pub fn kind_between(
         [Network { .. }, _] | [_, Network { .. }] => Some(copper()),
         [Cage(_) | WideCage(_), _] | [_, Cage(_) | WideCage(_)] => Some(attached()),
         _ => None,
+    }
+}
+
+/// The speed of the slower end, or of the one that says it.
+fn slower(speeds: [Option<f64>; 2]) -> Option<f64> {
+    match speeds {
+        [Some(a), Some(b)] => Some(a.min(b)),
+        [a, b] => a.or(b),
     }
 }
 
@@ -352,6 +358,9 @@ pub struct Facts {
     pub gbps: Option<f64>,
     /// What the modules at its ends reach over it, in metres, if there are any we know.
     pub modules_m: Option<f64>,
+    /// Nobody said what it is, and only its length makes an optical cable of it: how far a
+    /// direct-attach one reaches, in metres.
+    pub past_dac_m: Option<f64>,
 }
 
 impl Facts {
@@ -364,7 +373,11 @@ impl Facts {
     ) -> Self {
         let length = length_ft.filter(|l| l.is_finite() && *l > 0.).map(|l| l * FOOT);
         let kind = said.cloned().or_else(|| kind_between(a, b, length));
-        let gbps = gbps(a.0, a.1).zip(gbps(b.0, b.1)).map(|(a, b)| a.min(b));
+        let speeds = [gbps(a.0, a.1), gbps(b.0, b.1)];
+        let past_dac_m = (said.is_none() && kind == Some(CableKind::Aoc))
+            .then(|| reach_m(&CableKind::Dac, slower(speeds)))
+            .flatten();
+        let gbps = speeds[0].zip(speeds[1]).map(|(a, b)| a.min(b));
         let module = |port: &Interface| Module::find(port.module.as_deref()?)?.reach_m(kind.as_ref()?);
         let modules_m = [module(a.1), module(b.1)].into_iter().flatten().reduce(f64::min);
         // Glass goes into the module in a cage, and not into the cage itself.
@@ -372,7 +385,7 @@ impl Facts {
             .iter()
             .any(|end| matches!(connector(end.0, end.1), Connector::Cage(_) | Connector::WideCage(_)));
         let plugs = plugs(a, b).filter(|_| !caged || Family::of(kind.as_ref()) != Family::Fibre);
-        Self { plugs, said: said.is_some(), kind, gbps, modules_m }
+        Self { plugs, said: said.is_some(), kind, gbps, modules_m, past_dac_m }
     }
 
     pub fn family(&self) -> Family {
@@ -393,6 +406,19 @@ impl Facts {
             }
             _ => name.to_owned(),
         }
+    }
+
+    /// The same for a list, which says where the length has changed what it is.
+    pub fn words_in_list(&self) -> String {
+        let why = if self.past_dac_m.is_some() { ", too long for a DAC" } else { "" };
+        format!("{}{why}", self.words())
+    }
+
+    /// Why it is an optical cable, where nobody said so.
+    pub fn why_optical(&self) -> Option<String> {
+        let far = super::between::metres(self.past_dac_m?);
+        let speed = self.gbps.map(|g| format!(" at {g}G")).unwrap_or_default();
+        Some(format!("It is too long for a DAC, which usually reaches {far}{speed}."))
     }
 
     /// What to say of a run that is too long for its kind and speed. Lengths are rounded up

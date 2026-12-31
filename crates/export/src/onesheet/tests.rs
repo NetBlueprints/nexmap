@@ -806,7 +806,7 @@ fn what_is_on_a_battery_is_the_same_on_the_sheet_as_in_the_racks() {
         )
     };
     let (rows, words) = read(&document);
-    assert!(rows.is_empty() && words.contains(nothing), "{rows:?} {words}");
+    assert!(rows == [""] && words.contains(nothing), "{rows:?} {words}");
     document.devices.update("battery", |d| d.power_feed = Some(PowerFeed::A));
     let (rows, words) = read(&document);
     assert!(rows.len() == 1 && rows[0].starts_with("0.20 kW"), "{rows:?}");

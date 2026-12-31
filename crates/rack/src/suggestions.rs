@@ -18,7 +18,7 @@ use crate::{
     models::{fill_depths, known_depth},
     mounting::{Facing, bracket, is_shut_behind, lift, millimetres, on_wall},
     placement::{Fixing, Slot, Space, mount_new, place},
-    power::{DarkReason, Load, LoadState, balance_feeds, kilowatts, percent, plan_balance},
+    power::{DarkReason, Load, LoadState, balance_feeds, kilos, kilowatts, percent, plan_balance},
     trace::Comparison,
 };
 
@@ -326,12 +326,7 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
     let wall = rack.is_some_and(on_wall);
     let over = [
         (budget.over_watts(), "power", kilowatts(budget.watts), budget.max_watts.map(kilowatts)),
-        (
-            budget.over_weight(),
-            "weight",
-            format!("{:.0} kg", budget.weight_kg),
-            budget.max_weight_kg.map(|w| format!("{w:.0} kg")),
-        ),
+        (budget.over_weight(), "weight", kilos(budget.weight_kg), budget.max_weight_kg.map(kilos)),
     ];
     for (_, what, used, cap) in over.into_iter().filter(|(over, ..)| *over) {
         let cap = cap.unwrap_or_default();
@@ -353,8 +348,8 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
     }
     if wall && budget.max_weight_kg.is_none() && budget.weight_kg > 0. {
         let detail = format!(
-            "{name} hangs on a wall with {:.0} kg of gear in it. Give it a weight cap, and NexMap says when it is too much. The rack's maker and the wall set it.",
-            budget.weight_kg
+            "{name} hangs on a wall with {} of gear in it. Give it a weight cap, and NexMap says when it is too much. The rack's maker and the wall set it.",
+            kilos(budget.weight_kg)
         );
         let title = "What the wall can hold is not known".into();
         let s = list.add(
