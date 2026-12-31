@@ -599,3 +599,59 @@ fn the_plan_has_one_number_for_what_is_not_known() {
     }
     assert!(plain > 50 && mixed > 20 && strips > 20, "{plain} {mixed} {strips}");
 }
+
+/// The number of the Plan beside that of the Sheet, and whether the list names just those.
+#[test]
+#[ignore = "prints"]
+fn print_one_number() {
+    use nexmap_export::onesheet::{Tolls, read::Facts};
+    let mut dice = Dice(seed());
+    let mut all: std::collections::BTreeMap<String, (usize, String)> = Default::default();
+    for n in 0..rounds(300) {
+        let (_, p, doc) = open::any(&mut dice, n);
+        let facts = Facts::read(&doc);
+        let (design, tolls) = (&facts.design, Tolls::new(&facts));
+        for own in doc.devices.iter() {
+            let key = Key::Device(own.id.clone());
+            let Some(ask) = Ask::new(design, std::slice::from_ref(&key)) else { continue };
+            let Some(number) = ask.open_number(design) else { continue };
+            let (count, words) = ask.open_answer(design).unwrap();
+            let is_mixed = number.contains("more");
+            let mut say = |kind: String, more: String| {
+                let what = format!("{key:?} {number:?} {count}: {words} {more}\n   {}", tell(&p));
+                let e = all.entry(kind).or_insert((0, what.clone()));
+                e.0 += 1;
+                if what.len() < e.1.len() {
+                    e.1 = what;
+                }
+            };
+            say(format!("asked, mixed {is_mixed}"), String::new());
+            if !is_mixed && number != count.to_string() {
+                say("ANOTHER number in the answer".into(), String::new());
+            }
+            if let Some(toll) = tolls.all.iter().find(|t| design.things[t.thing].key == key) {
+                let same = toll.open == count;
+                say(format!("on the sheet, mixed {is_mixed}, same as the answer {same}"), toll.count_words());
+            }
+            let (stop, cut) = ask.open_things(design);
+            let told: std::collections::HashSet<usize> = stop.iter().chain(&cut).map(|o| o.0).collect();
+            if told.len() != stop.len() + cut.len() {
+                say("one is counted TWICE".into(), String::new());
+            }
+            let list = ask.unsaid(design);
+            let named: std::collections::HashSet<usize> =
+                list.iter().flat_map(|u| u.which.iter().copied()).filter(|t| told.contains(t)).collect();
+            if named != told {
+                say("the list MISSES one that is counted".into(), String::new());
+            }
+            let extra: Vec<_> = list.iter().filter(|u| !u.which.iter().any(|t| told.contains(t))).collect();
+            if !extra.is_empty() {
+                let who: Vec<_> = extra.iter().map(|u| (&u.words, &u.which)).collect();
+                say("the list has a row of one that is not counted".into(), format!("{who:?}"));
+            }
+        }
+    }
+    for (kind, (count, what)) in all {
+        println!("\n## {count} x {kind}\n   {what}");
+    }
+}
