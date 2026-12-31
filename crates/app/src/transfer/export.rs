@@ -137,7 +137,9 @@ pub struct ExportWindow {
     pub(super) help: Option<(Id, bool)>,
     pub(super) help_field: Option<Entity<InputState>>,
     /// Where something in the design looks like a password.
-    pub(super) secrets: Vec<SharedString>,
+    secrets: Vec<(SharedString, bool)>,
+    /// How many devices on hidden layers are on the Sheet and in Lifelines.
+    pub(super) hidden_gear: [usize; 2],
     /// The design as it is now has been looked through for them.
     looked: bool,
     /// A file was asked for, and waits for that.
@@ -225,7 +227,6 @@ impl ExportWindow {
             by_kind: settings::with(cx, |s| s.cables_by_kind.then(|| s.cable_colours())),
             logo: logo::on_exports(cx),
             addresses: addresses::shown(cx),
-            names_on_click: addresses::names_on_click(cx),
             no_columns: addresses::no_columns(cx),
             ..Choices::default()
         };
@@ -255,6 +256,7 @@ impl ExportWindow {
             help: None,
             help_field: None,
             secrets: Vec::new(),
+            hidden_gear: [0; 2],
             looked: false,
             waits: false,
             held: false,
@@ -319,19 +321,29 @@ impl ExportWindow {
         self.refresh(cx);
     }
 
+    /// Where something looks like a password that can be in this kind of file.
+    pub(super) fn secrets(&self) -> Vec<SharedString> {
+        let notes = self.choices.kind.holds_notes();
+        self.secrets.iter().filter(|(_, is_note)| notes || !is_note).map(|(own, _)| own.clone()).collect()
+    }
+
     fn look_for_secrets(&mut self, cx: &mut Context<Self>) {
         let (design, changes) = (self.design.clone(), self.changes);
         let found = cx.background_spawn(async move {
-            design.secrets(Care::Strict).iter().map(|p| p.to_string().into()).collect::<Vec<SharedString>>()
+            let all = design.secrets(Care::Strict);
+            let all = all.iter().map(|p| (p.to_string().into(), p.found.is_note)).collect::<Vec<_>>();
+            (all, [Kind::Sheet, Kind::Plan].map(|kind| Choices::hidden_gear(kind, &design)))
         });
         cx.spawn(async move |this, cx| {
-            let found = found.await;
+            let (found, hidden_gear) = found.await;
             let _ = this.update(cx, |this, cx| {
                 if changes != this.changes {
                     return;
                 }
-                let is_news = found.iter().any(|own| !this.secrets.contains(own));
+                this.hidden_gear = hidden_gear;
+                let before = this.secrets();
                 (this.secrets, this.looked) = (found, true);
+                let is_news = this.secrets().iter().any(|own| !before.contains(own));
                 // Whoever has asked for the file reads it first, and asks again.
                 if std::mem::take(&mut this.waits) {
                     if is_news {
@@ -481,8 +493,8 @@ impl ExportWindow {
             audio::play(Sound::Select, cx);
             self.view = None;
             self.over = None;
-            // Each kind has a usual way with what looks like a password.
-            self.set(cx, |c| (c.kind, c.leave_secrets) = (kind, None));
+            // Whoever kept them in one kind of file has not said so for another.
+            self.set(cx, |c| (c.kind, c.keep_secrets) = (kind, false));
         }
     }
 
@@ -749,6 +761,30 @@ impl ExportWindow {
             }
         }
         self.drawn.clone()
+    }
+
+    /// Several pictures, one under the other. Those of before are let go of.
+    pub(super) fn small_pictures(
+        &mut self,
+        all: &[Shown],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let wants = |image: &Arc<Image>| all.iter().any(|shown| shown.image.id() == image.id());
+        self.decoded.extract_if(.., |image| !wants(image)).for_each(|image| image.remove_asset(cx));
+        let mut out = Vec::new();
+        for shown in all {
+            if !self.decoded.iter().any(|image| image.id() == shown.image.id()) {
+                self.decoded.push(shown.image.clone());
+            }
+            if let Some(ready) = shown.image.clone().use_render_image(window, cx) {
+                let wide = 560f32.min(420. * shown.width / shown.height.max(1.));
+                let own = img(ready).w(px(wide)).h(px(wide * shown.height / shown.width.max(1.)));
+                let edge = cx.theme().border;
+                out.push(div().border_1().border_color(edge).w(px(wide + 2.)).child(own).into_any_element());
+            }
+        }
+        out
     }
 
     /// Gives back a function that changes one of the choices.

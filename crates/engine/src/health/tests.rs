@@ -245,8 +245,10 @@ fn single_points_match_failing_each_device_in_turn() {
         let ids: Vec<String> = (0..count).map(|i| format!("d{i:02}")).collect();
         let mut design = Design::new();
         for id in &ids {
-            let kinds = [Switch, Switch, Server, Router, Firewall, Isp, Camera, AccessPoint];
-            let kind = if round % 4 == 0 { Switch } else { kinds[random(8)].clone() };
+            let kinds =
+                [Switch, Switch, Server, Router, Firewall, Isp, Camera, AccessPoint, ManagedDb, NatGateway];
+            let alike = [Switch, Switch, Server, CloudSubnet];
+            let kind = if round % 4 == 0 { alike[random(4)].clone() } else { kinds[random(10)].clone() };
             design = design.device(kind, id, |_| {});
         }
         for _ in 0..random(count * 2) {
@@ -256,6 +258,8 @@ fn single_points_match_failing_each_device_in_turn() {
         let graph = Graph::new(&design.0);
         let exits = exits(graph.devices(), graph.all_edges());
         let parts = graph.components();
+        // What stands at a provider is joined like all else, and is never counted.
+        let ours: Vec<bool> = graph.devices().iter().map(|d| !is_at_provider(&d.device_type)).collect();
         let reached = |failed: Option<usize>| {
             let mut seen = vec![false; count];
             let mut stack: Vec<usize> = exits.iter().copied().filter(|e| Some(*e) != failed).collect();
@@ -272,18 +276,18 @@ fn single_points_match_failing_each_device_in_turn() {
             seen[failed] = true;
             let mut pieces = Vec::new();
             for start in (0..count).filter(|&i| parts[i] == parts[failed]) {
-                let (mut stack, mut size) = (vec![start], 0);
+                let (mut stack, mut size) = (vec![start], 0usize);
                 while let Some(device) = stack.pop() {
                     if !std::mem::replace(&mut seen[device], true) {
-                        size += 1;
+                        size += usize::from(ours[device]);
                         stack.extend(graph.neighbours(device));
                     }
                 }
                 pieces.push(size);
             }
-            pieces.retain(|size| *size > 0);
+            let all = parts.iter().filter(|part| **part == parts[failed]).count() - 1;
             match pieces.iter().max().copied().unwrap_or(0) {
-                1 if pieces.len() > 1 => pieces.len(),
+                1 if all > 1 => pieces.iter().sum::<usize>(),
                 most if most * 2 < pieces.iter().sum() => pieces.iter().sum::<usize>(),
                 most => pieces.iter().sum::<usize>() - most,
             }
@@ -292,11 +296,14 @@ fn single_points_match_failing_each_device_in_turn() {
             .map(|failed| {
                 let after = reached(Some(failed));
                 let isolates = if !exits.is_empty() {
-                    (0..count).filter(|&i| i != failed && before[i] && !after[i]).count()
+                    (0..count).filter(|&i| i != failed && ours[i] && before[i] && !after[i]).count()
                 } else {
                     outside_largest(failed)
                 };
-                SinglePoint { device: ids[failed].as_str().into(), isolates }
+                // Without a way out it is told by the size of the pieces, and not here.
+                let is_theirs = |&i: &usize| i != failed && !ours[i] && before[i] && !after[i];
+                let theirs = if exits.is_empty() { 0 } else { (0..count).filter(is_theirs).count() };
+                SinglePoint { device: ids[failed].as_str().into(), isolates, theirs }
             })
             .filter(|point| {
                 let kind = &design.0.devices.get(point.device.as_str()).unwrap().device_type;
@@ -307,7 +314,11 @@ fn single_points_match_failing_each_device_in_turn() {
         want.sort_by_key(|p| {
             (std::cmp::Reverse(p.isolates), name(&p.device).chars().count(), name(&p.device))
         });
-        assert_eq!(single_points(&design.0), want, "round {round}");
+        let mut got = single_points(&design.0);
+        if exits.is_empty() {
+            got.iter_mut().for_each(|p| p.theirs = 0);
+        }
+        assert_eq!(got, want, "round {round}");
     }
 }
 
@@ -331,4 +342,42 @@ fn a_load_balancer_is_a_way_out_only_where_there_is_no_other() {
     let points = single_points(&behind.0);
     assert_eq!((points[0].device.as_str(), points[0].isolates), ("fw", 3));
     assert_eq!((points[1].device.as_str(), points[1].isolates), ("lb", 2));
+}
+
+/// The number goes by the drawing, so it says so where the racks join more than that.
+#[test]
+fn a_cable_that_is_only_in_the_racks_is_not_counted_and_that_is_said() {
+    let ports = |d: &mut Device| d.interfaces = vec![crate::testing::port("1", None)];
+    let chain = |design: Design| design.links(&[("a", "b"), ("b", "c")]);
+    let new = || ["a", "b", "c"].iter().fold(Design::new(), |d, id| d.device(DeviceType::Switch, id, ports));
+    let said = |design: Design| analyze_health(&design.0).issues[0].message.clone();
+    let plain = "b is a single point of failure. Losing it cuts off 2 devices";
+    assert_eq!(said(chain(new().cable(("a", "1"), ("b", "1")))), format!("{plain}."));
+    let more = said(chain(new().cable(("a", "1"), ("c", "1"))));
+    assert_eq!(more, format!("{plain}, as drawn on the diagram."));
+}
+
+/// A desk is linked to its port on the panel, and from there a cable in the rack goes to the switch.
+#[test]
+fn a_cable_from_a_panel_that_a_desk_is_linked_to_is_more_than_the_drawing() {
+    let ports = |d: &mut Device| d.interfaces = vec![crate::testing::port("1", None)];
+    let design = |cabled: bool, drawn: bool| {
+        let mut all =
+            ["a", "b", "c"].iter().fold(Design::new(), |d, id| d.device(DeviceType::Switch, id, ports));
+        all = all.device(DeviceType::PatchPanel, "panel", ports).device(DeviceType::EndUser, "desk", |_| {});
+        all = all.links(&[("a", "b"), ("b", "c")]);
+        all = all.link_with("panel", "desk", |l| l.source_iface_id = Some("1".into()));
+        all = if cabled { all.cable(("c", "1"), ("panel", "1")) } else { all };
+        if drawn { all.link("c", "panel") } else { all }
+    };
+    let said = |design: Design| {
+        let report = analyze_health(&design.0);
+        let about = |i: &&Issue| i.message.starts_with("b is a single point of failure.");
+        report.issues.iter().find(about).unwrap().message.clone()
+    };
+    let plain = "b is a single point of failure. Losing it cuts off 2 devices";
+    assert_eq!(said(design(false, false)), format!("{plain}."));
+    assert_eq!(said(design(true, false)), format!("{plain}, as drawn on the diagram."));
+    // Where the drawing leads there itself, nothing is missing on it.
+    assert!(!said(design(true, true)).contains("as drawn"));
 }

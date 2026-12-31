@@ -13,11 +13,10 @@ use nexmap_engine::{
 use nexmap_model::{Device, DeviceType, Document, Id, Lifecycle, PortRef, Purchase};
 
 use crate::{
-    gear::{figure, is_pdu, is_transfer_switch, plural, positive},
-    joining::{each_planned_cord, facts, is_inlet, trunk, usual_colours},
+    gear::{figure, plural, positive},
+    joining::{each_planned_cord, facts, is_inlet, name_in_list, trunk, usual_colours},
     notes::colour_name,
     ordering,
-    power::leads,
     schedules::Scope,
 };
 
@@ -206,12 +205,12 @@ fn pieces<'a>(document: &'a Document, unit: LengthUnit) -> Vec<Piece<'a>> {
         let in_wall =
             matches!(on.as_slice(), [a, b] if is_in_wall(&[a, b])) && facts.family() != Family::Power;
         let key = if in_wall {
-            Key::new(Sort::Wall, WALL, &facts.words_in_list())
+            Key::new(Sort::Wall, WALL, &name_in_list(&facts))
         } else {
             let length = feet.and_then(hundredths);
             let colour =
                 Some(colour_name(&cable.color)).filter(|c| *c != "Other").unwrap_or_default().to_owned();
-            Key { length, colour, ..Key::new(Sort::Cable, CABLE, &facts.words_in_list()) }
+            Key { length, colour, ..Key::new(Sort::Cable, CABLE, &name_in_list(&facts)) }
         };
         let piece = one(key, which.unwrap_or_else(|| Which::Cable(cable.id.clone())), on);
         let (is_marked, is_to_come) = match cable.status {
@@ -391,10 +390,15 @@ impl Line {
         let Key { vendor, model, colour, .. } = &self.key;
         match self.key.sort {
             Sort::Cable => {
-                let length = self.key.length_ft().map_or("length not known".to_owned(), |ft| unit.text(ft));
+                let length = match self.key.length_ft() {
+                    Some(feet) => format!(", {}", unit.text(feet)),
+                    // A cord that nobody can plug in says so in its name.
+                    None if model.contains("length not known") => String::new(),
+                    None => ", length not known".to_owned(),
+                };
                 let colour =
                     if colour.is_empty() { String::new() } else { format!(", {}", colour.to_lowercase()) };
-                format!("{model}, {length}{colour}")
+                format!("{model}{length}{colour}")
             }
             _ => format!("{vendor} {model}").trim().to_owned(),
         }
@@ -519,7 +523,6 @@ pub fn buying(document: &Document, scope: Scope, there: &There, unit: LengthUnit
     out.lines = rest.into_iter().chain(there_already).chain(own).collect();
     out.there = in_words(&out.lines, there, reused, unsaid);
     (out.elsewhere, out.left_out) = crate::schedules::outside(document, scope);
-    out.left_out.extend(loose_cords(document, covers));
     out
 }
 
@@ -546,18 +549,6 @@ fn in_words(lines: &[Line], there: &There, reused: usize, unsaid: usize) -> Opti
         out += &format!(" {unsaid} {have} no status set, and are to order.");
     }
     Some(out)
-}
-
-/// A design does not know whether the cord of a power strip is fixed to it, or where it goes.
-fn loose_cords(document: &Document, covers: impl Fn(&Device) -> bool) -> Option<String> {
-    let leads = leads(document);
-    let is_loose =
-        |d: &&Device| covers(d) && is_pdu(d) && !is_transfer_switch(d) && leads.inputs_of(&d.id).is_empty();
-    match document.devices.iter().filter(is_loose).count() {
-        0 => None,
-        1 => Some("The cord of 1 power strip itself is not drawn, and is not counted.".into()),
-        n => Some(format!("The cords of {n} power strips themselves are not drawn, and are not counted.")),
-    }
 }
 
 /// The column of a line that somebody types in.

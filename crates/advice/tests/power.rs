@@ -358,14 +358,53 @@ fn agree(document: &Document, what: &str) {
     let facts = Facts::read(document);
     let tolls = Tolls::new(&facts);
     for feed in Feed::BOTH {
-        let goes: usize = all.racks.iter().map(|r| r.power.dark_if(feed).len()).sum();
+        // The racks count a transfer switch among the gear that goes dark, and the sheet what is on it.
+        let is_gear = |id: &Id| document.devices.get(id.as_str()).is_some_and(|d| !is_transfer_switch(d));
+        let goes: usize =
+            all.racks.iter().map(|r| r.power.dark_if(feed).iter().filter(|i| is_gear(i)).count()).sum();
         let Some(said) = facts.feeds.iter().find(|f| f.name == format!("Feed {feed}")) else {
-            assert_eq!(goes, 0, "{what}: nothing on the sheet about feed {feed}");
+            // The racks count a UPS in a transfer switch as the feed that somebody chose for it, or as
+            // feed A. It fails with the switch, and there is nothing else that could fail as this feed.
+            // One that a switch is in is not meant, and what hangs on the UPS is said of the UPS.
+            let gives = |d: &&nexmap_model::Device| {
+                d.rack_id.is_some()
+                    && (is_pdu(d) && !is_transfer_switch(d) || is_rack_ups(d))
+                    && feed_of_source(d) == feed
+            };
+            let recorded = leads(document);
+            let switched = |d: &nexmap_model::Device| {
+                let inputs = recorded.inputs_of(&d.id);
+                is_rack_ups(d) && inputs.iter().any(|(from, _)| is_transfer_switch(from))
+            };
+            let all: Vec<_> = document.devices.iter().filter(gives).collect();
+            let is_known = !all.is_empty() && all.iter().all(|d| switched(d));
+            assert!(goes == 0 || is_known, "{what}: nothing on the sheet about feed {feed}, {goes} go dark");
+            let is_one = |t: usize| all.iter().any(|d| facts.design.things[t].key.device() == Some(&d.id));
+            let told = tolls.all.iter().any(|t| is_one(t.thing) && t.how.dark >= goes);
+            assert!(told || goes == 0 || tolls.all.len() > 4, "{what}: {goes} go dark with a UPS, unsaid");
             continue;
         };
         let well = said.fine.contains("Everything has the other feed");
         let both = facts.feeds.len() == 2;
-        assert_eq!(well, both && goes == 0 && open.is_empty() && dark.is_empty(), "{what}: {}", said.fine);
+        // Where nothing is on a feed it says that, and not that all of it has the other one.
+        let nothing = both && said.fine.contains("Nothing hangs on it yet");
+        let is_well = both && goes == 0 && open.is_empty() && dark.is_empty();
+        // What is in a transfer switch goes down with the strip that this makes trip, which the racks
+        // do not follow. Of that only the sheet knows.
+        let trips = !all.failures[feed as usize].tripped.is_empty() && said.dark > 0;
+        if let Some(asked) = said_of(&facts, said).filter(|_| trips && goes == 0) {
+            assert_eq!(said.dark, asked, "{what}: feed {feed} beside the Plan");
+        }
+        assert_eq!(well || nothing, is_well && !trips, "{what}: {}", said.fine);
+        // A transfer switch with one inlet hangs on the feed of that one, as far as anybody has said,
+        // and with nothing on it, it is no more than a strip that nothing is on.
+        let on = |p: &nexmap_rack::power::RackPower| {
+            let direct = p.cords.iter().filter(|c| !p.is_switched(c));
+            let gives = |id: &Id| net.leads.iter().any(|l| l.power && Some(l.from) == net.of(id));
+            let switches = p.into_switches().iter().filter(|c| gives(&c.device));
+            direct.chain(switches).any(|c| c.plug.is_some() && c.feed == feed)
+        };
+        assert!(!nothing || !all.racks.iter().any(|r| on(&r.power)), "{what}: something is on feed {feed}");
         // Either it is said of the feed, or of the one thing that it is.
         let told = tolls.all.iter().any(|t| said.things.contains(&t.thing) && t.how.dark >= goes);
         let told = told || tolls.wide.iter().any(|w| w.name == said.name && w.how.dark == goes);
@@ -413,6 +452,20 @@ fn agree(document: &Document, what: &str) {
     let weights = Weights::new(&design, &Default::default()).unwrap();
     assert!(weights.all.iter().all(|w| !off.contains(&w.thing)), "{what}: {:?}", weights.all);
     assert!(powered > 0 || dark.is_empty() && open.is_empty(), "{what}");
+}
+
+/// How many machines the Plan says to stop with all that gives a feed.
+fn said_of(facts: &Facts, feed: &nexmap_export::onesheet::read::Together) -> Option<usize> {
+    let design = &facts.design;
+    let keys: Vec<Key> = feed.things.iter().map(|t| design.things[*t].key.clone()).collect();
+    let ask = Ask::new(design, &keys)?;
+    let stops = |t: &usize| {
+        matches!(design.things[*t].is, Is::Machine(_))
+            && !design.is_off(*t)
+            && !design.is_planned(*t)
+            && ask.end(*t).is_finite()
+    };
+    Some((0..design.things.len()).filter(stops).count())
 }
 
 /// A strip, a transfer switch and a UPS with a single device on them: the sheet said that no device takes

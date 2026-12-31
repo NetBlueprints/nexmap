@@ -137,7 +137,7 @@ Of format 15:
 
 A design is written in the lowest format that holds it: 8 to 15. 0.1.0 and 0.2.0 refuse
 every format above 8, and go on opening a design that has nothing newer. 0.3.0 to 0.5.0 open
-a file of format 12 and keep all of it, but show nothing of its services. 0.3.0 to 0.6.0 do the same with a file of format 13, and 0.3.0 to 0.7.3 with one of format 14:
+a file of format 12 and keep all of it, but show nothing of its services. 0.3.0 to 0.6.0 do the same with a file of format 13, and 0.3.0 to 0.7.4 with one of format 14:
 they say that a newer version saved it, show the diagram, the racks and the services as usual, and leave
 out Whereabouts. They write the plans, their pictures, the outlines and the spots back as they were. When a device
 is deleted there, its spot stays, and is passed over here. Their safe copy has no plans in it. 0.3.0 to 0.8.0
@@ -197,7 +197,7 @@ something plain and write it back.
 a run passes through, between two ports that name each other in `throughTo`; no version makes it yet. 0.8.0 follows a
 cable through it, never says that it is missing from the diagram or from a rack, takes one with
 nothing plugged in for no fault, never offers to remove a cable that leads to one, and counts it as a device of a type it
-does not know. 0.3.0 to 0.7.3 keep it, and take it for the end of the run. The word must not be used
+does not know. 0.3.0 to 0.7.4 keep it, and take it for the end of the run. The word must not be used
 for anything else. [`outlets.nexmap`](../crates/rack/tests/outlets.nexmap) is a sample with some, and does not change.
 
 **Any other change makes a new format**, even a new field that may be absent:

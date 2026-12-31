@@ -711,11 +711,11 @@ impl<'a> Book<'a> {
             let words = if least > 1 { format!("{least} of {words}") } else { words };
             if need.is_optional() { better.push(words) } else { needs.push(words) }
         }
-        if !better.is_empty() {
-            said.push(format!("works better with {}", better.join(" + ")));
-        }
         if !needs.is_empty() {
             said.push(format!("needs {}", needs.join(" + ")));
+        }
+        if !better.is_empty() {
+            said.push(format!("works better with {}", better.join(" + ")));
         }
         self.line(depth, &head, &said);
         let on = |s: &&'a Service| {

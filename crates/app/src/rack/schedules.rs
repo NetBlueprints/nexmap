@@ -19,7 +19,10 @@ use nexmap_rack::{
     buying::{Buying, There, Typed, buying},
     power::{kilos, kilowatts},
     reconcile::Settle,
-    schedules::{CableRow, Scope, cable_rows, power_cord_rows, power_source_rows},
+    schedules::{
+        CableRow, Scope, cable_rows, power_cord_rows, power_not_in_use, power_source_rows, strip_cords_words,
+        strips_without_cord,
+    },
 };
 
 use super::{
@@ -81,6 +84,8 @@ pub struct Table {
     pub columns: Vec<Column>,
     pub rows: Vec<Line>,
     pub total: Option<String>,
+    /// What to know before reading it, above the list.
+    pub note: Option<String>,
     /// Every line that can be settled by adding something.
     additions: Vec<Settle>,
     /// The kinds of cable there are before one is picked out, with how many of each.
@@ -111,6 +116,7 @@ impl Table {
         let alone = matches!(scope, Scope::Rack(_));
         let plain = Line::plain;
         let mut total = None;
+        let note = (kind == Schedule::Sources).then(|| power_not_in_use(document, scope)).flatten();
         let mut additions = Vec::new();
         let mut bought = None;
         let mut families = BTreeMap::new();
@@ -164,21 +170,26 @@ impl Table {
                     })
                     .collect::<Vec<_>>(),
             ),
-            Schedule::Cords => (
-                vec![
-                    words("Rack", 1.4),
-                    words("Device", 2.),
-                    code("Units", 0.8),
-                    code("Feed", 0.6),
-                    words("Strip", 1.6),
-                    code("Outlet", 1.),
-                    words("Cord", 0.8),
-                ],
-                power_cord_rows(document, scope)
-                    .into_iter()
-                    .map(|r| plain(vec![r.rack, r.device, r.units, r.feed, r.strip, r.outlet, r.cord.into()]))
-                    .collect(),
-            ),
+            Schedule::Cords => {
+                total = strip_cords_words(strips_without_cord(document, scope));
+                (
+                    vec![
+                        words("Rack", 1.4),
+                        words("Device", 2.),
+                        code("Units", 0.8),
+                        code("Feed", 0.6),
+                        words("Strip", 1.6),
+                        code("Outlet", 1.),
+                        words("Cord", 0.8),
+                    ],
+                    power_cord_rows(document, scope)
+                        .into_iter()
+                        .map(|r| {
+                            plain(vec![r.rack, r.device, r.units, r.feed, r.strip, r.outlet, r.cord.into()])
+                        })
+                        .collect(),
+                )
+            }
             Schedule::Sources => (
                 vec![
                     words("Rack", 1.3),
@@ -299,7 +310,7 @@ impl Table {
             let all: usize = families.iter().map(|(_, n)| n).sum();
             total = Some(format!("{} of {all}", rows.len()));
         }
-        let mut table = Self { kind, columns, rows, total, additions, families, buying: bought };
+        let mut table = Self { kind, columns, rows, total, note, additions, families, buying: bought };
         // One rack's own name on every line says nothing.
         if alone && table.columns.first().is_some_and(|c| c.name == "Rack") {
             table.leave_out(0);
@@ -575,6 +586,11 @@ impl RackDesigner {
                 // Where the line above has no room for it, it gets one of its own.
                 .children(cables.filter(|_| !long).map(|n| self.render_many_bar(n, cx)))
                 .children((schedule == Schedule::Materials).then(|| self.render_materials_bar(cx)))
+                .children(table.as_ref().and_then(|t| t.note.clone()).map(|note| {
+                    let line = div().flex_none().px_3().py_1().border_b_1().border_color(border);
+                    let line = line.text_xs().text_color(muted).child(note);
+                    line.debug_selector(|| "rack-schedule-note".into())
+                }))
                 .child(div().flex_1().min_h_0().child(body)),
         )
     }

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use nexmap_model::{Device, Document, Link};
 
-use crate::topology::carries_network;
+use crate::topology::{carries_network, is_tunnel};
 
 /// One end of a link, seen from the device it leaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,6 +13,8 @@ pub struct Edge {
     pub to: usize,
     /// Position of the link in [`Graph::links`].
     pub link: usize,
+    /// It is a VPN: it goes over the lines at both ends, and is no way of its own.
+    pub tunnel: bool,
 }
 
 /// Devices and links by position, which is their order in the document.
@@ -38,8 +40,9 @@ impl<'a> Graph<'a> {
                 && a != b
                 && carries_network(l)
             {
-                edges[a].push(Edge { to: b, link });
-                edges[b].push(Edge { to: a, link });
+                let tunnel = is_tunnel(l);
+                edges[a].push(Edge { to: b, link, tunnel });
+                edges[b].push(Edge { to: a, link, tunnel });
             }
         }
         Self { devices, links, index, edges }

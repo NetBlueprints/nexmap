@@ -13,10 +13,50 @@ use nexmap_model::{DeviceType, StartOrder};
 use super::design::{Design, Is, Key};
 use crate::{
     falls::Falls,
-    lasts::{SOMETIME, after},
-    net::{Doubt, Root, Status, Upset},
+    lasts::{Lasts, SOMETIME, after, long},
+    net::{Doubt, Planned, Root, Status, Upset},
     what_if::{Fate, Outcome, what_if},
 };
+
+/// The way out of a network, as Health has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// A line to the internet, or a cloud that stands for it.
+    Out,
+    Router,
+    Firewall,
+    LoadBalancer,
+}
+
+impl Way {
+    fn of(kind: &DeviceType) -> Self {
+        match kind {
+            DeviceType::Router | DeviceType::SdwanEdge | DeviceType::CellularRouter => Self::Router,
+            DeviceType::Firewall => Self::Firewall,
+            DeviceType::LoadBalancer => Self::LoadBalancer,
+            _ => Self::Out,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Out => "way out",
+            Self::Router => "router",
+            Self::Firewall => "firewall",
+            Self::LoadBalancer => "load balancer",
+        }
+    }
+}
+
+/// "208 reach no router", for devices that have lost the way out, or the rest of the network.
+pub fn stray_words(n: usize, way: Option<Way>) -> String {
+    let (lose, reach) = if n == 1 { ("loses", "reaches") } else { ("lose", "reach") };
+    match way {
+        None => format!("{n} {lose} the network"),
+        Some(Way::Out) => format!("{n} {lose} the way out"),
+        Some(way) => format!("{n} {reach} no {}", way.name()),
+    }
+}
 
 /// What is asked: what stops with these, seen so many minutes later.
 #[derive(Clone, Debug)]
@@ -46,14 +86,16 @@ pub struct Ask {
     /// Devices that Health counts as lost at once besides those: where no line to the internet is
     /// drawn, they are outside the greater part of the network, or have lost its way out.
     pub strays: Vec<usize>,
-    /// How many Health counts as lost. A way out that is left alone is cut off, and is not lost: it
-    /// is still there.
-    pub lost: usize,
-    /// They have lost the way out, such as the router.
-    pub is_way_out: bool,
+    /// What each of [`Self::strays`] has lost, where that is the way out of its network: a router,
+    /// for one.
+    pub ways: Vec<Option<Way>>,
+    /// Ways out, such as a router, that are left alone, and when. `None` where that is not known.
+    /// They are still there, so they are not cut off and not counted anywhere.
+    pub alone: Vec<(Option<f32>, usize)>,
     /// What goes on and is cut off, or not, with what is not written down about it.
     pub perhaps: Vec<(usize, Doubt)>,
-    /// Services out on the internet that go on, and that nobody here reaches any more.
+    /// Services out on the internet, or on a cloud beside the line, that go on and that nobody here
+    /// reaches any more.
     pub away: Vec<usize>,
     /// What may stop, or not, with what is not written down about it.
     pub unknown: Vec<(usize, Doubt)>,
@@ -64,6 +106,8 @@ pub struct Ask {
     pub tripped: Vec<usize>,
     /// Services that go on in another place than usual, and what that is.
     pub moved: Vec<(usize, usize)>,
+    /// What the answer takes for granted, a sentence each.
+    pub granted: Vec<String>,
 }
 
 /// Something that is not written down, in words, and where to write it.
@@ -75,6 +119,23 @@ pub struct Unsaid {
     pub at: Option<usize>,
     /// What hangs on it.
     pub which: Vec<usize>,
+}
+
+/// Things of which something is not written down, with what that is.
+pub type Open = Vec<(usize, Doubt)>;
+
+/// How a thing is once what is asked about has failed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Standing {
+    /// It is asked about itself, planned or not.
+    Asked,
+    /// It is not there yet, so it neither stops nor was off before.
+    Planned,
+    /// It was off already.
+    Before,
+    /// After so many minutes.
+    Stops(f32),
+    GoesOn,
 }
 
 /// A moment at which something stops.
@@ -119,6 +180,13 @@ fn ends_of(design: &Design, outcome: &Outcome) -> Vec<f32> {
         }
     }
     ends
+}
+
+/// Whether something is counted as a device that stops. The internet is none, and neither is what is
+/// only planned.
+fn is_device(design: &Design, thing: usize) -> bool {
+    let own = &design.things[thing];
+    matches!(own.is, Is::Machine(_)) && own.key != Key::Internet && !design.is_planned(thing)
 }
 
 impl Ask {
@@ -176,10 +244,11 @@ impl Ask {
             cut_people: Vec::new(),
             falls: outcome.falls.clone().map(|n| design.thing_of(n)),
             strays: Vec::new(),
-            lost: 0,
-            is_way_out: outcome.is_way_out,
+            ways: Vec::new(),
+            alone: Vec::new(),
             perhaps: Vec::new(),
             away: Vec::new(),
+            granted: outcome.granted.words(&design.net),
         };
         ask.add_cut(design, &outcome);
         Some(ask)
@@ -193,6 +262,18 @@ impl Ask {
             let is_person = matches!(design.things[thing].is, Is::People(_));
             // Those that stop all the same are told as that.
             let stays = !self.end(thing).is_finite();
+            if !is_person && design.net.is_way_out(node) {
+                match fate {
+                    Fate::Stops { after, .. } if stays || *after <= 0. => {
+                        self.alone.push((Some(*after), thing))
+                    }
+                    Fate::NotKnown(_) if stays && !self.unknown.iter().any(|u| u.0 == thing) => {
+                        self.alone.push((None, thing))
+                    }
+                    _ => {}
+                }
+                continue;
+            }
             match fate {
                 Fate::Stops { after, .. } if is_person && *after != self.end(thing) => {
                     self.cut_people.push((*after, thing))
@@ -214,32 +295,44 @@ impl Ask {
         }
         let strays = outcome.strays.iter().filter_map(|n| design.thing_of(*n));
         self.strays = strays.filter(|i| !self.cut.contains(i) && !self.offline.contains(i)).collect();
-        let is_way_out = |i: &&usize| design.node(**i).is_some_and(|n| design.net.is_way_out(n));
-        let left = self.cut.iter().filter(is_way_out).count();
-        self.lost = self.cut.len() - left + self.offline.len() + self.strays.len();
+        let way = |i: &usize| {
+            let node = design.node(*i).filter(|_| outcome.is_way_out)?;
+            design.net.way_out_of(node).map(Way::of)
+        };
+        self.ways = self.strays.iter().map(way).collect();
         for own in [&mut self.cut_later, &mut self.cut_people] {
             own.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             own.dedup();
         }
-        if outcome.is_shut {
-            let is_there = |i: &usize| {
-                let thing = &design.things[*i];
-                thing.is == Is::Service && design.things[design.machine(*i)].key == Key::Internet
-            };
-            let goes_on = |i: &usize| !design.is_off(*i) && !self.end(*i).is_finite();
-            self.away = (0..design.things.len()).filter(|i| is_there(i) && goes_on(i)).collect();
-        }
+        let goes_on = |i: &usize| {
+            design.things[*i].is == Is::Service && !design.is_off(*i) && !self.end(*i).is_finite()
+        };
+        self.away = outcome.away.iter().filter_map(|n| design.thing_of(*n)).filter(goes_on).collect();
+        self.away.sort_unstable();
     }
 
-    /// Those of [`Self::strays`] that are told by themselves. Those in other parts than the largest
-    /// are told with the parts.
+    /// Those of [`Self::strays`] that are told by themselves. Where the network is in parts, that
+    /// tells who has lost whom.
     pub fn told_strays(&self) -> &[usize] {
-        if self.is_way_out || self.falls.at_once().next().is_none() { &self.strays } else { &[] }
+        if self.falls.at_once().next().is_none() { &self.strays } else { &[] }
     }
 
-    /// What they have lost.
-    pub fn stray_from(&self) -> &'static str {
-        if self.is_way_out { "way out of the network" } else { "rest of the network" }
+    /// The same by what they have lost, each with its own.
+    pub fn strays_by_way(&self) -> Vec<(Option<Way>, Vec<usize>)> {
+        let mut out: Vec<(Option<Way>, Vec<usize>)> = Vec::new();
+        for (thing, way) in self.told_strays().iter().zip(&self.ways) {
+            match out.iter_mut().find(|own| own.0 == *way) {
+                Some(own) => own.1.push(*thing),
+                None => out.push((*way, vec![*thing])),
+            }
+        }
+        out
+    }
+
+    /// How many are lost at once: cut off, without internet, or without the way out or the rest of
+    /// the network. The list, the Sheet and Health have the same number.
+    pub fn lost(&self) -> usize {
+        self.cut.len() + self.offline.len() + self.strays.len()
     }
 
     /// Whether something about it is not known: that it goes on, or that it is not cut off.
@@ -260,7 +353,7 @@ impl Ask {
     /// Devices that stop as well, sooner or later.
     pub fn dark(&self, design: &Design) -> usize {
         let all = design.things.iter().enumerate().filter(|(i, _)| !self.is_broken(*i));
-        all.filter(|(i, t)| matches!(t.is, Is::Machine(_)) && self.end(*i).is_finite()).count()
+        all.filter(|(i, _)| is_device(design, *i) && self.end(*i).is_finite()).count()
     }
 
     /// Everybody who notices, by how many they are.
@@ -269,9 +362,18 @@ impl Ask {
         all.map(|(_, t)| if let Is::People(n) = t.is { n } else { 0 }).fold(0, u32::saturating_add)
     }
 
+    /// What may stop or not, and what may be cut off or not, for all that tells or counts it. Of
+    /// what is only planned that is no question yet.
+    pub fn open(&self, design: &Design) -> (Open, Open) {
+        let own = |all: &[(usize, Doubt)]| {
+            all.iter().filter(|(i, _)| !design.is_planned(*i)).copied().collect::<Open>()
+        };
+        (own(&self.unknown), own(&self.perhaps))
+    }
+
     /// Services that may stop or not.
     pub fn unsure(&self, design: &Design) -> usize {
-        self.unknown.iter().filter(|(i, _)| design.things[*i].is == Is::Service).count()
+        self.open(design).0.iter().filter(|(i, _)| design.things[*i].is == Is::Service).count()
     }
 
     /// The answer, wherever it is given: the worst that is true, and then what is not known.
@@ -290,12 +392,13 @@ impl Ask {
         };
         match self.falls.words() {
             Some(falls) if said == NOTHING => {
-                said = format!("Nothing else stops, but {}", first_lower(&falls));
+                said = format!("Nothing stops, but {}", first_lower(&falls));
             }
             falls => said.extend(falls.map(|falls| format!(" {falls}"))),
         }
-        let more = [self.no_line_words(design), open, design.missing()];
-        more.into_iter().flatten().for_each(|words| said += &format!(" {words}"));
+        let more = [self.way_words(), self.no_line_words(design), open, design.missing()];
+        let more = more.into_iter().flatten().chain(self.granted.iter().cloned());
+        more.for_each(|words| said += &format!(" {words}"));
         said
     }
 
@@ -303,14 +406,15 @@ impl Ask {
     /// known.
     fn without_place(&self, design: &Design) -> Option<String> {
         let mut places: Vec<usize> = Vec::new();
-        for (_, doubt) in self.unknown.iter().chain(&self.perhaps) {
+        let (stop, cut) = self.open(design);
+        for (_, doubt) in stop.iter().chain(&cut) {
             let Doubt::Place(own) = doubt else { return None };
             places.push(*own);
         }
         places.sort_unstable();
         places.dedup();
         let is_place = |i: usize| design.node(i).is_some_and(|n| places.contains(&n));
-        let with = self.unknown.iter().filter(|u| !is_place(u.0)).count();
+        let with = stop.iter().filter(|u| !is_place(u.0)).count();
         let (own, them) = match places.len() {
             0 => return None,
             1 => ("One service has no place".to_owned(), "it"),
@@ -326,14 +430,42 @@ impl Ask {
     /// Without a line on the drawing a router that fails takes nothing with it, and that says
     /// nothing of the internet.
     fn no_line_words(&self, design: &Design) -> Option<String> {
-        use DeviceType::{CellularRouter, Firewall, Router, SdwanEdge};
+        use DeviceType::*;
         let is_way = |i: &usize| {
             let sort = design.node(*i).and_then(|n| design.net.nodes[n].sort.as_ref());
             matches!(sort, Some(Router | Firewall | SdwanEdge | CellularRouter)) && !design.is_off(*i)
         };
         let is_drawn = design.things.iter().any(|t| t.is == Is::Line);
-        (!is_drawn && self.at.iter().any(is_way))
-            .then(|| "No internet line is drawn, so it cannot be said who loses the internet.".into())
+        // What hands off to the internet is the way there by itself.
+        let is_near = |i: &usize| {
+            let way = design.node(*i).and_then(|n| design.net.way_out_of(n));
+            matches!(way, Some(InternetGateway | Modem | Ont | SatelliteTerminal))
+        };
+        let what = match self.told_strays() {
+            [] => "who loses the internet cannot be said",
+            _ => "what that means for the internet is not known",
+        };
+        (!is_drawn && self.at.iter().any(|i| is_way(i) && !is_near(i)))
+            .then(|| format!("No internet line is drawn, so {what}."))
+    }
+
+    /// "208 devices no longer reach a router." Whoever had a firewall and no router is told apart.
+    fn way_words(&self) -> Option<String> {
+        let (own, others): (Vec<_>, Vec<_>) =
+            self.strays_by_way().into_iter().partition(|own| own.0.is_some_and(|way| way != Way::Out));
+        let more = !self.cut.is_empty() || !self.offline.is_empty() || !others.is_empty();
+        let words = own.iter().enumerate().filter_map(|(at, (way, all))| {
+            let way = way.map(Way::name)?;
+            Some(match (all.len(), more || at > 0) {
+                (1, false) => format!("One device no longer reaches a {way}"),
+                (1, true) => format!("{} more no longer reaches a {way}", if at > 0 { "one" } else { "One" }),
+                (n, false) => format!("{n} devices no longer reach a {way}"),
+                (n, true) => format!("{n} more no longer reach a {way}"),
+            })
+        });
+        let mut words: Vec<String> = words.collect();
+        let last = words.pop()?;
+        Some(if words.is_empty() { format!("{last}.") } else { format!("{}, and {last}.", words.join(", ")) })
     }
 
     fn certain(&self, design: &Design) -> String {
@@ -364,16 +496,22 @@ impl Ask {
                 if cut > 0 { n.replace(" devices", " more").replace("one device", "one more") } else { n };
             format!("{n} {} without internet", is(offline))
         }));
-        let strays = self.told_strays().len();
-        lost.extend(some(strays, "device").map(|n| {
-            let n = if cut + offline > 0 {
-                n.replace(" devices", " more").replace("one device", "one more")
-            } else {
-                n
+        // Those that have lost the router are told in a sentence of their own.
+        let mut before = cut + offline;
+        for (way, all) in self.strays_by_way() {
+            let from = match way {
+                None => "rest",
+                Some(Way::Out) => "way out",
+                Some(_) => continue,
             };
+            let strays = all.len();
+            let Some(n) = some(strays, "device") else { continue };
+            let n =
+                if before > 0 { n.replace(" devices", " more").replace("one device", "one more") } else { n };
             let verb = if strays == 1 { "loses" } else { "lose" };
-            format!("{n} {verb} the {}", self.stray_from())
-        }));
+            lost.push(format!("{n} {verb} the {from} of the network"));
+            before += strays;
+        }
         let nothing_yet = parts.is_empty() && lost.is_empty();
         lost.extend(some(cut_later, "device").map(|n| {
             let n = if nothing_yet {
@@ -389,7 +527,8 @@ impl Ask {
         parts.extend(lost);
         let people = self.noticing(design);
         if parts.is_empty() {
-            return match (people, self.unknown.is_empty() && self.perhaps.is_empty(), missing) {
+            let (stop, cut) = self.open(design);
+            return match (people, stop.is_empty() && cut.is_empty(), missing) {
                 (0, true, false) => NOTHING.into(),
                 // Not that nothing stops: that is not known.
                 (0, false, _) => NOT_SURE.into(),
@@ -410,19 +549,30 @@ impl Ask {
     /// "Of 2 services it is not known." with why, where that is one thing.
     pub fn open_words(&self, design: &Design) -> Option<String> {
         let is = |i: usize| &design.things[i].is;
-        let services = self.unknown.iter().filter(|u| *is(u.0) == Is::Service).copied().collect();
-        let stop = if self.unsure(design) > 0 { services } else { self.unknown.clone() };
-        let cut = self.perhaps.iter().filter(|u| !matches!(is(u.0), Is::People(_))).copied().collect();
-        let open = |own: Vec<(usize, Doubt)>, one: &str, many: &str| {
+        let (stop, cut) = self.open(design);
+        let services: Vec<_> = stop.iter().filter(|u| *is(u.0) == Is::Service).copied().collect();
+        let stop = if services.is_empty() { stop } else { services };
+        let cut = cut.into_iter().filter(|u| !matches!(is(u.0), Is::People(_))).collect();
+        // "More" than those that were named before.
+        let (now, later, _) = self.count(design);
+        let is_dark = self.dark(design) > 0;
+        let is_cut = [&self.cut, &self.offline].iter().any(|all| !all.is_empty())
+            || !self.cut_later.is_empty()
+            || !self.told_strays().is_empty();
+        let open = |own: Vec<(usize, Doubt)>, (one, many): (&str, &str), is_more: bool| {
+            let more_of = |n: usize, what: &str| match is_more {
+                true => format!("{n} more {what}"),
+                false => format!("{n} {what}"),
+            };
             let what = match own.as_slice() {
                 [] => return None,
                 [one] => design.things[one.0].name.to_string(),
                 [a, b] => format!("{} and {}", design.things[a.0].name, design.things[b.0].name),
-                more if *is(more[0].0) == Is::Service => format!("{} more services", more.len()),
+                more if *is(more[0].0) == Is::Service => more_of(more.len(), "services"),
                 more if more.iter().all(|u| matches!(is(u.0), Is::Machine(_))) => {
-                    format!("{} more devices", more.len())
+                    more_of(more.len(), "devices")
                 }
-                more => format!("{} more", more.len()),
+                more => more_of(more.len(), "devices and people"),
             };
             let verb = if own.len() == 1 { one } else { many };
             let why = match unsaid(design, own.iter()).as_slice() {
@@ -431,14 +581,42 @@ impl Ask {
             };
             Some(format!("Whether {what} {verb} is not known: {}", lower_first(&why)))
         };
-        let said = [open(stop, "goes on", "go on"), open(cut, "is cut off", "are cut off")];
+        let said = [
+            open(stop, ("goes on", "go on"), now + later > 0 || is_dark),
+            open(cut, ("is cut off", "are cut off"), is_cut),
+        ];
         let said: Vec<String> = said.into_iter().flatten().collect();
         (!said.is_empty()).then(|| said.join(" "))
     }
 
+    /// The same in few words and by the devices, for what is said of a whole feed: "Whether NAS and 2
+    /// others go on is not known: 2 things about that are not written down."
+    pub fn open_briefly(&self, design: &Design) -> Option<String> {
+        let (stop, _) = self.open(design);
+        let of = |is: fn(&Is) -> bool| -> Vec<(usize, Doubt)> {
+            stop.iter().filter(|u| is(&design.things[u.0].is)).copied().collect()
+        };
+        let kinds: [fn(&Is) -> bool; 3] =
+            [|is| matches!(is, Is::Machine(_)), |is| *is == Is::Service, |_| true];
+        let own = kinds.into_iter().map(of).find(|own| !own.is_empty());
+        let Some(own) = own else { return self.open_words(design) };
+        let first = &design.things[own[0].0].name;
+        let what = match own.len() - 1 {
+            0 => format!("{first} goes on"),
+            1 => format!("{first} and one other go on"),
+            n => format!("{first} and {n} others go on"),
+        };
+        let why = match unsaid(design, own.iter()).as_slice() {
+            [one] => lower_first(&one.words),
+            all => format!("{} things about that are not written down.", all.len()),
+        };
+        Some(format!("Whether {what} is not known: {why}"))
+    }
+
     /// What is not written down and leaves part of the answer open, what the most hangs on first.
     pub fn unsaid(&self, design: &Design) -> Vec<Unsaid> {
-        unsaid(design, self.unknown.iter().chain(&self.perhaps))
+        let (stop, cut) = self.open(design);
+        unsaid(design, stop.iter().chain(&cut))
     }
 
     /// What else there is to say, a sentence each: what moves, what nobody here reaches, what
@@ -480,6 +658,8 @@ impl Ask {
             1 => out.push("One service that is only planned would stop too.".into()),
             n => out.push(format!("{n} services that are only planned would stop too.")),
         }
+        // That nothing hangs on what is asked about can be because of these.
+        out.extend(design.net.planned.words().filter(|_| design.net.planned != Planned::All));
         // Whatever they need, nobody has said, so they are among those that go on.
         let is_bare = |i: &usize| {
             let own = &design.things[*i];
@@ -521,8 +701,9 @@ impl Ask {
 
     /// Whether it takes nothing with it, touches nobody, and nothing about that is open.
     pub fn is_nothing(&self, design: &Design) -> bool {
-        self.unknown.is_empty()
-            && self.perhaps.is_empty()
+        let (stop, cut) = self.open(design);
+        stop.is_empty()
+            && cut.is_empty()
             && self.cut.is_empty()
             && self.offline.is_empty()
             && self.cut_later.is_empty()
@@ -530,6 +711,7 @@ impl Ask {
             && self.away.is_empty()
             && self.strays.is_empty()
             && self.falls.is_none()
+            && self.granted.is_empty()
             && !(0..design.things.len()).any(|i| !self.is_broken(i) && self.end(i).is_finite())
     }
 
@@ -540,13 +722,22 @@ impl Ask {
             thing: self.at.first().copied().unwrap_or_default(),
             services: now + later,
             dark: self.dark(design),
-            lost: self.lost,
-            cut: self.cut.len() + self.offline.len(),
+            lost: self.lost(),
             strays: self.strays.len(),
-            is_way_out: self.is_way_out,
+            way: self.common_way(design),
             offline: self.offline.len(),
             people: self.noticing(design),
         }
+    }
+
+    /// What all that is lost has lost: a router, for one, or some way out where that is not the same
+    /// for all of them. `None` where not all of them had one.
+    fn common_way(&self, design: &Design) -> Option<Way> {
+        self.strays.first()?;
+        let of = |i: &usize| design.node(*i).and_then(|n| design.net.way_out_of(n)).map(Way::of);
+        let mut all = self.ways.iter().copied().chain(self.cut.iter().chain(&self.offline).map(of));
+        let first = all.next()??;
+        all.try_fold(first, |way, own| Some(if own? == way { way } else { Way::Out }))
     }
 
     /// What to say of a question about what is off already.
@@ -567,23 +758,42 @@ impl Ask {
         self.ends.get(thing).copied().unwrap_or(f32::INFINITY)
     }
 
+    /// The same for all that shows or counts what stops. What is only planned is not there yet, so
+    /// nothing stops of it, unless it is what is asked about.
+    pub fn end_in_use(&self, design: &Design, thing: usize) -> f32 {
+        if design.is_planned(thing) && !self.is_broken(thing) { f32::INFINITY } else { self.end(thing) }
+    }
+
+    /// How a thing is after it, the one rule for all that draws it or reads it out.
+    pub fn fate(&self, design: &Design, thing: usize) -> Standing {
+        match self.end(thing) {
+            _ if self.is_broken(thing) => Standing::Asked,
+            _ if design.is_planned(thing) => Standing::Planned,
+            _ if design.is_off(thing) => Standing::Before,
+            end if end.is_finite() => Standing::Stops(end),
+            _ => Standing::GoesOn,
+        }
+    }
+
     /// The moments at which something stops, the first at once.
     pub fn moments(&self, design: &Design) -> Vec<Moment> {
-        let mut times: Vec<f32> = self.ends.iter().copied().filter(|e| e.is_finite()).collect();
+        let ends = (0..design.things.len()).map(|i| self.end_in_use(design, i));
+        let mut times: Vec<f32> = ends.filter(|e| e.is_finite()).collect();
         times.push(0.);
         times.sort_by(f32::total_cmp);
         times.dedup();
         times
             .into_iter()
             .map(|minute| {
-                let count = |want: &dyn Fn(&Is) -> bool| {
-                    let all = design.things.iter().enumerate();
-                    all.filter(|(i, t)| self.end(*i) == minute && !self.is_broken(*i) && want(&t.is)).count()
+                let count = |want: &dyn Fn(usize) -> bool| {
+                    let all = 0..design.things.len();
+                    let then = |i: &usize| self.end_in_use(design, *i) == minute && !self.is_broken(*i);
+                    all.filter(|i| then(i) && want(*i)).count()
                 };
                 Moment {
                     minute,
-                    services: count(&|is| *is == Is::Service),
-                    machines: count(&|is| matches!(is, Is::Machine(_))),
+                    services: count(&|i| design.things[i].is == Is::Service),
+                    machines: count(&|i| is_device(design, i)),
                 }
             })
             .filter(|m| m.minute == 0. || m.services + m.machines > 0)
@@ -607,20 +817,23 @@ impl Ask {
         })
     }
 
-    /// What somebody who cannot go on misses: the needs of theirs that are not met any more.
+    /// What somebody who cannot go on misses: the needs of theirs that are not met any more. What is
+    /// only planned met none of them.
     pub fn missed(&self, design: &Design, person: usize) -> Vec<usize> {
         let Some(thing) = design.things.get(person) else { return Vec::new() };
         let gone = |i: &usize| self.end(*i).is_finite() || design.is_off(*i);
         let mut out: Vec<usize> = Vec::new();
         for need in thing.needs.iter().filter(|n| !n.optional) {
-            let left = need.any.iter().filter(|i| !gone(i)).count();
-            if left < (need.least as usize).min(need.any.len()) {
-                out.extend(need.any.iter().filter(|i| gone(i)));
+            let there: Vec<usize> = need.any.iter().copied().filter(|i| !design.is_planned(*i)).collect();
+            let left = there.iter().filter(|i| !gone(i)).count();
+            if left < (need.least as usize).min(there.len()) {
+                out.extend(there.into_iter().filter(gone));
             }
         }
         // They sit at something that stops, or are cut off from what they use.
         if out.is_empty() {
-            out.extend(self.because.get(person).copied().flatten());
+            let cause = self.because.get(person).copied().flatten();
+            out.extend(cause.filter(|i| !design.is_planned(*i)));
         }
         out.dedup();
         out
@@ -652,7 +865,7 @@ impl Ask {
     /// What has stopped and has to be started again.
     fn gone(&self, design: &Design) -> Vec<usize> {
         (0..design.things.len())
-            .filter(|i| self.end(*i).is_finite() && !design.is_off(*i))
+            .filter(|i| self.end_in_use(design, *i).is_finite() && !design.is_off(*i))
             .filter(|i| matches!(design.things[*i].is, Is::Service | Is::Host | Is::Machine(_)))
             .filter(|i| design.things[*i].folded.is_none())
             .filter(|i| !matches!(design.things[*i].key, Key::Internet | Key::Nowhere))
@@ -734,7 +947,7 @@ impl Ask {
 
     /// Services among what has stopped that need each other, so that none can be the first.
     pub fn circles(&self, design: &Design) -> Vec<Vec<usize>> {
-        let stopped = |n: usize| design.thing_of(n).is_some_and(|i| self.end(i).is_finite());
+        let stopped = |n: usize| design.thing_of(n).is_some_and(|i| self.end_in_use(design, i).is_finite());
         let all = design.net.circles_among(stopped).into_iter();
         all.map(|own| own.into_iter().filter_map(|n| design.thing_of(n)).collect::<Vec<usize>>())
             .filter(|own| own.len() > 1)
@@ -791,12 +1004,10 @@ pub struct Carries {
     pub dark: usize,
     /// Devices that lose their way out or each other, counted as Health does.
     pub lost: usize,
-    /// How many are told as cut off or without internet.
-    pub cut: usize,
     /// Those of [`Self::lost`] that are not cut off, and have lost the greater part of the network.
     pub strays: usize,
-    /// What those have lost is the way out.
-    pub is_way_out: bool,
+    /// What they have lost, where that is the way out of the network.
+    pub way: Option<Way>,
     /// Those of them that have only lost the internet.
     pub offline: usize,
     /// How many people notice.
@@ -805,18 +1016,12 @@ pub struct Carries {
 
 impl Carries {
     pub fn is_none(&self) -> bool {
-        self.services + self.dark + self.apart() == 0 && self.people == 0
-    }
-
-    /// Devices that run on, and have lost something or somebody. A way out that is left alone is not
-    /// lost for Health, and is told where nothing else is.
-    pub fn apart(&self) -> usize {
-        self.lost.max(self.cut)
+        self.services + self.dark + self.lost == 0 && self.people == 0
     }
 
     /// What stops the most comes first: services, then devices, then who notices.
     pub fn rank(&self) -> impl Ord + use<> {
-        std::cmp::Reverse((self.services, self.dark.max(self.apart()), self.people))
+        std::cmp::Reverse((self.services, self.dark.max(self.lost), self.people))
     }
 
     /// "7 stop, 8 cut off". Where no service stops, the devices that do are counted, and where
@@ -825,17 +1030,16 @@ impl Carries {
         let stop = if self.services > 0 { self.services } else { self.dark };
         // Those that are cut off have no internet either.
         let lost = match (self.strays, self.offline) {
-            (0, 0) => "cut off",
-            (0, _) => "without internet",
+            (0, 0) => format!("{} cut off", self.lost),
+            (0, _) => format!("{} without internet", self.lost),
             // Whoever is cut off has lost that as well.
-            _ if self.is_way_out => "lose the way out",
-            _ => "lose the network",
+            _ => stray_words(self.lost, self.way),
         };
-        match (stop, self.apart()) {
+        match (stop, self.lost) {
             (0, 0) if self.people > 0 => format!("{} notice", self.people),
             (n, 0) => format!("{n} stop"),
-            (0, n) => format!("{n} {lost}"),
-            (n, lose) => format!("{n} stop, {lose} {lost}"),
+            (0, _) => lost,
+            (n, _) => format!("{n} stop, {lost}"),
         }
     }
 }
@@ -893,7 +1097,7 @@ fn first_lower(text: &str) -> String {
 
 fn lower_first(text: &str) -> String {
     // A name keeps its capital, and "No cable" is none.
-    let is_word = text.starts_with("No ") || text.starts_with("What ") || text.starts_with("Nobody ");
+    let is_word = ["No ", "What ", "Nobody ", "How ", "Something "].iter().any(|w| text.starts_with(w));
     let mut chars = text.chars();
     match chars.next() {
         Some(first) if is_word => first.to_lowercase().chain(chars).collect(),
@@ -995,12 +1199,50 @@ impl Weights {
     }
 }
 
+/// When the first battery is empty, as far as anybody can know. One of which that is not known may be
+/// empty before it, and none of them is the first then.
+fn first_empty(design: &Design, ask: &Ask) -> Option<String> {
+    let name = |ups: &usize| design.things[*ups].name.to_string();
+    type Empty<'a> = Vec<&'a (usize, f32)>;
+    let (known, open): (Empty, Empty) = ask.batteries.iter().partition(|b| b.1 < SOMETIME);
+    let first = known.into_iter().min_by(|a, b| a.1.total_cmp(&b.1));
+    let mut said = match first {
+        None if open.is_empty() => return None,
+        None => Vec::new(),
+        Some((_, minutes)) if open.is_empty() => {
+            vec![format!("The first battery is empty after {}.", long(*minutes))]
+        }
+        Some((ups, minutes)) => vec![format!("{} is empty after {}.", name(ups), long(*minutes))],
+    };
+    let mut unknown: Vec<String> = Vec::new();
+    for (ups, _) in open {
+        match design.lasts(*ups) {
+            Some(Lasts::AtMost(minutes)) => {
+                said.push(format!("{} is empty after {} at most.", name(ups), long(minutes)))
+            }
+            _ => unknown.push(name(ups)),
+        }
+    }
+    said.truncate(3);
+    let is_known = !said.is_empty();
+    match unknown.as_slice() {
+        [] => {}
+        [one] => said.push(format!("How long {one} lasts is not known.")),
+        all => said.push(format!("How long {} last is not known.", listed(all, 3))),
+    }
+    if is_known {
+        said.push("That is the time to shut things down in good order.".into());
+    }
+    Some(said.join(" "))
+}
+
 /// What would help, in one or two sentences. Nothing when little hangs on it.
 pub fn advice(design: &Design, ask: &Ask) -> Option<String> {
     let [broken] = ask.at.as_slice() else { return None };
     let own = design.things.get(*broken)?;
     let services: Vec<usize> = (0..design.things.len())
-        .filter(|i| design.things[*i].is == Is::Service && !ask.is_broken(*i) && ask.end(*i).is_finite())
+        .filter(|i| design.things[*i].is == Is::Service && !ask.is_broken(*i))
+        .filter(|i| ask.end_in_use(design, *i).is_finite())
         .collect();
     if services.len() < 2 {
         return None;
@@ -1009,7 +1251,8 @@ pub fn advice(design: &Design, ask: &Ask) -> Option<String> {
     // Of what stops, what most of the others there need.
     let heaviest = || {
         let on = |i: &usize| design.above(*i).contains(broken);
-        let lost = |i: usize| design.users(i).iter().filter(|u| ask.end(**u).is_finite()).count();
+        let lost =
+            |i: usize| design.users(i).iter().filter(|u| ask.end_in_use(design, **u).is_finite()).count();
         let best = services
             .iter()
             .filter(|i| on(i))
@@ -1020,25 +1263,22 @@ pub fn advice(design: &Design, ask: &Ask) -> Option<String> {
     Some(match own.is {
         Is::Power(None) => {
             let bare = design.things.iter().enumerate().find(|(i, t)| {
-                matches!(t.is, Is::Machine(_)) && !design.children(*i).is_empty() && ask.end(*i) == 0.
+                matches!(t.is, Is::Machine(_)) && !design.children(*i).is_empty()
+                    && ask.end_in_use(design, *i) == 0.
             });
-            match (bare, ask.batteries.iter().map(|b| b.1).reduce(f32::min)) {
-                (Some((_, machine)), _) => format!(
+            match bare {
+                Some((_, machine)) => format!(
                     "{} is not on a battery. A UPS under it would keep what runs there going for a while.",
                     machine.name
                 ),
-                (None, Some(minutes)) => format!(
-                    "The first battery is empty after {}. That is the time to shut things down in good order.",
-                    crate::lasts::long(minutes)
-                ),
-                (None, None) => return None,
+                None => first_empty(design, ask)?,
             }
         }
         Is::Power(Some(_)) | Is::Strip(_) => {
             format!("Everything here hangs on {name}. A second supply for the busiest machine would keep it going.")
         }
         Is::Line => match design.count(|i| *i == Is::Line) {
-            1 => "There is one line. A second one of another kind, such as a mobile line, would keep what needs the internet going.".into(),
+            1 if design.net.granted().ways.is_empty() => "There is one line. A second one of another kind, such as a mobile line, would keep what needs the internet going.".into(),
             _ => return None,
         },
         Is::Machine(_) | Is::Host => match heaviest() {

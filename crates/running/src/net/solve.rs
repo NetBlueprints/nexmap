@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use nexmap_engine::health::is_at_provider;
 use nexmap_model::DeviceType;
 
 use super::{Goal, Kind, Net, Status, Upset, Want};
@@ -48,6 +49,8 @@ pub enum Doubt {
     Drawn(usize, usize),
     /// What this gives power to draws more than is written down, and may be too much for it.
     Load(usize),
+    /// Something else that this hangs on.
+    Other(usize),
 }
 
 /// Where something is for the network.
@@ -87,19 +90,47 @@ pub(super) struct Groups {
     of: Vec<u32>,
     /// The groups with a line to the outside.
     outside: HashSet<u32>,
+    /// The same without the VPNs, where there are any.
+    near: Option<Near>,
+    /// The groups with a way of their own beside a line, by [`Self::by_itself`]: nobody has one over a
+    /// VPN.
+    ways: HashSet<u32>,
     /// How many devices are in each, by its first.
     pub(super) size: Vec<u32>,
     /// The internet itself is there, whatever becomes of the lines to it.
     has_internet: bool,
 }
 
+/// What is joined without the VPNs, and which of that has a line.
+#[derive(Clone, Debug, Default)]
+struct Near {
+    of: Vec<u32>,
+    outside: HashSet<u32>,
+}
+
 impl Groups {
+    /// The group without the VPNs.
+    pub(super) fn by_itself(&self, node: usize) -> u32 {
+        self.near.as_ref().map_or(self.of(node), |near| near.of.get(node).copied().unwrap_or(u32::MAX))
+    }
+
+    /// Whether a line that is drawn is reached.
+    pub(super) fn has_line(&self, node: usize) -> bool {
+        self.outside.contains(&self.of(node))
+    }
+
+    /// Whether there is a way out that leads over no VPN.
+    pub(super) fn is_out_by_itself(&self, node: usize) -> bool {
+        let own = self.by_itself(node);
+        self.ways.contains(&own) || self.near.as_ref().map_or(&self.outside, |n| &n.outside).contains(&own)
+    }
+
     pub(super) fn of(&self, node: usize) -> u32 {
         self.of.get(node).copied().unwrap_or(u32::MAX)
     }
 
     pub(super) fn is_out(&self, node: usize) -> bool {
-        self.outside.contains(&self.of(node))
+        self.has_line(node) || !self.ways.is_empty() && self.ways.contains(&self.by_itself(node))
     }
 
     pub(super) fn size(&self, node: usize) -> u32 {
@@ -209,6 +240,10 @@ fn passes(sort: Option<&DeviceType>) -> bool {
                 | InternetGateway
                 | NatGateway
                 | VpnGateway
+                | Vpc
+                | CloudSubnet
+                | RouteTable
+                | SecurityGroup
         )
     })
 }
@@ -273,10 +308,10 @@ impl Net {
         self.rest = self.solve(&Upset::default());
     }
 
-    /// Whether something is somebody else's cloud, beside the line that is drawn. In a design
-    /// without a line the cloud is the line.
-    pub(super) fn is_cloud(&self, node: usize) -> bool {
-        self.nodes[node].sort == Some(DeviceType::Cloud) && self.nodes[node].kind != Kind::Line
+    /// Whether something stands at a provider, such as a cloud, beside the line that is drawn. In a
+    /// design without a line a cloud is the line.
+    pub(crate) fn is_cloud(&self, node: usize) -> bool {
+        self.nodes[node].sort.as_ref().is_some_and(is_at_provider) && self.nodes[node].kind != Kind::Line
     }
 
     /// What has the internet by itself. A cloud that hangs on a device of ours has not: our way to
@@ -352,32 +387,46 @@ impl Net {
         }
     }
 
+    /// Whether a lead is in, as far as it counts in this world.
+    pub(super) fn counts(&self, lead: usize, upset: &Upset) -> bool {
+        !upset.pulled.contains(&lead) && !(upset.world.worst && self.doubtful.contains(&lead))
+    }
+
     /// What is joined, over all ways that are there in this world.
     pub(super) fn groups(&self, state: &State, upset: &Upset) -> Groups {
-        let mut of: Vec<u32> = (0..self.nodes.len() as u32).collect();
-        for (i, lead) in self.leads.iter().enumerate().filter(|(_, l)| !l.power) {
-            let counts = !upset.pulled.contains(&i) && !(upset.world.worst && self.doubtful.contains(&i));
-            if counts && state.on(lead.from) && state.on(lead.to) {
-                let (a, b) = (first_of(&mut of, lead.from), first_of(&mut of, lead.to));
-                of[a.max(b)] = a.min(b) as u32;
+        let join = |tunnels: bool| {
+            let mut of: Vec<u32> = (0..self.nodes.len() as u32).collect();
+            for (i, lead) in self.leads.iter().enumerate().filter(|(_, l)| !l.power) {
+                let counts = self.counts(i, upset) && (tunnels || !self.tunnels.contains(&i));
+                if counts && state.on(lead.from) && state.on(lead.to) {
+                    let (a, b) = (first_of(&mut of, lead.from), first_of(&mut of, lead.to));
+                    of[a.max(b)] = a.min(b) as u32;
+                }
             }
-        }
-        for at in 0..of.len() {
-            of[at] = first_of(&mut of, at) as u32;
-        }
+            for at in 0..of.len() {
+                of[at] = first_of(&mut of, at) as u32;
+            }
+            of
+        };
+        let of = join(true);
+        let near = (!self.tunnels.is_empty()).then(|| join(false));
         // Where the internet itself is gone, no cloud has it either.
         let has_it = |n: &usize| match self.nodes[*n].kind {
             Kind::Line => self.lines.contains(n),
             _ => self.is_settled && !upset.no_internet && self.calm_of(upset.world).outside[*n],
         };
-        let outside = (0..of.len()).filter(|n| state.on(*n) && has_it(n)).map(|n| of[n]).collect();
+        let lines: Vec<usize> = (0..of.len()).filter(|n| state.on(*n) && has_it(n)).collect();
+        let outside = lines.iter().map(|n| of[*n]).collect();
+        let own = self.own_ways.iter().copied().filter(|n| state.on(*n) && !upset.no_internet);
+        let ways = own.map(|n| near.as_ref().unwrap_or(&of)[n]).collect();
+        let near = near.map(|of| Near { outside: lines.iter().map(|n| of[*n]).collect(), of });
         let mut size = vec![0; of.len()];
         for (i, node) in self.nodes.iter().enumerate().filter(|(i, _)| state.on(*i)) {
             if matches!(node.kind, Kind::Gear { .. } | Kind::Line) {
                 size[of[i] as usize] += 1;
             }
         }
-        Groups { of, outside, size, has_internet: !upset.no_internet }
+        Groups { of, outside, near, ways, size, has_internet: !upset.no_internet }
     }
 
     pub(crate) fn moment(&self, state: &State, upset: &Upset) -> Moment {
@@ -417,6 +466,9 @@ impl Net {
             let groups = &mut now.groups;
             groups.size[groups.of[*node] as usize] -= u32::from(is_gear);
             groups.of[*node] = (self.nodes.len() + node) as u32;
+            if let Some(near) = &mut groups.near {
+                near.of[*node] = (self.nodes.len() + node) as u32;
+            }
         }
         now
     }
@@ -431,6 +483,7 @@ impl Net {
         });
         let first = beside.next();
         self.nodes[node].kind != Kind::Line
+            && !self.own_ways.contains(&node)
             && !self.calm_of(upset.world).outside.get(node).is_some_and(|o| *o)
             && beside.all(|other| Some(other) == first)
     }
@@ -462,6 +515,35 @@ impl Net {
             (Root::Unknown, Root::Outside) | (Root::Outside, Root::Unknown) => now.line && maybe,
             (Root::Unknown, _) | (_, Root::Unknown) => maybe,
         }
+    }
+
+    /// Services that go on, on nothing but the internet or a cloud beside the line, that something
+    /// here reached before and nothing here reaches now.
+    pub(crate) fn away(&self, state: &State, now: &Moment, upset: &Upset) -> Vec<usize> {
+        let is_there = |at: &Root| match at {
+            Root::Outside => true,
+            Root::Device(d) => self.is_cloud(*d),
+            _ => false,
+        };
+        let is_out = |n: &usize| {
+            let places = &state.places[*n];
+            state.on(*n) && !places.is_empty() && places.iter().all(is_there)
+        };
+        let all: Vec<usize> = self.services.iter().map(|s| s.node).filter(is_out).collect();
+        if all.is_empty() {
+            return all;
+        }
+        let rest = Upset { world: upset.world, ..Upset::default() };
+        let (before, then) = self.solve_with(&rest);
+        let is_reached = |n: usize, state: &State, upset: &Upset, now: &Moment| {
+            let from = |d: &usize| {
+                let to = |at: &Root| self.joined(Root::Device(*d), *at, upset, now, upset.world.worst);
+                state.on(*d) && state.places[n].iter().any(to)
+            };
+            self.ours.iter().any(from)
+        };
+        let is_lost = |n: &usize| is_reached(*n, &before, &rest, &then) && !is_reached(*n, state, upset, now);
+        all.into_iter().filter(is_lost).collect()
     }
 
     /// Whether something is reached over what is drawn, before anything happens.
@@ -547,7 +629,7 @@ impl Net {
         // Only out of reach because nobody has written down how it is reached.
         let doubtful = worst && enough(false);
         let missed = want.any.iter().copied().find(|g| !met(*g, worst) && (!doubtful || met(*g, false)));
-        let doubt = missed.filter(|_| doubtful).map(|goal| self.doubt_of(from, goal, state, upset));
+        let doubt = missed.filter(|_| doubtful).map(|goal| self.doubt_of(node, from, goal, state, upset));
         let because = missed.and_then(|goal| match goal {
             // It runs, and what it is opened through does not.
             Goal::Service(n) if is_person && self.is_met(from, goal, state, upset, now, worst) => {
@@ -559,11 +641,26 @@ impl Net {
         Err(Missed { because, doubt })
     }
 
+    /// Of a service and what it runs on, the one of which nobody has said where it runs.
+    fn placeless(&self, service: usize) -> usize {
+        let mut at = service;
+        while let Some(under) = self.hosts[at].iter().find(|h| self.first[**h].contains(&Root::Unknown)) {
+            at = *under;
+        }
+        at
+    }
+
     /// What nobody has written down about the way from one of these places to something.
-    fn doubt_of(&self, from: &[Root], goal: Goal, state: &State, upset: &Upset) -> Doubt {
+    fn doubt_of(&self, node: usize, from: &[Root], goal: Goal, state: &State, upset: &Upset) -> Doubt {
+        // Where it runs itself decides about all that it reaches.
+        if from.contains(&Root::Unknown) {
+            return Doubt::Place(self.placeless(node));
+        }
         let to: Vec<Root> = match goal {
             Goal::Device(n) => vec![Root::Device(n)],
-            Goal::Service(n) if state.places[n].contains(&Root::Unknown) => return Doubt::Place(n),
+            Goal::Service(n) if state.places[n].contains(&Root::Unknown) => {
+                return Doubt::Place(self.placeless(n));
+            }
             Goal::Service(n) => state.places[n].clone(),
             Goal::Outside => vec![Root::Outside],
         };
@@ -588,7 +685,15 @@ impl Net {
         let device = |r: &Root| if let Root::Device(d) = r { Some(*d) } else { None };
         let ends = to.iter().chain(from).filter_map(device);
         let alone = ends.min_by_key(|d| (calm.is_out(*d), calm.size(*d)));
-        alone.map_or(Doubt::Cable(0), Doubt::Cable)
+        alone.map_or(Doubt::Other(node), Doubt::Cable)
+    }
+
+    /// Whether something in use is not joined to this, neither by what is cabled nor by what is only drawn.
+    pub(crate) fn is_apart(&self, node: usize) -> bool {
+        let world = World::new(false, false, self.status[node] == Status::Planned);
+        let calm = self.calm_of(world);
+        let counts = |n: &usize| calm.up[*n] && matches!(self.nodes[*n].kind, Kind::Gear { .. } | Kind::Line);
+        (0..self.nodes.len()).filter(counts).any(|n| calm.groups.of(n) != calm.groups.of(node))
     }
 
     /// Whether gear still works, and if not, what it missed.
@@ -701,15 +806,17 @@ impl Net {
     }
 
     /// The same, and what gives out because too much is on it has done so. The watts on each node
-    /// are those then.
-    pub(crate) fn course(&self, upset: &mut Upset) -> (State, Vec<Load>) {
+    /// are those then, and every UPS is one that lives on its battery: what is only planned
+    /// feeds none.
+    pub(crate) fn course(&self, upset: &mut Upset) -> (State, Vec<Load>, Vec<usize>) {
         loop {
             let state = self.solve_in(upset);
             let loads = self.loads(upset, &state);
             let more = self.too_much(upset, &state, &loads);
             if more.is_empty() {
+                let used = self.on_battery(upset, &state);
                 let state = if self.has_planned { self.solve(upset) } else { state };
-                return (state, loads);
+                return (state, loads, used);
             }
             upset.tripped.extend(more.into_iter().map(|m| m.0));
         }

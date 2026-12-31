@@ -5,9 +5,9 @@ use nexmap_running::plan::{Is, Weights};
 
 use super::*;
 
-/// What a line of the list says: services, devices that stop, devices that lose their way out or
-/// each other, those of them that have only lost the internet, and people.
-type Line = (usize, usize, usize, usize, usize);
+/// What a line of the list says: services, devices that stop, devices that are lost as Health counts
+/// them, those that have only lost the internet, and people.
+type Line = [usize; 5];
 
 fn gone(e: End) -> bool {
     matches!(e, End::Stops(_) | End::Later)
@@ -24,15 +24,20 @@ fn right(p: &Plan, b: &Broken) -> (Line, Ends) {
     let others = || (0..p.devs.len()).filter(|i| !b.dev.contains(i) && !(b.net && is_line(p, *i)));
     let power = |i: usize| p.devs[i].kind == DeviceType::Ups || is_line(p, i);
     let dark = others().filter(|i| !power(*i) && is_there(p.devs[*i].status) && gone(t.dev[*i])).count();
-    let lost = others().filter(|i| t.offline[*i].is_some()).count();
+    let strays = strays::strays(p, b, strays::Rule::AsHealth);
+    // A way out that is left alone is cut off, and is not counted as lost: it is still there.
+    let exits = strays::exits(p);
+    let is_cut = |i: usize| t.offline[i].is_some_and(|is_only_offline| is_only_offline || !exits[i]);
+    let lost = others().filter(|i| is_cut(*i) || strays[*i]).count();
     let offline = others().filter(|i| t.offline[*i] == Some(true)).count();
     let people = t.notice.iter().filter(|e| gone(**e)).count();
-    ((services, dark, lost, offline, people), t)
+    ([services, dark, lost, offline, people], t)
 }
 
 /// What differs, and how many lines there are.
 fn differs(p: &Plan) -> (usize, Vec<(String, String)>) {
     let design = Design::new(&document(p));
+    let p = &as_built(p);
     let weights = Weights::new(&design, &Default::default()).unwrap();
     let mut out = Vec::new();
     let mut list: Vec<(usize, Line)> = Vec::new();
@@ -72,33 +77,24 @@ fn differs(p: &Plan) -> (usize, Vec<(String, String)>) {
             }
         }
     }
-    // The order goes by what Health counts as lost, which one_number_for_one_device holds against
-    // Health itself. That is more than what is cut off where no line is in reach.
-    let counted = |at: usize| weights.all.iter().find(|w| w.thing == at).map_or(0, |w| w.apart());
-    list.sort_by_key(|(at, (services, dark, _, _, people))| {
-        (std::cmp::Reverse((*services, *dark.max(&counted(*at)), *people)), *at)
+    list.sort_by_key(|(at, [services, dark, lost, _, people])| {
+        (std::cmp::Reverse((*services, *dark.max(lost), *people)), *at)
     });
     let mut said: Vec<(usize, Line)> = weights
         .all
         .iter()
-        .map(|w| (w.thing, (w.services, w.dark, w.cut, w.offline, w.people as usize)))
+        .map(|w| (w.thing, [w.services, w.dark, w.lost, w.offline, w.people as usize]))
         .collect();
     let name = |at: usize| &design.things[at].name;
     for (at, line) in &list {
         let own = said.iter().find(|s| s.0 == *at).map(|s| s.1).unwrap_or_default();
-        let parts = [
-            ("services", own.0, line.0),
-            ("devices that stop", own.1, line.1),
-            ("devices cut off", own.2, line.2),
-            ("without internet", own.3, line.3),
-            ("people", own.4, line.4),
-        ];
-        for (what, a, t) in parts.into_iter().filter(|(_, a, t)| a != t) {
-            out.push((what.into(), format!("{}: list {a}, right is {t}", name(*at))));
+        let parts = ["services", "devices that stop", "devices lost", "without internet", "people"];
+        for (i, what) in parts.into_iter().enumerate().filter(|(i, _)| own[*i] != line[*i]) {
+            out.push((what.into(), format!("{}: list {}, right is {}", name(*at), own[i], line[i])));
         }
     }
     // Not "No machine yet", where a battery that nothing fills is empty whatever is asked.
-    said.retain(|s| design.things[s.0].key != Key::Nowhere && s.1 != Line::default());
+    said.retain(|s| design.things[s.0].key != Key::Nowhere);
     for (at, line) in said.iter().filter(|s| !list.iter().any(|l| l.0 == s.0)) {
         out.push(("listed for nothing".into(), format!("{}: {line:?}", name(*at))));
     }
@@ -114,6 +110,10 @@ fn all(groups: &[(&str, Has)], change: &dyn Fn(&mut Plan)) -> usize {
         let (mut dice, mut lines, mut wrong) = (Dice(seed()), 0, 0);
         for _ in 0..rounds(60) {
             let mut p = random(&mut dice, *has);
+            // Some in two halves, which are joined or are not. In a rack each feed has one strip.
+            if !has.racks && dice.one_in(4) {
+                p = together(vec![p, random(&mut dice, *has)], &mut dice);
+            }
             change(&mut p);
             let (n, found) = differs(&p);
             (lines, wrong) = (lines + n, wrong + found.len());
@@ -136,6 +136,104 @@ fn all(groups: &[(&str, Has)], change: &dyn Fn(&mut Plan)) -> usize {
     kinds.values().map(|k| k.0).sum()
 }
 
+/// Several designs as one, here and there with a link from one to the next.
+fn together(plans: Vec<Plan>, dice: &mut Dice) -> Plan {
+    let mut out = Plan::default();
+    for p in plans {
+        let (d, s) = (out.devs.len(), out.svcs.len());
+        let to = |t: &mut To| match t {
+            To::Dev(i) => *i += d,
+            To::Svc(i) => *i += s,
+            To::Net => (),
+        };
+        let wants = |all: &mut Vec<Want>| all.iter_mut().flat_map(|w| &mut w.any).for_each(to);
+        if d > 0 && !p.devs.is_empty() && dice.one_in(2) {
+            let (a, b) = (dice.roll(d), d + dice.roll(p.devs.len()));
+            if p.devs[b - d].kind != DeviceType::Ups && out.devs[a].kind != DeviceType::Ups {
+                out.links.push(link(a, b));
+            }
+        }
+        out.devs.extend(p.devs);
+        out.links.extend(p.links.into_iter().map(|(a, b, planned, how)| (a + d, b + d, planned, how)));
+        out.plugs.extend(p.plugs.into_iter().map(|(a, b)| (a + d, b.map(|b| b + d))));
+        out.svcs.extend(p.svcs.into_iter().map(|mut own| {
+            own.hosts.iter_mut().chain(&mut own.data).chain(&mut own.guesses).for_each(to);
+            wants(&mut own.needs);
+            own.through = own.through.map(|t| t + s);
+            own
+        }));
+        out.who.extend(p.who.into_iter().map(|mut own| {
+            own.at.iter_mut().for_each(|at| *at += d);
+            wants(&mut own.needs);
+            own
+        }));
+    }
+    out
+}
+
+/// The list beside one answer for each thing, asked one after the other: the same lines with the same
+/// numbers in the same order, and the same that stops with each. Returns how many lines there are.
+fn one_by_one(design: &Design) -> usize {
+    let weights = Weights::new(design, &Default::default()).unwrap();
+    let mut all = Vec::new();
+    let mut down = vec![std::collections::HashSet::new(); design.things.len()];
+    for (at, thing) in design.things.iter().enumerate() {
+        let is_asked = !matches!(thing.is, Is::People(_)) && !design.is_off(at) && thing.folded.is_none();
+        let ask = Ask::new(design, std::slice::from_ref(&thing.key)).filter(|_| is_asked);
+        let with = |ask: &Ask| {
+            (0..design.things.len()).filter(|i| *i != at && ask.end(*i).is_finite()).collect::<Vec<_>>()
+        };
+        let up: std::collections::HashSet<usize> =
+            ask.as_ref().map(with).unwrap_or_default().into_iter().collect();
+        up.iter().for_each(|i| _ = down[*i].insert(at));
+        assert_eq!(weights.up(at), Some(&up), "with {}", thing.name);
+        let own = ask.map(|ask| ask.carries(design)).unwrap_or_default();
+        let count = [own.services, own.dark, own.lost, own.people as usize];
+        if count != [0; 4] {
+            let much = count[1].max(count[2]);
+            all.push((std::cmp::Reverse((own.services, much, own.people)), at, own));
+        }
+    }
+    all.sort_by_key(|(rank, at, _)| (*rank, *at));
+    let all: Vec<_> =
+        all.into_iter().map(|(_, thing, own)| nexmap_running::plan::Carries { thing, ..own }).collect();
+    assert_eq!(weights.all, all);
+    for (at, own) in down.iter().enumerate() {
+        assert_eq!(weights.down(at), Some(own), "without which {} stops", design.things[at].name);
+    }
+    all.len()
+}
+
+/// Large enough that it is worked out several at a time.
+#[test]
+fn the_list_is_one_answer_for_each_thing() {
+    let (mut dice, mut lines) = (Dice(seed()), 0);
+    for (name, has) in groups() {
+        for _ in 0..rounds(2) {
+            let many = 26 + dice.roll(16);
+            let plans = (0..many).map(|_| random(&mut dice, has)).collect();
+            let design = Design::new(&document(&together(plans, &mut dice)));
+            assert!(design.things.len() > 200, "{name}: {}", design.things.len());
+            lines += one_by_one(&design);
+        }
+    }
+    println!("{lines} lines");
+}
+
+/// Told to stop, it gives nothing at all, and never half a list.
+#[test]
+fn a_list_that_is_stopped_is_none() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let design = Design::new(&document(&large(400, true)));
+    let whole = Weights::new(&design, &Default::default()).unwrap();
+    for after in [0, 1, 7, 100, 399, 480] {
+        let asked = AtomicUsize::new(0);
+        let stop = || asked.fetch_add(1, Ordering::Relaxed) >= after;
+        assert!(Weights::until(&design, &stop).is_none_or(|w| w.all == whole.all), "after {after}");
+    }
+    assert!(Weights::until(&design, &|| true).is_none());
+}
+
 /// Where everything is in use and nothing runs out on the internet.
 #[test]
 fn what_stops_the_most_is_right() {
@@ -146,7 +244,6 @@ fn what_stops_the_most_is_right() {
 }
 
 #[test]
-#[ignore = "the internet and what is only planned are counted as devices that stop (dark in plan/ask.rs)"]
 fn what_stops_the_most_is_right_everywhere() {
     assert_eq!(all(&groups(), &|_| ()), 0);
 }

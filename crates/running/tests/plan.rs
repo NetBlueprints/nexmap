@@ -764,7 +764,7 @@ fn a_network_that_falls_apart_is_told_in_parts() {
     let ask = Ask::new(&design, &[key(&design, "middle")]).unwrap();
     assert_eq!(
         ask.sentence(&design),
-        "Nothing else stops, but the network falls into 2 parts that cannot reach each other: 4 and 3 devices."
+        "Nothing stops, but the network falls into 2 parts that cannot reach each other: 4 and 3 devices."
     );
     assert!(ask.cut.is_empty() && ask.offline.is_empty() && !ask.is_nothing(&design));
     let parts: Vec<Vec<&str>> =
@@ -792,7 +792,7 @@ fn parts_with_a_line_each_may_reach_each_other_over_the_internet() {
     let ask = Ask::new(&design, &[key(&design, "middle")]).unwrap();
     assert_eq!(
         ask.sentence(&design),
-        "Nothing else stops, but the network falls into 2 parts that cannot reach each other, unless over the internet: 2 and 2 devices."
+        "Nothing stops, but the network falls into 2 parts that cannot reach each other, unless over the internet: 2 and 2 devices."
     );
 }
 
@@ -804,9 +804,77 @@ fn a_router_without_a_line_says_that_the_internet_is_not_drawn() {
     let said = |name: &str| Ask::new(&design, &[key(&design, name)]).unwrap().sentence(&design);
     assert_eq!(
         said("r"),
-        "Nothing stops, but 3 devices lose the way out of the network. No internet line is drawn, so it cannot be said who loses the internet."
+        "Nothing else stops. 3 devices no longer reach a router. No internet line is drawn, so what that means for the internet is not known."
+    );
+    assert_eq!(
+        Ask::new(&design, &[key(&design, "r")]).unwrap().carries(&design).words(),
+        "3 reach no router"
     );
     assert!(!said("a").contains("internet"), "{}", said("a"));
+}
+
+/// An internet gateway is the way there by itself, also where no line is drawn.
+#[test]
+fn behind_an_internet_gateway_it_is_known_who_loses_the_internet() {
+    let mut document = typed("r: router\ng: server\ns: switch\na: server\nb: server");
+    link(&mut document, &[("g", "r"), ("r", "s"), ("s", "a"), ("s", "b")]);
+    for kind in [DeviceType::InternetGateway, DeviceType::Modem] {
+        let id = document.devices.iter().find(|d| d.name == "g").unwrap().id.clone();
+        document.devices.update(id.as_str(), |d| d.device_type = kind);
+        let design = Design::new(&document);
+        let ask = Ask::new(&design, &[key(&design, "r")]).unwrap();
+        assert_eq!(ask.sentence(&design), "Nothing stops, but 3 devices lose the way out of the network.");
+    }
+}
+
+/// What runs on a cloud goes on when our line fails, and nobody here reaches it. The cloud is none of
+/// our devices.
+#[test]
+fn what_runs_on_a_cloud_goes_on_out_of_reach() {
+    let mut document = typed("Internet\nr: router\nc: cloud\n  Mail: service\na: server");
+    for cloud in ["Internet", "r"] {
+        link(&mut document, &[("Internet", "r"), (cloud, "c"), ("r", "a")]);
+        let design = Design::new(&document);
+        let ask = Ask::new(&design, &[key(&design, "Internet")]).unwrap();
+        assert_eq!(ask.sentence(&design), "Nothing stops, but 2 devices are without internet.");
+        assert_eq!(ask.notes(&design), ["Mail runs, but nobody here reaches it."]);
+    }
+}
+
+/// Where the network falls apart, that tells who has lost whom, also when it was the only router.
+#[test]
+fn a_router_in_the_middle_is_told_by_the_parts_alone() {
+    let mut document = typed("r: router\ns: switch\na: server\nt: switch\nb: server");
+    link(&mut document, &[("r", "s"), ("s", "a"), ("r", "t"), ("t", "b")]);
+    let design = Design::new(&document);
+    let ask = Ask::new(&design, &[key(&design, "r")]).unwrap();
+    assert_eq!(
+        ask.sentence(&design),
+        "Nothing stops, but the network falls into 2 parts that cannot reach each other: 2 and 2 devices. No internet line is drawn, so who loses the internet cannot be said."
+    );
+}
+
+/// What is only planned may stop with something, and is told apart. It is never newly affected.
+#[test]
+fn what_is_only_planned_is_never_told_as_newly_affected() {
+    let mut document =
+        typed("s: switch\na: server\n  Web: service, needs Files\nb: server\nn: nas\n  Files: service");
+    link(&mut document, &[("s", "a"), ("s", "b"), ("s", "n")]);
+    let set = |document: &mut Document, name: &str| {
+        let mut device = document.devices.iter().find(|d| d.name == name).unwrap().clone();
+        device.status = Some(Lifecycle::Planned);
+        document.devices.insert(device);
+    };
+    ["a", "b"].iter().for_each(|name| set(&mut document, name));
+    let design = Design::new(&document);
+    for stops in ["s", "n"] {
+        let ask = Ask::new(&design, &[key(&design, stops)]).unwrap();
+        let is_planned = |i: &usize| ["a", "b", "Web"].contains(&&*design.things[*i].name);
+        let told = [&ask.cut, &ask.offline, &ask.strays].into_iter().flatten().filter(|i| is_planned(i));
+        assert_eq!((told.count(), ask.dark(&design)), (0, 0), "{stops}: {}", ask.sentence(&design));
+        // Files stops with the machine that it is on, and the planned service is not counted.
+        assert_eq!(ask.count(&design).0, usize::from(stops == "n"), "{}", ask.sentence(&design));
+    }
 }
 
 #[test]
@@ -822,4 +890,319 @@ fn a_service_without_a_place_is_no_reason_to_doubt_everything() {
         said(&document),
         "Nothing else stops, as far as is written down. One service has no place, so nothing can be said about it."
     );
+}
+
+/// Gives every device and service of a design one status.
+fn all_of_it(document: &Document, status: Lifecycle) -> Document {
+    let mut out = document.clone();
+    for id in document.devices.ids() {
+        out.devices.update(id.as_str(), |d| d.status = Some(status.clone()));
+    }
+    for id in document.services.ids() {
+        out.services.update(id.as_str(), |s| s.status = Some(status.clone()));
+    }
+    out
+}
+
+/// All that anybody is told of what stops with each thing, and of what carries the most.
+fn told(document: &Document) -> Vec<String> {
+    let design = Design::new(document);
+    let ask = |i: usize| Ask::new(&design, &[design.things[i].key.clone()]);
+    let mut out: Vec<String> = Vec::new();
+    for ask in (0..design.things.len()).filter_map(ask) {
+        out.push(ask.sentence(&design));
+        out.extend(ask.notes(&design));
+        out.extend(ask.timing(&design));
+        out.extend(advice(&design, &ask));
+        out.extend(ask.moments(&design).iter().map(|m| format!("{m:?}")));
+        out.push(format!("{:?}", ask.back(&design)));
+    }
+    out.push(format!("{:?}", Weights::new(&design, &Arc::default()).unwrap().all));
+    out
+}
+
+/// A design that is planned as a whole is asked about as it will be, and says so once. With one
+/// device in use the rest is only planned.
+#[test]
+fn what_is_planned_as_a_whole_is_answered_as_it_will_be() {
+    for document in [examples::home(), examples::office(), samples::home()] {
+        let used = all_of_it(&document, Lifecycle::Active);
+        let mut planned = all_of_it(&document, Lifecycle::Planned);
+        assert_eq!(told(&used), told(&planned));
+        let words = Design::new(&planned).planned_words();
+        assert_eq!(
+            words.as_deref(),
+            Some("No device here is in use yet. This is how it will be once all that is planned is built.")
+        );
+        assert_eq!(Design::new(&used).planned_words(), None);
+        // The provider's line is none of ours, whether it is there or not.
+        let lines: Vec<Id> = planned
+            .devices
+            .iter()
+            .filter(|d| matches!(d.device_type, DeviceType::Isp | DeviceType::Cloud))
+            .map(|d| d.id.clone())
+            .collect();
+        for id in &lines {
+            planned.devices.update(id.as_str(), |d| d.status = None);
+        }
+        assert_eq!(told(&used), told(&planned));
+        assert_eq!(Design::new(&planned).planned_words(), words);
+        let is_switch = |d: &&Device| d.device_type == DeviceType::Switch;
+        let ours = planned.devices.iter().find(is_switch).unwrap().id.clone();
+        planned.devices.update(ours.as_str(), |d| d.status = Some(Lifecycle::Active));
+        let some = Design::new(&planned).planned_words().unwrap();
+        assert!(some.ends_with(" planned devices are not counted."), "{some}");
+    }
+}
+
+/// One part of a design in use and the other planned: whatever shows or counts what stops takes the
+/// same devices and services, and no planned one is among them.
+#[test]
+fn what_is_only_planned_is_neither_drawn_as_stopped_nor_brought_back() {
+    use nexmap_running::tale::{Mishap, Tale};
+    let mut seen = 0;
+    for (n, document) in [examples::office(), examples::home(), samples::home()].iter().enumerate() {
+        for turn in 0..4 {
+            let mut document = document.clone();
+            for (i, id) in document.devices.ids().cloned().collect::<Vec<_>>().into_iter().enumerate() {
+                if (i + turn) % 4 > 1 {
+                    document.devices.update(id.as_str(), |d| d.status = Some(Lifecycle::Planned));
+                }
+            }
+            for (i, id) in document.services.ids().cloned().collect::<Vec<_>>().into_iter().enumerate() {
+                if (i + turn) % 5 == 0 {
+                    document.services.update(id.as_str(), |s| s.status = Some(Lifecycle::Planned));
+                }
+            }
+            let design = Design::new(&document);
+            let all = 0..design.things.len();
+            assert!(design.planned_words().is_some_and(|w| w.contains("not counted")), "{n} {turn}");
+            for at in all.clone() {
+                let ask = Ask::new(&design, &[design.things[at].key.clone()]).unwrap();
+                let what = format!("{n} {turn} {}: {}", design.things[at].name, ask.sentence(&design));
+                let is_drawn = |i: &usize| {
+                    !ask.is_broken(*i) && !design.is_off(*i) && ask.end_in_use(&design, *i).is_finite()
+                };
+                let drawn: Vec<usize> = all.clone().filter(is_drawn).collect();
+                assert!(drawn.iter().all(|i| !design.is_planned(*i)), "{what}");
+                let back = ask.back(&design);
+                assert!(back.iter().all(|i| is_drawn(i) || ask.is_broken(*i)), "{what}");
+                let machines = drawn.iter().filter(|i| matches!(design.things[**i].is, Is::Machine(_)));
+                assert_eq!(machines.count(), ask.dark(&design), "{what}");
+                let (now, later, _) = ask.count(&design);
+                let moments = ask.moments(&design);
+                let sum = |of: &dyn Fn(&Moment) -> usize| moments.iter().map(of).sum::<usize>();
+                assert_eq!(sum(&|m| m.services), now + later, "{what}");
+                assert_eq!(sum(&|m| m.machines), ask.dark(&design), "{what}");
+                seen += all.clone().filter(|i| ask.end(*i).is_finite() && design.is_planned(*i)).count();
+            }
+            // Rooms draws and tells by its own course.
+            let net = &design.net;
+            let calm = Tale::calm(net);
+            let nodes = (1..net.nodes.len()).filter(|n| net.rest.up[*n]).map(Mishap::Coffee);
+            for mishap in nodes.chain([Mishap::Outage]) {
+                let tale = Tale::happen(net, mishap, 0., &calm);
+                let stopped = tale.stopped(net, 1e6);
+                let planned =
+                    stopped.iter().filter(|(i, _)| design.thing_of(*i).is_some_and(|i| design.is_planned(i)));
+                assert_eq!(planned.count(), 0, "{n} {turn} Rooms {mishap:?}");
+            }
+        }
+    }
+    assert!(seen > 100, "{seen}");
+}
+
+/// Whoever has lost what they use reads only what was there, and a machine that is only planned is
+/// not where a service runs.
+#[test]
+fn nobody_misses_what_is_only_planned() {
+    let mut document = typed("s: switch\na: server\n  Old\n  New\nb: server\n  Third\nd: laptop");
+    let planned = |document: &mut Document, name: &str| {
+        let id = service(document, name);
+        document.services.update(id.as_str(), |s| s.status = Some(Lifecycle::Planned));
+    };
+    let one = |document: &Document, names: &[&str]| {
+        nexmap_model::Need::new(names.iter().map(|n| Target::service(service(document, n))))
+    };
+    let (all, both) = (one(&document, &["New", "Old"]), one(&document, &["Third", "Old"]));
+    sits(&mut document, "Kim", "d", vec![all]);
+    sits(&mut document, "Lee", "d", vec![both]);
+    let missed = |document: &Document, who: &str| {
+        let design = Design::new(document);
+        let ask = Ask::new(&design, &[key(&design, "a")]).unwrap();
+        let person = at(&design, who);
+        let names = ask.missed(&design, person).iter().map(|i| design.things[*i].name.to_string()).collect();
+        (ask.end(person).is_finite(), names)
+    };
+    let names = |all: &[&str]| all.iter().map(|n| (*n).to_owned()).collect::<Vec<String>>();
+    assert_eq!(missed(&document, "Kim"), (true, names(&["New", "Old"])));
+    planned(&mut document, "New");
+    assert_eq!(missed(&document, "Kim"), (true, names(&["Old"])));
+    // The other one that would do goes on, and is only planned.
+    planned(&mut document, "Third");
+    assert_eq!(missed(&document, "Lee"), (true, names(&["Old"])));
+
+    let id = service(&document, "Old");
+    let hosts = ["b", "a"].map(|n| Target::device(device(&document, n)));
+    document.services.update(id.as_str(), |s| s.runs_on = hosts.into());
+    let on = |document: &Document| {
+        let design = Design::new(document);
+        design.things[design.runs_on(at(&design, "Old"))].name.to_string()
+    };
+    assert_eq!(on(&document), "b");
+    let b = device(&document, "b");
+    document.devices.update(b.as_str(), |d| d.status = Some(Lifecycle::Planned));
+    assert_eq!(on(&document), "a");
+}
+
+/// Whether something goes on is no question while it is only planned, in the Plan and in Rooms. Where
+/// all of it is planned it is one again.
+#[test]
+fn what_is_only_planned_is_not_named_among_what_is_not_known() {
+    use nexmap_running::tale::{Mishap, Tale, words};
+    let mut document = typed("s: switch\na: server\n  Web\nn: nas\n  Files");
+    link(&mut document, &[("s", "a"), ("s", "n")]);
+    let web = service(&document, "Web");
+    let lost = Service::new("Lost");
+    let need = nexmap_model::Need::new(vec![Target::service(lost.id.clone())]);
+    document.services.update(web.as_str(), |s| s.needs = vec![need]);
+    document.services.insert(lost);
+    let said = |document: &Document| {
+        let design = Design::new(document);
+        let ask = Ask::new(&design, &[key(&design, "n")]).unwrap();
+        let net = &design.net;
+        let broken = net.of(&device(document, "n")).unwrap();
+        let tale = Tale::happen(net, Mishap::Coffee(broken), 0., &Tale::calm(net));
+        let which = ask.unsaid(&design).iter().flat_map(|u| u.which.clone()).collect::<Vec<_>>();
+        let names: Vec<String> = which.iter().map(|i| design.things[*i].name.to_string()).collect();
+        (names, ask.sentence(&design), words(net, &tale, 1e6).then)
+    };
+    let (names, plan, rooms) = said(&document);
+    assert!(names.contains(&"Web".into()), "{names:?} {plan} / {rooms}");
+    document.services.update(web.as_str(), |s| s.status = Some(Lifecycle::Planned));
+    let (names, plan, rooms) = said(&document);
+    assert!(!names.contains(&"Web".into()) && !plan.contains("Web") && !rooms.contains("Web"));
+    let all = all_of_it(&document, Lifecycle::Planned);
+    assert!(said(&all).0.contains(&"Web".into()), "{:?}", said(&all));
+}
+
+/// Health and Lifelines go by the same devices for what is planned: whether that is all of it, a
+/// part, or none.
+#[test]
+fn what_is_planned_is_said_of_the_same_devices_beside_health() {
+    use nexmap_running::net::{Planned, planned_in_health};
+    let mut seen = [0; 3];
+    for document in [examples::office(), examples::home(), samples::home(), samples::office()] {
+        let ids: Vec<Id> = document.devices.ids().cloned().collect();
+        for (every, other) in
+            [(1, None), (2, None), (3, None), (5, None), (3, Some(Lifecycle::Decommissioned)), (999, None)]
+        {
+            let mut document = document.clone();
+            for (i, id) in ids.iter().enumerate() {
+                let status = if i % every == 0 { Some(Lifecycle::Planned) } else { other.clone() };
+                document.devices.update(id.as_str(), |d| d.status = status);
+            }
+            // Everything is linked, so that Health counts all of it.
+            let mut linked = document.clone();
+            let is_own = |d: &&Device| !matches!(d.device_type, DeviceType::Isp | DeviceType::Cloud);
+            let own: Vec<&Id> = document.devices.iter().filter(is_own).map(|d| &d.id).collect();
+            for pair in own.windows(2) {
+                let layer = document.layers.at(0).unwrap().id.clone();
+                linked.links.insert(Link::new(pair[0].clone(), pair[1].clone(), layer));
+            }
+            let said = planned_in_health(&linked);
+            let words = match Design::new(&linked).net.planned {
+                Planned::Some(1) => Some("One planned device counts here".to_owned()),
+                Planned::Some(n) => Some(format!("{n} planned devices count here")),
+                _ => None,
+            };
+            seen[match Design::new(&linked).net.planned {
+                Planned::None => 0,
+                Planned::Some(_) => 1,
+                Planned::All => 2,
+            }] += 1;
+            assert_eq!(said.is_some(), words.is_some(), "{said:?} {words:?}");
+            assert!(said.unwrap_or_default().starts_with(&words.unwrap_or_default()));
+        }
+    }
+    assert!(seen[1] > 5 && seen[2] > 2, "{seen:?}");
+}
+
+/// What is said of one thing where the answer about another is open.
+fn why(document: &Document, asked: &str, about: &str) -> String {
+    let design = Design::new(document);
+    let ask = Ask::new(&design, &[key(&design, asked)]).unwrap();
+    let thing = at(&design, about);
+    let own = ask.unsaid(&design).into_iter().find(|u| u.which.contains(&thing));
+    own.map(|u| u.words).unwrap_or_default()
+}
+
+/// A service on a machine uses one on the access point. How the two are joined is not drawn.
+fn apart(links: &[(usize, usize)]) -> Document {
+    let mut document = Document::new("Apart");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    let kinds = [
+        (DeviceType::Router, "Router 1"),
+        (DeviceType::Router, "Router 2"),
+        (DeviceType::AccessPoint, "AP"),
+        (DeviceType::Server, "Server"),
+    ];
+    let ids: Vec<Id> = kinds
+        .into_iter()
+        .map(|(kind, name)| {
+            let own = Device { name: name.into(), ..Device::new(kind, 0., 0., layer.clone()) };
+            let id = own.id.clone();
+            document.devices.insert(own);
+            id
+        })
+        .collect();
+    for (a, b) in links {
+        document.links.insert(Link::new(ids[*a].clone(), ids[*b].clone(), layer.clone()));
+    }
+    let mut films = Service::new("Films");
+    films.runs_on = vec![Target::device(ids[3].clone())];
+    films.needs = vec![nexmap_model::Need::new([Target::device(ids[2].clone())])];
+    document.services.insert(films);
+    document
+}
+
+#[test]
+fn no_cable_is_said_only_of_what_has_none() {
+    // The access point has nothing, and then it has a router that is joined to nothing else.
+    assert_eq!(why(&apart(&[(0, 3)]), "Router 1", "Films"), "No cable is drawn to AP.");
+    let two = why(&apart(&[(0, 3), (0, 1)]), "Router 1", "Films");
+    assert_eq!(two, "No cable is drawn to AP.");
+    let document = apart(&[(0, 3), (1, 2)]);
+    let words = why(&document, "Router 1", "Films");
+    assert!(words.ends_with(" is not joined to the rest of the design."), "{words}");
+    // It leads to a device that can be joined, as before.
+    let design = Design::new(&document);
+    let ask = Ask::new(&design, &[key(&design, "Router 1")]).unwrap();
+    let place = design.things[ask.unsaid(&design)[0].at.unwrap()].key.clone();
+    assert!(matches!(place, Key::Device(_)));
+}
+
+#[test]
+fn what_is_joined_to_everything_lacks_only_the_way_out() {
+    let mut document = apart(&[(0, 1), (1, 2), (1, 3)]);
+    let id = service(&document, "Films");
+    document.services.update(id.as_str(), |s| s.needs = vec![nexmap_model::Need::new([Target::internet()])]);
+    let router = device(&document, "Router 1");
+    document.devices.update(router.as_str(), |d| d.device_type = DeviceType::Switch);
+    let other = device(&document, "Router 2");
+    document.devices.update(other.as_str(), |d| d.device_type = DeviceType::Switch);
+    assert_eq!(why(&document, "Router 1", "Films"), "How Server reaches the internet is not drawn.");
+}
+
+#[test]
+fn a_service_without_a_place_is_what_is_not_written_down() {
+    let mut document = apart(&[(0, 1), (0, 2), (0, 3)]);
+    let id = service(&document, "Films");
+    let mut under = Service::new("Containers");
+    under.kind = Some("docker".into());
+    let host = under.id.clone();
+    document.services.insert(under);
+    // The access point is joined to all there is. Where the containers run is what is open.
+    document.services.update(id.as_str(), |s| s.runs_on = vec![Target::service(host.clone())]);
+    assert_eq!(why(&document, "Router 1", "Films"), "Nobody has said where Containers runs.");
 }

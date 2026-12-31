@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use nexmap_running::{
     lasts::Lasts,
-    plan::{Ask, Carries, Is, Key, ask_each},
+    plan::{Ask, Carries, Is, Key, Standing, ask_each},
 };
 
 use super::read::Facts;
@@ -40,11 +40,14 @@ pub struct Wide {
     pub things: Vec<usize>,
     pub how: Carries,
     pub words: String,
+    /// Whether the design leaves open what else stops.
+    pub is_open: bool,
 }
 
 impl Wide {
     pub fn count_words(&self) -> String {
-        self.how.words()
+        // "0 stop" would say that nothing does.
+        if self.is_open && self.how.is_none() { "not known".into() } else { self.how.words() }
     }
 }
 
@@ -63,6 +66,12 @@ pub struct Tolls {
     pub missing: Option<String>,
     /// What has no power before anything stops.
     pub off: Option<String>,
+    /// That all of it is planned, or how much is and does not count.
+    pub planned: Option<String>,
+    /// What all of it takes for granted.
+    pub granted: Option<String>,
+    /// Whether the design leaves open what else stops with one thing or another.
+    is_open: bool,
     services: usize,
     devices: usize,
 }
@@ -72,7 +81,7 @@ impl Tolls {
     pub fn new(f: &Facts) -> Self {
         let design = &f.design;
         let gives = |thing: usize| matches!(design.things[thing].is, Is::Power(_) | Is::Strip(_));
-        let known: HashMap<usize, (Carries, Vec<usize>)> = {
+        let known: HashMap<usize, (Carries, Vec<usize>, bool)> = {
             // Also what runs nothing itself and is used by what does, such as a file server.
             let joins = design.net.joins();
             let leans = |thing: usize| {
@@ -88,7 +97,7 @@ impl Tolls {
             let count = |thing: usize, ask: &Ask| {
                 let gone = ask.cut.iter().chain(&ask.offline).chain(&ask.strays);
                 let gone = gone.filter_map(|t| f.at(design.things[*t].key.device()?));
-                (Carries { thing, ..ask.carries(design) }, gone.collect())
+                (Carries { thing, ..ask.carries(design) }, gone.collect(), !ask.open(design).0.is_empty())
             };
             let found = ask_each(design, &things, &crate::progress::stopper(), count);
             crate::progress::check();
@@ -99,19 +108,22 @@ impl Tolls {
             devices: f.gear.len(),
             missing: design.missing(),
             off: design.without_power(),
+            planned: design.planned_words(),
+            granted: design.granted_words(),
             most: (
                 known.values().map(|w| w.0.services).max().unwrap_or(0),
-                known.values().map(|w| w.0.dark.max(w.0.apart())).max().unwrap_or(0),
+                known.values().map(|w| w.0.dark.max(w.0.lost).max(w.1.len())).max().unwrap_or(0),
             ),
+            is_open: known.values().any(|w| w.2),
             ..Self::default()
         };
         let lines: HashSet<usize> = f.ways.iter().flat_map(|w| w.chain.clone()).collect();
         for (i, own) in f.gear.iter().enumerate() {
             let Some(thing) = own.thing.filter(|_| !lines.contains(&i)) else { continue };
-            let (how, mut gone) = known.get(&thing).cloned().unwrap_or_default();
+            let (how, mut gone, _) = known.get(&thing).cloned().unwrap_or_default();
             gone.sort_unstable();
             // What takes one thing with it says little. One of three is much, though.
-            let many = how.services > 1 || how.apart() > 1 || how.dark > 1;
+            let many = how.services > 1 || how.lost.max(gone.len()) > 1 || how.dark > 1;
             // Whatever a strip takes goes with the UPS that it is plugged into.
             let same = |up: &usize| {
                 known.get(up).is_some_and(|w| w.0.services >= how.services && w.0.dark >= how.dark)
@@ -145,6 +157,15 @@ impl Tolls {
         }
     }
 
+    /// The same as it is told: that nothing is known of is no all-clear.
+    pub fn alone_words(&self) -> Option<String> {
+        let words = self.alone()?;
+        Some(match words.strip_prefix("No ").filter(|_| self.is_open) {
+            Some(rest) => format!("As far as is known, no {rest}"),
+            None => words.into(),
+        })
+    }
+
     /// The share of the whole that several things at once take.
     pub fn share_of(&self, wide: &Wide) -> f64 {
         self.part(&wide.how)
@@ -156,7 +177,7 @@ impl Tolls {
         if how.services > 0 {
             part(how.services, self.services)
         } else {
-            part(how.dark.max(how.apart()), self.devices)
+            part(how.dark.max(how.lost), self.devices)
         }
     }
 
@@ -181,8 +202,13 @@ impl Tolls {
         if self.all.len() >= 5 {
             return;
         }
-        let made =
-            |name: String, things: Vec<usize>, how: Carries, words: String| Wide { name, things, how, words };
+        let made = |name: String, things: Vec<usize>, how: Carries, words: String| Wide {
+            name,
+            things,
+            how,
+            words,
+            is_open: false,
+        };
         let lost = |how: &Carries| how.services + how.lost;
         let pairs = f.pairs.iter().map(|p| (p, ask(&p.things)));
         if let Some((pair, how)) =
@@ -226,11 +252,12 @@ impl Tolls {
                     && (t.how.services, t.how.lost) == (how.services, how.lost)
                     && t.how.dark >= feed.dark
             };
-            if self.all.iter().any(said) {
+            if !feed.is_open && self.all.iter().any(said) {
                 continue;
             }
             let words = if lost(&how) == 0 { feed.fine.clone() } else { feed.bad.clone() };
-            self.wide.push(made(feed.name.clone(), feed.things.clone(), how, words));
+            let own = made(feed.name.clone(), feed.things.clone(), how, words);
+            self.wide.push(Wide { is_open: feed.is_open, ..own });
         }
     }
 }
@@ -266,7 +293,8 @@ fn words_of(f: &Facts, toll: &Toll) -> String {
     let Some(ask) = ask else { return dark };
     // Those that most others need are named first.
     let mut lost: Vec<usize> = (0..design.things.len())
-        .filter(|i| design.things[*i].is == Is::Service && !ask.is_broken(*i) && ask.end(*i).is_finite())
+        .filter(|i| design.things[*i].is == Is::Service && !ask.is_broken(*i))
+        .filter(|i| ask.end_in_use(design, *i).is_finite())
         .collect();
     lost.sort_by_key(|i| (std::cmp::Reverse(design.users(*i).len()), *i));
     let names: Vec<String> = lost.iter().map(|i| design.things[*i].name.to_string()).collect();
@@ -281,13 +309,21 @@ fn words_of(f: &Facts, toll: &Toll) -> String {
 pub fn cut_words(f: &Facts, battery: usize) -> String {
     let design = &f.design;
     let own = &f.batteries[battery];
+    // One that is only planned holds nothing yet. What goes on does so by another.
+    if f.gear[own.gear].thing.is_some_and(|t| design.is_planned(t)) {
+        return String::new();
+    }
     let Some(ask) = Ask::new(design, &[Key::Mains]) else { return String::new() };
     let name = |g: &usize| f.gear[*g].name.clone();
     let on: Vec<usize> = own
         .feeds
         .iter()
         .map(|(g, _)| *g)
-        .filter(|g| f.gear[*g].thing.is_some_and(|t| ask.end(t) > 0.))
+        // What is off as it is, or not there yet, does not go on.
+        .filter(|g| {
+            let is_on = |t| ask.end(t) > 0. && !design.is_off(t) && !design.is_planned(t);
+            f.gear[*g].thing.is_some_and(is_on)
+        })
         .collect();
     if on.is_empty() {
         return String::new();
@@ -303,19 +339,20 @@ pub fn cut_words(f: &Facts, battery: usize) -> String {
             at = *up;
         }
     }
-    let dark = |g: &usize| f.gear[*g].thing.is_some_and(|t| ask.end(t) <= 0.) && !on.contains(g);
+    let dark =
+        |g: &usize| f.gear[*g].thing.is_some_and(|t| ask.end_in_use(design, t) <= 0.) && !on.contains(g);
     let gone: Vec<usize> = through.into_iter().filter(dark).collect();
     // As everywhere else, by all that hangs on it.
     let said = f.gear[own.gear].thing.map(|t| (design.lasts(t), design.battery_words(t).1));
     let (lasts, why) = said.unwrap_or_default();
-    let lasts = match lasts {
+    let long = match lasts {
         Some(Lasts::For(m)) => format!(" for about {}", nexmap_running::lasts::long(m)),
         Some(Lasts::AtMost(m)) => format!(" for {} at most", nexmap_running::lasts::long(m)),
-        _ => String::new(),
+        _ => " for a while".into(),
     };
     let some = |all: &[usize]| list(&all.iter().map(name).collect::<Vec<_>>(), 4);
     let mut out =
-        format!("In a power cut {} {} on{lasts}", some(&on), if on.len() == 1 { "goes" } else { "go" });
+        format!("In a power cut {} {} on{long}", some(&on), if on.len() == 1 { "goes" } else { "go" });
     if gone.is_empty() {
         out += ".";
     } else {
@@ -330,8 +367,10 @@ pub fn cut_words(f: &Facts, battery: usize) -> String {
             out += &format!(" Then nobody reaches {}.", if on.len() == 1 { "it" } else { "them" });
         }
     }
-    if let Some(why) = why {
-        out += &format!(" {why}");
+    match (why, lasts) {
+        (Some(why), _) => out += &format!(" {why}"),
+        (None, Some(Lasts::For(_))) => {}
+        (None, _) => out += " How long is not known.",
     }
     out
 }
@@ -370,29 +409,26 @@ pub struct Stops {
     pub ask: Ask,
     /// What all that fails is called together, such as a rack or a feed.
     pub called: Option<String>,
-    /// What was off before.
-    off: HashSet<usize>,
+    /// How each thing is after it.
+    fates: Vec<Standing>,
 }
 
 impl Stops {
     /// `None` when none of it is there any more.
     pub fn new(f: &Facts, broken: &[Key]) -> Option<Self> {
         let design = &f.design;
-        let off = (0..design.things.len()).filter(|i| design.is_off(*i)).collect();
         let ask = Ask::new(design, broken)?;
-        Some(Self { ask, called: None, off })
+        let fates = (0..design.things.len()).map(|i| ask.fate(design, i)).collect();
+        Some(Self { ask, called: None, fates })
     }
 
     pub fn state(&self, thing: usize) -> State {
-        if self.ask.is_broken(thing) {
-            return State::Broken;
-        }
-        if self.off.contains(&thing) {
-            return State::Before;
-        }
-        match self.ask.end(thing) {
-            end if end <= self.ask.minute => State::Off,
-            end if end.is_finite() => State::Later(end),
+        match self.fates.get(thing).copied().unwrap_or(Standing::GoesOn) {
+            Standing::Asked => State::Broken,
+            Standing::Planned => State::On,
+            Standing::Before => State::Before,
+            Standing::Stops(end) if end <= self.ask.minute => State::Off,
+            Standing::Stops(end) => State::Later(end),
             _ if self.ask.is_open(thing) => State::Unknown,
             _ if [&self.ask.cut, &self.ask.offline].iter().any(|c| c.contains(&thing))
                 || self.ask.cut_at(thing).is_some_and(|t| t <= self.ask.minute) =>

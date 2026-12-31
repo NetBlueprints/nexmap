@@ -427,6 +427,7 @@ fn the_sample_has_ports_that_do_not_go_together_and_several_kinds_of_cable() {
     assert_eq!(tour::for_version("0.7.1").unwrap().key, "news-0.7.0");
     assert!(tour::for_version("0.7.2").is_none(), "it would show nothing of 0.7.2");
     assert!(tour::for_version("0.7.3").is_none(), "it would show nothing of 0.7.3");
+    assert!(tour::for_version("0.7.4").is_none(), "it would show nothing of 0.7.4");
     assert_eq!(tour::for_version("0.8.0").unwrap().key, "news-0.8.0");
     assert_eq!(tour::for_version("0.9.0").unwrap().key, "news-0.9.0");
 }

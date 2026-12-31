@@ -138,11 +138,13 @@
     things.forEach(function (n) { n.classList.toggle(name, on ? on(n) : false); });
   }
   function answer(id) { return sheet.querySelector('#answers [data-of="' + Number(id) + '"]'); }
+  var rests = sheet && sheet.querySelector('#answers [data-planned]');
+  var not_counted = rests ? ' ' + rests.getAttribute('data-planned') : '';
   // What there was no room for is not said to take nothing with it.
   function plain(id) {
     var rest = sheet.querySelector('#answers [data-unasked]');
     var open = rest && rest.getAttribute('data-unasked').split(' ').indexOf(id) >= 0;
-    return open ? '. This page does not say what stops without it. Ask in NexMap.' : '. Nothing else stops without it, as far as is written down.';
+    return open ? '. This page does not say what stops without it. Ask in NexMap.' : '. Nothing else stops without it, as far as is written down.' + not_counted;
   }
   function calm() {
     ['off', 'cut', 'gone'].forEach(function (name) { each(name); });

@@ -17,6 +17,7 @@ use nexmap_engine::{
 use nexmap_model::{Device, DeviceType, Document, Id, Lifecycle, PortRef, Rack, Subnet};
 use nexmap_plan::{
     colour::parse_vlan_list,
+    places::Located,
     sites::{self, Level},
 };
 use nexmap_rack::{
@@ -29,6 +30,7 @@ use nexmap_rack::{
     schedules::Scope,
     trace::Wiring,
 };
+use nexmap_running::net::Planned;
 
 use crate::{
     Stamp,
@@ -330,12 +332,17 @@ fn health(document: &Document, points: &[nexmap_engine::health::SinglePoint]) ->
                 vec![
                     device.map_or_else(|| p.device.to_string(), |d| display_name(d).to_owned()),
                     device.map_or("", |d| kind_label(d)).to_owned(),
-                    p.isolates.to_string(),
+                    match p.theirs {
+                        0 => p.isolates.to_string(),
+                        n => format!("{}, and {n} more at a provider", p.isolates),
+                    },
                 ]
             })
             .collect();
         section.table = Table::new(&["Device", "Type", "Devices cut off"], rows);
     }
+    section.bullets.extend(health.granted);
+    section.bullets.extend(nexmap_running::net::planned_in_health(document));
     Some(section)
 }
 
@@ -345,7 +352,8 @@ fn inventory(document: &Document) -> Option<Section> {
     if document.devices.is_empty() {
         return None;
     }
-    let place = |d: &Device| filled(d.location.as_deref()).unwrap_or_default().to_owned();
+    let located = Located::of(document);
+    let place = |d: &Device| located.say(d).to_owned();
     let mut groups: BTreeMap<String, Vec<&Device>> = BTreeMap::new();
     document.devices.iter().for_each(|d| groups.entry(place(d)).or_default().push(d));
     let table = |devices: &mut Vec<&Device>| {
@@ -359,7 +367,7 @@ fn inventory(document: &Document) -> Option<Section> {
                     own(&d.vendor),
                     own(&d.model),
                     own(&d.role),
-                    own(&d.location),
+                    place(d),
                     own(&d.management_ip),
                     d.status.as_ref().map_or("active", |s| s.as_str()).to_owned(),
                     own(&d.serial),
@@ -492,7 +500,11 @@ fn running(document: &Document) -> Option<Section> {
             ..Section::new("After a power cut")
         });
     }
-    let (mut heavy, more) = services::heaviest(document, 10);
+    let (mut heavy, more, planned, granted) = services::heaviest(document, 10);
+    // Where nothing in use hangs on anything, that is said if something planned would.
+    if let (true, Planned::Some(_), Some(words)) = (heavy.is_empty(), planned, planned.words()) {
+        section.sections.push(Section { intro: words, ..Section::new("What stops the most") });
+    }
     if !heavy.is_empty() {
         let intro =
             "What takes the most others with it when it stops, by services, then devices, then people.";
@@ -501,6 +513,8 @@ fn running(document: &Document) -> Option<Section> {
             1 => format!("{intro} One more takes others with it."),
             n => format!("{intro} {n} more take others with them."),
         };
+        let beside = planned.words().into_iter().chain(granted);
+        let intro = beside.fold(intro, |intro, words| format!("{intro} {words}"));
         let mut titles = vec![
             "If this stops",
             "Services that stop too",

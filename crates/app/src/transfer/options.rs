@@ -149,21 +149,22 @@ impl ExportWindow {
                 );
             out.push(field("Addresses", own, cx).into_any_element());
         }
-        if !self.secrets.is_empty() {
-            let choose = Self::pick(cx, |c, keep: bool| c.leave_secrets = Some(!keep));
-            let shown = if self.all_secrets { self.secrets.len() } else { SECRETS };
-            let more = self.secrets.len().saturating_sub(shown);
+        let secrets = self.secrets();
+        if !secrets.is_empty() {
+            let choose = Self::pick(cx, |c, keep: bool| c.keep_secrets = keep);
+            let shown = if self.all_secrets { secrets.len() } else { SECRETS };
+            let more = secrets.len().saturating_sub(shown);
             let own = div()
                 .debug_selector(|| "export-secrets".into())
                 .flex()
                 .flex_col()
                 .gap_1p5()
                 .child(if c.leaves_secrets() {
-                    remark(Tone::Info, left_out(self.secrets.len()), cx)
+                    remark(Tone::Info, left_out(secrets.len()), cx)
                 } else {
-                    remark(Tone::Warning, look_like(self.secrets.len()), cx)
+                    remark(Tone::Warning, look_like(secrets.len()), cx)
                 })
-                .children(self.secrets.iter().take(shown).map(|w| quiet(w.clone(), cx)))
+                .children(secrets.iter().take(shown).map(|w| quiet(w.clone(), cx)))
                 .when(more > 0, |el| {
                     el.child(
                         div().child(
@@ -277,6 +278,7 @@ impl ExportWindow {
                 out.push(quiet(self.lists_have_all(), cx).into_any_element());
             }
         }
+        out.extend(self.hidden_gear(cx));
         if kind == Kind::Plan {
             self.plan_options(&mut out, cx);
         }
@@ -402,7 +404,7 @@ impl ExportWindow {
                 );
                 out.push(
                     quiet(
-                        "They say what the gear is, which a vendor may need. They also say which faults it has.",
+                        "And what is built in, such as disks. A vendor may need them. They also say which faults your gear has.",
                         cx,
                     )
                     .into_any_element(),
@@ -466,13 +468,18 @@ impl ExportWindow {
                 )
         };
         // Said where it is typed, as it is typed.
-        let own = own.when(self.help_secret && !self.choices.leaves_secrets(), |el| {
-            let words = "This looks like it has a password in it. Whoever sees the sheet can read it.";
-            el.child(div().debug_selector(|| "export-help-secret".into()).w_full().child(remark(
-                Tone::Warning,
-                words,
-                cx,
-            )))
+        let own = own.when(self.help_secret, |el| {
+            let (tone, words) = if self.choices.leaves_secrets() {
+                (Tone::Info, "This looks like it has a password in it. That part is left out of the file.")
+            } else {
+                (
+                    Tone::Warning,
+                    "This looks like it has a password in it. Whoever sees the sheet can read it.",
+                )
+            };
+            el.child(
+                div().debug_selector(|| "export-help-secret".into()).w_full().child(remark(tone, words, cx)),
+            )
         });
         Some(field("If something goes wrong", own, cx).into_any_element())
     }
@@ -496,7 +503,9 @@ impl ExportWindow {
             return Some(switch.into_any_element());
         }
         let words = match self.choices.logo && !self.choices.labels {
-            true => "Names are off, so the diagram has no logo. The project file in the package keeps it.",
+            true => {
+                "Names are off, so the drawings have no logo. The documents and the project file in the package keep it."
+            }
             false => "The project file in the package keeps its logo.",
         };
         Some(div().flex().flex_col().gap_1().child(switch).child(quiet(words, cx)).into_any_element())
@@ -577,6 +586,27 @@ impl ExportWindow {
         })
     }
 
+    /// The Sheet and Lifelines go by what there is, and not by which layers are in view. Whoever has
+    /// hidden something from others has to know.
+    fn hidden_gear(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let is_copy = self.choices.kind == Kind::SafeCopy;
+        let count = match self.choices.kind {
+            Kind::SafeCopy => self.choices.hidden_in_copy(&self.design),
+            Kind::Sheet => self.hidden_gear[0],
+            Kind::Plan => self.hidden_gear[1],
+            _ => 0,
+        };
+        let words = match count {
+            0 => return None,
+            1 if is_copy => "1 device or zone on a hidden layer is in it too.".to_owned(),
+            n if is_copy => format!("{n} devices and zones on hidden layers are in it too."),
+            1 => "1 device on a hidden layer is in it too.".to_owned(),
+            n => format!("{n} devices on hidden layers are in it too."),
+        };
+        let own = div().debug_selector(|| "export-hidden-gear".into()).child(quiet(words, cx));
+        Some(field("Hidden layers", own, cx).into_any_element())
+    }
+
     fn render_reach(&self, cx: &Context<Self>) -> AnyElement {
         let kind = self.choices.kind;
         let racks_only = kind.reach() == Cut::Racks;
@@ -646,7 +676,7 @@ impl ExportWindow {
                 .flex_col()
                 .gap_1p5()
                 .child(eyebrow("Show", cx))
-                .child(toggle("names", "Names and labels", c.labels, cx, Self::pick(cx, |c, v| c.labels = v)))
+                .child(toggle("names", "Names and labels", c.labels, cx, Self::pick(cx, Choices::show_names)))
                 .children(self.click_option(cx))
                 .when(!c.labels, |el| el.children(self.written_stays().map(|words| quiet(words, cx))))
                 .children(self.address_option(cx))
@@ -679,12 +709,8 @@ impl ExportWindow {
         }
         let on = self.choices.names_on_click;
         let choose = Self::pick(cx, |c, v| c.names_on_click = v);
-        let choose = move |on, window: &mut Window, cx: &mut App| {
-            super::addresses::keep_names_on_click(on, cx);
-            choose(on, window, cx);
-        };
         let words = match on {
-            true => "The file holds the names: in the title, the details, the sheet and the search.",
+            true => "This file holds the names: in the title, the details, the sheet and the search.",
             false => "No name is in the file. A click says \u{201c}Switch 3\u{201d}.",
         };
         let switch = toggle("names-on-click", "Names when clicked", on, cx, choose);
@@ -702,7 +728,8 @@ impl ExportWindow {
             .then(|| format!("{} on the drawing {}.", all.join(" and "), if one { "stays" } else { "stay" }))
     }
 
-    /// The switch for addresses, where a device has one. What was chosen is remembered.
+    /// The switch for addresses, where a device has one. What was chosen is remembered, but not
+    /// what was without names.
     fn address_option(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let filled = |text: &Option<String>| text.as_ref().is_some_and(|t| !t.trim().is_empty());
         let page = self.choices.kind == Kind::Viewer;
@@ -719,18 +746,24 @@ impl ExportWindow {
             // They stand under the names, so without those there is no place for them.
             return Some(resting("addresses", name, cx).into_any_element());
         }
-        let choose = Self::pick(cx, |c, v| c.addresses = v);
+        let names = self.choices.labels;
+        let choose = Self::pick(cx, |c, v| {
+            *(if c.labels { &mut c.addresses } else { &mut c.bare_addresses }) = v;
+        });
         let choose = move |on, window: &mut Window, cx: &mut App| {
-            super::addresses::keep(on, cx);
+            if names {
+                super::addresses::keep(on, cx);
+            }
             choose(on, window, cx);
         };
-        let on = self.choices.addresses;
+        let on = self.choices.has_addresses();
         let switch = toggle("addresses", name, on, cx, choose);
         if !page {
             return Some(switch.into_any_element());
         }
         let words = match on {
-            true => "They are in the details and the search too.",
+            true if names => "They are in the details and the search too.",
+            true => "They are in the details and the search, in this file only.",
             false => {
                 "No address is in the file, not in the details or in texts either. One in an unusual spelling or in a picture stays, and so does a name such as nas.example."
             }
@@ -1030,7 +1063,7 @@ impl ExportWindow {
                     .child(toggle("keep-floor-pictures", "Their pictures too", c.keep_floor_pictures, cx, choose))
                     .when(c.keep_floor_pictures, |el| el.child(remark(
                         Tone::Warning,
-                        "What is written on a plan can be read, such as a name or an address. Only the part that a floor shows goes along.",
+                        "What you can see on a plan can be read, such as a name in its title. Look at the pictures beside this. What is covered, or outside the floor, is not in them.",
                         cx,
                     ))))
                     .when(c.keep_floor_pictures && !c.leave_out.is_empty(), |el| {
@@ -1137,7 +1170,7 @@ impl ExportWindow {
             Sealed::Unread(why) => remark(Tone::Bad, why.clone(), cx).into_any_element(),
         });
         if !matches!(c.sealed, Sealed::Protected(_)) && self.has_pages() {
-            let words = "Of the page under a floor, only the part that is shown goes along.";
+            let words = "Of the page under a floor, only the part that is shown goes along. What is covered or hidden on the page can be brought back from the project file.";
             out.push(quiet(words, cx).into_any_element());
         }
     }

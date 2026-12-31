@@ -42,7 +42,7 @@ To change a room, choose it. Drag a corner or a wall, click a wall twice for one
 
 A room may be drawn in two parts, also on two floors. They belong together.
 
-> If your devices came from a list with a column for the room, such as "Open office", these names are your rooms. Draw the room and choose the name, and all that the list has there belongs to it. **Put into it** then places the rest of them. Capitals and spaces make no difference.
+> If your devices came from a list with a column for the room, such as "Open office", these names are your rooms. Draw the room and choose the name, and all that the list has there belongs to it. **Put into it** then places the rest of them. Capitals and spaces make no difference. If the list says "Finch Lane, Ground floor, Reception" and the floor is in those places already, the new room is only called "Reception".
 
 ## Add a device
 

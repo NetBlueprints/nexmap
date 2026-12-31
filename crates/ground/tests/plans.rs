@@ -392,6 +392,43 @@ fn a_room_of_a_list_is_the_drawn_room_of_that_name() {
 }
 
 #[test]
+fn a_room_of_a_list_does_not_repeat_the_places_it_is_in() {
+    const WORDS: &str = "Finch Lane, Ground floor, Reception";
+    let (mut doc, plan) = listed();
+    let site = Location::new("Finch Lane", LocationKind::Site);
+    let floor =
+        Location { parent_id: Some(site.id.clone()), ..Location::new("Ground floor", LocationKind::Floor) };
+    doc.floor_plans.update(plan.as_str(), |p| p.location_id = Some(floor.id.clone()));
+    let floor_id = floor.id.clone();
+    doc.locations.insert(site);
+    doc.locations.insert(floor);
+    for id in ["desk-1", "desk-2"] {
+        doc.devices.update(id, |d| d.location = Some(WORDS.into()));
+    }
+    let places = doc.locations.len();
+    let room = outlines::new_room(&mut doc, &plan, WORDS).unwrap();
+    let outline = outlines::draw(&mut doc, &plan, &walls(500.), Some(&room)).unwrap();
+    placing::settle(&mut doc, &outline);
+    let made = doc.locations.get(room.as_str()).unwrap();
+    assert_eq!((made.name.as_str(), &made.parent_id), ("Reception", &Some(floor_id)));
+    // All whose words say the long name are in it, and the words stay.
+    for id in ["desk-1", "desk-2"] {
+        let desk = doc.devices.get(id).unwrap();
+        assert_eq!((desk.location_id.as_ref(), desk.location.as_deref()), (Some(&room), Some(WORDS)));
+    }
+    // What comes later with the same words belongs there too, and makes no second room.
+    doc.devices.update("spare", |d| d.location = Some(WORDS.into()));
+    assert!(placing::belongs(&doc, &dev("spare"), &room));
+    assert_eq!(outlines::new_room(&mut doc, &plan, WORDS).unwrap(), room);
+    assert_eq!(doc.locations.len(), places + 1);
+    // Nothing is cut that the places above do not carry.
+    for name in ["Ground floor", "Mill Road, Reception", "Copy room"] {
+        let id = outlines::new_room(&mut doc, &plan, name).unwrap();
+        assert_eq!(doc.locations.get(id.as_str()).unwrap().name, name);
+    }
+}
+
+#[test]
 fn what_comes_after_its_room_needs_no_question() {
     let (mut doc, plan) = listed();
     let room = outlines::new_room(&mut doc, &plan, "OPEN office").unwrap();

@@ -1,6 +1,6 @@
 {
   "title": "NexMap for the desktop",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "sections": [
     {
       "title": "Start",
@@ -99,6 +99,11 @@
           "file": "typing.md",
           "title": "Type in what there is",
           "summary": "Write down a whole network as a list, a line for each thing."
+        },
+        {
+          "file": "what-stops.md",
+          "title": "What stops if something fails",
+          "summary": "Ask what a failure stops, who notices, and read the three answers: it stops, it goes on, or it is not known."
         },
         {
           "file": "sheet.md",

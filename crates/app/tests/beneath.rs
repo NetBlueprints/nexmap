@@ -486,6 +486,14 @@ fn racks_with(
     cx: &mut TestAppContext,
     more: impl FnOnce(&mut Document),
 ) -> (Entity<RackDesigner>, &mut VisualTestContext) {
+    let (view, _, cx) = racks_and_session(cx, more);
+    (view, cx)
+}
+
+fn racks_and_session(
+    cx: &mut TestAppContext,
+    more: impl FnOnce(&mut Document),
+) -> (Entity<RackDesigner>, Entity<Session>, &mut VisualTestContext) {
     init(cx);
     let mut document = Document::new("Test");
     for (i, id) in ["r1", "r2", "r3"].into_iter().enumerate() {
@@ -496,11 +504,12 @@ fn racks_with(
     }
     more(&mut document);
     let session = cx.new(|_| Session::new(document));
-    let (view, cx) = cx.add_window_view(|window, cx| RackDesigner::new(session, window, cx));
+    let own = session.clone();
+    let (view, cx) = cx.add_window_view(|window, cx| RackDesigner::new(own, window, cx));
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.update(|window, cx| view.focus_handle(cx).focus(window, cx));
     settle(cx);
-    (view, cx)
+    (view, session, cx)
 }
 
 /// The bar of the feed test keeps to the drawing between the two panels, with its button in sight.
@@ -526,6 +535,43 @@ fn the_feed_test_keeps_between_the_panels(cx: &mut TestAppContext) {
         let (bar, button) =
             (cx.debug_bounds("rack-failure").unwrap(), cx.debug_bounds("rack-recover").unwrap());
         assert!(button.right() <= bar.right(), "{button:?} {bar:?}");
+    }
+}
+
+/// What the test of a feed counts and is not in use is said with the answer, flat and in 3D, and in the
+/// details of what is chosen. The longer line still leaves the button in sight.
+#[gpui_kit::test]
+fn the_feed_test_says_what_is_not_in_use(cx: &mut TestAppContext) {
+    use nexmap_model::Lifecycle::{Decommissioned, Planned};
+    for status in [None, Some(Planned), Some(Decommissioned)] {
+        let (view, session, cx) = racks_and_session(cx, |document| {
+            for (id, feed) in [("r1-12", nexmap_model::PowerFeed::A), ("r1-11", nexmap_model::PowerFeed::B)] {
+                document.devices.update(id, |d| {
+                    (d.device_type, d.look) = (DeviceType::Ups, Some("strip".into()));
+                    d.power_feed = Some(feed);
+                });
+            }
+            document.devices.update("r1-11", |d| d.status = status.clone());
+        });
+        session.update(cx, |s, cx| s.select(["r1-1".into()].into(), false, cx));
+        view.update(cx, |v, cx| v.fail_feed(Some(nexmap_rack::Feed::A), cx));
+        for _ in 0..2 {
+            settle(cx);
+            let said = view.read_with(cx, |v, _| v.feed_words()).unwrap();
+            let want = match status {
+                None => None,
+                Some(Planned) => Some(". 1 planned device counts here as if it were in use."),
+                Some(_) => Some(". 1 device that is out of use counts here as if it were in use."),
+            };
+            match want {
+                Some(want) => assert!(said.ends_with(want), "{said}"),
+                None => assert!(!said.contains("in use"), "{said}"),
+            }
+            assert_eq!(cx.debug_bounds("rack-not-in-use").is_some(), status.is_some());
+            let bar = cx.debug_bounds("rack-failure").unwrap();
+            assert!(cx.debug_bounds("rack-recover").unwrap().right() <= bar.right());
+            view.update(cx, |v, cx| v.show_in_3d(true, cx));
+        }
     }
 }
 

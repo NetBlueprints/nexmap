@@ -87,10 +87,10 @@ pub enum Pairs {
     Tight,
 }
 
-/// What is off before anything stops, under all that does.
-fn without_power(b: &mut Block, tolls: &Tolls) {
-    if let Some(off) = &tolls.off {
-        let high = b.lines((0., b.h + 14.), off, b.w, 3, BODY, None);
+/// What is off before anything stops and what is only planned, under all that stops.
+fn beside_it(b: &mut Block, tolls: &Tolls) {
+    for words in [&tolls.off, &tolls.planned, &tolls.granted].into_iter().flatten() {
+        let high = b.lines((0., b.h + 14.), words, b.w, 3, BODY, None);
         b.h += high + 6.;
     }
 }
@@ -101,6 +101,8 @@ struct Foot {
     count: String,
     share: f64,
     words: String,
+    /// Over how many lines the words go at most.
+    lines: usize,
     what: What,
 }
 
@@ -849,6 +851,7 @@ impl<'a> Lay<'a> {
             count: toll.count_words(),
             share: toll.share(tolls),
             words: toll.words.clone(),
+            lines: 2,
             what: What::Thing(toll.thing),
         });
         let mut shown: Vec<Foot> = single.collect();
@@ -859,6 +862,8 @@ impl<'a> Lay<'a> {
                 count: wide.count_words(),
                 share: tolls.share_of(wide),
                 words: wide.words.clone(),
+                // Why something is not known is at the end, and goes on it.
+                lines: if wide.is_open { 8 } else { 2 },
                 what,
             });
         }
@@ -870,11 +875,11 @@ impl<'a> Lay<'a> {
             let words = "Nothing here takes much else with it, as far as is written down.";
             b.text(0., 26., words, w, QUIET, None);
             b.h = 32.;
-            without_power(&mut b, tolls);
+            beside_it(&mut b, tolls);
             return b;
         }
-        if let Some(words) = tolls.alone() {
-            b.text(used + 10., 9., words, w - used - 10., BODY, None);
+        if let Some(words) = tolls.alone_words() {
+            b.text(used + 10., 9., &words, w - used - 10., BODY, None);
         }
         if let Some(why) = &tolls.missing
             && !tolls.all.is_empty()
@@ -886,6 +891,7 @@ impl<'a> Lay<'a> {
         }
         const APART: f64 = 14.;
         let cw = ((w + APART) / shown.len() as f64 - APART).min(420.);
+        let mut more = 0f64;
         for (n, foot) in shown.into_iter().enumerate() {
             let x = n as f64 * (cw + APART);
             let taken = CODE.width(&foot.count) + 8.;
@@ -895,12 +901,14 @@ impl<'a> Lay<'a> {
             if foot.share > 0. {
                 b.fill(rect(x, 31., (cw * foot.share).max(3.), 3.), 1.5, Tone::Bad, None);
             }
-            b.lines((x, 46.), &foot.words, cw, 2, QUIET, None);
+            let h = b.lines((x, 46.), &foot.words, cw, foot.lines, QUIET, None);
+            let own = (h - 2. * QUIET.step()).max(0.);
+            more = more.max(own);
             let words = format!("If {} stops: {}. {}", foot.name, foot.count, foot.words);
-            b.spots.push(Spot { at: rect(x, 14., cw, 46.), what: foot.what, asks: true, words });
+            b.spots.push(Spot { at: rect(x, 14., cw, 46. + own), what: foot.what, asks: true, words });
         }
-        b.h = 60.;
-        without_power(&mut b, tolls);
+        b.h = 60. + more;
+        beside_it(&mut b, tolls);
         b
     }
 
@@ -2395,8 +2403,11 @@ impl Lay<'_> {
         // What is where has its place under the backbone, as long as there is not too much of it.
         let columns = ((inner + 10.) / 260.).floor().max(1.) as usize;
         let list = 16. + (tiles.len().div_ceil(columns) as f64 * 100.).min((bottom - y) * 0.42);
-        let foot =
-            74. + if tolls.off.is_some() { 30. } else { 0. } + if tiles.is_empty() { 0. } else { list };
+        let foot = 74.
+            + if tolls.off.is_some() { 30. } else { 0. }
+            + if tolls.planned.is_some() { 20. } else { 0. }
+            + if tolls.granted.is_some() { 30. } else { 0. }
+            + if tiles.is_empty() { 0. } else { list };
         self.brief = true;
         let mut made = Vec::new();
         let base = self.groups.len();

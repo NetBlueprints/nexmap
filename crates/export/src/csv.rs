@@ -350,8 +350,13 @@ pub fn power_cords(document: &Document, scope: RackScope) -> Export {
     let rows = schedules::power_cord_rows(document, scope);
     let rows =
         rows.iter().map(|r| vec![r.rack.as_str(), &r.device, &r.units, &r.feed, &r.strip, &r.outlet, r.cord]);
+    // A list that is ordered by has to say itself what is not in it.
+    let left = schedules::strip_cords_words(schedules::strips_without_cord(document, scope));
+    let rows = rows.chain(left.iter().map(|words| vec!["", words, "", "", "", "", ""]));
     let text = table(&["rack", "device", "u", "feed", "strip", "outlet", "cord"], rows);
-    file(document, &suffix(document, scope, "power cords"), text)
+    let mut made = file(document, &suffix(document, scope, "power cords"), text);
+    made.notes.extend(left);
+    made
 }
 
 /// The load on every power strip and UPS, now and if the other feed fails.
@@ -428,6 +433,13 @@ fn parts_list(
         // A sum of some prices must not pass for the cost of everything.
         (p, q) => format!("Total ({p} of {q} units have a price)"),
     };
+    // Whoever orders by the file sees no window beside it.
+    let elsewhere = schedules::elsewhere_words(scope, list.elsewhere);
+    for words in elsewhere.iter().chain(&list.left_out) {
+        let mut said = vec![String::new(), words.clone()];
+        said.resize(titles.len(), String::new());
+        rows.push(said);
+    }
     let mut sum = vec![
         list.quantity.to_string(),
         total,

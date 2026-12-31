@@ -15,7 +15,7 @@ use nexmap_services::{Group, find};
 use super::ask::Unsaid;
 use crate::{
     lasts::{Lasts, SOMETIME},
-    net::{Doubt, Kind, Net, Status, Upset},
+    net::{Doubt, Kind, Net, Root, Status, Upset},
     scene::look_of,
     what_if::what_if,
 };
@@ -367,7 +367,7 @@ impl Design {
         m.push(Making::plain(Key::Mains, Is::Power(None), "Wall sockets", 0), Some(0));
         // What a battery is there for is a power cut, so that is what it is asked about.
         let mut cut = Upset { broken: [0].into(), ..Upset::default() };
-        let (_, loads) = net.course(&mut cut);
+        let (_, loads, _) = net.course(&mut cut);
         let end = what_if(&net, &Upset { broken: [0].into(), ..Upset::default() });
         let ends: HashMap<usize, f32> = end.batteries.iter().copied().collect();
         let lasts_of = |ups: usize| match (net.minutes_of(ups, loads[ups])?, ends.get(&ups)) {
@@ -656,6 +656,10 @@ impl Design {
                 if !seen.insert(lead.to) {
                     continue;
                 }
+                // What is only planned draws nothing yet, and neither does what would be behind it.
+                if self.net.status[lead.to] == Status::Planned {
+                    continue;
+                }
                 next.push(lead.to);
                 if matches!(self.net.nodes[lead.to].kind, Kind::Gear { watts: None, .. }) {
                     out.extend(self.thing_of(lead.to));
@@ -671,11 +675,36 @@ impl Design {
         self.node(thing).is_some_and(|n| self.net.status[n] == Status::Planned)
     }
 
+    /// What to say where all of it is only planned, or some of it, and is not counted.
+    pub fn planned_words(&self) -> Option<String> {
+        self.net.planned.words()
+    }
+
+    /// What every number about it takes for granted, to be said once beside a list of them.
+    pub fn granted_words(&self) -> Option<String> {
+        let all = self.net.granted().words(&self.net);
+        (!all.is_empty()).then(|| all.join(" "))
+    }
+
+    /// Whether any link or cable goes to it, joined to the rest or not.
+    fn has_cable(&self, node: usize) -> bool {
+        let (Some(document), Some(own)) = (&self.document, &self.net.nodes[node].device) else {
+            return false;
+        };
+        document.links.iter().any(|l| l.source_id == *own || l.target_id == *own)
+            || document.rack_cables.iter().any(|c| c.a_end.device_id == *own || c.b_end.device_id == *own)
+    }
+
     /// What is not written down, and where to do that.
     pub(super) fn unsaid(&self, doubt: Doubt, thing: usize) -> Unsaid {
         let name = |n: usize| self.net.nodes.get(n).map_or("", |n| n.name.trim());
         let (words, at) = match doubt {
-            Doubt::Cable(n) => (format!("No cable is drawn to {}.", name(n)), n),
+            Doubt::Cable(n) if !self.has_cable(n) => (format!("No cable is drawn to {}.", name(n)), n),
+            Doubt::Cable(n) if self.net.is_apart(n) => {
+                (format!("{} is not joined to the rest of the design.", name(n)), n)
+            }
+            Doubt::Cable(n) => (format!("How {} reaches the internet is not drawn.", name(n)), n),
+            Doubt::Other(n) => (format!("Something that {} hangs on is not written down.", name(n)), n),
             Doubt::Place(n) => (format!("Nobody has said where {} runs.", name(n)), n),
             Doubt::Drawn(a, b) => {
                 (format!("{} and {} are drawn as joined, but not cabled in the racks.", name(a), name(b)), a)
@@ -688,9 +717,10 @@ impl Design {
         Unsaid { words, doubt, at: self.thing_of(at), which: vec![thing] }
     }
 
-    /// Whether it is itself without power, and not what runs on something without.
+    /// Whether it is itself without power, and not what runs on something without. What is only
+    /// planned needs none yet.
     pub fn is_dark(&self, thing: usize) -> bool {
-        self.node(thing).is_some_and(|n| self.net.dark.contains(&n))
+        self.node(thing).is_some_and(|n| self.net.dark.contains(&n)) && !self.is_planned(thing)
     }
 
     /// Why a thing is off before anything happens, as a sentence about it.
@@ -701,7 +731,7 @@ impl Design {
         if self.node(thing).is_some_and(|n| self.net.status[n] == Status::Out) {
             return Some("It is out of use.".into());
         }
-        if self.is_dark(thing) {
+        if self.node(thing).is_some_and(|n| self.net.dark.contains(&n)) {
             return Some("It has no power, because no outlet is left for it in its rack.".into());
         }
         // Back to where it begins.
@@ -731,7 +761,7 @@ impl Design {
             [a, b] => (format!("{a} and {b} have"), "them in their"),
             [a, b, more @ ..] => (format!("{a}, {b} and {} more have", more.len()), "them in their"),
         };
-        let off = |i: &usize| self.things[*i].is == Is::Service && self.is_off(*i);
+        let off = |i: &usize| self.things[*i].is == Is::Service && self.is_off(*i) && !self.is_planned(*i);
         let services = match (0..self.things.len()).filter(off).count() {
             0 => String::new(),
             1 => " One service does not run because of that.".into(),
@@ -765,6 +795,22 @@ impl Design {
 
     pub fn machine(&self, thing: usize) -> usize {
         self.above(thing).last().copied().unwrap_or(thing)
+    }
+
+    /// The machine that it runs on as things are. What may run on several is drawn on the first of
+    /// them, which can be one that is only planned. The thing itself where it is on none of ours.
+    pub fn runs_on(&self, thing: usize) -> usize {
+        let drawn = self.machine(thing);
+        if !self.is_planned(drawn) || self.is_planned(thing) {
+            return drawn;
+        }
+        let places = self.node(thing).and_then(|n| self.net.rest.places.get(n));
+        let now = places.into_iter().flatten().find_map(|place| match place {
+            Root::Device(node) => self.thing_of(*node),
+            Root::Outside => self.at(&Key::Internet),
+            Root::Unknown | Root::Somewhere => None,
+        });
+        now.unwrap_or(thing)
     }
 
     /// Who needs a thing. Those that need one of several count too.

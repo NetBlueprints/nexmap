@@ -16,8 +16,8 @@ use nexmap_model::{
 };
 use nexmap_running::{
     lasts::SOMETIME,
-    net::Doubt,
-    plan::{self, Ask, Carries, Is, Key, Need, advice},
+    net::{Doubt, Planned},
+    plan::{self, Ask, Carries, Is, Key, Need, Way, advice},
 };
 use nexmap_services::{Group, find};
 
@@ -1857,11 +1857,15 @@ impl Plan {
             })
             .collect();
         let open = self.is_open("unsaid");
-        let title = format!("Not known, {}", ask.unknown.len() + ask.perhaps.len());
+        let (stop, cut) = ask.open(&self.design);
+        let title = format!("Not known, {}", stop.len() + cut.len());
         Some(self.section("unsaid", title, cx).when(open, |el| {
-            el.child(Self::quiet("They may stop or go on. Something about them is not written down.", cx))
-                .children(rows)
-                .children(more)
+            el.child(Self::quiet(
+                "They may stop, be cut off or go on. Something about them is not written down.",
+                cx,
+            ))
+            .children(rows)
+            .children(more)
         }))
     }
 
@@ -1898,7 +1902,9 @@ impl Plan {
         let more = self.rest(name, all.len() - shown, cx);
         let open = self.is_open(name);
         Some(self.section(name, format!("{title}, {}", all.len()), cx).gap_0p5().when(open, |el| {
-            el.child(div().pb_1().child(Self::quiet(words, cx))).children(rows).children(more)
+            el.when(!words.is_empty(), |el| el.child(div().pb_1().child(Self::quiet(words, cx))))
+                .children(rows)
+                .children(more)
         }))
     }
 
@@ -1914,7 +1920,9 @@ impl Plan {
                 true => format!("Network {}, part {part}", net + 1),
                 false => format!("Part {part}"),
             };
-            let words = "They reach each other, and none of the other parts.";
+            // Said once for all of them.
+            let first = out.is_empty().then_some("They reach each other, and none of the other parts.");
+            let words = first.unwrap_or_default();
             out.extend(self.few((name, &title), words, (own, 3), window, cx));
         }
         if let Some(last) = out.pop() {
@@ -2213,7 +2221,9 @@ impl Plan {
             .border_b_1()
             .border_color(border)
             .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(name))
-            .child(div().text_sm().text_color(muted).child(words));
+            .child(div().text_sm().text_color(muted).child(words))
+            .children(self.design.planned_words().map(|words| Self::quiet(words, cx).pt_1()))
+            .children(self.design.granted_words().map(|words| Self::quiet(words, cx).pt_1()));
         let heavy: Vec<Carries> = self
             .weights
             .all
@@ -2445,7 +2455,11 @@ impl Plan {
             .child(div().flex_1().text_sm().child(if ask.less.is_empty() {
                 "Goes on".to_owned()
             } else {
-                let less = ask.less.iter().filter(|i| things[**i].is == Is::Service).count();
+                let less = ask
+                    .less
+                    .iter()
+                    .filter(|i| things[**i].is == Is::Service && !design.is_planned(**i))
+                    .count();
                 if less > 0 { format!("Goes on, {less} with less") } else { "Goes on".into() }
             }))
             .child(div().font_family(MONO).text_xs().child(count(on, "service", "services")));
@@ -2487,7 +2501,8 @@ impl Plan {
                 let lost = match missed.as_slice() {
                     _ if before => "Could not go on before that either.".to_owned(),
                     [] if ask.cut_at(*i).is_some() => {
-                        if ask.cut.is_empty() { "Is without internet." } else { "Is cut off." }.to_owned()
+                        let is_offline = ask.cut.is_empty() && !ask.offline.is_empty();
+                        if is_offline { "Is without internet." } else { "Is cut off." }.to_owned()
                     }
                     [] => "Cannot go on.".to_owned(),
                     [one] => format!("Without {one}."),
@@ -2528,7 +2543,7 @@ impl Plan {
             .take(shown)
             .enumerate()
             .map(|(n, i)| {
-                let on = design.machine(*i);
+                let on = design.runs_on(*i);
                 let aside =
                     if on == *i { things[*i].address.to_string() } else { things[on].name.to_string() };
                 div()
@@ -2554,23 +2569,50 @@ impl Plan {
         );
         let offline = self.lost(
             ("offline", "Without internet"),
-            "They run and still reach each other. The internet is gone for them.",
+            // Where the network is in parts, or may be, they do not all reach each other.
+            match ask.falls.is_none() {
+                true => "They run and still reach each other. The internet is gone for them.",
+                false => "They run, and the internet is gone for them.",
+            },
             &ask.offline,
             window,
             cx,
         );
-        let (title, words) = if ask.is_way_out {
-            (
-                "Lose the way out",
-                "They run and still reach each other. The way out of the network is gone for them.",
-            )
-        } else {
-            ("Lose the rest of the network", "They run, and most of the others are out of reach for them.")
-        };
-        let strays = self.lost(("strays", title), words, ask.told_strays(), window, cx);
+        let mut strays = Vec::new();
+        for (way, all) in ask.strays_by_way() {
+            let (name, title, words) = match way {
+                Some(Way::Out) => (
+                    "strays-out",
+                    "Lose the way out",
+                    "They run, and the way out of the network is gone for them.",
+                ),
+                Some(Way::Router) => {
+                    ("strays-router", "Reach no router", "They run, and no router is in reach for them.")
+                }
+                Some(Way::Firewall) => (
+                    "strays-firewall",
+                    "Reach no firewall",
+                    "They run, and no firewall is in reach for them.",
+                ),
+                Some(Way::LoadBalancer) => (
+                    "strays-balancer",
+                    "Reach no load balancer",
+                    "They run, and no load balancer is in reach for them.",
+                ),
+                None => (
+                    "strays",
+                    "Lose the rest of the network",
+                    "They run, and most of the others are out of reach for them.",
+                ),
+            };
+            strays.extend(self.lost((name, title), words, &all, window, cx));
+        }
         let parts = self.parts(ask, window, cx);
         let unsaid = self.unsaid(ask, window, cx);
-        let notes = ask.notes(&design);
+        let mut notes = ask.notes(&design);
+        if design.net.planned == Planned::All {
+            notes.extend(design.planned_words());
+        }
         let said = ask.sentence(&design);
         let who = match noticing {
             _ if people.is_empty() => "Nobody in this design uses anything yet.".to_owned(),

@@ -64,7 +64,7 @@ impl Open {
 }
 
 /// How one world goes, as far as the parts are concerned.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Course {
     /// Every moment at which something is in parts: which one it is, the minute, and the networks.
     pub moments: Vec<(usize, f32, Vec<Fallen>)>,

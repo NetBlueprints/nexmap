@@ -8,6 +8,7 @@ use nexmap_engine::{
     fit::{
         Module,
         cable::{Facts, Family},
+        connector,
     },
 };
 use nexmap_model::{Device, DeviceType, Document, Id, Interface, Link, PortRef, PowerFeed, Rack, RackCable};
@@ -16,11 +17,14 @@ use crate::{
     Fleet,
     areas::area_of,
     cabling::Lanes,
-    gear::{Feed, feed_of_source, figure, is_pdu, is_rack_ups, positive},
+    gear::{Feed, feed_of_source, figure, is_pdu, is_rack_ups, is_transfer_switch, positive},
     joining::{CableStock, facts, feed_of, planned_cords, small_parts},
     ordering,
     placement::Slot,
-    power::{BOTH_FEEDS, Load, LoadState, Plug, PowerCord, RackPower, StripLoad, kilowatts, leads},
+    power::{
+        BOTH_FEEDS, Load, LoadState, NotInUse, Plug, PowerCord, RackPower, StripLoad, is_outlet, kilowatts,
+        leads,
+    },
     trace::{Wiring, compare_with_diagram},
 };
 
@@ -400,6 +404,16 @@ fn status(load: &Load, verb: &str) -> String {
     }
 }
 
+/// What to say beside the loads when a feed fails: how much of what they count is not in use.
+pub fn power_not_in_use(document: &Document, scope: Scope) -> Option<String> {
+    let (fleet, leads) = (Fleet::new(document), leads(document));
+    let mut all = NotInUse::default();
+    for rack in scope.racks(&fleet) {
+        all.join(&RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads).not_in_use);
+    }
+    all.words()
+}
+
 /// Every strip, feed A first, then the rated UPS units on each feed, with their
 /// load now and if the other feed fails.
 pub fn power_source_rows(document: &Document, scope: Scope) -> Vec<PowerSourceRow> {
@@ -510,6 +524,8 @@ pub struct Materials {
     pub elsewhere: usize,
     /// Links on the diagram without a cable behind them, which nothing here counts.
     pub uncabled: usize,
+    /// Power strips whose own cord nobody has drawn, see [`strips_without_cord`].
+    pub loose_strips: usize,
 }
 
 impl Materials {
@@ -519,23 +535,67 @@ impl Materials {
 
     /// What is not in the list and has to be said beside it.
     pub fn left_out(&self, scope: Scope) -> Vec<String> {
-        in_words(scope, self.elsewhere, self.uncabled)
+        elsewhere_words(scope, self.elsewhere).into_iter().chain(self.not_counted()).collect()
+    }
+
+    /// What has to be bought or drawn and is not in the list.
+    pub fn not_counted(&self) -> Vec<String> {
+        not_counted(self.uncabled, self.loose_strips)
     }
 }
 
-fn in_words(scope: Scope, elsewhere: usize, uncabled: usize) -> Vec<String> {
+/// What a list says of the things that stand outside what it covers.
+pub fn elsewhere_words(scope: Scope, elsewhere: usize) -> Option<String> {
     let place = if matches!(scope, Scope::Rack(_)) { "this rack" } else { "this room" };
-    let elsewhere = match elsewhere {
+    match elsewhere {
         0 => None,
         1 => Some(format!("1 thing outside {place} is not in this list.")),
         n => Some(format!("{n} things outside {place} are not in this list.")),
-    };
+    }
+}
+
+fn not_counted(uncabled: usize, loose_strips: usize) -> Vec<String> {
     let uncabled = match uncabled {
         0 => None,
         1 => Some("1 link on the diagram has no cable yet, and is not counted.".to_owned()),
         n => Some(format!("{n} links on the diagram have no cable yet, and are not counted.")),
     };
-    elsewhere.into_iter().chain(uncabled).collect()
+    uncabled.into_iter().chain(strip_cords_words(loose_strips)).collect()
+}
+
+/// The power strips that are in no other outlet as far as anybody has drawn. Whether that cord goes
+/// into a UPS or into the wall is known to nobody, and so it is not among the planned ones.
+pub fn strips_without_cord(document: &Document, scope: Scope) -> usize {
+    let is_strip = |d: &&Device| is_pdu(d) && !is_transfer_switch(d);
+    let is_here = |d: &&Device| {
+        matches!(scope, Scope::All) || d.rack_id.as_ref().is_some_and(|r| scope.covers(document, r))
+    };
+    let fed: HashSet<&Id> = document
+        .rack_cables
+        .iter()
+        .flat_map(|c| [&c.a_end, &c.b_end])
+        .filter(|end| {
+            let strip = document.devices.get(end.device_id.as_str()).filter(is_strip);
+            let port = strip.and_then(|d| Some((d, d.interface(end.iface_id.as_str())?)));
+            port.is_some_and(|(d, p)| connector(d, p).is_power() && !is_outlet(d, p))
+        })
+        .map(|end| &end.device_id)
+        .collect();
+    document.devices.iter().filter(is_strip).filter(is_here).filter(|d| !fed.contains(&d.id)).count()
+}
+
+/// What a list of cords or parts says of them.
+pub fn strip_cords_words(strips: usize) -> Option<String> {
+    match strips {
+        0 => None,
+        1 => Some(
+            "1 power strip needs a cord of its own, into a UPS or the wall. It is not drawn, and not counted here."
+                .to_owned(),
+        ),
+        n => Some(format!(
+            "{n} power strips need a cord of their own, into a UPS or the wall. They are not drawn, and not counted here."
+        )),
+    }
 }
 
 /// Links that somebody drew, that stand for a cable, and that have none.
@@ -557,10 +617,10 @@ fn left_over(document: &Document, scope: Scope) -> (usize, usize) {
     (outside.count(), uncabled(document, |device| scope.has(document, device)))
 }
 
-/// The same for a list that is made in another way, with the links in words.
+/// The same for a list that is made in another way, with what is not counted in words.
 pub(crate) fn outside(document: &Document, scope: Scope) -> (usize, Vec<String>) {
     let (elsewhere, uncabled) = left_over(document, scope);
-    (elsewhere, in_words(scope, 0, uncabled))
+    (elsewhere, not_counted(uncabled, strips_without_cord(document, scope)))
 }
 
 /// What to buy: the gear in a rack, or every device in the project, since gear
@@ -571,6 +631,7 @@ pub fn bill_of_materials(document: &Document, scope: Scope, unit: LengthUnit) ->
     let covered = |d: &&Device| scope.has(document, d);
     let parts = || document.devices.iter().filter(|d| ordering::is_a_part(d));
     (out.elsewhere, out.uncabled) = left_over(document, scope);
+    out.loose_strips = strips_without_cord(document, scope);
     for device in parts().filter(covered) {
         let vendor = device.vendor.as_deref().unwrap_or_default().trim();
         let model = device.model.as_deref().unwrap_or_default().trim();
@@ -899,6 +960,39 @@ mod tests {
         doc.racks.remove("r1");
         let all = bill_of_materials(&doc, Scope::All, LengthUnit::Metres);
         assert_eq!((all.quantity, all.elsewhere, all.uncabled), (3, 0, 2), "also without a rack");
+    }
+
+    /// Whoever orders by the list would come to the site one cord short.
+    #[test]
+    fn a_list_says_that_the_cords_of_the_strips_are_not_in_it() {
+        let mut doc = from_library(&["sw-24", "pdu", "pdu"]);
+        let all = |doc: &Document| bill_of_materials(doc, Scope::All, LengthUnit::Metres);
+        assert_eq!(
+            all(&doc).not_counted(),
+            [
+                "2 power strips need a cord of their own, into a UPS or the wall. They are not drawn, and not counted here."
+            ]
+        );
+        // One of them is drawn into a UPS.
+        let strip = doc.devices.iter().find(|d| is_pdu(d)).unwrap().clone();
+        let inlet = strip.interfaces.iter().find(|p| !is_outlet(&strip, p));
+        let inlet = match inlet {
+            Some(inlet) => inlet.id.clone(),
+            None => {
+                let port = nexmap_model::Interface {
+                    kind: Some("C14 inlet".into()),
+                    ..nexmap_model::Interface::new("Power in")
+                };
+                let id = port.id.clone();
+                doc.devices.update(strip.id.as_str(), |d| d.interfaces.push(port));
+                id
+            }
+        };
+        let ups = nexmap_model::PortRef { device_id: "wall".into(), iface_id: "x".into() };
+        let end = nexmap_model::PortRef { device_id: strip.id, iface_id: inlet };
+        doc.rack_cables.insert(RackCable::new(end, ups, "#000000"));
+        assert_eq!(strips_without_cord(&doc, Scope::All), 1);
+        assert_eq!(strips_without_cord(&doc, Scope::Rack("another")), 0);
     }
 
     /// One that nobody gave a feed or a rating is a UPS all the same.

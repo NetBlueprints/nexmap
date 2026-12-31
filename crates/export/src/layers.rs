@@ -33,7 +33,7 @@ pub fn left_out(document: &Document, scope: &Scope) -> usize {
 }
 
 /// The devices on hidden layers. What waits in a rack is on none.
-pub(crate) fn devices(document: &Document) -> HashSet<Id> {
+pub fn devices(document: &Document) -> HashSet<Id> {
     let layers = hidden(document);
     let on = document.devices.iter().filter(|d| !d.is_parked() && layers.contains(&d.layer_id));
     on.map(|d| d.id.clone()).collect()

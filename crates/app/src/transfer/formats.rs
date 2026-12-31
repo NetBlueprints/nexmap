@@ -2,7 +2,7 @@
 //! touches the interface, so all of it runs on another thread.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -35,7 +35,7 @@ use nexmap_export::{
 use nexmap_model::{Care, Document, Id, Logos, Projection, Service, Spot, SpotKind, to_json};
 use nexmap_plan::{
     colour::ColourBy,
-    redact::{Dropped, RedactOptions, Redacted, redact},
+    redact::{Dropped, RedactOptions, Redacted, Unknown, redact},
 };
 use nexmap_rack::{
     Fleet,
@@ -250,6 +250,20 @@ impl Kind {
         }
     }
 
+    /// Whether what somebody noted about a thing can be in it. A picture and a list of what to buy
+    /// have names and types and no notes.
+    pub fn holds_notes(self) -> bool {
+        !matches!(
+            self,
+            Self::Diagram
+                | Self::RackDrawing
+                | Self::Floor
+                | Self::PartsList
+                | Self::PowerStrips
+                | Self::Labels
+        )
+    }
+
     /// Whether the diagram is in it, by itself or beside other things.
     pub fn draws_diagram(self) -> bool {
         matches!(self, Self::Diagram | Self::Pdf | Self::Viewer | Self::Documentation | Self::Package)
@@ -366,8 +380,8 @@ impl LabelChoices {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choices {
     pub kind: Kind,
-    /// Whether lines that look like passwords are left out. `None` goes by the kind.
-    pub leave_secrets: Option<bool>,
+    /// Whether lines that look like passwords stay in this one.
+    pub keep_secrets: bool,
     pub reach: Reach,
     pub selection: HashSet<Id>,
     pub picture: Picture,
@@ -381,9 +395,13 @@ pub struct Choices {
     pub colour_by: Option<ColourBy>,
     pub labels: bool,
     /// Without names on the drawing, the interactive page still says them when something is clicked.
+    /// Like `bare_addresses` it is chosen for one file.
     pub names_on_click: bool,
-    /// The address of each device under its name. Off while names are.
+    /// The address of each device, while names are on.
     pub addresses: bool,
+    /// The same without names, for a page that tells them on a click. It begins off each time that
+    /// names are switched off, and is not remembered.
+    pub bare_addresses: bool,
     pub risks: bool,
     pub paper: Paper,
     pub landscape: bool,
@@ -408,6 +426,9 @@ pub struct Choices {
     /// Columns that a list goes without.
     pub no_columns: Vec<Group>,
     pub keep_hardware: bool,
+    /// Words about gear that NexMap does not know and that go into a safe copy all the same, in
+    /// small letters.
+    pub keep_words: BTreeSet<String>,
     /// Kinds of things that are left out, for the exports that ask.
     pub leave_out: Kinds,
     /// The same for a floor. Few things on that is no reason for as few in a safe copy.
@@ -444,7 +465,7 @@ impl Default for Choices {
     fn default() -> Self {
         Self {
             kind: Kind::Diagram,
-            leave_secrets: None,
+            keep_secrets: false,
             reach: Reach::All,
             selection: HashSet::new(),
             picture: Picture::Png,
@@ -458,6 +479,7 @@ impl Default for Choices {
             labels: true,
             names_on_click: false,
             addresses: false,
+            bare_addresses: false,
             risks: false,
             paper: Paper::A4,
             landscape: true,
@@ -487,6 +509,7 @@ impl Default for Choices {
             there: There::default(),
             no_columns: Vec::new(),
             keep_hardware: true,
+            keep_words: BTreeSet::new(),
             leave_out: Kinds::new(),
             floor_leave_out: Kinds::new(),
             floor_racks: true,
@@ -522,15 +545,10 @@ const PREVIEW: f64 = 1600.;
 const ROWS: usize = 500;
 
 impl Choices {
-    /// What goes to other people leaves out lines that look like passwords, unless somebody
-    /// says otherwise. The project itself stays as it is, and so does the list to type in again.
+    /// Lines that look like passwords are in no file, unless somebody says otherwise. The project
+    /// itself stays as it is.
     pub fn leaves_secrets(&self) -> bool {
-        let shared = match self.kind {
-            Kind::Viewer | Kind::Documentation | Kind::Package | Kind::SafeCopy => true,
-            Kind::TypedList => false,
-            kind => GROUPS.iter().any(|(name, kinds)| *name == "Data" && kinds.contains(&kind)),
-        };
-        self.leave_secrets.unwrap_or(shared)
+        !self.keep_secrets
     }
 
     /// The reach that this kind honours. One it does not have means all.
@@ -579,7 +597,7 @@ impl Choices {
             scope: self.drawn_scope(design),
             labels: self.labels,
             names_on_click: self.kind == Kind::Viewer && self.names_on_click,
-            addresses: self.addresses,
+            addresses: self.has_addresses(),
             colour_by: self.colour_by,
             risks: self.risks,
             ground: match self.ground {
@@ -730,6 +748,16 @@ impl Choices {
         }
     }
 
+    /// Switches names on or off, and all that would tell them or an address goes with them.
+    pub fn show_names(&mut self, on: bool) {
+        (self.labels, self.names_on_click, self.bare_addresses) = (on, false, false);
+    }
+
+    /// Whether addresses are in it. Only a page has a place for them without names.
+    pub fn has_addresses(&self) -> bool {
+        if self.labels { self.addresses } else { self.kind == Kind::Viewer && self.bare_addresses }
+    }
+
     /// Whether names are left out of the drawing. Whose it is goes with them.
     pub fn hides_names(&self) -> bool {
         match self.kind {
@@ -805,6 +833,33 @@ impl Choices {
             return 0;
         }
         layers::left_out(design, &self.drawn_scope(design))
+    }
+
+    /// How many devices on hidden layers this kind shows all the same. Those that draw the diagram leave
+    /// them out, and say so: see [`Self::on_hidden_layers`].
+    pub fn hidden_gear(kind: Kind, design: &Document) -> usize {
+        let hidden = layers::devices(design);
+        match kind {
+            Kind::Sheet => hidden.len(),
+            Kind::Plan if !hidden.is_empty() => {
+                let on = nexmap_running::plan::Design::new(design);
+                let shown = on.things.iter().filter_map(|t| t.key.target());
+                shown.filter(|t| t.id.as_ref().is_some_and(|id| hidden.contains(id))).count()
+            }
+            _ => 0,
+        }
+    }
+
+    /// How many devices and zones on hidden layers a safe copy has: it is of the project, and not of what
+    /// one sees of it.
+    pub fn hidden_in_copy(&self, design: &Document) -> usize {
+        let hidden = layers::devices(design);
+        let devices = design.devices.iter().filter(|d| hidden.contains(&d.id));
+        let zones = design.objects.iter().filter(|o| {
+            let is_seen = design.layers.get(o.layer_id.as_str()).is_none_or(|l| l.visible);
+            !is_seen && matches!(o.content, nexmap_model::ObjectContent::Shape { .. })
+        });
+        devices.filter(|d| !self.leave_out.contains(kinds::kind_of(d))).count() + zones.count()
     }
 
     /// How many devices of the project a list of one rack or room leaves out.
@@ -931,15 +986,17 @@ pub(super) fn racked(reach: &Reach) -> RackScope<'_> {
     }
 }
 
-/// The design without its identity. Of a page under a floor only what is shown goes along.
+/// The design without its identity. Of a page under a floor only pixels of what is shown go along.
 fn safe(design: &Document, choices: &Choices) -> Redacted {
     let pictures = choices.keep_floors && choices.keep_floor_pictures;
     let options = RedactOptions {
         keep_hardware: choices.keep_hardware,
+        known: super::known::makers_and_models(),
+        chosen: choices.keep_words.clone(),
         keep_floor_plans: choices.keep_floors,
         keep_floor_pictures: pictures,
     };
-    if pictures { redact(&crate::ground::only_shown(design), options) } else { redact(design, options) }
+    if pictures { redact(&crate::ground::afresh(design), options) } else { redact(design, options) }
 }
 
 /// Whether some floor shows only a part of its page.
@@ -956,12 +1013,21 @@ fn floors_cut(design: &Document, choices: &Choices, floors: &[Id]) -> (Document,
             out.floor_plans.update(plan.id.as_str(), |p| p.picture = None);
         }
     }
-    let before: Vec<Id> =
-        out.floor_plans.iter().filter(|p| p.picture.is_some()).map(|p| p.id.clone()).collect();
-    let out = crate::ground::only_shown(&out);
-    let lost =
-        before.iter().filter_map(|id| out.floor_plans.get(id.as_str()).filter(|p| p.picture.is_none()));
-    let lost = lost.map(|p| nexmap_ground::plans::told_apart(design, p));
+    flat_floors(&out, choices)
+}
+
+/// The design with each floor on a picture of what one sees of its page, and a sentence for each whose
+/// page could not be drawn.
+fn flat_floors(design: &Document, choices: &Choices) -> (Document, Vec<String>) {
+    // A drawing in a file would still have what is covered on it, and a picture the colours that it has
+    // under its clear parts.
+    let out = crate::ground::flat(design);
+    let had = design.floor_plans.iter().filter(|p| p.picture.is_some());
+    let lost = had.filter(|p| out.floor_plans.get(p.id.as_str()).is_none_or(|p| p.picture.is_none()));
+    let lost = lost.map(|p| match choices.labels {
+        true => nexmap_ground::plans::told_apart(design, p),
+        false => floors::title(design, p, &choices.floors()),
+    });
     let lost = lost.map(|name| {
         format!("The picture under {name} could not be cut to what is shown, so it is left out.")
     });
@@ -1060,10 +1126,11 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
         Kind::Labels => labels::pdf(design, &choices.job(design))
             .ok_or("There is nothing to label here. Pick another kind of label or another rack.")?,
         Kind::Package => {
+            let has_pages = whole.floor_plans.iter().any(|p| p.picture.is_some());
             let project = match &choices.sealed {
                 // The project itself is always all of it, but for what a floor does not show of its
                 // page: that is for nobody else.
-                Sealed::Plain if bare.is_some() || seen.is_some() || crops(whole) => {
+                Sealed::Plain if bare.is_some() || seen.is_some() || has_pages => {
                     let shown = crops(whole).then(|| crate::ground::only_shown(whole));
                     let whole = shown.as_ref().unwrap_or(whole);
                     Some(to_json(whole).map_err(|e| e.to_string())?.into_bytes())
@@ -1081,8 +1148,11 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
                 buying: choices.buying,
                 project,
             };
-            let shown = crops(design).then(|| crate::ground::only_shown(design));
-            package::handoff(shown.as_ref().unwrap_or(design), &options).map_err(words)?
+            // The PDF of the floors is as when it is saved by itself. The project keeps its pages.
+            let (shown, lost) = flat_floors(design, choices);
+            let mut made = package::handoff(&shown, &options).map_err(words)?;
+            made.notes.extend(lost);
+            made
         }
         Kind::SafeCopy => {
             let copy = safe(design, choices).document;
@@ -1107,6 +1177,12 @@ pub struct Shown {
 }
 
 impl Shown {
+    /// A picture of a design, small enough for a glance.
+    fn small(picture: &nexmap_model::Picture) -> Option<Self> {
+        let bytes = nexmap_picture::embedded(&picture.href)?;
+        Self::png(nexmap_picture::to_draw(&bytes, nexmap_picture::Use::Screen, 1_000_000).ok()?.to_png()?)
+    }
+
     fn png(bytes: Vec<u8>) -> Option<Self> {
         // A PNG says its size at a fixed place in its first block.
         let side = |at: usize| Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as f32);
@@ -1177,7 +1253,10 @@ pub enum View {
     SafeCopy {
         became: Vec<(SharedString, SharedString)>,
         dropped: Dropped,
+        unknown: Vec<Unknown>,
         devices: usize,
+        /// The pictures of floors as they go out.
+        pictures: Vec<Shown>,
     },
     Nothing(SharedString, SharedString),
 }
@@ -1460,7 +1539,13 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
                 let name = copy.names.get(&d.id)?;
                 Some((SharedString::from(display_name(d).to_owned()), name.clone().into()))
             });
-            View::SafeCopy { became: became.collect(), dropped: copy.dropped, devices: design.devices.len() }
+            View::SafeCopy {
+                became: became.collect(),
+                dropped: copy.dropped,
+                unknown: copy.unknown,
+                devices: design.devices.len(),
+                pictures: crate::ground::pictures(&copy.document).filter_map(|p| Shown::small(&p)).collect(),
+            }
         }
     })
 }

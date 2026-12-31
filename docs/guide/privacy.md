@@ -56,10 +56,12 @@ To delete one project for good, move it to the trash and empty that.
 An exported file goes where you put it, and says what it says. Before you send one:
 
 - An [interactive page](export.md#interactive-page) leaves out serial numbers, notes and prices. A [list of devices](export.md#lists-for-a-spreadsheet) does not.
-- A drawing or an interactive page has the address of each device unless you switch **Addresses** off. The documentation, the lists and the package have them [either way](export.md#addresses-on-a-drawing). See [what a file holds](what-a-file-holds.md).
+- A drawing or an interactive page has the address of each device unless you switch **Addresses** off. The documentation, the lists and the package have them [either way](export.md#addresses-on-a-drawing). See [what a file holds](what-a-file-holds.md), also [without names](what-a-file-holds.md#without-names).
 - Your name stands on some exports: see [Your name on it](export.md#your-name-on-it).
 - For someone who may not know whose network it is, use a [safe copy](passwords.md#save-a-safe-copy). Its addresses are others.
 - A [logo](logo.md) and the name of the organisation say whose design it is. Switch **Logo** off, or use a safe copy.
+
+An SVG file that you put on the diagram goes along with all that is in it, also what is covered or hidden. If that matters, use a picture without clear (transparent) parts, such as a JPEG or a screenshot.
 
 Photographs you put in a design lose the note of where they were taken. [What happens to a picture](logo.md#what-happens-to-a-picture) says how logos are read.
 
@@ -69,7 +71,7 @@ Do not write passwords into a design. A project file is ordinary text, and it is
 
 - **What you type or paste into a note, a name or a task is never changed.** When you leave the field and a line in it looks like a password, NexMap says so under it, once. **Take it out** removes it, and **Undo** brings it back.
 - **What you bring in as a list or a file is looked through first**: a typed list, a table, a drawing, a Compose file, what a switch answers. NexMap leaves out what it recognises, such as `password: …`, settings like `DB_PASSWORD=…`, private keys, sign-ins in links or written as `admin / …` with a word of letters and digits or signs, and a row that is called `Wi-Fi password` or the like. It shows you each one, with a box to keep it. Where it cannot tell where a password ends, it leaves out what follows as well, up to something it knows, such as an address, and says so. Where a password stands in the name of a thing, the thing comes in, and the name loses it.
-- **Before you export**, it says how many lines look like passwords and where, and can [leave them out](export.md#lines-that-look-like-passwords).
+- **Before you export**, it says how many lines look like passwords and where, and [leaves them out](export.md#lines-that-look-like-passwords) unless you want to keep them.
 
 NexMap finds many, and not all. It often misses unusual ways to write one, and a password with nothing beside it that says so, a plain word after `admin / …`, a number for a door or a few ordinary words, stays. Look a page over before you share it.
 

@@ -2,7 +2,7 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.9.0
 
 Move cables without surprises, order what is missing, and bring in the list of services you have.
 
@@ -75,6 +75,7 @@ Where everything stands: your floor plans, with your devices and racks on them.
   A rack asks how high it is, and is in Racks as well.
 - **The rooms of your list are the rooms you draw.** If you imported devices with their rooms, choose the name of a room as
   you draw it, and all that belongs there does. What stood there before is written into the room in the same step.
+  A room that the list calls by its building and floor too gets only its own name under them.
 - **Search all floors at once** for a device, a rack, a room or somebody, by name, address or serial number. Enter goes
   there. What is not placed yet is found too, and a chosen device says what it is joined to, such as "Switch 1 port 7",
   also over a patch panel, and a switch names what is at the other end. A click goes there, and **Back to** returns.
@@ -92,19 +93,75 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **A floor to a round scale**, such as 1:50 or 1:100, if it fits on the paper. Names that have no room beside their thing
   stand a little away with a line to it, and if one fits nowhere, the window says whose.
 - **A safe copy leaves floor plans out** unless you want them in it, and their pictures unless you want those too. Then
-  only the part that a floor shows goes along, cut out and not just hidden. **Throw the rest away** does the same in
-  your own project.
+  what a floor shows goes along as a picture made anew, without what is covered or hidden on the page, and the window
+  shows it as it goes out. **Throw the rest away** takes what lies outside the part from your own project.
 - **Draw, measure and set a scale without a mouse**: on a floor, the arrow keys move a cross and Enter sets a point.
 - **A floor plan can be your first project**: the questions of the first start offer one too.
 - **Take the tour** has one for the floors, on a small sample, and **Small office** among the ready-made designs has a floor
   with its plan.
-- **Older versions keep your floors.** NexMap 0.3.0 to 0.7.3 open a project that has some, say that a newer version saved
+- **Older versions keep your floors.** NexMap 0.3.0 to 0.7.4 open a project that has some, say that a newer version saved
   it, do not show them, and leave them in the file. A project without floors is saved as before.
 
 ### Lifelines: what stops
 
-Some answers to "What stops?" were wrong. Look at yours again if you rely on them.
+Some answers to "What stops if…?" in 0.7.3 were wrong. If you rely on yours, ask again.
 
+These were wrong, and are right now:
+
+- **Devices that only lose the internet** were called cut off, although they still reached each other. Now they are
+  **Without internet**, and **Cut off** is only what has also lost most of the others.
+- **When the network falls into parts**, only the smaller part was told of, as cut off. Now NexMap says into how many parts it
+  falls, how large they are, and which devices are in each.
+- **When the only router fails and no internet line is drawn**, everything behind it was called cut off. Now it says that
+  these devices no longer reach a router, and that nobody can know what that means for the internet.
+- **Devices and cords that are only planned** counted as if they were there already, so a second switch that you had not
+  bought yet kept everything going. Now they keep nothing going, and are not counted as stopping either. NexMap says how
+  many it has not counted, and Health, which does count them, says that beside its numbers. If no device of yours is in use yet, the whole design is a plan, and the answer is for the
+  finished job. NexMap says that too.
+- **The Sheet could say "Nothing stops. Everything has the other feed." when the strip on the other feed was only planned**,
+  or out of use. It was wrong: what hung on the first feed would have stopped. Now such a strip is no other feed, and
+  what is plugged into it is not said to have power.
+- **The Sheet's sentence about a feed** left out gear outside the racks, devices that have their
+  power from a switch, and what is written down as plugged into one strip only. Now it is the Plan's own answer to the
+  failure of all that gives this feed. In the sample office, 10 devices go dark with feed A, not 7, as a camera, a phone
+  and an access point have their power from a switch there. Where a strip may get too
+  much to carry and nobody has written down the watts, it says that this is not known, where it said that nothing stops.
+- **Cords that nobody has drawn yet** could be taken to be in a strip that is only planned, although one in use stood
+  beside it, and a planned server could take the last outlet from one that runs. Now what is in use comes first, and only goes into what is in use.
+- **The order after a power cut** could say of a service that it is on a server that is only planned, in its column "On".
+- **A service whose needs have no machine yet** was said to go on, whatever failed. Now it says that this is not known.
+- **A UPS without a size** got one that NexMap had guessed, and showed minutes that nobody had measured. Now it says that the
+  time is not known. If one battery is known and another is not, it names both.
+- **A device whose watts are not written down** counted as drawing nothing, so a battery seemed to last longer than it does.
+  Now NexMap says "at most", or that the time is not known.
+- **A UPS or a power strip that gets too much to carry** when another one fails went on in the answer. Now it gives out, and
+  what hangs on it stops.
+- **A cloud and all else that stands at a provider** was counted among your devices that are cut off. Now it is not, and
+  NexMap says which services run there and are out of reach.
+- **Cables that are only in the racks** were left out when it said who is cut off. Now they count. Health still goes by the
+  diagram, and says so beside its number if your racks have more.
+- **Health and the stress test counted what stands at a provider**, such as a managed database or a cloud subnet, as cut off
+  when something of yours failed. It runs on there, so now they count as Lifelines does, and say "3 more at a provider are
+  not counted" where some lose their path too. The score of a design with such things can change: the ready-made
+  **Office and cloud** goes from 62 to 67.
+- **A modem behind the internet line** could keep everything online in the stress test when the line failed, and Health
+  counted on it too, where another box stood between the two. Now a modem and an ONT are gear like any other where a
+  line is drawn, in all three alike. A second line counts once you draw it.
+- **A satellite terminal or a cellular router beside the line** did not help in Lifelines, and did in the stress test.
+  Now it is a second way out in both, and in Health, unless the line comes through it. The answer and every list say
+  that the line behind it is not drawn, and that NexMap takes it that it works. The score of a design with such boxes
+  can change. None of the ready-made ones does.
+- **Two sites with a VPN between them**: when the line of one fails, NexMap still takes it that the VPN works, and now
+  it says so, and that a VPN needs the internet line at both ends.
+- **The order after a power cut** also did not say that some services need each other all round if one of them had gone on.
+
+And this is new:
+
+- **Not known** is an answer of its own. It names what is missing, such as a cable, a machine or a number of watts, and leads
+  to the place where you fill it in. What a device draws can now be written down in Lifelines too.
+- **The Plan, the Sheet, Rooms and what you print give the same answer.**
+- **Large designs answer quickly.** The list of what carries the most takes about a second for 5,000 devices, does not hold up
+  your work, and an export can be stopped while it is made.
 - **A need stays when what filled it is deleted.** It went without a word before, unless its kind was known, and after that
   nothing depended on it. Now it says "Licence server (gone)", with **Choose another** and **It no longer needs it**.
 - **A machine keeps its other cords when you plug one in elsewhere.** One that was on a UPS and in the wall was on the new
@@ -119,6 +176,17 @@ Some answers to "What stops?" were wrong. Look at yours again if you rely on the
 
 ### Fixed
 
+- **The test of a feed in the racks counts what is planned or out of use as if it were in use**, so it could say that
+  nothing loses power because of a strip that is not there yet. It still counts them, and now says how many right beside
+  the answer, in 2D, in 3D, in the details of a device, and above the power strips in the install packet. Lifelines leaves them out.
+- **The documentation and the interactive page say where a device is as the inventory does**: the place you set, and the
+  words you typed or imported only where there is none. They always said the words, also after you had set a room.
+- **The list of links in a PDF without names says "VLAN A"**, as the legend does.
+- **A new address or name in a safe copy is never one that your project has**, not even by chance. The endings of
+  IPv6 addresses are shuffled within each range, and the window says how many things on hidden layers are in the copy.
+- **A floor saved as a PDF or SVG has its page as a picture of what you see**, so what is covered or hidden on the page is
+  not in the file, and neither are the colours under clear parts. The same goes for the PDF of the floors in a
+  handoff package. The project file beside it keeps its pages.
 - **Cable lengths go by where the port is.** They were taken from the lowest unit of each device, so a cord to the top of a
   tall power strip came out far too short, and one to the outlet beside it too long. The way is now measured from port to
   port, as the cable is drawn in 3D, plus slack, so the length of a new cable can differ from that of one like it that you
@@ -131,31 +199,33 @@ Some answers to "What stops?" were wrong. Look at yours again if you rely on the
   which ones NexMap estimated. For cables from before it has to tell by the length itself, so one that you typed goes too
   if it is just what NexMap would have estimated in that room. If you moved racks to other rooms before, look at the cables **Between rooms** once.
 - **What you switch off in the export window is not in the file.** An interactive page without **Addresses** still told them
-  when you clicked a device, as the guide said and the window did not. Now none is in the file. Without **Names and
-  labels** no name is in it either: not in the details, the title, the key to the colours, the search or the suggested
-  file name. If you want a clean picture that tells names to whoever clicks, switch **Names when clicked** on. The same
-  goes for pictures, PDFs and rack drawings. If you export only a part, links and rules no longer name things outside it.
-  In the documentation and the handoff package the switches are about the drawings, as their lists are what they are
-  for, and the window says so. If you sent somebody an interactive page without addresses before, they are in that file.
-- **The handoff package and the PDF of the racks did not leave out all names either.** In the package, the drawings of the
-  racks and of the services had them, and the latter had the addresses too. In the PDF, the cables between two rooms
-  named the devices and ports at both ends. The Sheet in a package without addresses could still show one that somebody
-  had written in a role. If you sent somebody such a file from an older version, they are in it. **Rack-only gear**
-  leaves such gear off the diagram of a package now, as it says.
+  when you clicked a device, as the guide said and the window did not. Now none is in the file. Switching **Names and
+  labels** off still switches **Addresses** off with it. You can now switch them on again for this one file. If you
+  want a clean picture that tells names to whoever clicks, switch **Names when clicked** on. That too is for this one
+  file, and NexMap does not remember it. If you export only a part, links and rules no longer name things outside it.
+  If you sent somebody an interactive page without addresses before, they are in that file.
+- **The Sheet in a handoff package without addresses** could still show one that somebody had written in a role. If you sent
+  somebody such a file from an older version, it is in it. **Rack-only gear** leaves such gear off the diagram of a package
+  now, as it says.
 - **A safe copy can leave out kinds of things**, cameras with one click. They are gone from the diagram, the racks, the
   cables and the floors, and the window says how many. It also changes the last number of each address now, which stayed
-  before, and lists the notes that it leaves out.
-- **The handoff package and the lists for a spreadsheet leave out lines that look like passwords**, in every file. The
-  export window says which, and **Keep them in this export** keeps them. Your project stays as it is.
+  before (in a small range one can still come out the same), and lists the notes that it leaves out.
+- **Every file you export leaves out lines that look like passwords**: the handoff package with all that is in it, the
+  lists for a spreadsheet, the documentation, the interactive page, the Sheet, the install packet, the drawings and the
+  typed list. The export window says which, and **Keep them in this export** keeps them. Your project stays as it is.
+  If you sent somebody a package or a list before, look whether it held one, and change that password.
 - **The ports of a switch that you paste stand in the order of their numbers**, whatever the output names first. With
   neighbours in it, the ports that lead to them came first, so the picture had them in the wrong holes. Each unit of a
   stack has its uplinks after its copper. Cables and links were always at the right port by name, only the place drawn
   was wrong, and with it the estimated length. For a switch that you have already, paste its output again: **Order of the
-  ports** puts them right if you tick it, and no cable changes its port. Then estimate the lengths anew.
-- **The parts list has everything that has to be bought.** Power cords that are planned and not drawn yet have lines of
+  ports** puts them right if you tick it, and no cable changes its port. The lengths that NexMap estimated are estimated
+  anew. Those you typed stay, and NexMap says how many to look at.
+- **The parts list leaves less out, and names what it lists.** Power cords that are planned and not drawn yet have lines of
   their own. Gear has a name that can be ordered, such as "Cable manager (1U)" and "48-port PoE switch, 4 uplinks", where
   it said "Node" and "Switch", and two different things are never in one line. The provider is no part any more. Links on
-  the diagram without a cable are not counted, and the list says how many there are. A project without racks has the list too.
+  the diagram without a cable are not counted, and the list says how many there are. The cord from a power strip to its UPS
+  or the wall is not counted either until you draw it, and the lists say for how many strips. A project without racks has
+  the list too.
 - **A list of one rack or room says how much is not in it**, and **Include everything** takes all of the project. The file
   name of the devices, ports and links says which rack it is, and "Parts" in the install packet says it as well.
 - **A direct-attach cable that gets too long for one says that it is an active optical cable now**, when it happens and in
@@ -214,7 +284,8 @@ Some answers to "What stops?" were wrong. Look at yours again if you rely on the
   points. They count neither as faults nor as weak points of the rack any more. Nor does a cable without a length where
   NexMap cannot estimate it, such as one to a phone or to another room. It told you to put the phone in a rack for that.
 - **What is on a hidden layer is in no drawing**, as the preview shows it. The interactive page and the lists of a PDF
-  could still name such things. **Things on hidden layers** puts them in, and says how many there are.
+  could still name such things. **Things on hidden layers** puts them in, and says how many there are. The Sheet and
+  Lifelines are about everything there is, so such things are in them, and now the window says how many.
 - **Include takes any room, floor or site**, with everything in it: devices that stand there or in a rack there, and what
   is in the rooms of a floor. Before, it took only rooms with racks, and only what is in these.
 - **Lists say which columns they have.** The preview shows the first ones, and the file had more, such as owners and serial
@@ -225,8 +296,6 @@ Some answers to "What stops?" were wrong. Look at yours again if you rely on the
   and "card reader" a card terminal. A new one is named by what you chose, so a card terminal is not called "Till".
 - Long names of ports are written out in the interactive page, and its search keeps a card in one piece. The overview of a
   PDF shows the whole name of a place. Without names, the name of a zone is not drawn where **Names when clicked** is on.
-- **A drawing without names** calls a room "Room A" and a site "Site A", lists them from A on, names several VLANs of one device by their letters alone, so
-  that these stay clear of what is beside them, and says "Without names" in the title block of a blueprint, not "Untitled".
 - Undoing **Add rack gear to the diagram** clears the selection and goes back to what you saw before.
 - The guide says how to start NexMap from the `.tar.gz`, and that a rule about workstations stands beside one about PCs.
 - **A file dropped right after a key was pressed** is taken now. Before, nothing happened until the pointer had moved.
@@ -245,6 +314,8 @@ Some answers to "What stops?" were wrong. Look at yours again if you rely on the
 - **The Sheet leaves no machine out and cuts no sentence short.** On a design of several pages, a virtual machine that
   runs something was missing from its host on the first page. What a power cut does to a UPS is said to the end, and a
   page with little on it is no longer blown up.
+- The notice that the file as it was before is kept beside your project can be closed with **OK**, and so can the one about
+  a web project that was left out. The cross to close them showed only with the pointer on it.
 - In Lifelines, the name of what you drag from the list is beside the pointer. It could be far from it.
 - The buttons of the first start can be read on a computer that is set to light. **Skip** was black on black there.
 - After a click on the tab of a rack or a room, Ctrl+V and all other keys work at once. Before, one had to click the
@@ -254,6 +325,33 @@ Some answers to "What stops?" were wrong. Look at yours again if you rely on the
 - **Rooms: the names of services cover less.** On a small screen, twelve of them could lie over the furniture and the UPS. They
   now go where there is room.
 - A card terminal is called one in Lifelines, and is no longer counted among the tills.
+
+## 0.7.4
+
+### Fixed
+
+- **A safe copy replaces an address that is the name of a port too**, or that stands at the end of a cable, such as
+  "lan 10.0.0.1". A hardware address there goes, and so does anything in the VLAN field of a cable that is no list of VLANs.
+- **A safe copy keeps only makers and models that NexMap knows**, and lists the others, so that you choose which may be
+  seen. Anything can be written there, such as "NAS (Anna)". Parts that are built in go the same way.
+- **A PDF with a page for each place lists links without names** if **Names and labels** is off. It says "Switch 3" and
+  "Site A", and "port" for a port that is not called something ordinary, such as Gi1/0/3. Until now it named the devices
+  and the places.
+- **An interactive page tells no names, ports or addresses on a click** if **Names and labels** is off. It says "Switch 3".
+  Until now a click told them all. Declared rules are left out of both files then, as rules name things.
+- **A rack drawing without Names says none**: "Rack 1" and "Room A" for racks and places, and "Switch 3" in the list of
+  cables between rooms. Until now it still named racks, places, the project and the labels of cables, and the PDF listed
+  devices and ports. Title blocks, legends, who drew it and the names of built-in parts are left out too.
+- **A diagram without Names and labels says none in its legend, title block or file name.** **Colour by** says "VLAN A",
+  "Subnet A", "Site A" and "Maker A". Until now it named VLANs, ranges, places with their codes, and makers. A blueprint
+  names neither the project nor who drew it, an SVG has another title, and title blocks that NexMap made are left out. What
+  you wrote on the drawing yourself stays: notes and zone names. The ids that an SVG and an interactive page tell things
+  apart by are only numbers then. Until now the id of a zone that **Tidy by site** drew could hold the name of a place.
+- **A handoff package without Names and labels** has the rack drawing and the plan of what runs without names too. The
+  lists, the documents and the project file have them either way, and the export window now says so.
+- **A safe copy no longer keeps one of your ranges by chance.** Of 256 copies of a design with one range in 192.168, about
+  one had it unchanged. NexMap now draws again until none is left. With more than about twenty ranges there, one can
+  still be.
 
 ## 0.7.3
 

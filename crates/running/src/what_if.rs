@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use crate::{
     falls::{Course, Falls},
     lasts::SOMETIME,
-    net::{Doubt, Kind, Net, Root, State, Status, Upset, World},
+    net::{Doubt, Granted, Kind, Net, Root, State, Status, Upset, World},
 };
 
 /// What becomes of one thing.
@@ -48,16 +48,21 @@ pub struct Outcome {
     pub cut: Vec<Fate>,
     /// What is still joined to the greater part of the network at first, or may be.
     pub rest: HashSet<usize>,
-    /// At first nothing here has a way to the internet any more.
-    pub is_shut: bool,
+    /// Services that go on at first where nobody here reaches them any more, on the internet or at a
+    /// provider: see [`Net::away`].
+    pub away: Vec<usize>,
     /// Into which parts the network falls that cannot reach each other, by node.
     pub falls: Falls,
+    /// How the parts come about in each world.
+    courses: Vec<Course>,
     /// Devices that Health counts as lost at once and for certain where no line is in reach.
     pub strays: Vec<usize>,
     /// They have lost the way out, and not the greater part of the network.
     pub is_way_out: bool,
     /// What was asked about.
     pub asked: HashSet<usize>,
+    /// What the answer takes for granted.
+    pub granted: Granted,
 }
 
 /// How it goes in one world.
@@ -76,9 +81,10 @@ struct Run {
     /// When each node is cut off, or never.
     cut: Vec<f32>,
     rest: HashSet<usize>,
-    is_shut: bool,
+    away: Vec<usize>,
     course: Course,
     strays: (HashSet<usize>, bool),
+    granted: Granted,
 }
 
 fn run(net: &Net, upset: &Upset) -> Run {
@@ -97,9 +103,10 @@ fn run(net: &Net, upset: &Upset) -> Run {
         less: Vec::new(),
         cut: vec![f32::INFINITY; count],
         rest: HashSet::new(),
-        is_shut: false,
+        away: Vec::new(),
         course: Course { world: upset.world, moments: Vec::new() },
         strays: (HashSet::new(), false),
+        granted: Granted::default(),
     };
     let held = |n: usize| if let Kind::Ups { watt_hours } = net.nodes[n].kind { watt_hours } else { None };
     let mut left: Vec<f32> = (0..count).map(|n| held(n).unwrap_or(0.)).collect();
@@ -131,8 +138,13 @@ fn run(net: &Net, upset: &Upset) -> Run {
             if out.cut.iter().any(|c| c.is_finite()) {
                 out.rest = reach.main_part();
             }
-            (out.is_shut, out.strays) = (reach.is_shut(), reach.strays());
+            out.strays = reach.strays();
+            // One cloud that hangs on another is no matter of ours while there is internet here.
+            if reach.is_shut() {
+                out.away = net.away(&state, &moment, &upset);
+            }
         }
+        out.granted.extend(reach.granted());
         let fallen = reach.fallen();
         if !fallen.is_empty() {
             out.course.moments.push((round, now, fallen));
@@ -202,6 +214,39 @@ impl Run {
         }
         None
     }
+
+    /// Of what had several sources only one is named as the cause, and that can be the one that
+    /// was asked about. Another of them may have given out under a load that nobody knows.
+    fn gave_way(&self, net: &Net, node: usize) -> Option<Doubt> {
+        let gave: Vec<usize> = self.tripped.iter().filter(|t| t.1).map(|t| t.0).collect();
+        let mut next = vec![node];
+        let mut seen: HashSet<usize> = HashSet::from([node]);
+        while let Some(at) = next.pop().filter(|_| !gave.is_empty()) {
+            if gave.contains(&at) {
+                return Some(Doubt::Load(at));
+            }
+            // What it runs on, or what gives it power.
+            let lost = self.because[at];
+            let into = net.leads.iter().filter(|l| l.power && l.to == at).map(|l| l.from);
+            next.extend(into.chain(lost).filter(|n| seen.insert(*n)));
+        }
+        None
+    }
+
+    /// Whether a battery is used at all can hang on what gave out behind it, or on the other source
+    /// of what it carries.
+    fn gave_behind(&self, net: &Net, node: usize) -> Option<Doubt> {
+        let mut next = vec![node];
+        let mut seen: HashSet<usize> = HashSet::from([node]);
+        while let Some(at) = next.pop() {
+            if let Some(doubt) = self.doubt(at).or_else(|| self.gave_way(net, at)) {
+                return Some(doubt);
+            }
+            let onto = net.leads.iter().filter(|l| l.power && l.from == at).map(|l| l.to);
+            next.extend(onto.filter(|n| seen.insert(*n)));
+        }
+        None
+    }
 }
 
 /// Lets trouble run its course, also after the batteries are empty. What is not written down is
@@ -244,9 +289,11 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
         fates.push(if all.iter().all(|run| !end(run).is_finite()) {
             if less.contains(&node) { Fate::Less } else { Fate::GoesOn }
         } else if all.iter().any(|run| !end(run).is_finite()) {
-            let worst = all.iter().filter(|run| end(run).is_finite());
-            let doubt = worst.map(|run| run.doubt(node)).find(Option::is_some).flatten();
-            Fate::NotKnown(doubt.unwrap_or(Doubt::Cable(node)))
+            let worst = || all.iter().filter(|run| end(run).is_finite());
+            let doubt = worst().find_map(|run| run.doubt(node));
+            let doubt = doubt.or_else(|| worst().find_map(|run| run.gave_way(net, node)));
+            let doubt = doubt.or_else(|| all.iter().find_map(|run| run.gave_behind(net, node)));
+            Fate::NotKnown(doubt.unwrap_or(Doubt::Other(node)))
         } else {
             let same = all.iter().all(|run| (end(run) - first).abs() < 1e-3);
             Fate::Stops {
@@ -277,10 +324,14 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
     };
     let cut = (0..net.nodes.len()).map(cut).collect();
     let rest = in_use.iter().flat_map(|run| run.rest.iter().copied()).collect();
+    let mut granted = Granted::default();
+    in_use.iter_mut().for_each(|run| granted.extend(std::mem::take(&mut run.granted)));
     let courses: Vec<Course> = in_use.iter_mut().map(|run| std::mem::take(&mut run.course)).collect();
     let is_stray = |n: &usize| in_use.iter().all(|run| run.strays.0.contains(n));
     let mut strays: Vec<usize> = in_use[0].strays.0.iter().copied().filter(is_stray).collect();
     strays.sort_unstable();
+    let is_away = |n: &usize| in_use.iter().all(|run| run.away.contains(n));
+    let away = in_use[0].away.iter().copied().filter(is_away).collect();
     let usual = in_use.swap_remove(0);
     let bounds: Option<Vec<f32>> = usual.bounds.iter().copied().collect();
     Outcome {
@@ -291,15 +342,27 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
         moved: usual.moved,
         cut,
         rest,
-        is_shut: usual.is_shut,
+        away,
         falls: Falls::new(&courses, &mut |world| run(net, &Upset { world, ..upset.clone() }).course),
+        courses,
         strays,
         is_way_out: usual.strays.1,
         asked: upset.broken.clone(),
+        granted,
     }
 }
 
 impl Outcome {
+    /// The parts it is in at once, without a word on what comes later.
+    pub(crate) fn falls_now(&self, net: &Net, upset: &Upset) -> Falls {
+        let now = |mut course: Course| {
+            course.moments.retain(|m| m.0 == 0);
+            course
+        };
+        let all: Vec<Course> = self.courses.iter().cloned().map(now).collect();
+        Falls::new(&all, &mut |world| now(run(net, &Upset { world, ..upset.clone() }).course))
+    }
+
     pub fn stops(&self, node: usize) -> bool {
         matches!(self.fates.get(node), Some(Fate::Stops { .. }))
     }

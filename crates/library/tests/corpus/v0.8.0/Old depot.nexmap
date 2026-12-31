@@ -3631,6 +3631,8 @@
       "notes": "Moved here in spring",
       "version": "4.2",
       "image": "registry.example.net/host:4.2",
+      "project": "host",
+      "container": "host-1",
       "status": "planned",
       "suggested": [
         "address",
@@ -3900,6 +3902,8 @@
       "notes": "Moved here in spring",
       "version": "4.2",
       "image": "registry.example.net/host:4.2",
+      "project": "host",
+      "container": "host-1",
       "status": "active",
       "suggested": [
         "address",
@@ -4169,6 +4173,8 @@
       "notes": "Moved here in spring",
       "version": "4.2",
       "image": "registry.example.net/host:4.2",
+      "project": "host",
+      "container": "host-1",
       "status": "maintenance",
       "suggested": [
         "address",
@@ -4438,6 +4444,8 @@
       "notes": "Moved here in spring",
       "version": "4.2",
       "image": "registry.example.net/host:4.2",
+      "project": "host",
+      "container": "host-1",
       "status": "decommissioned",
       "suggested": [
         "address",

@@ -9,12 +9,12 @@ use nexmap_model::{
 use nexmap_rack::{
     Fleet,
     gear::{Feed, carries_a_feed, feed_of_source, is_pdu, is_power_port, is_rack_ups, is_transfer_switch},
-    parts::supplies_needed,
-    power::{RackPower, leads},
+    parts::{supplies_needed, supplies_of},
+    power::{Leads, PowerCord, RackPower, leads, planned_feeds},
     trace::wired_through,
 };
 
-use super::{Goal, Kind, Lead, Net, Node, Root, Want, back_ways};
+use super::{Goal, Kind, Lead, Net, Node, Root, Status, Want, back_ways};
 
 impl Net {
     pub(super) fn lead(&mut self, lead: Lead) {
@@ -42,15 +42,29 @@ impl Net {
         // In a rack, a UPS carries the strips on its feed, and the strips carry the gear. Which
         // feed that is somebody has to say: that it stands there says nothing of its cords. Once
         // it is said, all is on it that the racks count there.
+        //
+        // What is in use hangs on nothing that is not: of the outlets where nobody has drawn a cord it
+        // has the first choice, among the strips that are there. What is planned finds its place as
+        // it will be once all of it is built.
         let recorded = leads(document);
+        let present = self.in_use_alone(document, &recorded);
+        let present = present.as_ref().map(|d| (d, Fleet::new(d), leads(d)));
         for rack in fleet.racks() {
             let gear = fleet.gear_in(rack.id.as_str());
-            let power = RackPower::with_leads(rack, gear, &recorded);
-            let dark = power.dark_now();
+            let all = RackPower::with_leads(rack, gear, &recorded);
+            let used = present
+                .as_ref()
+                .map(|(_, fleet, leads)| RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), leads));
+            let (dark_all, dark_used) = (all.dark_now(), used.as_ref().map(RackPower::dark_now));
+            let is_used = |id: &Id| self.of(id).is_none_or(|n| self.status[n] == Status::InUse);
+            let power_of = |id: &Id| used.as_ref().filter(|_| is_used(id)).unwrap_or(&all);
+            let is_dark =
+                |id: &Id| dark_used.as_ref().filter(|_| is_used(id)).unwrap_or(&dark_all).contains(id);
             // What somebody has plugged in by hand has its power from there.
-            let off = dark.iter().filter_map(|id| self.of(id)).filter(|n| !fed.contains(n));
-            let off: Vec<usize> = off.collect();
-            self.dark.extend(off);
+            let own =
+                || gear.iter().filter_map(|d| Some((d, self.of(&d.id)?))).filter(|(_, n)| !fed.contains(n));
+            let off: Vec<usize> = own().filter(|(d, _)| is_dark(&d.id)).map(|(_, n)| n).collect();
+            let is_open = used.as_ref().unwrap_or(&all).is_open();
             let backing = |feed| -> Vec<usize> {
                 let on = |d: &&&Device| {
                     carries_a_feed(d) && (d.power_feed == Some(PowerFeed::Both) || feed_of_source(d) == feed)
@@ -58,7 +72,13 @@ impl Net {
                 gear.iter().filter(on).filter_map(|d| self.of(&d.id)).collect()
             };
             let backups = Feed::BOTH.map(|feed| (feed, backing(feed)));
-            let behind = |feed| backups.iter().find(|b| b.0 == feed).map_or(&[][..], |b| b.1.as_slice());
+            let is_there = |from: usize, to: usize| {
+                self.status[to] != Status::InUse || self.status[from] == Status::InUse
+            };
+            let behind = |feed, to: usize| {
+                let own = backups.iter().filter(move |b| b.0 == feed).flat_map(|b| b.1.iter().copied());
+                own.filter(move |from| is_there(*from, to))
+            };
             let strips: Vec<(Feed, usize)> = gear
                 .iter()
                 .filter(|d| is_pdu(d) && !is_transfer_switch(d))
@@ -78,10 +98,11 @@ impl Net {
                 if is_rack_ups(device) {
                     continue;
                 }
+                let power = power_of(&device.id);
                 if is_transfer_switch(device) {
                     // An input on each feed that there is, in what the racks have it in. With no
                     // strip in the rack both are in the wall.
-                    if dark.contains(&device.id) {
+                    if is_dark(&device.id) {
                         continue;
                     }
                     let on = power.inputs.get(&device.id).map_or([false; 2], |(_, on)| *on);
@@ -93,20 +114,29 @@ impl Net {
                     continue;
                 }
                 if is_pdu(device) {
-                    found.extend(behind(feed_of_source(device)).iter().map(|from| (*from, node, None)));
+                    found.extend(behind(feed_of_source(device), node).map(|from| (from, node, None)));
                     continue;
                 }
+                // A cord that somebody has drawn into something that is not in use stays in that.
+                let is_absent = |c: &&PowerCord| {
+                    c.drawn
+                        && c.plug.as_ref().and_then(|p| self.of(&p.strip)).is_some_and(|n| !is_there(n, node))
+                };
+                let kept = all.cords_of(&device.id).filter(is_absent);
+                let kept: Vec<&PowerCord> = kept.filter(|_| used.is_some()).collect();
+                let is_kept = |c: &&PowerCord| kept.iter().any(|k| k.supply == c.supply);
                 let mut count = 0;
-                for cord in power.cords_of(&device.id) {
+                for cord in power.cords_of(&device.id).filter(|c| !is_kept(c)).chain(kept.iter().copied()) {
                     // One without an outlet carries nothing, as the racks have it.
-                    if !power.is_live(cord) {
+                    let is_live = power.is_live(cord) || is_kept(&cord);
+                    if !is_live {
                         continue;
                     }
                     // Where none has an outlet it is in the same strip as the others, somehow.
                     let strip = cord.plug.as_ref().and_then(|p| self.of(&p.strip));
-                    let strip = strip.or_else(|| strips.iter().find(|s| s.0 == cord.feed).map(|s| s.1));
-                    let ups = || behind(cord.feed).first().copied();
-                    let from = strip.or_else(ups).unwrap_or(0);
+                    let mut others = strips.iter().filter(|s| s.0 == cord.feed && is_there(s.1, node));
+                    let strip = strip.or_else(|| others.next().map(|s| s.1));
+                    let from = strip.or_else(|| behind(cord.feed, node).next()).unwrap_or(0);
                     count += 1;
                     let supply = cord.supply.clone().or_else(|| (count > 1).then(|| Id::from("second")));
                     found.push((from, node, supply));
@@ -115,6 +145,8 @@ impl Net {
                     cords.insert(node, count);
                 }
             }
+            self.dark.extend(off);
+            self.has_open_racks |= is_open;
             for (from, to, supply) in found {
                 self.cord(from, to, None, supply);
                 fed.insert(to);
@@ -175,6 +207,50 @@ impl Net {
                 self.cord(0, node, None, None);
             }
         }
+    }
+
+    /// The racks with only what is in use, where something else stands there or gives power too. A supply
+    /// that somebody has plugged into something that is not in use is left out: it takes no outlet.
+    fn in_use_alone(&self, document: &Document, recorded: &Leads) -> Option<Document> {
+        let is_used = |id: &Id| self.of(id).is_none_or(|n| self.status[n] == Status::InUse);
+        let has_part = |d: &Device| d.rack_id.is_some() || d.device_type == DeviceType::Ups;
+        if !document.devices.iter().any(|d| has_part(d) && !is_used(&d.id)) {
+            return None;
+        }
+        let mut out = Document::new("");
+        out.racks = document.racks.clone();
+        out.locations = document.locations.clone();
+        out.rack_cables = document.rack_cables.clone();
+        for device in document.devices.iter().filter(|d| has_part(d) && is_used(&d.id)) {
+            let is_gone = |part: &Id| {
+                let mut ports = device.ports_of(part);
+                let into = ports.find_map(|p| recorded.get(&device.id, &p.id));
+                into.is_some_and(|(source, _)| !is_used(&source.id))
+            };
+            let supplies = supplies_of(device);
+            let gone = supplies.iter().map(|s| &s.part.id).filter(|part| is_gone(part));
+            let gone: Vec<Id> = gone.cloned().collect();
+            if gone.is_empty() || is_pdu(device) || device.device_type == DeviceType::Ups {
+                out.devices.insert(device.clone());
+                continue;
+            }
+            if gone.len() == supplies.len() {
+                continue;
+            }
+            // The others stay on the feeds that they had beside it.
+            let mut own = device.clone();
+            for (supply, feed) in supplies.iter().zip(planned_feeds(device, recorded)) {
+                let feed = if feed == Feed::A { PowerFeed::A } else { PowerFeed::B };
+                own.parts
+                    .iter_mut()
+                    .filter(|p| p.id == supply.part.id)
+                    .for_each(|p| p.feed = Some(feed.clone()));
+            }
+            own.parts.retain(|p| !gone.contains(&p.id));
+            own.interfaces.retain(|p| p.part_id.as_ref().is_none_or(|part| !gone.contains(part)));
+            out.devices.insert(own);
+        }
+        Some(out)
     }
 
     /// The network, as the design has it cabled and drawn. A run in the racks between the two ends

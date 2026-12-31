@@ -3,9 +3,10 @@
 use nexmap_model::DeviceType;
 
 use crate::{
-    falls::{Course, Falls},
+    falls::Falls,
     lasts::Lasts,
-    net::{Kind, Net, Node, State, Upset, World, card_terminal},
+    net::{Kind, Net, Node, State, Status, Upset, card_terminal},
+    what_if::{Fate, what_if},
 };
 
 /// Seconds between two steps of something going out, and between two things of one step.
@@ -67,6 +68,8 @@ pub struct Tale {
     pub cut_people: Vec<usize>,
     /// Into which parts the network has fallen.
     pub falls: Falls,
+    /// What all of that takes for granted, a sentence each.
+    pub granted: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -106,6 +109,7 @@ impl Tale {
             offline: Vec::new(),
             cut_people: Vec::new(),
             falls: Falls::default(),
+            granted: Vec::new(),
         }
     }
 
@@ -174,7 +178,25 @@ impl Tale {
         clock: f32,
         wait: f32,
     ) -> Self {
-        let (state, loads) = net.course(&mut upset);
+        // Who stops, is cut off or notices is worked out where the Plan has it from. Here is only when
+        // each of them is seen to.
+        let outcome = what_if(net, &upset);
+        let falls = outcome.falls_now(net, &upset);
+        let (mut state, loads, batteries_in_use) = net.course(&mut upset);
+        for (i, fate) in outcome.fates.iter().enumerate() {
+            match fate {
+                Fate::Stops { after, step, because } if *after <= 0. => {
+                    (state.up[i], state.step[i], state.because[i]) = (false, *step, *because);
+                }
+                // What was off before stays so, and what may stop goes on, and is told of.
+                Fate::Off => {}
+                _ => state.up[i] = net.rest.up[i],
+            }
+            // Nothing stops of what is only planned, unless something happens to that itself.
+            if net.status[i] == Status::Planned && !upset.broken.contains(&i) {
+                state.up[i] = net.rest.up[i];
+            }
+        }
         let mut turns: Vec<Turn> = Vec::with_capacity(net.nodes.len());
         let mut seen = vec![0usize; net.nodes.len() + 2];
         for i in 0..net.nodes.len() {
@@ -186,7 +208,7 @@ impl Tale {
             turns.push(Turn { at, from, to });
         }
         let (mut batteries, mut at_most) = (Vec::new(), Vec::new());
-        for ups in net.on_battery(&upset, &state) {
+        for ups in batteries_in_use {
             let left = charge.iter().find(|c| c.0 == ups).map_or(1., |c| c.1);
             match net.minutes_of(ups, loads[ups]) {
                 Some(Lasts::For(minutes)) => batteries.push((ups, minutes * left, wait)),
@@ -198,34 +220,24 @@ impl Tale {
                 None => {}
             }
         }
-        // What is not written down is taken for the worst, and what stops only then may stop.
-        let mut open = Vec::new();
-        let moment = net.moment(&state, &upset);
-        let reach = net.reach(&state, &moment, &upset);
-        let mut lost = reach.cut_off();
-        let mut courses = vec![Course { moments: vec![(0, 0., reach.fallen())], ..Course::default() }];
-        let mut perhaps = Vec::new();
-        if net.is_open {
-            let world = World { worst: true, heavy: true, ..upset.world };
-            let mut other = Upset { world, ..upset.clone() };
-            let (worst, _) = net.course(&mut other);
-            let moment = net.moment(&worst, &other);
-            let there = net.reach(&worst, &moment, &other);
-            open.extend((0..net.nodes.len()).filter(|i| state.up[*i] && !worst.up[*i]));
-            let also = there.cut_off();
-            courses.push(Course { moments: vec![(0, 0., there.fallen())], world });
-            perhaps.extend(lost.symmetric_difference(&also).copied().filter(|i| !open.contains(i)));
-            perhaps.sort_unstable();
-            lost.retain(|i| also.contains(i));
-        }
-        let mut lost: Vec<usize> = lost.into_iter().collect();
-        lost.sort_unstable();
-        let (cut_people, lost): (Vec<usize>, Vec<usize>) =
-            lost.into_iter().partition(|i| matches!(net.nodes[*i].kind, Kind::Person(_)));
-        let rest = reach.main_part();
-        let (offline, cut) = lost.into_iter().partition(|i| rest.contains(i));
+        let is_there = |i: &usize| state.up[*i] && net.rest.up[*i];
+        let every = || (0..net.nodes.len()).filter(is_there);
+        let is_person = |i: &usize| matches!(net.nodes[*i].kind, Kind::Person(_));
+        // Whether something goes on that is only planned is no question yet.
+        let in_use = |i: &usize| net.status[*i] != Status::Planned;
+        let open: Vec<usize> =
+            every().filter(in_use).filter(|i| matches!(outcome.fates[*i], Fate::NotKnown(_))).collect();
+        // As in the Plan, a way out that is left alone is not cut off.
+        let is_way_out = |i: &usize| net.is_way_out(*i);
+        let is_unsure =
+            |i: &usize| matches!(outcome.cut[*i], Fate::NotKnown(_)) && !open.contains(i) && !is_way_out(i);
+        let perhaps = every().filter(in_use).filter(is_unsure).collect();
+        let is_lost = |i: &usize| matches!(outcome.cut[*i], Fate::Stops { after, .. } if after <= 0.);
+        let (cut_people, lost): (Vec<usize>, Vec<usize>) = every().filter(is_lost).partition(is_person);
+        let lost = lost.into_iter().filter(|i| !is_way_out(i));
+        let (offline, cut) = lost.partition(|i| outcome.rest.contains(i));
         Self {
-            falls: Falls::new(&courses, &mut |world| Course { world, ..courses[0].clone() }),
+            falls,
             mishap,
             upset,
             state,
@@ -241,6 +253,7 @@ impl Tale {
             cut,
             offline,
             cut_people,
+            granted: outcome.granted.words(net),
         }
     }
 
@@ -346,19 +359,22 @@ pub struct Words {
 /// Puts a tale into words, as far as it has come.
 pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
     let lower = |i: usize| net.nodes.get(i).map_or_else(String::new, |n| named(&n.name));
+    let in_use = |i: &usize| net.status[*i] != Status::Planned;
+    let dark: Vec<usize> = net.dark.iter().copied().filter(in_use).collect();
     let Some(mishap) = tale.mishap else {
         return if tale.waking {
             Words { what: "Everything wakes up again.".into(), then: woken(net, tale) }
-        } else if !net.dark.is_empty() {
+        } else if !dark.is_empty() {
             // The racks say so too, and nobody is to be told here that all is well.
             let name = |i: &usize| net.nodes.get(*i).map_or("", |n| n.name.as_str());
-            let (who, them) = match net.dark.as_slice() {
+            let (who, them) = match dark.as_slice() {
                 [one] => (format!("{} has", name(one)), "it"),
                 more => (format!("{} devices have", more.len()), "them"),
             };
             let off = |want: &dyn Fn(usize, &Node) -> bool| {
                 let all = net.nodes.iter().enumerate();
-                all.filter(|(i, n)| !net.rest.up[*i] && !net.dark.contains(i) && want(*i, n)).count()
+                let all = all.filter(|(i, _)| !net.rest.up[*i] && !dark.contains(i) && in_use(i));
+                all.filter(|(i, n)| want(*i, n)).count()
             };
             let services = off(&|i, _| net.counts_as_service(i));
             let mut then = format!("No outlet is left for {them} in the rack.");
@@ -481,12 +497,13 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
     if clock >= ARRIVES {
         then.extend(open_words(net, tale));
     }
+    then.extend(tale.granted.iter().cloned());
     Words { what, then: then.join(" ") }
 }
 
 /// What may have stopped as well, for all that is written down.
 fn open_words(net: &Net, tale: &Tale) -> Option<String> {
-    let open = |all: Vec<usize>, sort: &str, one: &str, many: &str| {
+    let open = |all: Vec<usize>, sort: &str, (one, many): (&str, &str), is_more: bool| {
         let names: Vec<String> = all.iter().map(|i| named(&net.nodes[*i].name)).collect();
         match names.as_slice() {
             [] => None,
@@ -497,17 +514,21 @@ fn open_words(net: &Net, tale: &Tale) -> Option<String> {
                 "Whether {a} and {b} {many} is not known: something about them is not written down."
             )),
             more => Some(format!(
-                "Whether {} more {sort} {many} is not known: something about them is not written down.",
-                count(more.len())
+                "Whether {}{} {sort} {many} is not known: something about them is not written down.",
+                count(more.len()),
+                if is_more { " more" } else { "" }
             )),
         }
     };
     let services = tale.open.iter().copied().filter(|i| net.counts_as_service(*i)).collect();
+    // "More" than those that were told of before.
+    let has_stopped = tale.stopped(net, f32::MAX).iter().any(|(i, _)| net.counts_as_service(*i));
+    let is_cut = !tale.cut.is_empty() || !tale.offline.is_empty();
     let is_gear = |i: &usize| matches!(net.nodes[*i].kind, Kind::Gear { .. });
     let devices = tale.perhaps.iter().copied().filter(is_gear).collect();
     let said = [
-        open(services, "services", "goes on", "go on"),
-        open(devices, "devices", "is cut off", "are cut off"),
+        open(services, "services", ("goes on", "go on"), has_stopped),
+        open(devices, "devices", ("is cut off", "are cut off"), is_cut),
     ];
     let said: Vec<String> = said.into_iter().flatten().collect();
     (!said.is_empty()).then(|| said.join(" "))
@@ -578,8 +599,13 @@ fn cut_words(net: &Net, tale: &Tale) -> Option<String> {
 fn offline_words(net: &Net, tale: &Tale) -> Option<String> {
     use DeviceType::*;
     let mut kinds: Vec<(DeviceType, Vec<usize>)> = Vec::new();
-    for node in net.offline(&tale.state, &tale.upset) {
-        let Some(kind) = net.nodes[node].sort.clone() else { continue };
+    let is_used = |k: &DeviceType| {
+        let gear = [PointOfSale, EndUser, Laptop, Mobile, Printer, Camera, Tv, GameConsole, IpPhone];
+        let more = [SmartSpeaker, Iot, VideoRecorder, Server, Nas, card_terminal()];
+        gear.contains(k) || more.contains(k)
+    };
+    for node in tale.offline.iter().copied() {
+        let Some(kind) = net.nodes[node].sort.clone().filter(is_used) else { continue };
         match kinds.iter_mut().find(|k| k.0 == kind) {
             Some(own) => own.1.push(node),
             None => kinds.push((kind, vec![node])),

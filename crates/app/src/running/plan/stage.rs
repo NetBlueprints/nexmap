@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::{component::ActiveTheme as _, prelude::FluentBuilder as _, *};
 use nexmap_model::Id;
-use nexmap_running::plan::{Is, Key, Part, Spot, Thing, can_carry};
+use nexmap_running::plan::{Is, Key, Part, Spot, Standing, Thing, can_carry};
 use nexmap_services::Kind;
 
 use super::{
@@ -423,17 +423,13 @@ impl Plan {
             words += &format!(", on {on}");
         }
         if let Some(ask) = &self.ask {
-            let end = ask.end(at);
-            words += &if ask.is_broken(at) {
-                ", asked about".to_owned()
-            } else if self.design.is_off(at) {
-                ", was off before".into()
-            } else if end <= 0. {
-                ", stops at once".into()
-            } else if end.is_finite() {
-                format!(", stops after {}", paint::minutes(end))
-            } else {
-                ", goes on".into()
+            words += &match ask.fate(&self.design, at) {
+                Standing::Asked => ", asked about".to_owned(),
+                Standing::Before => ", was off before".into(),
+                Standing::Planned => ", is only planned".into(),
+                Standing::Stops(end) if end <= 0. => ", stops at once".into(),
+                Standing::Stops(end) => format!(", stops after {}", paint::minutes(end)),
+                Standing::GoesOn => ", goes on".into(),
             };
         } else {
             let (needs, users) = (thing.needs.len(), self.design.users(at).len());

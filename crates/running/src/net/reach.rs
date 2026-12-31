@@ -2,13 +2,14 @@
 //! into what the network falls. The Plan, the Sheet, Rooms and the paper all get it from here, so
 //! they all say the same.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use nexmap_engine::{
-    graph::Edge,
-    health::{exits, is_outside},
+    graph::{Edge, Graph},
+    health::{OVER_A_VPN, exits, is_at_provider, on_a_line, undrawn_lines, ways_beside},
+    topology::is_tunnel,
 };
-use nexmap_model::{Device, Document};
+use nexmap_model::{Device, DeviceType, Document};
 
 use super::{
     Doubt, Kind, Net, State, Status, Upset, World,
@@ -26,6 +27,28 @@ pub(crate) struct Fallen {
     pub is_online: bool,
 }
 
+/// What an answer takes for granted: the ways out that it counts on and of which nobody has drawn the
+/// line, and whether it counts on a VPN of which one end has no way out by itself any more.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Granted {
+    pub ways: BTreeSet<usize>,
+    pub over_a_vpn: bool,
+}
+
+impl Granted {
+    pub(crate) fn extend(&mut self, more: Self) {
+        self.ways.extend(more.ways);
+        self.over_a_vpn |= more.over_a_vpn;
+    }
+
+    /// A sentence for each.
+    pub fn words(&self, net: &Net) -> Vec<String> {
+        let names: Vec<&str> = self.ways.iter().map(|n| net.nodes[*n].name.trim()).collect();
+        let vpn = self.over_a_vpn.then(|| OVER_A_VPN.to_owned());
+        undrawn_lines(&names).into_iter().chain(vpn).collect()
+    }
+}
+
 /// The network at one moment, beside how it was before.
 pub(crate) struct Reach<'a> {
     net: &'a Net,
@@ -38,6 +61,8 @@ pub(crate) struct Reach<'a> {
     is_calm: bool,
     /// Something may have come apart.
     is_split: bool,
+    /// The VPNs that count.
+    is_there: Vec<usize>,
 }
 
 impl Net {
@@ -66,16 +91,73 @@ impl Net {
         let mut edges: Vec<Vec<Edge>> = vec![Vec::new(); devices.len()];
         for (link, lead) in self.leads.iter().enumerate().filter(|(_, l)| !l.power) {
             if let (Some(a), Some(b)) = (places.get(&lead.from), places.get(&lead.to)) {
-                edges[*a].push(Edge { to: *b, link });
-                edges[*b].push(Edge { to: *a, link });
+                edges[*a].push(Edge { to: *b, link, tunnel: false });
+                edges[*b].push(Edge { to: *a, link, tunnel: false });
             }
         }
         self.exits = exits(&devices, &edges).into_iter().map(|i| nodes[i]).collect();
     }
 
+    /// Finds the ways to the internet beside the line that is drawn, and the VPNs. Whether a line comes
+    /// through a box is a matter of what is drawn, also of a link that is not cabled in the racks, and
+    /// whether that is there yet or not.
+    pub(super) fn find_own_ways(&mut self, document: &Document) {
+        let vpns: HashSet<&nexmap_model::Id> =
+            document.links.iter().filter(|l| is_tunnel(l)).map(|l| &l.id).collect();
+        let is_vpn = |l: &super::Lead| !l.power && l.id.as_ref().is_some_and(|id| vpns.contains(id));
+        self.tunnels = (0..self.leads.len()).filter(|i| is_vpn(&self.leads[*i])).collect();
+        let graph = Graph::new(document);
+        let devices = graph.devices();
+        let places: HashMap<usize, usize> =
+            devices.iter().enumerate().filter_map(|(i, d)| Some((self.of(&d.id)?, i))).collect();
+        let lines: Vec<usize> = self.lines.iter().filter_map(|l| places.get(l)).copied().collect();
+        let mut edges: Vec<Vec<Edge>> = vec![Vec::new(); devices.len()];
+        for (link, lead) in self.leads.iter().enumerate().filter(|(_, l)| !l.power) {
+            if let (Some(a), Some(b)) = (places.get(&lead.from), places.get(&lead.to)) {
+                edges[*a].push(Edge { to: *b, link, tunnel: false });
+                edges[*b].push(Edge { to: *a, link, tunnel: false });
+            }
+        }
+        let ways = ways_beside(devices, &edges, lines.clone());
+        if ways.is_empty() {
+            return;
+        }
+        // The diagram may lead a line through something that is no node here, such as a panel.
+        let drawn: Vec<Vec<Edge>> = (0..devices.len()).map(|i| graph.edges(i).to_vec()).collect();
+        let on_line = on_a_line(devices, &drawn, &lines);
+        let ways = ways.into_iter().filter(|i| !on_line[*i]);
+        self.own_ways = ways.filter_map(|i| self.of(&devices[i].id)).collect();
+    }
+
+    /// What every number about this design takes for granted, before anything happens.
+    pub fn granted(&self) -> Granted {
+        let calm = self.calm_of(World::default());
+        let leads_out = |n: usize| {
+            calm.groups.is_out(n) || self.exits.iter().any(|e| calm.groups.of(*e) == calm.groups.of(n))
+        };
+        let is_used = |l: &usize| {
+            let lead = &self.leads[*l];
+            calm.up[lead.from] && calm.up[lead.to] && leads_out(lead.from)
+        };
+        Granted {
+            ways: self.own_ways.iter().copied().filter(|n| calm.up[*n]).collect(),
+            over_a_vpn: self.tunnels.iter().any(is_used),
+        }
+    }
+
     /// Whether something is a way out of a network that has no line to the internet.
     pub fn is_way_out(&self, node: usize) -> bool {
         self.exits.contains(&node) && !self.calm_of(World::default()).groups.is_out(node)
+    }
+
+    /// What the way out of the network of a node is, where it has one: the first of a line, a cloud,
+    /// a router, a firewall and a load balancer.
+    pub(crate) fn way_out_of(&self, node: usize) -> Option<&DeviceType> {
+        use DeviceType::*;
+        let groups = &self.calm_of(World::default()).groups;
+        let own = self.exits.iter().filter(|e| groups.of(**e) == groups.of(node));
+        let rank = |kind: &&DeviceType| [Isp, Cloud, Router, Firewall].iter().position(|k| k == *kind);
+        own.filter_map(|e| self.nodes[*e].sort.as_ref()).min_by_key(|k| rank(k).unwrap_or(usize::MAX))
     }
 
     pub(crate) fn reach<'a>(&'a self, state: &'a State, now: &'a Moment, upset: &Upset) -> Reach<'a> {
@@ -87,7 +169,10 @@ impl Net {
             whole: &self.calm_of(World { worst: false, ..upset.world }).groups,
             now: &now.groups,
             is_split: now.is_split,
-            is_calm: upset.pulled.is_empty() && state.up == calm.up,
+            is_calm: upset.pulled.is_empty() && !upset.no_internet && state.up == calm.up,
+            is_there: (0..self.leads.len())
+                .filter(|l| self.tunnels.contains(l) && self.counts(*l, upset))
+                .collect(),
         }
     }
 
@@ -97,7 +182,7 @@ impl Net {
         let own = &self.nodes[node];
         self.status[node] == Status::InUse
             && matches!(own.kind, Kind::Gear { .. })
-            && !own.sort.as_ref().is_some_and(is_outside)
+            && !own.sort.as_ref().is_some_and(is_at_provider)
     }
 
     /// Whether somebody is at a device and has no need that must be met.
@@ -119,7 +204,7 @@ impl Net {
             (!is_beside, !at.iter().any(|d| groups.of(*d) == groups.of(lead.from)))
         };
         let lead = all.into_iter().min_by_key(near).map(|l| &self.leads[l]);
-        lead.map_or(Doubt::Cable(node), |l| Doubt::Drawn(l.from, l.to))
+        lead.map_or(Doubt::Other(node), |l| Doubt::Drawn(l.from, l.to))
     }
 }
 
@@ -150,6 +235,31 @@ impl Reach<'_> {
             quiet.filter(|p| net.hosts[*p].iter().all(|d| !state.up[*d] || out.contains(d))).collect();
         out.extend(quiet);
         out
+    }
+
+    /// What the answer takes for granted now: a way out that others get by with since the line that
+    /// is drawn is gone, and a VPN of which one end had a way out by itself and has none now.
+    pub fn granted(&self) -> Granted {
+        if self.is_calm {
+            return Granted::default();
+        }
+        let (net, up, before) = (self.net, &self.state.up, &self.calm.groups);
+        let is_needed = |way: &usize| {
+            let own = self.now.by_itself(*way);
+            let hangs = |n: usize| {
+                n != *way && self.now.by_itself(n) == own && before.has_line(n) && !self.now.has_line(n)
+            };
+            up[*way] && self.now.is_out(*way) && self.left().any(hangs)
+        };
+        let is_lost = |n: usize| before.is_out_by_itself(n) && !self.now.is_out_by_itself(n);
+        let leans = |l: &usize| {
+            let lead = &net.leads[*l];
+            up[lead.from] && up[lead.to] && (is_lost(lead.from) || is_lost(lead.to))
+        };
+        Granted {
+            ways: net.own_ways.iter().copied().filter(is_needed).collect(),
+            over_a_vpn: self.is_there.iter().any(leans),
+        }
     }
 
     /// What is joined to the greater part of what is left: at least half of the devices that were

@@ -17,7 +17,7 @@ use nexmap_engine::{
     graph::Edge,
     health::{Loss, Losses, exits, is_outside, losses},
     rules::{Violation, evaluate, newly_broken},
-    topology::display_name,
+    topology::{display_name, is_tunnel},
 };
 use nexmap_model::{Device, DeviceType, Document, Id, Link, PortRef};
 use nexmap_plan::{
@@ -256,8 +256,8 @@ impl<'a> Sums<'a> {
         let mut edges = self.edges.clone();
         let mut next = self.links.len();
         let mut join = |edges: &mut Vec<Vec<Edge>>, a: usize, b: usize| {
-            edges[a].push(Edge { to: b, link: next });
-            edges[b].push(Edge { to: a, link: next });
+            edges[a].push(Edge { to: b, link: next, tunnel: false });
+            edges[b].push(Edge { to: a, link: next, tunnel: false });
             next += 1;
         };
         links.iter().for_each(|&(a, b)| join(&mut edges, a, b));
@@ -593,8 +593,9 @@ fn joined(links: &[&Link], index: &HashMap<&str, usize>) -> Vec<Vec<Edge>> {
         if a == b || channel(link).is_some_and(|name| !channels.insert((a.min(b), a.max(b), name))) {
             continue;
         }
-        edges[a].push(Edge { to: b, link: i });
-        edges[b].push(Edge { to: a, link: i });
+        let tunnel = is_tunnel(link);
+        edges[a].push(Edge { to: b, link: i, tunnel });
+        edges[b].push(Edge { to: a, link: i, tunnel });
     }
     edges
 }

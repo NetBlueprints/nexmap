@@ -11,6 +11,7 @@ use std::{
 use nexmap_art::{Cmd, Detail, Look, Rgb, Theme, model, service::symbol};
 use nexmap_images::OpenPicture;
 use nexmap_model::{Document, Id, Picture, Point, Rect, Running, Service, Target, TargetKind};
+use nexmap_running::net::Planned;
 use nexmap_running::plan::{
     Arranged, Ask, Carries, Design, Is, Key, PAGE, Part, Sheet, Spot, Weights, heading, kind_name, lay,
     lay_some, need_list, need_words, purpose_of,
@@ -1001,7 +1002,7 @@ pub(crate) fn after_a_power_cut(document: &Document) -> (Vec<Vec<String>>, Optio
     let design = Design::new(document);
     let Some(ask) = Ask::new(&design, &[Key::Mains]) else { return Default::default() };
     let row = |(n, at): (usize, usize)| {
-        let on = design.machine(at);
+        let on = design.runs_on(at);
         let on = if on == at { String::new() } else { design.things[on].name.to_string() };
         vec![(n + 1).to_string(), design.things[at].name.to_string(), on]
     };
@@ -1011,8 +1012,12 @@ pub(crate) fn after_a_power_cut(document: &Document) -> (Vec<Vec<String>>, Optio
     (rows, (!about.is_empty()).then(|| about.join(" ")))
 }
 
-/// What takes the most with it, the worst first, with the parts that the network falls into, and how many more take something with them.
-pub(crate) fn heaviest(document: &Document, most: usize) -> (Vec<Vec<String>>, usize) {
+/// What takes the most with it, the worst first, with the parts that the network falls into, how many more take something
+/// with them, what to say of what is only planned, and what all of it takes for granted.
+pub(crate) fn heaviest(
+    document: &Document,
+    most: usize,
+) -> (Vec<Vec<String>>, usize, Planned, Option<String>) {
     let design = Design::new(document);
     let weights = Weights::until(&design, &crate::progress::stopper());
     crate::progress::check();
@@ -1022,7 +1027,7 @@ pub(crate) fn heaviest(document: &Document, most: usize) -> (Vec<Vec<String>>, u
         Some(target) => names.of(&target),
         None => design.things[thing].name.to_string(),
     };
-    let rows = weights.all.iter().filter(|own| own.services + own.dark + own.apart() > 1);
+    let rows = weights.all.iter().filter(|own| own.services + own.dark + own.lost > 1);
     let parts = |own: &Carries| {
         let ask = Ask::new(&design, &[design.things[own.thing].key.clone()]);
         ask.and_then(|ask| ask.falls.detail(named)).unwrap_or_default()
@@ -1033,12 +1038,12 @@ pub(crate) fn heaviest(document: &Document, most: usize) -> (Vec<Vec<String>>, u
             own.services.to_string(),
             own.people.to_string(),
             own.dark.to_string(),
-            own.apart().to_string(),
+            own.lost.to_string(),
             parts(own),
         ]
     };
     let more = rows.clone().count().saturating_sub(most);
-    (rows.take(most).map(row).collect(), more)
+    (rows.take(most).map(row).collect(), more, design.net.planned, design.granted_words())
 }
 
 /// Every service with everything that is written down about it, for a spreadsheet.

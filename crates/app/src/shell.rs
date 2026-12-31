@@ -257,8 +257,7 @@ impl Shell {
                         warn_of_all(NEWER_SETTINGS, window, cx);
                     }
                     if let Some((title, words)) = origin::left_out(&left_out) {
-                        let said = Notification::info(words).title(title).autohide(false);
-                        notes::tell(said, window, cx);
+                        notes::tell_until_read(Notification::info(words).title(title), window, cx);
                     }
                     updates::opened(true, cx);
                     if let Some(store) = Store::global(cx).filter(|store| store.read(cx).rebuilt) {
@@ -2544,7 +2543,7 @@ fn add(library: &mut Library, path: &Path, ours: bool) -> Result<Id, Error> {
 
 /// Says where a file as it was has been kept.
 fn tell_kept(words: SharedString, window: &mut Window, cx: &mut App) {
-    notes::tell(Notification::info(words).autohide(false), window, cx);
+    notes::tell_until_read(Notification::info(words), window, cx);
 }
 
 fn inform(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {

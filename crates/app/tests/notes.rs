@@ -147,6 +147,26 @@ impl Bench {
     }
 }
 
+/// One that stays until it is read has a button to take it away, and not only a cross that shows up
+/// under the mouse.
+#[gpui_kit::test]
+fn where_the_file_as_it_was_is_kept_can_be_closed(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx);
+    bench.draw(Document::new("Harbour office"), cx);
+    let project = bench.shell.read_with(cx, |shell, _| shell.project().cloned()).unwrap();
+    project.update(cx, |_, cx| {
+        cx.emit(nexmap_app::project::OriginalKept("Harbour office (before repair).nexmap".into()));
+    });
+    settle(cx);
+    cx.executor().advance_clock(Duration::from_secs(60));
+    settle(cx);
+    let button = cx.debug_bounds("note-read").expect("it stays until it is read");
+    cx.simulate_click(button.center(), Default::default());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert!(cx.debug_bounds("note-read").is_none());
+}
+
 /// Holds all kinds of notes against the window that is open, at every size.
 fn hold(bench: &Bench, cx: &mut VisualTestContext) -> &'static str {
     let long = "The folder of this project is out of reach, so what you changed is kept here. ".repeat(4);

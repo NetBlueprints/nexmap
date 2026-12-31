@@ -39,6 +39,15 @@ struct Bench {
 
 /// Opens a window on `design` as a project of its own.
 fn open(cx: &mut TestAppContext, design: Document) -> (Bench, &mut VisualTestContext) {
+    open_with(cx, design, serde_json::json!({}))
+}
+
+/// The same with what an earlier version remembered of its exports.
+fn open_with(
+    cx: &mut TestAppContext,
+    design: Document,
+    exports: serde_json::Value,
+) -> (Bench, &mut VisualTestContext) {
     let folder = tempfile::tempdir().unwrap();
     let places = Places { data: folder.path().join("data"), library: folder.path().join("designs") };
     let (mut library, _) = Library::open(places.clone()).unwrap();
@@ -47,6 +56,7 @@ fn open(cx: &mut TestAppContext, design: Document) -> (Bench, &mut VisualTestCon
     let out = folder.path().join("out");
     fs::create_dir(&out).unwrap();
     library.set_setting("export-folder", &out.to_str().unwrap().into()).unwrap();
+    library.set_setting("export", &exports).unwrap();
     drop(library);
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -627,16 +637,61 @@ fn a_safe_copy_holds_no_name_or_address_of_the_original(cx: &mut TestAppContext)
     let mut design = office();
     design.project.name = "Harbour House".into();
     let addresses: Vec<String> = design.devices.iter().filter_map(|d| d.management_ip.clone()).collect();
+    let names: Vec<String> = design.devices.iter().map(|d| d.name.clone()).collect();
     let (bench, cx) = open(cx, design);
     press(cx, "secondary-e");
     bench.choose(cx, Kind::SafeCopy);
     button(cx, "export-save");
     bench.answer(cx, "Copy.nexmap");
     let text = fs::read_to_string(bench.out("Copy.nexmap")).unwrap();
-    assert!(!text.contains("Harbour") && !text.contains("SW-1"));
-    // An address may be drawn again by chance, but not all of them.
-    assert!(addresses.iter().any(|a| !text.contains(&format!("\"{a}\""))));
+    // Whole values, as "SW-1" can also be a part of an id that was drawn at random.
+    let has = |own: &str| text.contains(&format!("\"{own}\""));
+    assert!(!text.contains("Harbour") && names.iter().chain(&addresses).all(|own| !has(own)));
     assert!(nexmap_model::load(text.as_bytes()).is_ok());
+}
+
+/// Anything can be written there, so a person looks at it first.
+#[gpui_kit::test]
+fn a_safe_copy_lists_words_about_gear_that_nobody_knows(cx: &mut TestAppContext) {
+    let mut design = office();
+    let ids: Vec<_> = design.devices.ids().take(3).cloned().collect();
+    for (id, (vendor, model)) in ids.iter().zip([
+        ("Dell", "PowerEdge R750"),
+        ("Synology", "DS920+ (Anna)"),
+        ("Quarry IT", "Box 10.1.2.3"),
+    ]) {
+        design
+            .devices
+            .update(id.as_str(), |d| (d.vendor, d.model) = (Some(vendor.into()), Some(model.into())));
+    }
+    let layer = nexmap_model::Layer { visible: false, ..nexmap_model::Layer::new("Doors", 9.) };
+    design.devices.update(ids[2].as_str(), |d| d.layer_id = layer.id.clone());
+    design.layers.insert(layer);
+    let (bench, cx) = open(cx, design);
+    let save = |bench: &Bench, cx: &mut VisualTestContext, name: &str| {
+        button(cx, "export-save");
+        bench.answer(cx, name);
+        let made = fs::read_to_string(bench.out(name)).unwrap();
+        press(cx, "secondary-e");
+        made
+    };
+    press(cx, "secondary-e");
+    bench.choose(cx, Kind::SafeCopy);
+    assert!(cx.debug_bounds("unknown-gear").is_some() && cx.debug_bounds("export-hidden-gear").is_some());
+    let first = save(&bench, cx, "First.nexmap");
+    assert!(first.contains("PowerEdge R750") && first.contains("Synology") && first.contains("a model"));
+    assert!(!first.contains("Anna") && !first.contains("Quarry") && !first.contains("10.1.2.3"));
+
+    // In the order of the letters: the box, the one with a name, the maker.
+    bench.choose(cx, Kind::SafeCopy);
+    button(cx, "keep-word-1");
+    let one = save(&bench, cx, "One.nexmap");
+    assert!(one.contains("DS920+ (Anna)") && !one.contains("Quarry") && !one.contains("10.1.2.3"));
+    let view = bench.choose(cx, Kind::SafeCopy);
+    button(cx, "keep-words");
+    view.read_with(cx, |v, _| assert_eq!(v.choices().keep_words.len(), 3));
+    button(cx, "keep-words");
+    view.read_with(cx, |v, _| assert!(v.choices().keep_words.is_empty()));
 }
 
 #[gpui_kit::test]
@@ -1789,6 +1844,92 @@ fn addresses_are_exported_as_the_screen_shows_them_until_it_is_said_otherwise(cx
     let kept: String =
         list.query_row("SELECT value FROM settings WHERE key = 'export'", [], |row| row.get(0)).unwrap();
     assert_eq!(kept, r#"{"addresses":false}"#);
+}
+
+/// An address is as good as a name, so it goes with them, whatever was chosen before.
+#[gpui_kit::test]
+fn a_page_without_names_has_addresses_only_if_they_are_switched_on_again(cx: &mut TestAppContext) {
+    let address = office().devices.iter().find_map(|d| d.management_ip.clone()).unwrap();
+    let (bench, cx) = open(cx, office());
+    let page = |cx: &mut VisualTestContext| {
+        press(cx, "secondary-e");
+        let view = bench.choose(cx, Kind::Viewer);
+        settle(cx);
+        view
+    };
+    let tells = |cx: &mut VisualTestContext, view: &Entity<ExportWindow>| {
+        settle(cx);
+        let file = view.read_with(cx, |v, _| v.file().cloned()).expect("a file");
+        String::from_utf8(file.bytes.clone()).unwrap().contains(&address)
+    };
+    let kept = || -> String {
+        let list = rusqlite::Connection::open(bench.folder.path().join("data/catalogue.sqlite")).unwrap();
+        list.query_row("SELECT value FROM settings WHERE key = 'export'", [], |row| row.get(0)).unwrap()
+    };
+    // As 0.7.4 leaves it: on, and remembered.
+    let one = page(cx);
+    button(cx, "addresses");
+    button(cx, "addresses");
+    assert!(tells(cx, &one));
+    assert_eq!(kept(), r#"{"addresses":true}"#);
+    button(cx, "names");
+    assert!(!tells(cx, &one));
+    button(cx, "addresses");
+    assert!(tells(cx, &one), "somebody asked for them");
+    button(cx, "names");
+    assert!(tells(cx, &one));
+    button(cx, "names");
+    assert!(!tells(cx, &one), "off with the names each time");
+    button(cx, "addresses");
+    press(cx, "escape");
+    // Neither that nor what was remembered counts the next time.
+    let two = page(cx);
+    assert!(tells(cx, &two));
+    button(cx, "names");
+    assert!(!tells(cx, &two));
+    // With names it is as it was before, also if it was off.
+    button(cx, "names");
+    button(cx, "addresses");
+    button(cx, "names");
+    button(cx, "addresses");
+    assert!(tells(cx, &two));
+    button(cx, "names");
+    assert!(!tells(cx, &two));
+    settle(cx);
+    assert_eq!(kept(), r#"{"addresses":false}"#);
+}
+
+/// What puts all names into a file is chosen for that file. A test version remembered it.
+#[gpui_kit::test]
+fn names_when_clicked_are_only_in_the_file_that_they_are_switched_on_for(cx: &mut TestAppContext) {
+    let stored = serde_json::json!({ "addresses": true, "namesOnClick": true });
+    let (bench, cx) = open_with(cx, office(), stored);
+    let page = |cx: &mut VisualTestContext| {
+        press(cx, "secondary-e");
+        let view = bench.choose(cx, Kind::Viewer);
+        settle(cx);
+        view
+    };
+    let tells = |cx: &mut VisualTestContext, view: &Entity<ExportWindow>| {
+        settle(cx);
+        let file = view.read_with(cx, |v, _| v.file().cloned()).expect("a file");
+        String::from_utf8(file.bytes.clone()).unwrap().contains("SW-1")
+    };
+    let one = page(cx);
+    assert!(tells(cx, &one));
+    button(cx, "names");
+    assert!(!tells(cx, &one), "what was stored does not count");
+    button(cx, "names-on-click");
+    assert!(tells(cx, &one), "somebody asked for them");
+    button(cx, "names");
+    button(cx, "names");
+    assert!(!tells(cx, &one), "off with the names each time");
+    button(cx, "names-on-click");
+    assert!(tells(cx, &one));
+    press(cx, "escape");
+    let two = page(cx);
+    button(cx, "names");
+    assert!(!tells(cx, &two), "off in a new window");
 }
 
 #[gpui_kit::test]

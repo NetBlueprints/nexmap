@@ -218,7 +218,14 @@ fn by_view<'a>(document: &Document, devices: &[&'a Device]) -> Parts<'a> {
 
 /// An area for each part that holds devices, and one for what is in none. `None` when
 /// that does not split the design.
-fn plan_areas(document: &Document, devices: &[&Device], whole: &Scope, cut: &Cut) -> Option<Vec<Area>> {
+/// `vlans` is what the VLANs of each link are called where their numbers are not said.
+fn plan_areas(
+    document: &Document,
+    devices: &[&Device],
+    whole: &Scope,
+    cut: &Cut,
+    vlans: Option<&HashMap<Id, String>>,
+) -> Option<Vec<Area>> {
     let parts = match cut {
         Cut::Zones => by_zone(document, devices),
         Cut::Sites(split) => by_site(split, devices),
@@ -260,7 +267,10 @@ fn plan_areas(document: &Document, devices: &[&Device], whole: &Scope, cut: &Cut
         }
         let source = port(&l.source_id, l.source_iface_id.as_ref(), l.source_interface.as_deref());
         let target = port(&l.target_id, l.target_iface_id.as_ref(), l.target_interface.as_deref());
-        let vlan = filled(l.vlan.as_deref()).map(|v| format!("VLAN {v}"));
+        let vlan = filled(l.vlan.as_deref()).and_then(|v| match vlans {
+            Some(called) => called.get(&l.id).cloned(),
+            None => Some(format!("VLAN {v}")),
+        });
         let about = [filled(l.name.as_deref()), filled(l.bandwidth.as_deref()), vlan.as_deref()];
         let about = names::short(&about.into_iter().flatten().collect::<Vec<_>>().join(", "), 80);
         let mut add = |here: usize, device: &Id, from: &str, to: &str, area| {
@@ -604,7 +614,10 @@ pub(crate) fn build(design: &Document, options: &DiagramOptions, print: &PdfOpti
         let drawn: HashSet<&Id> = devices.iter().map(|d| &d.id).collect();
         sites::split_where(document, level, |d| drawn.contains(&d.id))
     };
-    let areas = |cut: Cut| plan_areas(document, &devices, &options.scope, &cut).map(|areas| (cut, areas));
+    let areas = |cut: Cut| {
+        let vlans = taken.vlans();
+        plan_areas(document, &devices, &options.scope, &cut, vlans.as_ref()).map(|areas| (cut, areas))
+    };
     let split = match print.pages {
         // Places say more than zones, once most devices have one.
         Pages::Auto => {
@@ -893,6 +906,7 @@ pub fn pdf(document: &Document, options: &DiagramOptions, print: &PdfOptions) ->
 #[cfg(test)]
 mod tests {
     use nexmap_model::{CanvasObject, DeviceType, Link, ShapeKind};
+    use nexmap_plan::colour::ColourBy;
 
     use super::*;
 
@@ -959,7 +973,7 @@ mod tests {
     fn a_page_for_each_zone_lists_what_leaves_it_at_both_ends() {
         let d = zoned();
         let devices: Vec<&Device> = d.devices.iter().collect();
-        let areas = plan_areas(&d, &devices, &Scope::Whole, &Cut::Zones).unwrap();
+        let areas = plan_areas(&d, &devices, &Scope::Whole, &Cut::Zones, None).unwrap();
         let names: Vec<&str> = areas.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["Floor", "Floor (2)", "Everything else"]);
         assert_eq!(areas.iter().map(|a| a.crossings.len()).collect::<Vec<_>>(), [1, 2, 1]);
@@ -970,6 +984,29 @@ mod tests {
         );
         let own = |id: &str| areas.iter().filter(|a| a.ids.contains(id)).count();
         assert!(["a1", "a2", "b1", "c1", "za", "zb"].iter().all(|id| own(id) == 1));
+    }
+
+    #[test]
+    fn without_names_a_link_says_its_vlans_by_the_letters_of_the_legend() {
+        let mut d = zoned();
+        for (i, id) in d.links.ids().cloned().collect::<Vec<Id>>().iter().enumerate() {
+            let vlan = ["99,71-72", "71", "somebody typed this"][i % 3];
+            d.links.update(id.as_str(), |l| l.vlan = Some(vlan.into()));
+        }
+        for colour_by in [None, Some(ColourBy::Vlan)] {
+            let options = DiagramOptions { labels: false, colour_by, ..Default::default() };
+            let taken = Taken::new(&d, &options);
+            let vlans = taken.vlans().unwrap();
+            let called = |i: usize| vlans.get(&taken.document.links.at(i).unwrap().id).map(String::as_str);
+            assert_eq!([called(0), called(1), called(2)], [Some("VLAN A, B, C"), Some("VLAN A"), None]);
+            let mut said = Vec::new();
+            for page in build(&d, &options, &PdfOptions { pages: Pages::Areas, ..Default::default() }).pages {
+                page.each_text(&mut |t| said.push(t.text.clone()));
+            }
+            assert!(said.iter().any(|t| t.contains("VLAN A")), "{said:?}");
+            assert!(!said.iter().any(|t| t.contains("71") || t.contains("typed")), "{said:?}");
+        }
+        assert!(Taken::new(&d, &DiagramOptions::default()).vlans().is_none());
     }
 
     #[test]
@@ -1020,7 +1057,7 @@ mod tests {
         let devices: Vec<&Device> =
             whole.spots.iter().filter_map(|(id, _)| d.devices.get(id.as_str())).collect();
         let split = sites::split(&d, Level::Site);
-        let areas = plan_areas(&d, &devices, &Scope::Whole, &Cut::Sites(split.clone())).unwrap();
+        let areas = plan_areas(&d, &devices, &Scope::Whole, &Cut::Sites(split.clone()), None).unwrap();
         assert_eq!(areas.len(), 11);
         for d in &devices {
             assert_eq!(areas.iter().filter(|a| a.ids.contains(&d.id)).count(), 1, "{}", d.name);
@@ -1076,7 +1113,7 @@ mod tests {
         assert_eq!(titles[..4], ["Overview", "All", "Close", "Extra"], "{titles:?}");
         let shown = as_viewed(&d);
         let devices: Vec<&Device> = shown.devices.iter().filter(|d| !d.is_parked()).collect();
-        let areas = plan_areas(&shown, &devices, &Scope::Whole, &Cut::Views).unwrap();
+        let areas = plan_areas(&shown, &devices, &Scope::Whole, &Cut::Views, None).unwrap();
         assert!(devices.iter().all(|d| areas.iter().filter(|a| a.ids.contains(&d.id)).count() == 1));
         assert!(areas[1].ids.contains("rs-core1") && areas[2].ids.contains("b1-cam"));
     }
@@ -1130,5 +1167,54 @@ mod tests {
             println!("{name}: {:?}", shown.pages[at]);
             std::fs::write(std::path::Path::new(&folder).join(format!("{name}.png")), shown.png).unwrap();
         }
+    }
+
+    /// Every text on the pages, and what the export window says of them.
+    fn said(built: &Built) -> String {
+        let mut out = String::new();
+        for page in &built.pages {
+            out.push_str(&page.title);
+            page.each_text(&mut |t| out.push_str(&format!("\n{}", t.text)));
+        }
+        built.infos.iter().for_each(|i| out.push_str(&format!("\n{}", i.title)));
+        built.notes.iter().for_each(|n| out.push_str(&format!("\n{n}")));
+        out
+    }
+
+    #[test]
+    fn without_names_no_page_for_a_place_says_one() {
+        let mut d = ten_sites();
+        d.project.name = "Wren Quarry".into();
+        // A zone says what somebody wrote on the drawing, which stays.
+        d.objects.retain(|_| false);
+        for id in d.devices.ids().cloned().collect::<Vec<Id>>() {
+            d.devices.update(id.as_str(), |x| x.name = format!("wren-{}", x.name));
+        }
+        for id in d.locations.ids().cloned().collect::<Vec<Id>>() {
+            d.locations.update(id.as_str(), |l| l.name = format!("Wren {}", l.name));
+        }
+        for id in d.links.ids().cloned().collect::<Vec<Id>>() {
+            d.links.update(id.as_str(), |l| {
+                (l.name, l.bandwidth) = (Some("Wren line".into()), Some("wren fast".into()));
+                l.vlan = Some("wren 7".into());
+            });
+        }
+        d.views.insert(nexmap_model::View::new("Wren view"));
+        d.invariants.push("wren-rule".into());
+        let wren = |text: &str| text.to_lowercase().contains("wren");
+        let bare = DiagramOptions { labels: false, ..Default::default() };
+        for pages in [Pages::Sites(Level::Site), Pages::Sites(Level::Room), Pages::Views, Pages::Areas] {
+            assert!(wren(&said(&build(&d, &DiagramOptions::default(), &landscape(pages)))));
+            let built = build(&d, &bare, &landscape(pages));
+            let said = said(&built);
+            let found: Vec<&str> = said.lines().filter(|line| wren(line)).take(5).collect();
+            assert!(found.is_empty(), "{pages:?} {found:?}");
+            assert!(built.notes.iter().any(|n| n.contains("rules name things")), "{:?}", built.notes);
+            if pages == Pages::Sites(Level::Site) {
+                assert_eq!(built.infos[1].title, "Site A");
+                assert!(said.contains("LINKS TO OTHER PAGES") && said.contains("\nto Firewall 1"), "{said}");
+            }
+        }
+        assert!(!wren(&pdf(&d, &bare, &landscape(Pages::One)).file_name));
     }
 }

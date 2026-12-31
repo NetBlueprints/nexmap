@@ -90,6 +90,15 @@ impl Belongs {
     }
 }
 
+/// Whether a link is a VPN between two sites, by what somebody wrote as its type. No cable is one:
+/// it goes over the line to the internet at both ends.
+pub fn is_tunnel(link: &Link) -> bool {
+    link.link_type.as_deref().is_some_and(|kind| {
+        let kind = kind.to_lowercase();
+        ["vpn", "ipsec", "wireguard", "tunnel"].iter().any(|word| kind.contains(word))
+    })
+}
+
 /// Whether a link is one of the network, by what somebody wrote as its type. A console, a screen
 /// and its keys, or a power cord joins two devices as well, and nothing of the network goes that way.
 pub fn carries_network(link: &Link) -> bool {

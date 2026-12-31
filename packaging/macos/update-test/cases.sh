@@ -84,10 +84,17 @@ go; until_said '^ready'
 is "it carries on" "$(sed -n 's/^begins at //p' "$work/log")" '[1-9]*'
 press_install; finish; is_updated
 
+# Changes the one byte at a place to another, whatever it was. A fixed one can be there already.
+damage() {
+  local was
+  was=$(dd if="$1" bs=1 skip="$2" count=1 2>/dev/null | od -An -tu1 | tr -d ' ')
+  printf "\\$(printf %03o $((was ^ 1)))" | dd of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null
+}
+
 begin "A damaged download"
 start_over; go; until_said '^ready'
 file=$(sed -n 's/^ready //p' "$work/log")
-printf x | dd of="$file" bs=1 seek=500000 conv=notrunc status=none
+damage "$file" 500000
 press_install; finish
 is "it ends with" "$(last)" 'error The download was damaged*'
 is_as_before

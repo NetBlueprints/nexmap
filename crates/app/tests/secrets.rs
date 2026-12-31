@@ -618,7 +618,7 @@ fn no_text_of_a_design_is_missed_by_an_export() {
     let mut seen = 0;
     for kind in Kind::all() {
         for leaves in [true, false] {
-            let choices = Choices { kind, leave_secrets: Some(leaves), ..Choices::default() };
+            let choices = Choices { kind, keep_secrets: !leaves, ..Choices::default() };
             let Ok(made) = transfer::make_as(&loaded.document, &choices) else { continue };
             let bytes = String::from_utf8_lossy(&unpacked(&made.bytes)).into_owned();
             let at = bytes.find("Zq7mark").map(|i| {
@@ -632,6 +632,54 @@ fn no_text_of_a_design_is_missed_by_an_export() {
         }
     }
     assert!(seen >= 5, "and they are there when they are not left out");
+}
+
+/// Every kind of file, the ones for one's own use too. Whether one can hold a note at all is what
+/// the notice in the window goes by.
+#[test]
+fn no_kind_of_file_has_a_password_in_it_unless_somebody_keeps_it() {
+    let mut whole = nexmap_running::examples::office();
+    let text = format!("password: {MARK}");
+    let mark = Some(text.clone());
+    for id in whole.devices.ids().cloned().collect::<Vec<_>>() {
+        whole.devices.update(id.as_str(), |d| {
+            d.notes = mark.clone();
+            d.interfaces.iter_mut().for_each(|p| p.notes = mark.clone());
+        });
+    }
+    for id in whole.services.ids().cloned().collect::<Vec<_>>() {
+        whole.services.update(id.as_str(), |s| s.notes = mark.clone());
+    }
+    for id in whole.people.ids().cloned().collect::<Vec<_>>() {
+        whole.people.update(id.as_str(), |p| p.notes = mark.clone());
+    }
+    for id in whole.racks.ids().cloned().collect::<Vec<_>>() {
+        whole.racks.update(id.as_str(), |r| r.notes = mark.clone());
+    }
+    whole.project.description = text;
+    let holds = |kind, keep_secrets| {
+        let choices = Choices {
+            kind,
+            keep_secrets,
+            picture: transfer::Picture::Svg,
+            rack_picture: transfer::RackPicture::Svg,
+            ..Choices::default()
+        };
+        let made = transfer::make_as(&whole, &choices).ok()?;
+        Some(String::from_utf8_lossy(&unpacked(&made.bytes)).contains(MARK))
+    };
+    let mut kept = Vec::new();
+    for kind in Kind::all() {
+        assert!(Choices { kind, ..Choices::default() }.leaves_secrets(), "{kind:?}");
+        assert_ne!(holds(kind, false), Some(true), "{kind:?}");
+        if holds(kind, true) == Some(true) {
+            kept.push(kind);
+            assert!(kind.holds_notes(), "{kind:?}: the window has to say so");
+        }
+    }
+    for kind in [Kind::Inventory, Kind::Documentation, Kind::TypedList, Kind::Package] {
+        assert!(kept.contains(&kind), "{kind:?} of {kept:?}");
+    }
 }
 
 /// What goes to others leaves them out, and says so. The project stays as it is.
@@ -651,10 +699,10 @@ fn an_export_says_what_it_holds(cx: &mut TestAppContext) {
     for kind in [Kind::Viewer, Kind::Documentation] {
         assert!(!holds(&Choices { kind, ..Choices::default() }), "{kind:?}");
     }
-    let whole = Choices { kind: Kind::Documentation, leave_secrets: Some(false), ..Choices::default() };
+    let whole = Choices { kind: Kind::Documentation, keep_secrets: true, ..Choices::default() };
     assert!(holds(&whole), "it is up to the person");
     let list = Choices { kind: Kind::Inventory, ..Choices::default() };
-    assert!(!holds(&list) && holds(&Choices { leave_secrets: Some(false), ..list }));
+    assert!(!holds(&list) && holds(&Choices { keep_secrets: true, ..list }));
     // Every file of a package, the lists and the project in it too.
     let package = Choices { kind: Kind::Package, scale: 1, ..Choices::default() };
     let with = |choices: &Choices| {
@@ -671,15 +719,55 @@ fn an_export_says_what_it_holds(cx: &mut TestAppContext) {
         out
     };
     assert_eq!(with(&package), Vec::<String>::new());
-    let kept = with(&Choices { leave_secrets: Some(false), ..package });
+    let kept = with(&Choices { keep_secrets: true, ..package });
     for name in ["project.nexmap", "inventory.csv", "documentation.html"] {
         assert!(kept.iter().any(|n| n == name), "{name} of {kept:?}");
     }
     cx.update(|window, cx| window.dispatch_action(Box::new(nexmap_app::editor::Export), cx));
     settle(cx);
     settle(cx);
-    assert!(cx.debug_bounds("export-secrets").is_some());
+    // A picture has no notes in it, so there is nothing to say.
+    assert!(cx.debug_bounds("export-secrets").is_none());
+    let transfer = bench.shell.read_with(cx, |s, _| s.transfer().clone());
+    let view = transfer.read_with(cx, |t, _| t.export_window().cloned()).unwrap();
+    for kind in [Kind::Sheet, Kind::InstallPacket, Kind::TypedList, Kind::Documentation] {
+        view.update(cx, |view, cx| view.choose(kind, cx));
+        settle(cx);
+        assert!(cx.debug_bounds("export-secrets").is_some(), "{kind:?}");
+        assert!(view.read_with(cx, |v, _| v.choices().leaves_secrets()), "{kind:?}");
+    }
     assert_eq!(bench.session.read_with(cx, |s, _| s.document().clone()), document);
+}
+
+/// The Sheet and Lifelines show what there is, whichever layers are in view.
+#[gpui_kit::test]
+fn what_is_on_a_hidden_layer_and_in_the_file_is_said(cx: &mut TestAppContext) {
+    let mut home = nexmap_running::examples::home();
+    let host = home.services.iter().find_map(|s| s.runs_on.first()?.id.clone()).unwrap();
+    let mut layer = nexmap_model::Layer::new("Not for others", 9.);
+    layer.visible = false;
+    home.devices.update(host.as_str(), |d| d.layer_id = layer.id.clone());
+    home.layers.insert(layer);
+    let (bench, cx) = open(cx, home);
+    cx.update(|window, cx| window.dispatch_action(Box::new(nexmap_app::editor::Export), cx));
+    wait(cx, 1);
+    let transfer = bench.shell.read_with(cx, |s, _| s.transfer().clone());
+    let view = transfer.read_with(cx, |t, _| t.export_window().cloned()).unwrap();
+    for (kind, says) in [(Kind::Sheet, true), (Kind::Plan, true), (Kind::Inventory, false)] {
+        view.update(cx, |view, cx| view.choose(kind, cx));
+        settle(cx);
+        assert_eq!(cx.debug_bounds("export-hidden-gear").is_some(), says, "{kind:?}");
+    }
+    // Shown again, there is nothing to say.
+    bench.edit(cx, |d| {
+        let ids: Vec<_> = d.layers.ids().cloned().collect();
+        for id in &ids {
+            d.layers.update(id.as_str(), |l| l.visible = true);
+        }
+    });
+    bench.session.read_with(cx, |s, _| {
+        assert_eq!(Choices::hidden_gear(Kind::Sheet, s.document()), 0);
+    });
 }
 
 /// What is typed in the export window itself is looked at as well: while it is typed, once it is
@@ -725,17 +813,19 @@ fn what_is_typed_while_exporting_is_looked_through_before_the_file_is_written(cx
         let holds = |cx: &mut VisualTestContext| {
             let choices = view.read_with(cx, |v, _| v.choices().clone());
             let document = bench.session.read_with(cx, |s, _| s.document().clone());
-            let leave_secrets = Some(choices.leaves_secrets());
-            let page = Choices { kind: Kind::Documentation, leave_secrets, ..choices };
+            let page = Choices { kind: Kind::Documentation, ..choices };
             let made = transfer::make_as(&document, &page).unwrap();
             String::from_utf8_lossy(&made.bytes).contains(secret)
         };
-        assert!(holds(cx));
+        assert!(!holds(cx), "left out until somebody says otherwise");
         let row = cx.debug_bounds("keep-secrets").unwrap();
         cx.simulate_click(gpui_kit::point(row.right() - px(8.), row.center().y), Default::default());
         settle(cx);
-        assert!(!holds(cx), "it can be left out");
-        assert!(cx.debug_bounds("export-help-secret").is_none());
+        assert!(holds(cx), "it can be kept");
+        let row = cx.debug_bounds("keep-secrets").unwrap();
+        cx.simulate_click(gpui_kit::point(row.right() - px(8.), row.center().y), Default::default());
+        settle(cx);
+        assert!(!holds(cx), "and left out again");
         view.update(cx, |view, cx| view.save(cx));
         wait(cx, 1);
         assert!(cx.did_prompt_for_new_path(), "asked again, with the warning on screen");

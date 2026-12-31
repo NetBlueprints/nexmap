@@ -38,7 +38,7 @@ These are at the right under **Picture**, when nothing on the floor is chosen. E
 
 The commands for these are **Turn the floor**, **Straighten the floor** and **Show only a part of the page**. **Turn** and **Straighten** turn the rooms and things as well, so that all of it still fits. In dark mode, a white plan is shown dark, with its colours kept.
 
-> **Crop** leaves the rest out of sight. The whole page is still in the project, and goes along when you pass the project file on. **Throw the rest away** takes it out: NexMap asks first, and it is one step to undo. A [safe copy](passwords.md#save-a-safe-copy) never has more than the part that is shown.
+> **Crop** leaves the rest out of sight. The whole page is still in the project, and goes along when you pass the project file on. **Throw the rest away** takes out what lies outside the part: NexMap asks first, and it is one step to undo. What is covered or hidden inside the part stays in the project. If that must go, take the page in as a picture without clear parts, such as a JPEG or a screenshot, and not as a PDF or SVG. A [safe copy](passwords.md#save-a-safe-copy) has only a picture of what you see.
 
 ## When the plan is drawn anew
 
@@ -60,7 +60,7 @@ Choose **Export** on a floor. The kind [Floor plan](export.md#floor-plan) is cho
 
 | Choice | Values |
 | --- | --- |
-| **File type** | PDF, PNG or SVG. A PDF has a page for each floor, turned whichever way makes it larger. A picture has one floor. |
+| **File type** | PDF, PNG or SVG. A PDF has a page for each floor, turned whichever way makes it larger. A picture has one floor. In all of them the page under a floor is a picture of what you see, so nothing covered or hidden is in it. |
 | **Floor** | All of them, or one. It begins with the one that is open. NexMap says which floors are not in the file, and **Take all floors** changes that. |
 | **What is on it** | Everything, without cameras, only access points and cameras, only one kind, or only racks. It turns the switches under it for you. |
 | **Show** | A switch for each kind of thing, and one for **Racks**. What is on is in the file. If there are many kinds, **More kinds** shows the rest. |

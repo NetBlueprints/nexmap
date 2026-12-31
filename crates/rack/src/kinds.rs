@@ -83,6 +83,8 @@ mod tests {
         let out = without(&doc, &[cameras().to_owned()].into()).unwrap();
         assert_eq!(out.devices.len(), 5);
         assert!(out.links.is_empty() && out.rack_cables.is_empty() && out.spots.is_empty());
-        assert!(!to_json(&out).unwrap().contains("c1"));
+        // Whole ones, as an id that was drawn at random can have these letters in it.
+        let text = to_json(&out).unwrap();
+        assert!(!text.contains("\"c1\"") && !text.contains("\"c1-0\""));
     }
 }

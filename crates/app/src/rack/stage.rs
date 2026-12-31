@@ -1273,11 +1273,23 @@ impl RackDesigner {
         )
     }
 
+    /// What the test of a feed says, and in the same breath how much of what it counts is not in use.
+    pub fn feed_words(&self) -> Option<String> {
+        let (feed, _) = self.failure?;
+        let failure = &self.work.as_ref()?.analysis.failures[usize::from(feed == nexmap_rack::Feed::B)];
+        let words = without_heading(&failure.summary());
+        Some(match failure.not_in_use.words() {
+            Some(counted) => format!("{words}. {counted}"),
+            None => words,
+        })
+    }
+
     fn render_failure(&self, cx: &mut Context<Self>) -> Option<Div> {
         let (feed, _) = self.failure?;
         let work = self.work.as_ref()?;
         let failure = &work.analysis.failures[usize::from(feed == nexmap_rack::Feed::B)];
         let bad = !failure.dark.is_empty() || !failure.tripped.is_empty() || !failure.overloaded.is_empty();
+        let words = self.feed_words()?;
         let tone = match bad {
             true => Tone::Bad,
             // Green is for what is known to go on.
@@ -1302,12 +1314,7 @@ impl RackDesigner {
                 .occlude()
                 .child(badge(tone, format!("Feed {feed} down"), cx))
                 .child(
-                    component::live_region::LiveRegion::new(
-                        "rack-failure",
-                        without_heading(&failure.summary()),
-                    )
-                    .min_w_0()
-                    .max_w(px(620.)),
+                    component::live_region::LiveRegion::new("rack-failure", words).min_w_0().max_w(px(620.)),
                 )
                 .child(
                     div().flex_none().debug_selector(|| "rack-recover".into()).child(
@@ -1528,7 +1535,10 @@ impl RackDesigner {
                 if let (Some((feed, _)), Some(work)) = (self.failure, &self.work) {
                     let failure = &work.analysis.failures[usize::from(feed == nexmap_rack::Feed::B)];
                     let rack = device.rack_id.as_ref().and_then(|r| work.analysis.rack(r.as_str()));
-                    facts.extend(rack.and_then(|r| r.power.fate(id, failure)).map(|f| f.text));
+                    if let Some((rack, fate)) = rack.and_then(|r| Some((r, r.power.fate(id, failure)?))) {
+                        facts.push(fate.text);
+                        facts.extend(rack.power.not_in_use.words());
+                    }
                 }
                 (device.name.clone(), facts)
             }

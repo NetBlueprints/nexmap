@@ -23,6 +23,7 @@ use nexmap_plan::{
 };
 use nexmap_rack::{gear::is_power_port, trace::Wiring};
 use nexmap_running::{
+    net::{Kind, Status},
     plan::{Ask, Design, Is, Key},
     scene::look_of,
 };
@@ -217,8 +218,10 @@ pub struct Together {
     pub fine: String,
     /// The same where some do.
     pub bad: String,
-    /// Devices that go dark with it, as the racks count them.
+    /// Devices that go dark with it.
     pub dark: usize,
+    /// Whether the design leaves open what else stops, which both sentences then say.
+    pub is_open: bool,
 }
 
 /// A battery, and what is on it.
@@ -777,77 +780,127 @@ impl Facts {
                 fine: String::new(),
                 bad: String::new(),
                 dark: 0,
+                is_open: false,
             })
         };
         self.pairs = all.iter().take(12).filter_map(pair).collect();
     }
 
-    /// Each feed with all that gives it.
+    /// Each feed with all that gives it, and what stops with it: that is what the Plan says of a
+    /// failure of all that gives it.
     fn find_feeds(&mut self, document: &Document) {
-        use nexmap_rack::{
-            gear::{Feed, feed_of_source, is_pdu, is_transfer_switch},
-            power::RackPower,
+        use nexmap_rack::gear::{Feed, feed_of_source, is_pdu, is_transfer_switch};
+        let design = &self.design;
+        // What is behind a transfer switch, or has its power from the other feed, does not fail with
+        // its own. Neither does what has no power now. A switch of which nobody has said what it is
+        // in helps nobody.
+        let into =
+            |node: usize| design.net.leads.iter().filter(move |l| l.power && l.to == node).map(|l| l.from);
+        let fails_with = |thing: usize, feed: Feed| {
+            let Some(node) = design.node(thing) else { return false };
+            let other = |from: usize| {
+                let device = design.net.nodes[from].device.as_ref().filter(|id| self.is_in_use(id));
+                let device = device.and_then(|id| document.devices.get(id.as_str()));
+                device.is_some_and(|d| match is_transfer_switch(d) {
+                    true => into(from).any(|n| n != 0),
+                    false => d.rack_id.is_some() && feed_of_source(d) != feed,
+                })
+            };
+            !design.is_off(thing) && !into(node).any(other)
         };
         let on = |feed: Feed| -> Vec<usize> {
             let sources = self.gear.iter().filter_map(|g| {
                 let device = document.devices.get(g.id.as_str())?;
-                // A transfer switch goes on from the other feed.
+                // A transfer switch goes on from the other feed, and what is only planned or out of use
+                // gives nothing.
                 let gives = (device.device_type == DeviceType::Ups || is_pdu(device))
                     && device.rack_id.is_some()
-                    && !is_transfer_switch(device);
-                g.thing.filter(|_| gives && feed_of_source(device) == feed)
+                    && !is_transfer_switch(device)
+                    && self.is_in_use(&device.id);
+                g.thing.filter(|t| gives && feed_of_source(device) == feed && fails_with(*t, feed))
             });
             sources.collect()
         };
-        let (a, b) = (on(Feed::A), on(Feed::B));
-        if a.is_empty() && b.is_empty() {
-            return;
-        }
-        let both = !a.is_empty() && !b.is_empty();
-        // The racks know what the cords alone do not: what has no strip, no outlet, or too much on
-        // the feed that is left.
-        let fleet = nexmap_rack::Fleet::new(document);
-        let leads = nexmap_rack::power::leads(document);
-        let racks: Vec<_> = fleet.racks().iter().collect();
-        let racks: Vec<RackPower> = racks
-            .into_iter()
-            .map(|rack| RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads))
-            .collect();
-        let made = |feed: Feed, mut things: Vec<usize>| {
-            let dark: Vec<Id> = racks.iter().flat_map(|r| r.dark_if(feed)).collect();
-            // What is too much for the feed that is left stops as well, which no cord tells.
-            let keys: Vec<Key> = things.iter().map(|t| self.design.things[*t].key.clone()).collect();
-            if let Some(ask) = Ask::new(&self.design, &keys) {
-                let at = dark.iter().filter_map(|id| self.design.at(&Key::Device(id.clone())));
-                things.extend(at.filter(|t| !ask.end(*t).is_finite() && !self.design.is_off(*t)));
-            }
-            let dark = dark.len();
-            let devices = |n: usize| if n == 1 { "1 device".into() } else { format!("{n} devices") };
+        let all = Feed::BOTH.map(|feed| (feed, on(feed)));
+        let both = all.iter().all(|(_, things)| !things.is_empty());
+        let net = &design.net;
+        let is_there = |t: usize| design.node(t).is_none_or(|n| net.status[n] == Status::InUse);
+        let there: Vec<usize> = (0..design.things.len()).filter(|t| is_there(*t)).collect();
+        let kind = |t: usize| design.node(t).map(|n| &net.nodes[n].kind);
+        let has_none =
+            |t: usize| matches!(kind(t), Some(Kind::Gear { .. } | Kind::Strip)) && design.is_off(t);
+        let off = there.iter().filter(|t| has_none(**t)).count();
+        let is_machine = |t: &usize| matches!(design.things[*t].is, Is::Machine(_));
+        let machines: Vec<usize> = there.into_iter().filter(is_machine).collect();
+        let devices = |n: usize| if n == 1 { "1 device".into() } else { format!("{n} devices") };
+        let made = |feed: Feed, things: Vec<usize>| {
+            let hangs = self.hangs_on(&things);
+            let keys: Vec<Key> = things.iter().map(|t| design.things[*t].key.clone()).collect();
+            let ask = Ask::new(design, &keys)?;
+            let stops = |t: &usize| !design.is_off(*t) && ask.end(*t).is_finite();
+            let dark = machines.iter().filter(|t| stops(t)).count();
             let go = if dark == 1 { "goes" } else { "go" };
-            let fine = {
-                let off: usize = racks.iter().map(|r| r.dark_now().len()).sum();
-                if dark > 0 {
-                    format!("No service stops, but {} {go} dark.", devices(dark))
-                } else if racks.iter().any(RackPower::is_open) {
-                    "Nothing stops that is on a power strip. Some racks have none yet.".into()
-                } else if off > 0 {
-                    let have = if off == 1 { "has" } else { "have" };
-                    format!("Nothing more stops, but {} {have} no power even now.", devices(off))
-                } else if both {
-                    "Nothing stops. Everything has the other feed.".into()
+            let gone = format!("{} {go} dark", devices(dark));
+            let have = if off == 1 { "has" } else { "have" };
+            let mut parts: Vec<String> = Vec::new();
+            // The all-clear is only for where the Plan leaves nothing open.
+            let open = ask.open_briefly(design);
+            let is_unsure = ask.unsure(design) > 0;
+            if dark > 0 {
+                parts.push(if is_unsure {
+                    format!("{gone}.")
                 } else {
-                    "Nothing hangs on it yet.".into()
-                }
+                    format!("No service stops, but {gone}.")
+                });
+            }
+            parts.extend(open.clone());
+            let fine = if !parts.is_empty() {
+                parts.join(" ")
+            } else if design.net.has_open_racks {
+                "Nothing stops that is on a power strip. Some racks have none yet.".into()
+            } else if off > 0 {
+                format!("Nothing more stops, but {} {have} no power even now.", devices(off))
+            } else if !hangs {
+                "Nothing hangs on it yet.".into()
+            } else if both {
+                "Nothing stops. Everything has the other feed.".into()
+            } else {
+                "Nothing stops. Everything has power from somewhere else too.".into()
             };
             let why = if both { "Not everything has the other feed" } else { "There is no other feed" };
-            let bad = match dark {
-                0 => format!("{why}."),
-                n => format!("{why}: {} {go} dark.", devices(n)),
-            };
-            Together { name: format!("Feed {feed}"), things, fine, bad, dark }
+            let bad = if dark == 0 { format!("{why}.") } else { format!("{why}: {gone}.") };
+            let is_open = open.is_some();
+            let bad = open.map_or(bad.clone(), |open| format!("{bad} {open}"));
+            Some(Together { name: format!("Feed {feed}"), things, fine, bad, dark, is_open })
         };
-        let all = [(Feed::A, a), (Feed::B, b)].into_iter().filter(|(_, things)| !things.is_empty());
-        self.feeds = all.map(|(feed, things)| made(feed, things)).collect();
+        let all = all.into_iter().filter(|(_, things)| !things.is_empty());
+        self.feeds = all.filter_map(|(feed, things)| made(feed, things)).collect();
+    }
+
+    /// Whether a device is there, neither only planned nor out of use.
+    fn is_in_use(&self, device: &Id) -> bool {
+        let net = &self.design.net;
+        net.of(device).is_none_or(|n| net.status[n] == Status::InUse)
+    }
+
+    /// Whether anything in use has its power from one of these, also over a strip.
+    fn hangs_on(&self, sources: &[usize]) -> bool {
+        let net = &self.design.net;
+        let mut next: Vec<usize> = sources.iter().filter_map(|t| self.design.node(*t)).collect();
+        let mut seen: HashSet<usize> = next.iter().copied().collect();
+        while let Some(at) = next.pop() {
+            for lead in net.leads.iter().filter(|l| l.power && l.from == at) {
+                let is_there = net.status[lead.to] == Status::InUse;
+                let Some(thing) = self.design.thing_of(lead.to).filter(|_| is_there) else { continue };
+                if !matches!(self.design.things[thing].is, Is::Strip(_) | Is::Power(_)) {
+                    return true;
+                }
+                if seen.insert(lead.to) {
+                    next.push(lead.to);
+                }
+            }
+        }
+        false
     }
 
     /// Where everything is at one site, its name in front of every place says nothing.

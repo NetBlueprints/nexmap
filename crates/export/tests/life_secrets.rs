@@ -3,8 +3,9 @@
 
 #![allow(clippy::unwrap_used)]
 
+use nexmap_engine::LengthUnit;
 use nexmap_export::{
-    Stamp,
+    Stamp, csv,
     diagram::DiagramOptions,
     document,
     onesheet::{self, SheetOptions},
@@ -13,6 +14,7 @@ use nexmap_export::{
     viewer,
 };
 use nexmap_model::*;
+use nexmap_rack::{buying::There, schedules::Scope};
 
 /// The password, and how somebody writes it down. What stands before the bar has to be plain.
 const FORMS: [&str; 30] = [
@@ -49,7 +51,7 @@ const FORMS: [&str; 30] = [
 ];
 
 /// Names that are said of a service and of people.
-const FIELDS: [&str; 17] = [
+const FIELDS: [&str; 24] = [
     "notes",
     "data",
     "backup",
@@ -67,6 +69,13 @@ const FIELDS: [&str; 17] = [
     "person, contact",
     "person, notes",
     "person, need",
+    "need, named",
+    "runs on, named",
+    "priority",
+    "line to buy, name",
+    "line to buy, note",
+    "cable, notes",
+    "pattern of labels",
 ];
 
 fn design(field: &str, text: &str) -> Document {
@@ -88,6 +97,9 @@ fn design(field: &str, text: &str) -> Document {
         "name" => s.name = text.to_owned(),
         "port" => s.ports = vec![ServicePort { name: some.clone(), ..ServicePort::new(80, Protocol::Tcp) }],
         "need, notes" => s.needs.push(Need { notes: some.clone(), ..Need::new([]) }),
+        "need, named" => s.needs.push(Need { named: some.clone(), ..Need::new([]) }),
+        "runs on, named" => (s.runs_on, s.runs_on_named) = (Vec::new(), some.clone()),
+        "priority" => s.priority = some.clone(),
         "need, role" => s.needs.push(Need { role: some.clone(), ..Need::new([]) }),
         _ => {}
     });
@@ -97,6 +109,25 @@ fn design(field: &str, text: &str) -> Document {
         "person, need" => p.needs.push(Need { notes: some.clone(), ..Need::new([]) }),
         _ => {}
     });
+    let line = || Purchase { own: Some(true), name: Some("Cage nuts".into()), ..Purchase::new() };
+    match field {
+        "line to buy, name" => drop(doc.purchases.insert(Purchase { name: some, ..line() })),
+        "line to buy, note" => drop(doc.purchases.insert(Purchase { note: some, ..line() })),
+        "cable, notes" => {
+            let layer = doc.layers.at(0).unwrap().id.clone();
+            let mut end = |name: &str| {
+                let port = Interface::new("1");
+                let at = PortRef { device_id: name.into(), iface_id: port.id.clone() };
+                let device = Device::new(DeviceType::Switch, 0., 0., layer.clone());
+                doc.devices.insert(Device { id: name.into(), interfaces: vec![port], ..device });
+                at
+            };
+            let cable = RackCable { notes: some, ..RackCable::new(end("one"), end("two"), "#2563eb") };
+            doc.rack_cables.insert(cable);
+        }
+        "pattern of labels" => doc.project.label_scheme = some,
+        _ => {}
+    }
     doc
 }
 
@@ -112,6 +143,8 @@ fn files(doc: &Document) -> Vec<(&'static str, String)> {
         ("services.svg", text(services::svg(doc, &PlanOptions::default()))),
         ("sheet.svg", text(onesheet::svg(doc, &SheetOptions::default()))),
         ("page.html", text(viewer::html(doc, &diagram))),
+        ("cables.csv", text(csv::cable_schedule(doc, Scope::All, LengthUnit::Metres))),
+        ("what to order.csv", text(csv::what_to_order(doc, Scope::All, &There::Nothing, LengthUnit::Metres))),
         ("the typed list", nexmap_running::typed::write(doc)),
     ]
 }
@@ -164,7 +197,8 @@ fn what_is_left_out_is_in_no_file() {
         for (file, text) in files(&clean) {
             assert!(!text.contains(secret), "{field} is in {file}");
         }
-        let all = package::handoff(&clean, &package::PackageOptions::default()).unwrap();
+        let all = package::handoff(&clean, &package::PackageOptions { buying: true, ..Default::default() })
+            .unwrap();
         assert!(!String::from_utf8_lossy(&all.bytes).contains(secret));
     }
 }

@@ -7,6 +7,9 @@ mod export;
 mod formats;
 mod import;
 mod kinds;
+mod known;
+#[cfg(test)]
+mod names_off;
 mod options;
 mod password;
 mod review;

@@ -644,6 +644,7 @@ impl ImportWindow {
                         let same = this.session.read(cx).editor().revision() == this.revision;
                         let (mut shown, mut services, mut came) =
                             (Vec::new(), Vec::new(), Default::default());
+                        let mut lengths = None;
                         let done = this.session.update(cx, |session, cx| {
                             session.edit_large(VersionReason::BeforeImport, "Import", cx, |design| {
                                 let before = design.clone();
@@ -660,6 +661,7 @@ impl ImportWindow {
                                     });
                                 }
                                 came = landed(&before, design, applied.updates);
+                                lengths = applied.lengths.words();
                                 (shown, services) = (applied.devices, applied.services);
                             })
                         });
@@ -669,6 +671,9 @@ impl ImportWindow {
                             if open > 0 && matches!(preview.source, Source::Table(_)) {
                                 let names = super::save::count(open, "name is", "names are");
                                 words += &format!(" {names} still open. Lifelines lists them.");
+                            }
+                            if let Some(lengths) = lengths {
+                                words = format!("{words} {lengths}");
                             }
                             let words = words.into();
                             cx.emit(ImportEvent::Imported { shown, services, words });

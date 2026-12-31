@@ -69,24 +69,7 @@ If something it needed is deleted, the need stays with its name, such as **Licen
 
 ## What stops if…?
 
-Choose something and then **What stops without it?**, or run **What stops if…?** (<kbd>W</kbd>). Hold <kbd>Shift</kbd> and press more to ask about several at once.
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/servicesstops-dark.webp"><img src="images/servicesstops-light.webp" alt="The wall sockets are off. After 25 minutes the battery is empty and 41 more services stop. The details say who notices, and what would help"></picture>
-
-- What stops turns red, and so does the way there.
-- **When** says what stops at once and what stops when a battery is empty. Press a line to see that moment.
-- Gear for which [no outlet is left in its rack](rack-power.md) is off before you ask, and so is what runs on it. The plan shows it like that and says why. It does not count as stopping.
-- **Cut off** names what still runs but has no way to the rest, such as everything behind a switch. Only if nothing stops and nothing is cut off does it say **Nothing else stops**.
-- **Who notices** says for each team what they miss.
-- **What would help** has one piece of advice.
-- **Bring back in this order** is for afterwards. What others wait for comes first, and nothing before what it needs, whether or not the way between them is drawn. Among the rest, **After a power cut** in the details of a service says which comes first. **Show more** opens the whole order. If services need each other all round, it says so. The [sheet](sheet.md) and the interactive page take their order from here.
-
-**Put it back**, or <kbd>Esc</kbd>, ends it. Asking changes nothing in the design.
-
-With nothing chosen, **What carries the most** lists what takes the most with it. That is where a spare is worth its money.
-
-> [!NOTE]
-> The answer is as good as what is written down. A need that nobody has noted is not in it. How long a battery lasts is an estimate from its size and load.
+Choose something and then **What stops without it?**, or run **What stops if…?** (<kbd>W</kbd>). What stops turns red, at once and when a battery is empty. The details say who notices, what is cut off, what is not known and what would help. Asking changes nothing in the design. [What stops if something fails](what-stops.md) explains the answers.
 
 ## By machine or by need
 
@@ -124,7 +107,7 @@ Four rooms are shown at a time, in two rows with a corridor if they are large. I
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/roomsoffice-dark.webp"><img src="images/roomsoffice-light.webp" alt="An office when the power is out: a reception, desks and a server room with one rack. The UPS shows thirteen minutes, and shelves show what still runs"></picture>
 
-What stops is worked out as in the plan, from the same design. Only the furniture is made up.
+What stops, is cut off or is not known is taken from the same answer as in the plan. Rooms shows the moment as it is: when a battery is empty, it goes on from there. Only the furniture is made up.
 
 ## What the next person has to know
 

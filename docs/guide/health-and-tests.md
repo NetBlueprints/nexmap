@@ -17,8 +17,10 @@ Nothing in the design changes. The bar says what the failure does, such as *8 de
 
 **Reach to** decides what counts as connected:
 
-- **Any exit** is any way out of the network. That is the internet if you drew it, or else a carrier's cloud, or else your routers and firewalls. A load balancer counts only where there is none of those. If you drew none of all these, what counts is staying joined to the larger part of the network.
+- **Any exit** is any way out of the network. That is the internet if you drew it, or else a carrier's cloud, or else your routers and firewalls. A load balancer counts only where there is none of those. If you drew none of all these, what counts is staying joined to the larger part of the network. Where the internet is drawn, a modem and an ONT are no way out by themselves, and a satellite terminal or a cellular router [can be a second one](what-stops.md#a-second-way-to-the-internet). If an answer rests on that, or on a VPN, the bar and Health say so.
 - A device: whatever can still reach that one, such as a server.
+
+Under **Any exit**, what stands [at a provider](what-stops.md#cut-off-without-internet-and-in-parts), such as a managed database or a cloud subnet, is not counted as isolated. It runs on there, whatever fails at your end. If it loses its path to you, the bar says so beside the number: *3 more at a provider are not counted*. With **Reach to** a device, everything that no longer reaches it is counted.
 
 **Restore all** brings everything back.
 
@@ -33,6 +35,12 @@ The score starts at 100. A device that cuts off all others when it fails takes 2
 So your only firewall costs far more than a switch with two desks on it.
 
 A **single point of failure** is a device whose loss cuts others off from every way out, as the stress test measures it. The rule **No single point of failure**, the marks on an export and **Add a backup** go by the same list. Your provider and other clouds are not on it, because they are outside your design: a second provider is a decision, not a drawing. The stress test shows what happens without one.
+
+What stands at a provider does not count as cut off here either, as in the stress test.
+
+Health looks at the diagram only. If your racks join two devices that the diagram does not, also over a patch panel, it says *as drawn on the diagram* beside the number, because in truth more or fewer devices may be cut off. **What stops if…?** in [Lifelines](what-stops.md) looks at both.
+
+What is only planned counts here as if it were there, and in Lifelines not until it is in use. If a part of your design is planned, Health and the documentation say so beside the numbers: *31 planned devices count here as well. Lifelines leaves them out until they are in use.*
 
 | Score | Word |
 | --- | --- |

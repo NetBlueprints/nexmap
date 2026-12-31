@@ -28,11 +28,17 @@ The sheet, the install packet and the lists are there for their names, so they h
 
 ## Without names
 
-NexMap suggests a file name that says nothing, such as "Diagram.svg". Type another if you like. The logo and the name of whoever made the drawing are left out. So are the [rules](rules.md) in a PDF, as they name things.
+NexMap suggests a file name that says nothing, such as "Diagram.svg". Type another if you like. A port that is named by an address says "port 3" instead, and ordinary port names such as Gi1/0/3 stay. In a PDF of several pages, the links between them say "VLAN A", as the legend does.
+
+In an interactive page, a click says "Switch 3". Switching **Names and labels** off switches **Addresses** off with it. You can switch them on again. For a clean picture that still tells names to whoever clicks, switch **Names when clicked** on. Then the file holds them. Both are for this file only: NexMap does not remember them, and they are off again the next time.
+
+An SVG and an interactive page tell things apart by ids that nobody sees on the drawing. They are numbers that NexMap makes for that file, so they say nothing.
+
+The logo and the name of whoever made the drawing are left out, and so are title blocks and legends that NexMap put on it, also where you changed their words. So are the [rules](rules.md) in a PDF, as they name things.
 
 ## If a file has to be clean
 
-A [safe copy](passwords.md#save-a-safe-copy) replaces every name and address, and it can be exported in any way you like. Whichever file you send, look it over once: only you know which word gives something away.
+A [safe copy](passwords.md#save-a-safe-copy) replaces names and addresses, and it can be exported in any way you like. Whichever file you send, look it over once: only you know which word gives something away.
 
 ## Next
 

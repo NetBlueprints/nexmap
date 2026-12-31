@@ -972,7 +972,7 @@ mod tests {
             ("dmz", 33),
             ("leaf-spine", 75),
             ("three-tier-app", 100),
-            ("hybrid-cloud", 62),
+            ("hybrid-cloud", 67),
         ];
         assert_eq!(scores, deserved);
     }

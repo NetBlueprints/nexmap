@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nexmap_model::{Document, Entities, Id, Location, LocationKind};
+use nexmap_model::{Device, Document, Entities, Id, Location, LocationKind};
 
 use crate::{
     colour::{location_chain, location_path},
@@ -26,6 +26,26 @@ pub fn paths(doc: &Document) -> Vec<(Id, String)> {
     let mut all: Vec<(Id, String)> = doc.locations.ids().map(|id| (id.clone(), path(doc, id))).collect();
     all.sort_by(|a, b| natural_cmp(&a.1, &b.1));
     all
+}
+
+/// What is said of where devices are, the same in the app and in every file made from it: the
+/// place that was set, and the words that were typed only where there is none.
+#[derive(Clone, Debug, Default)]
+pub struct Located(HashMap<Id, String>);
+
+impl Located {
+    pub fn of(doc: &Document) -> Self {
+        Self(doc.locations.ids().map(|id| (id.clone(), path(doc, id))).collect())
+    }
+
+    /// Nothing if neither is known.
+    pub fn say<'a>(&'a self, device: &'a Device) -> &'a str {
+        let place = device.location_id.as_ref().and_then(|id| self.0.get(id));
+        place
+            .map(|path| path.trim())
+            .filter(|path| !path.is_empty())
+            .unwrap_or_else(|| device.location.as_deref().unwrap_or_default().trim())
+    }
 }
 
 /// One place in the tree as it is shown.
@@ -247,15 +267,79 @@ fn answers_to(doc: &Document, place: &Location) -> impl Iterator<Item = String> 
         .filter(|name| !name.is_empty())
 }
 
+/// The parts of a place that is written in full, such as "Finch Lane, Ground floor, Reception".
+fn parts(words: &str) -> Vec<&str> {
+    words.split([',', '/', '>', '\\']).map(str::trim).filter(|part| !part.is_empty()).collect()
+}
+
+fn plain_parts(words: &str) -> Vec<String> {
+    parts(words).into_iter().map(plainly).collect()
+}
+
+/// What the places above one are called, from the top down.
+fn above(chain: &[&Location]) -> Vec<String> {
+    chain
+        .iter()
+        .flat_map(|l| plain_parts(&l.name).into_iter().chain(l.code.as_deref().map(plainly)))
+        .collect()
+}
+
+/// How many of these parts name places from the top down. Places between them may be left out.
+fn carried(above: &[String], parts: &[String]) -> usize {
+    let mut above = above.iter();
+    parts.iter().take_while(|part| above.any(|name| name == *part)).count()
+}
+
+/// What is left of a name for something inside a place, without the parts at its front that this
+/// place and those above it carry already: "Reception" of "Finch Lane, Ground floor, Reception".
+/// All of it, if nothing would be left.
+pub fn without_parents<'a>(doc: &Document, parent: &Id, name: &'a str) -> &'a str {
+    let own = parts(name);
+    let known = carried(&above(&location_chain(doc, parent)), &plain_parts(name));
+    match own.get(known) {
+        // The part is a slice of the name, so the rest of the name begins where it does.
+        Some(first) if known > 0 => name[first.as_ptr() as usize - name.as_ptr() as usize..].trim(),
+        _ => name.trim(),
+    }
+}
+
 /// Whether words name this place.
 pub fn is_named(doc: &Document, id: &Id, words: &str) -> bool {
-    let words = plainly(words);
-    doc.locations.get(id.as_str()).is_some_and(|place| answers_to(doc, place).any(|name| name == words))
+    let plain = plainly(words);
+    doc.locations.get(id.as_str()).is_some_and(|place| {
+        answers_to(doc, place).any(|name| name == plain)
+            || Written::of(doc, place).is_meant(&plain_parts(words))
+    })
+}
+
+/// A place by its own name and the names of those above it, for words that name them all.
+#[derive(Clone, Debug)]
+struct Written {
+    id: Id,
+    own: Vec<String>,
+    above: Vec<String>,
+}
+
+impl Written {
+    fn of(doc: &Document, place: &Location) -> Self {
+        let chain = location_chain(doc, &place.id);
+        let up = chain.len().saturating_sub(1);
+        Self { id: place.id.clone(), own: plain_parts(&place.name), above: above(&chain[..up]) }
+    }
+
+    fn is_meant(&self, parts: &[String]) -> bool {
+        let Some(front) = parts.strip_suffix(&self.own[..]) else { return false };
+        !self.own.is_empty() && !front.is_empty() && carried(&self.above, front) == front.len()
+    }
 }
 
 /// The places of a design by what they are called.
 #[derive(Clone, Debug, Default)]
-pub struct Names(HashMap<String, Option<Id>>);
+pub struct Names {
+    known: HashMap<String, Option<Id>>,
+    /// By the last part of their name.
+    written: HashMap<String, Vec<Written>>,
+}
 
 impl Names {
     pub fn of(doc: &Document) -> Self {
@@ -266,17 +350,35 @@ impl Names {
                 known.entry(name).and_modify(|id| *id = None).or_insert(Some(place.id.clone()));
             }
         }
-        Self(known)
+        let mut written: HashMap<String, Vec<Written>> = HashMap::new();
+        for place in doc.locations.iter().filter(|l| l.parent_id.is_some()) {
+            let place = Written::of(doc, place);
+            if let Some(last) = place.own.last() {
+                written.entry(last.clone()).or_default().push(place);
+            }
+        }
+        Self { known, written }
+    }
+
+    /// The only place that words name together with places above it.
+    fn in_full(&self, words: &str) -> Option<&Id> {
+        let parts = plain_parts(words);
+        let mut meant = self.written.get(parts.last()?)?.iter().filter(|place| place.is_meant(&parts));
+        let first = meant.next()?;
+        meant.next().is_none().then_some(&first.id)
     }
 
     /// The place that is meant by words. `None` if there is none, or more than one.
     pub fn find(&self, words: &str) -> Option<&Id> {
-        self.0.get(&plainly(words))?.as_ref()
+        match self.known.get(&plainly(words)) {
+            Some(known) => known.as_ref(),
+            None => self.in_full(words),
+        }
     }
 
     /// Whether any place is called that, or several are.
     pub fn knows(&self, words: &str) -> bool {
-        self.0.contains_key(&plainly(words))
+        self.known.contains_key(&plainly(words)) || self.in_full(words).is_some()
     }
 }
 
@@ -294,7 +396,7 @@ pub fn from_words(doc: &Document) -> FromWords {
         }
         let site = Location::new(words, LocationKind::Site);
         let id = site.id.clone();
-        known.0.insert(plainly(words), Some(id.clone()));
+        known.known.insert(plainly(words), Some(id.clone()));
         new.push(site);
         Some(id)
     };
@@ -426,5 +528,60 @@ mod tests {
         assert_eq!(doc.devices.get("placed").unwrap().location_id, Some("York".into()));
         assert_eq!(doc.racks.get("r2").unwrap().site.as_deref(), Some(" leeds "));
         assert!(from_words(&doc).is_empty());
+    }
+
+    #[test]
+    fn a_place_that_was_set_is_said_before_the_words() {
+        let mut doc = office();
+        add_with(&mut doc, DeviceType::Camera, "cam", |d| d.location = Some(" Entrance ".into()));
+        let said = |doc: &Document| Located::of(doc).say(doc.devices.get("cam").unwrap()).to_owned();
+        assert_eq!(said(&doc), "Entrance");
+        doc.devices.update("cam", |d| d.location_id = Some("2".into()));
+        assert_eq!(said(&doc), "HQ/A/2");
+        // A place that is gone says nothing.
+        doc.devices.update("cam", |d| d.location_id = Some("gone".into()));
+        assert_eq!(said(&doc), "Entrance");
+        assert_eq!(Located::of(&doc).say(doc.devices.get("sw").unwrap()), "HQ/A");
+    }
+
+    #[test]
+    fn a_name_loses_only_what_the_places_above_it_carry() {
+        let mut doc = office();
+        doc.locations.update("HQ", |l| (l.name, l.code) = ("Finch Lane".into(), Some("FL".into())));
+        doc.locations.update("1", |l| l.name = "Ground floor".into());
+        let floor = Id::from("1");
+        for (name, left) in [
+            ("Finch Lane, Ground floor, Reception", "Reception"),
+            ("finch  lane / a / GROUND floor / Reception", "Reception"),
+            ("FL, Reception, left side", "Reception, left side"),
+            ("Ground floor", "Ground floor"),
+            ("Finch Lane, Ground floor", "Finch Lane, Ground floor"),
+            ("Finch Lane Reception", "Finch Lane Reception"),
+            ("Reception, Finch Lane", "Reception, Finch Lane"),
+            ("Mill Road, Ground floor, Reception", "Mill Road, Ground floor, Reception"),
+            (" Reception ", "Reception"),
+            (", ", ","),
+            ("", ""),
+        ] {
+            assert_eq!(without_parents(&doc, &floor, name), left, "{name}");
+        }
+    }
+
+    #[test]
+    fn words_that_name_the_places_above_as_well_mean_the_one_inside() {
+        use LocationKind::Room;
+        let mut doc = office();
+        for (id, floor) in [("r1", "1"), ("r2", "2")] {
+            let room = Location::new("Reception", Room);
+            doc.locations.insert(Location { id: id.into(), parent_id: Some(floor.into()), ..room });
+        }
+        let names = Names::of(&doc);
+        assert_eq!(names.find("HQ, 1, reception"), Some(&"r1".into()));
+        assert_eq!(names.find("A > 2 > Reception"), Some(&"r2".into()));
+        assert!(is_named(&doc, &"r2".into(), "hq, reception"));
+        // One of two, and a place that is somewhere else.
+        for words in ["HQ, Reception", "York, Reception", "1, HQ, Reception", ","] {
+            assert!(names.find(words).is_none() && !names.knows(words), "{words}");
+        }
     }
 }

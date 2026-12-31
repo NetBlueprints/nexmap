@@ -66,6 +66,27 @@ impl<'a> Taken<'a> {
     pub fn scene(&self) -> Scene<'_> {
         diagram::scene(&self.document, &self.options, &self.found)
     }
+
+    /// What a list calls the VLANs that somebody typed on a link: without names by the letters that
+    /// the legend has for them, and `None` where the numbers may be said.
+    pub fn vlans(&self) -> Option<HashMap<Id, String>> {
+        if self.options.labels {
+            return None;
+        }
+        let is_shown = self.found.view.as_ref().is_some_and(|view| view.by == ColourBy::Vlan);
+        let mut own = Found::default();
+        if !is_shown {
+            own.view = Some(colour_view(&self.document, ColourBy::Vlan, None));
+            relabel(&mut own, &self.options, None);
+        }
+        let view = if is_shown { &self.found.view } else { &own.view };
+        let said = view.iter().flat_map(|view| &view.links).map(|(id, tag)| {
+            let all: Vec<&str> =
+                tag.marks.iter().map(|m| m.text.strip_prefix("VLAN ").unwrap_or(&m.text)).collect();
+            (id.clone(), format!("VLAN {}", all.join(", ")))
+        });
+        Some(said.collect())
+    }
 }
 
 /// Says the groups of the legend without what is switched off: "VLAN A", as "VLAN 1" would look
@@ -205,7 +226,10 @@ fn found_in(run: &str, glued: (bool, bool)) -> Vec<(usize, usize)> {
 
 #[cfg(test)]
 mod tests {
+    use nexmap_plan::sites::Level;
+
     use super::*;
+    use crate::pages::{Pages, PdfOptions, build};
 
     #[test]
     fn letters_stand_in_order_and_fit_beside_each_other() {
@@ -256,5 +280,17 @@ mod tests {
         ] {
             assert!(matches!(without_addresses(text), Cow::Borrowed(_)), "{text}");
         }
+    }
+
+    #[test]
+    fn a_place_is_called_the_same_on_its_page_and_in_the_legend() {
+        let design = nexmap_plan::sites::example::enterprise();
+        let bare = DiagramOptions { labels: false, colour_by: Some(ColourBy::Site), ..Default::default() };
+        let view = Taken::new(&design, &bare).found.view.unwrap();
+        let said: Vec<&str> = view.groups.iter().map(|g| g.label.as_str()).collect();
+        assert!(said.len() > 5 && said.starts_with(&["Site A", "Site B"]), "{said:?}");
+        let print = PdfOptions { pages: Pages::Sites(Level::Site), ..Default::default() };
+        let pages = build(&design, &bare, &print).infos;
+        assert!(said.iter().all(|name| pages.iter().any(|p| p.title == *name)), "{said:?}");
     }
 }

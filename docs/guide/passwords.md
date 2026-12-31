@@ -35,26 +35,34 @@ Run **Protect with a password** again, and choose **Change it** or **Remove it**
 
 Want to ask a vendor or a forum about your network, without telling them whose it is? Choose **Save a safe copy**, or **Safe copy** in the export window. The copy is a project with the same shape and none of the identity.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/safecopy-dark.webp"><img src="images/safecopy-light.webp" alt="What becomes of each device's name in a safe copy, and lists of what is replaced, left out and kept"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/safecopy-dark.webp"><img src="images/safecopy-light.webp" alt="What a safe copy replaces, leaves out and keeps, words about gear that you can let through, and what becomes of each device's name"></picture>
 
 | Replaced | Left out | Kept |
 | --- | --- | --- |
 | The project's name | The [logo](logo.md) and the organisation, serial numbers, asset tags, owners | The layout and the cabling |
-| Names of devices, racks, places and zones | Circuit numbers, VLAN names, descriptions, notes | Port names, VLAN numbers, speeds |
-| Every address, its last number too. What shared a subnet still does, and a gateway is still one | Pictures, rules and prices | Makers and models, if you like |
-| | [Floor plans](whereabouts.md), unless you want them in it | |
-| | The kinds of things you switch off, such as cameras | |
+| Names of devices, racks, places and zones | Circuit numbers, VLAN names, descriptions, notes | Port names such as Gi1/0/24, VLAN numbers, speeds |
+| Every address, its last number too, also where it is the name of a port. What shared a subnet still does, and a gateway is still one | Pictures, rules and prices | Sizes, watts, cable lengths and colours, and where things are on the diagram |
+| Makers, models and parts that NexMap does not know, with a word such as "a model" | [Floor plans](whereabouts.md), unless you want them in it | Makers and models that NexMap knows, if you like |
+| | The kinds of things you switch off, such as cameras | Things on hidden layers. The window says how many |
 
-You see what each name becomes before you save. The new addresses are random each time, so nobody can work out the real ones. In a very small range, such as one with two addresses, there is little to choose from, and an address can keep its last number.
+You see what each name becomes before you save. The new addresses are random each time, and none of them is one that your project has. Whoever knows one of your ranges can guess those next to it. The last number is drawn at random as well, so by chance it can come out the same. In a large range that is rare. In a small one, such as an IPv4 /29 or /30 or an IPv6 /126 or /127, there is little to choose from, and it happens often. If a private range is so full that nothing else is free in it, such as 192.168 with more than half of its networks in use, the addresses that would come out as real ones are left out, and the window says how many.
 
-**Keep makers and models** is on at first, because a vendor may need them. They also say which known faults your gear has. Turn it off for a public place.
+These stay, as they mean the same in every network: 0.0.0.0, 127.0.0.1, addresses that begin with 224.0.0 or 255, ::, ::1 and fe80::1, and ranges as wide as all private addresses, such as 10.0.0.0/8.
 
-Under **Show**, each kind of thing has a switch, and what is on is in the copy. **Cameras** is always there if you have some, and **More kinds** shows the rest if there are many. Kinds that are off are gone from everything in the file: the diagram, the racks, the cables, what runs on them, and the floors if those are in it. The window says how many. A camera that is drawn on the picture of a floor stays there, so leave that picture out as well.
+A VLAN field of a cable stays if it holds only numbers with commas and ranges, such as "10, 20-29".
 
-**Floor plans** is off at first, as they show where cameras and doors are. Turn it on, and the copy has the shape of the rooms and where things stand. **Their pictures too** adds the drawings under them. Only the part that a floor shows goes along, really cut out and not just hidden. What is written in that part can be read, so look at it first.
+**Keep makers and models** is on at first, because a vendor may need them. What is built in, such as disks and memory, goes along too: its kind, how many there are, and its size. They also say which known faults your gear has. Turn it off for a public place.
+
+Anything can be written in these fields, such as "NAS (Anna)". So only names that NexMap has in its own lists stay by themselves. The others are listed under **Words about your gear**, each with a switch that is off. If one seems to hold an address, a serial number or a name, NexMap may say so, but it does not find everything. Read the list yourself, and switch on only what others may see.
+
+Under **Show**, each kind of thing has a switch, and what is on is in the copy. **Cameras** is always there if you have some, and **More kinds** shows the rest if there are many. Kinds that are off are gone from everything in the file: the diagram, the racks, the cables, what runs on them, and the floors if those are in it. Their VLAN number and range stay, without a name. The window says how many. A camera that is drawn on the picture of a floor stays there, so leave that picture out as well.
+
+**Floor plans** is off at first, as they show where cameras and doors are. Turn it on, and the copy has the shape of the rooms and where things stand. The rooms have their true shape and size, and north is right. Someone who knows the building can recognise it.
+
+**Their pictures too** adds the drawings under them. Each is made anew from what the floor shows, as a picture of plain pixels. What is covered, hidden or outside the floor is not in it, and neither is where a photo was taken. What you can see can be read, such as a name in the title, so the window shows each picture as it goes out. Words in a colour that is nearly white are hard to see there, and can still be made out.
 
 > [!NOTE]
-> Someone who already knows your network may still recognise its shape. Look at the copy before you send it.
+> Someone who already knows your network may still recognise its shape. Two copies of one design can be matched with each other by where things are. Look at the copy before you send it.
 
 Your own project does not change.
 

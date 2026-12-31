@@ -239,7 +239,7 @@ fn a_planned_cord_is_on_the_line_that_it_has_once_it_is_drawn() {
     let cords: Vec<_> = list.lines.iter().filter(|l| l.planned > 0).collect();
     assert_eq!(cords.iter().map(|l| l.planned).sum::<usize>(), 2, "{:?}", told(&list));
     assert!(cords.iter().all(|l| l.remark() == "not drawn yet" && l.key.colour == "Black"));
-    assert_eq!(list.left_out, ["The cord of 1 power strip itself is not drawn, and is not counted."]);
+    assert_eq!(list.left_out, [crate::schedules::strip_cords_words(1).unwrap()]);
     // Gear that was there had its cords, whether or not somebody drew them.
     let then = doc.clone();
     doc.devices.insert(server("c", 7));
@@ -257,11 +257,16 @@ fn nothing_is_left_out_whatever_the_design() {
         let mut now = office();
         let mut then = office();
         for doc in [&mut now, &mut then] {
+            if dice.one_in(2) {
+                // One of these has no outlet left for the last of the gear.
+                doc.devices.insert(strip("pa", PowerFeed::A, 1 + dice.below(3), 12));
+            }
             for id in ["sw", "pp", "srv", "o1", "o2"] {
                 if dice.one_in(4) {
                     doc.devices.remove(id);
                 } else if dice.one_in(3) {
-                    doc.devices.update(id, |d| d.status = Some(Lifecycle::Planned));
+                    let all = [Lifecycle::Planned, Lifecycle::Decommissioned, Lifecycle::Maintenance];
+                    doc.devices.update(id, |d| d.status = Some(all[dice.below(3)].clone()));
                 }
             }
             for id in ["c1", "c2", "c3", "w1", "w2"] {
@@ -280,10 +285,24 @@ fn nothing_is_left_out_whatever_the_design() {
             let bill = bill_of_materials(&now, scope, M);
             let small: usize = bill.modules.iter().map(|m| m.1).sum::<usize>()
                 + bill.cables.iter().map(|c| c.count).sum::<usize>();
+            // The install packet has the one list and the file the other, and both call a cable the same.
+            let mut cables = BTreeMap::new();
+            for own in &bill.cables {
+                *cables.entry((own.name.as_str(), own.planned)).or_insert(0) += own.count;
+            }
             for there in [There::Nothing, There::Marked, before(then.clone())] {
                 let list = buying(&now, scope, &there, M);
                 assert_eq!(list.pieces(), bill.quantity + small, "{seed} {scope:?}");
                 assert_eq!((list.quantity, list.elsewhere), (bill.quantity, bill.elsewhere));
+                assert_eq!(list.left_out, bill.not_counted());
+                let mut found = BTreeMap::new();
+                for line in list.lines.iter().filter(|l| matches!(l.key.sort, Sort::Cable | Sort::Wall)) {
+                    let name = line.key.model.as_str();
+                    *found.entry((name, true)).or_insert(0) += line.planned;
+                    *found.entry((name, false)).or_insert(0) += line.pieces - line.planned;
+                }
+                found.retain(|_, count| *count > 0);
+                assert_eq!(found, cables, "{seed} {scope:?}");
                 for line in &list.lines {
                     assert!(line.to_order() >= 0. && line.there <= line.needed, "{line:?}");
                     assert!(line.pieces_there <= line.pieces);

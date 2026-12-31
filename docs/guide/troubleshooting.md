@@ -43,6 +43,7 @@ This is nearly always the graphics driver. Update it, and start the computer aga
 - Zoom in. Only what is in view is drawn.
 - Turn off **Show link labels** and **Show ports** in [Settings](settings.md#canvas).
 - In 3D, show one rack instead of the row, and turn cables off.
+- Racks with many details that fill a large screen in 3D are the one case where a separate graphics card helps. Without one, a smaller window helps too.
 - Look in **Report a problem**, under **About your computer**. If **Graphics** says *drawn by the processor*, your graphics driver is missing.
 
 Working out some things takes a few seconds in a very large design. NexMap says so, and you can cancel.

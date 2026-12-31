@@ -7,7 +7,7 @@ use std::{
 };
 
 use nexmap_engine::fit::{Connector, Flow, connector, fits, fits_directly};
-use nexmap_model::{Device, DeviceType, Document, Id, Interface, PortRef, PowerFeed, Rack};
+use nexmap_model::{Device, DeviceType, Document, Id, Interface, Lifecycle, PortRef, PowerFeed, Rack};
 
 use crate::{
     Fleet,
@@ -1107,6 +1107,8 @@ pub struct RackPower {
     pub weighed: bool,
     /// Cords of supplies that somebody has drawn, and all that count as plugged in.
     pub drawn: (usize, usize),
+    /// What all this goes by as if it were in use, and is not.
+    pub not_in_use: NotInUse,
 }
 
 impl RackPower {
@@ -1306,8 +1308,32 @@ impl RackPower {
             let on = sources.reach.get(&d.id).copied().unwrap_or_default();
             (d.id.clone(), (d.name.clone(), on))
         });
+        let mut not_in_use = NotInUse::default();
+        let counts = |d: &&&Device| {
+            by_device.contains_key(&d.id)
+                || is_transfer_switch(d)
+                || strips.iter().any(|s| s.strip == d.id)
+                || ups.iter().any(|u| u.units.contains(&d.id))
+        };
+        gear.iter().filter(|d| not_yet_or_no_more(d)).filter(counts).for_each(|d| not_in_use.add(d));
+        // A cord can go to a strip of another rack, and that hangs on something too.
+        let own = gear.iter().flat_map(|d| {
+            let supplies = d.interfaces.iter().filter(|p| p.part_id.is_some());
+            let plugged = supplies.filter_map(|p| leads.cords.get(&(&d.id, &p.id)));
+            let inputs = leads.inputs_of(&d.id).iter();
+            plugged.chain(inputs).map(|(source, _)| *source)
+        });
+        let mut next: Vec<&Device> = own.collect();
+        let mut seen = HashSet::new();
+        while let Some(source) = next.pop() {
+            if seen.insert(&source.id) {
+                not_in_use.add(source);
+                next.extend(leads.inputs_of(&source.id).iter().map(|(source, _)| *source));
+            }
+        }
         Self {
             rack: rack.id.clone(),
+            not_in_use,
             weighed: modelled || cords.iter().all(is_fed),
             drawn,
             inputs: inputs.collect(),
@@ -1733,6 +1759,49 @@ pub struct Fate {
     pub loses_power: bool,
 }
 
+/// Strips, UPS units and gear with a cord that the power goes by as if they were in use, and that are
+/// only planned or out of use.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NotInUse {
+    planned: BTreeSet<Id>,
+    out: BTreeSet<Id>,
+}
+
+fn not_yet_or_no_more(device: &Device) -> bool {
+    matches!(device.status, Some(Lifecycle::Planned | Lifecycle::Decommissioned))
+}
+
+impl NotInUse {
+    fn add(&mut self, device: &Device) {
+        match device.status {
+            Some(Lifecycle::Planned) => self.planned.insert(device.id.clone()),
+            Some(Lifecycle::Decommissioned) => self.out.insert(device.id.clone()),
+            _ => return,
+        };
+    }
+
+    /// Takes in what another rack goes by. What both go by counts once.
+    pub fn join(&mut self, other: &Self) {
+        self.planned.extend(other.planned.iter().cloned());
+        self.out.extend(other.out.iter().cloned());
+    }
+
+    /// What to say beside the test of a feed, wherever it is told. Nothing where all is in use.
+    pub fn words(&self) -> Option<String> {
+        let (planned, out) = (self.planned.len(), self.out.len());
+        let what = match (planned, out) {
+            (0, 0) => return None,
+            (1, 0) => "1 planned device counts".to_owned(),
+            (n, 0) => format!("{n} planned devices count"),
+            (0, 1) => "1 device that is out of use counts".to_owned(),
+            (0, n) => format!("{n} devices that are out of use count"),
+            (a, b) => format!("{} devices that are planned or out of use count", a + b),
+        };
+        let as_if = if planned + out == 1 { "it were" } else { "they were" };
+        Some(format!("{what} here as if {as_if} in use."))
+    }
+}
+
 /// What happens when a feed fails.
 ///
 /// Every cord on it dies and each unit with two cords moves its whole draw to
@@ -1752,6 +1821,8 @@ pub struct FeedFailure {
     pub tripped: BTreeMap<Id, String>,
     /// UPS units that overload, with their names.
     pub overloaded: BTreeMap<Id, String>,
+    /// What it counts as if it were in use, and is not.
+    pub not_in_use: NotInUse,
 }
 
 impl FeedFailure {
@@ -1764,6 +1835,7 @@ impl FeedFailure {
             dead_sources: BTreeSet::new(),
             tripped: BTreeMap::new(),
             overloaded: BTreeMap::new(),
+            not_in_use: NotInUse::default(),
         };
         for rack in racks {
             out.add(rack);
@@ -1773,6 +1845,7 @@ impl FeedFailure {
 
     fn add(&mut self, power: &RackPower) {
         let failed = self.failed;
+        self.not_in_use.join(&power.not_in_use);
         let mut ups_down = false;
         for ups in &power.ups {
             if ups.load.feed == failed {
@@ -2097,6 +2170,95 @@ mod tests {
     fn switch(id: &str, outlets: usize) -> Device {
         let interfaces = (1..=outlets).map(|i| Interface::new(format!("C13-{i}"))).collect();
         Device { look: Some("transfer".into()), power_feed: Some(A), interfaces, ..racked(id, Ups, 12, 1) }
+    }
+
+    /// The test of a feed goes by what is planned or out of use as if it were there, and says so.
+    #[test]
+    fn what_is_not_in_use_is_said_beside_the_test_of_a_feed() {
+        use Lifecycle::{Active, Decommissioned, Maintenance, Planned};
+        let gear = |statuses: [Option<Lifecycle>; 3]| {
+            let mut gear = vec![small_strip("a", A, 4), small_strip("b", B, 4), server("s", 3, 50., Both)];
+            // Nothing goes by a panel or by a UPS that carries no feed.
+            gear.push(Device { status: Some(Planned), ..racked("panel", PatchPanel, 5, 1) });
+            gear.push(Device { status: Some(Planned), ..racked("loose", Ups, 7, 2) });
+            gear.iter_mut().zip(statuses).for_each(|(d, status)| d.status = status);
+            gear
+        };
+        for (statuses, want) in [
+            ([None, Some(Active), Some(Maintenance)], None),
+            ([None, Some(Planned), None], Some("1 planned device counts here as if it were in use.")),
+            (
+                [None, Some(Planned), Some(Planned)],
+                Some("2 planned devices count here as if they were in use."),
+            ),
+            (
+                [None, Some(Decommissioned), None],
+                Some("1 device that is out of use counts here as if it were in use."),
+            ),
+            (
+                [Some(Decommissioned), Some(Decommissioned), None],
+                Some("2 devices that are out of use count here as if they were in use."),
+            ),
+            (
+                [Some(Decommissioned), Some(Planned), None],
+                Some("2 devices that are planned or out of use count here as if they were in use."),
+            ),
+        ] {
+            let gear = gear(statuses);
+            for feed in Feed::BOTH {
+                let failure = fails(&gear, feed);
+                assert_eq!(failure.not_in_use.words().as_deref(), want);
+                assert_eq!(
+                    failure.summary(),
+                    format!("If feed {feed} fails: nothing loses power (1 unit stays up)")
+                );
+            }
+        }
+        // Both feeds and every rack go by the same strip, and it counts once.
+        let gear = gear([None, Some(Planned), None]);
+        let one = power(&gear);
+        let words = FeedFailure::new(Feed::A, [&one, &one]).not_in_use.words();
+        assert_eq!(words.as_deref(), Some("1 planned device counts here as if it were in use."));
+    }
+
+    /// A cord to a strip in another rack makes the answer go by that strip, and by what it is in.
+    #[test]
+    fn a_strip_of_another_rack_counts_where_a_cord_goes_to_it() {
+        let inlet = |id: &str, part: &str| Interface {
+            part_id: Some(part.into()),
+            kind: Some("C14 inlet".into()),
+            ..testing::port(id)
+        };
+        let supply = |id: &str| DevicePart { id: id.into(), ..DevicePart::new(PartKind::Supply) };
+        let mut s = server("s", 3, 50., B);
+        (s.parts, s.interfaces) = (vec![supply("one")], vec![inlet("in", "one")]);
+        let there = |d: Device| Device { rack_id: Some("r2".into()), ..d };
+        let mut far = there(small_strip("far", B, 4));
+        far.interfaces.push(Interface { kind: Some("C14 inlet".into()), ..testing::port("far-in") });
+        let mut battery = there(ups("battery", B, 500.));
+        battery.interfaces = vec![Interface { kind: Some("C13 outlet".into()), ..testing::port("out") }];
+        battery.status = Some(Lifecycle::Decommissioned);
+        far.status = Some(Lifecycle::Planned);
+        let other = Device { status: Some(Lifecycle::Planned), ..there(server("other", 6, 50., A)) };
+        let document = |cables: Vec<nexmap_model::RackCable>| {
+            let gear = [small_strip("a", A, 4), s.clone(), far.clone(), battery.clone(), other.clone()];
+            testing::document([rack("r1", 12), rack("r2", 12)], gear, cables)
+        };
+        let words = |document: &Document| {
+            let work = crate::analyse(document, Default::default());
+            ["r1", "r2"].map(|id| work.rack(id).unwrap().power.not_in_use.words())
+        };
+        let alone = document(Vec::new());
+        assert_eq!(words(&alone)[0], None);
+        let cord = testing::cable("c", ("s", "in"), ("far", "far-o1"));
+        let one = words(&document(vec![cord.clone()]));
+        assert_eq!(one[0].as_deref(), Some("1 planned device counts here as if it were in use."));
+        let both = words(&document(vec![cord, testing::cable("d", ("far", "far-in"), ("battery", "out"))]));
+        assert_eq!(
+            both[0].as_deref(),
+            Some("2 devices that are planned or out of use count here as if they were in use.")
+        );
+        assert!(both[1].as_ref().unwrap().starts_with("3 devices"), "{both:?}");
     }
 
     #[test]
