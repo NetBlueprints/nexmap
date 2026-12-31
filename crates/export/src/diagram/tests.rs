@@ -1,3 +1,4 @@
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use nexmap_model::{Arrow, CanvasObject, DeviceType, Lifecycle, LinkMode, ObjectContent};
 
 use super::*;
@@ -259,6 +260,28 @@ fn a_note_points_at_its_device_until_the_device_is_gone() {
     assert_eq!(dots(&d), 1);
     d.remove_devices(&HashSet::from(["wh-sw".into()]));
     assert_eq!(dots(&d), 0);
+}
+
+/// A drawing of one's own kept the words that nobody sees, in the picture, the page and the package.
+#[test]
+fn without_names_a_picture_on_the_drawing_is_only_what_is_seen() {
+    let own = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><title>Qxfirm</title><rect width="40" height="20" fill="red"/><text display="none">Qxsecret</text></svg>"#;
+    let href = format!("data:image/svg+xml;base64,{}", STANDARD.encode(own));
+    let mut d = Document::new("Office");
+    let layer = d.layers.at(0).unwrap().id.clone();
+    let area = Rect { x: 0., y: 0., width: 400., height: 200. };
+    d.objects.insert(CanvasObject::image(area, href.clone(), layer).unwrap());
+    let made = |labels: bool| {
+        let options = DiagramOptions { labels, ..Default::default() };
+        [
+            String::from_utf8(svg(&d, &options).bytes).unwrap(),
+            String::from_utf8(crate::viewer::html(&d, &options).bytes).unwrap(),
+        ]
+    };
+    assert!(made(true).iter().all(|text| text.contains(&href)));
+    for text in made(false) {
+        assert!(!text.contains("data:image/svg") && text.contains("data:image/png;base64,"));
+    }
 }
 
 #[test]

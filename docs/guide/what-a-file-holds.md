@@ -20,7 +20,7 @@ The sheet, the install packet and the lists are there for their names, so they h
 
 ## What stays
 
-- What you wrote or put on the diagram yourself stays. The window says how many texts and pictures there are.
+- What you wrote or put on the diagram yourself stays. The window says how many texts and pictures there are. Without names, a picture is plain pixels, so nothing goes along that is hidden or covered in it.
 - A note beside a rack stays in a rack drawing, and the window counts those too.
 - What is written on the plan of a floor can be read, as long as **The plan under it** is on.
 - An address in an unusual spelling, or in a picture, is not recognised. Neither is a name such as "nas.example" an address.

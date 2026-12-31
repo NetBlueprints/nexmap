@@ -91,6 +91,9 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **A cable to a phone in another room counts as one that leaves the room**, in **Cables out** and in the list **Between
   rooms**, and the list of cables names the room of the phone. Until now only cables from rack to rack did.
 - **A safe copy says when the last one had the floor plans** and this one does not, and what a floor without rooms shows.
+- **The interactive page finds ports in its drawing too**, and not only on its sheet.
+- **Without names, a picture on your drawing is plain pixels** of what is seen in it, in every file that has the drawing. An
+  SVG had its hidden words and the names of its layers in there too. The project file in a handoff package has it as it is.
 - **Names that you switch off for an export stay off** for this project until you close NexMap, and the window says so. Before,
   the next file had them again.
 - **A safe copy knows more ordinary gear**, such as FortiGate 60F, C9300-24P, ThinkPad T14, and printers of HP and cameras of

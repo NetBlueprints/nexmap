@@ -99,7 +99,7 @@ fn details(
         let ((_, _, port), (far, device, far_port)) = (end(true), end(false));
         let _ = write!(
             out,
-            "<li><span class=\"mono\">{}</span> <button type=\"button\" data-target=\"{}\">{}</button> \
+            "<li><span class=\"mono near\">{}</span> <button type=\"button\" data-target=\"{}\">{}</button> \
              <span class=\"mono\">{}</span></li>",
             e(port),
             escape(far.as_str()),

@@ -260,11 +260,15 @@ pub(super) fn draw(
         let r = object.bounds();
         let id = Some(object.id.as_str().to_owned());
         match &object.content {
-            ObjectContent::Image { href, opacity } => {
-                if !nexmap_model::is_embedded_image(href) {
+            ObjectContent::Image { href: own, opacity } => {
+                if !nexmap_model::is_embedded_image(own) {
                     continue;
                 }
-                let Some(href) = crate::pictures::checked(href) else {
+                let href = crate::pictures::checked(own).and_then(|as_it_is| match options.labels {
+                    true => Some(as_it_is),
+                    false => crate::pictures::plain_alone(&as_it_is),
+                });
+                let Some(href) = href else {
                     left_out += 1;
                     pictures.push(gap(r, floor, look));
                     continue;

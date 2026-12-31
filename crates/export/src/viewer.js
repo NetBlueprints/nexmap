@@ -261,7 +261,10 @@
   function hits() {
     var words = search.value.trim().toLowerCase();
     if (!words) return null;
-    return pages.filter(function (p) { return p.querySelector('.own').textContent.toLowerCase().indexOf(words) >= 0; })
+    // What a device is, and its own ports, but not what is at the other end of them.
+    return pages.filter(function (p) {
+      return Array.prototype.some.call(p.querySelectorAll('.own,.near'), function (n) { return n.textContent.toLowerCase().indexOf(words) >= 0; });
+    })
       .map(function (p) { return p.getAttribute('data-for'); });
   }
   function find() {

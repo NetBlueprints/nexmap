@@ -96,6 +96,31 @@ pub(crate) fn ink(picture: &Picture, turn: f64) -> Option<Arc<Ink>> {
     Some(ink)
 }
 
+/// The same as plain pixels, for a file without names. A drawing also holds the names of its layers and
+/// what is hidden or covered in it, and a clear pixel can still have a colour.
+pub(crate) fn plain_alone(href: &str) -> Option<Rc<str>> {
+    static KNOWN: LazyLock<Mutex<HashMap<u64, Arc<str>>>> = LazyLock::new(Mutex::default);
+    let key = hashed(href);
+    if let Some(own) = KNOWN.lock().ok().and_then(|known| known.get(&key).cloned()) {
+        return Some((*own).into());
+    }
+    progress::check();
+    let mut pixels = to_draw(&embedded(href)?, Use::Screen, Room::default().share()).ok()?;
+    for pixel in pixels.rgba.as_chunks_mut::<4>().0 {
+        if pixel[3] == 0 {
+            *pixel = [0; 4];
+        }
+    }
+    let made = address(&pixels)?;
+    if let Ok(mut known) = KNOWN.lock() {
+        if known.len() >= REMEMBERED / 16 {
+            known.clear();
+        }
+        known.insert(key, (*made).into());
+    }
+    Some(made)
+}
+
 fn address(pixels: &Pixels) -> Option<Rc<str>> {
     Some(format!("data:image/png;base64,{}", STANDARD.encode(pixels.to_png()?)).into())
 }
