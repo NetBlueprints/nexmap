@@ -27,7 +27,7 @@ Where everything stands: your floor plans, with your devices and racks on them.
 - **Search all floors at once** for a device, a rack, a room or somebody, by name, address or serial number. Enter goes
   there. What is not placed yet is found too, and a chosen device says what it is joined to, such as "Switch 1 port 7",
   also over a patch panel, and a switch names what is at the other end. A click goes there, and **Back to** returns.
-  If no cable is known yet, **Connect it to a port** leads to the racks.
+  If no cable is known yet, **Connect it to a port** begins one and shows the racks, where you click its port.
 - **Show in Whereabouts** leads from a device, a rack, a room or Lifelines to where it stands, and **Back to** returns
   to where you were, after every link from one side to another.
 - **Work on many things at once**: drag a frame round them with Shift held, go from one to the next with Tab and keep

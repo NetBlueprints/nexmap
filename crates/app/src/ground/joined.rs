@@ -103,7 +103,7 @@ impl Floors {
                                 .small()
                                 .icon(icon(Icon::Cable))
                                 .label("Connect it to a port")
-                                .tooltip("Among the racks, where you choose the port. Back returns here.")
+                                .tooltip("Begins a cable here and shows the racks, where you click its port. Back returns here.")
                                 .on_click(cx.listener(|this, _, _, cx| this.connect(cx))),
                         )
                     },

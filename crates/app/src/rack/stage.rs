@@ -1186,11 +1186,7 @@ impl RackDesigner {
         if let Some(from) = &self.cable_from {
             let port = self.moving.as_ref().map_or(from, |m| &m.origin);
             let (device, port) = self.port_name(port);
-            let hint = match (&self.moving, self.cable_tool) {
-                (Some(_), _) => "Choose the port to move this end to",
-                (None, true) => "Choose the other port, or the gear to plug into",
-                (None, false) => "Choose the port at the other end",
-            };
+            let hint = self.next_words().unwrap_or_default();
             return Some(
                 bar.child(div().font_weight(FontWeight::MEDIUM).child(format!("{device} {port}")))
                     .child(div().text_color(theme.muted_foreground).child(hint))

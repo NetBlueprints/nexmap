@@ -1487,7 +1487,10 @@ impl Floors {
 
     pub(super) fn connect(&mut self, cx: &mut Context<Self>) {
         match self.to_connect() {
-            Some(id) => cx.emit(FloorsEvent::Connect(id)),
+            Some(id) => match crate::rack::why_no_cable(&self.doc, &id) {
+                Some(why) => self.refuse(why, cx),
+                None => cx.emit(FloorsEvent::Connect(id)),
+            },
             None if self.doc.racks.is_empty() => {
                 self.refuse("There is no rack with a port in this project yet.", cx);
             }

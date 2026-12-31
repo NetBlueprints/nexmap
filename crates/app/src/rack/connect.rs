@@ -48,6 +48,31 @@ pub(super) fn wire_words(count: usize) -> String {
     }
 }
 
+/// Why no cable can begin at something that stands outside the racks and go to a port in one of them.
+pub(crate) fn why_no_cable(document: &Document, id: &Id) -> Option<String> {
+    let own = document.devices.get(id.as_str())?;
+    let cabled = used_ports(document);
+    let dressed = |device: &Device| nexmap_rack::layouts::with_usual_ports(device);
+    let ready = dressed(own);
+    let own = ready.as_ref().unwrap_or(own);
+    let Some(start) = first_free(own, &cabled, None) else {
+        return Some(match own.interfaces.is_empty() {
+            true => format!("{} has no ports. Give it some first.", own.name),
+            false => format!("{} has no free port.", own.name),
+        });
+    };
+    let takes = own.interface(start.iface_id.as_str()).map(|port| connector(own, port));
+    let has_room = |device: &Device| {
+        let ready = dressed(device);
+        let device = ready.as_ref().unwrap_or(device);
+        first_free_behind(device, &cabled, takes).or_else(|| first_free(device, &cabled, takes)).is_some()
+    };
+    let in_a_rack = |d: &&Device| d.rack_id.as_ref().is_some_and(|r| document.racks.contains(r.as_str()));
+    let there_is = document.devices.iter().filter(in_a_rack).any(has_room);
+    (!there_is)
+        .then(|| format!("No rack has a free port that {} fits. Add a switch or a panel first.", own.name))
+}
+
 /// One end of a cable, out of its port.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Moving {
@@ -140,6 +165,13 @@ impl RackDesigner {
     /// Takes the cable in the hand to gear that no rack shows, such as a phone in a room. Without one,
     /// a cable begins there.
     pub fn plug_in_outside(&mut self, id: &Id, cx: &mut Context<Self>) {
+        // It has begun here already, so there is only the other end to choose.
+        if self.moving.is_none()
+            && self.cable_from.as_ref().is_some_and(|from| from.device_id == *id)
+            && let Some(next) = self.next_words()
+        {
+            return self.say(format!("{next}."), Tone::Info, cx);
+        }
         let hit = Hit::Device(id.clone());
         // It has no port to press here, so it is as with the cable tool.
         let tool = std::mem::replace(&mut self.cable_tool, true);
@@ -155,6 +187,26 @@ impl RackDesigner {
         }
         self.cables = true;
         self.pick_port(to, cx);
+    }
+
+    /// Begins a cable at gear that no rack shows, for somebody who comes from where it stands. What was
+    /// in the hand before is put back.
+    pub fn begin_outside(&mut self, id: &Id, cx: &mut Context<Self>) {
+        self.disarm(cx);
+        self.reveal(id, cx);
+        self.plug_in_outside(id, cx);
+    }
+
+    /// What to do next with the cable in the hand.
+    pub fn next_words(&self) -> Option<String> {
+        let from = self.cable_from.as_ref()?;
+        let outside = self.floor.device(&from.device_id).filter(|d| !belongs_in_a_rack(d));
+        Some(match (&self.moving, outside, self.cable_tool) {
+            (Some(_), ..) => "Choose the port to move this end to".into(),
+            (None, Some(device), _) => format!("Click the port for {}", device.name),
+            (None, None, true) => "Choose the other port, or the gear to plug into".into(),
+            (None, None, false) => "Choose the port at the other end".into(),
+        })
     }
 
     /// Both ends of a cable that goes to what is pressed. Where it began at gear and not at a
