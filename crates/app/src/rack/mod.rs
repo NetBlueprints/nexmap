@@ -20,6 +20,7 @@ mod inspector;
 mod kind_shots;
 pub(crate) mod kinds;
 mod library;
+mod moves;
 mod notes;
 mod onto;
 mod paint;

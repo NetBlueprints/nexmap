@@ -11,12 +11,13 @@ use crate::{
     areas::is_between,
     cabling::{Lanes, MANAGER_REACH, fill_lengths},
     catalogue::gear,
-    checks::{AS_IS, BETWEEN, CAUTION, Finding, MISFIT, NOTES, TOO_LONG, against_the_airflow},
+    checks::{self, AS_IS, BETWEEN, CAUTION, Finding, MISFIT, NOTES, TOO_LONG, against_the_airflow},
     gear::{Feed, Side, carries_a_feed, is_full_depth, is_rack_ups, plural, positive},
     joining::unsettled,
     layout::bracket_length,
     models::{fill_depths, known_depth},
     mounting::{Facing, bracket, is_shut_behind, lift, millimetres, on_wall},
+    moves,
     placement::{Fixing, Slot, Space, mount_new, place},
     power::{DarkReason, Load, LoadState, balance_feeds, kilos, kilowatts, percent, plan_balance},
     trace::Comparison,
@@ -35,6 +36,9 @@ pub enum Severity {
 pub const UNCABLED: &str = "links-not-cabled";
 /// The one about cables that reach no device at one of their ends.
 pub const LOOSE: &str = "loose-cables";
+
+/// The one about cables that go to another VLAN than the one that is needed there.
+pub const OTHER_VLAN: &str = "other-vlan";
 
 /// The heading a suggestion goes under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -65,6 +69,8 @@ pub enum Fix {
     },
     /// Take out cables between ports that no cable joins.
     RemoveCables(Vec<Id>),
+    /// Set the switch ports of these cables to the VLANs that are needed at their other end.
+    TakeAlong(Vec<Id>),
     /// Put what is usual between the ports of cables that need it.
     PutBetween {
         case: Case,
@@ -82,6 +88,8 @@ impl Fix {
             Self::Move { ru, .. } => format!("Move to U{ru}"),
             Self::RemoveCables(cables) if cables.len() == 1 => "Remove the cable".into(),
             Self::RemoveCables(cables) => format!("Remove {} cables", cables.len()),
+            Self::TakeAlong(cables) if cables.len() == 1 => "Take the VLAN along".into(),
+            Self::TakeAlong(cables) => format!("Take all {} along", cables.len()),
             Self::PutBetween { case, cables } => {
                 let (one, many) = match case {
                     Case::CageJack => ("Add the module", "modules"),
@@ -121,6 +129,11 @@ impl Fix {
             }
             Self::RemoveCables(cables) => {
                 cables.iter().filter(|id| document.rack_cables.remove(id.as_str()).is_some()).count()
+            }
+            Self::TakeAlong(cables) => {
+                let odd = moves::odds(document).into_iter().filter(|odd| cables.contains(&odd.cable));
+                let ends: Vec<_> = odd.filter_map(|odd| Some((odd.cable, odd.plug?))).collect();
+                ends.iter().filter(|(cable, plug)| moves::take_along(document, cable, *plug)).count()
             }
             Self::Move { device, ru } => {
                 let Some(d) = document.devices.get(device.as_str()) else { return 0 };
@@ -967,6 +980,25 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         );
         s.count = wrong.len();
         (s.fix, s.objects) = (Some(Fix::RemoveCables(wrong.clone())), wrong);
+    }
+
+    let (vlans, findings): (Vec<&Finding>, Vec<&Finding>) =
+        findings.into_iter().partition(|f| f.code == checks::OTHER_VLAN);
+    if let Some(first) = vlans.first() {
+        let wanting: Vec<Id> = vlans.iter().flat_map(|f| f.objects.clone()).collect();
+        let (title, more) = match vlans.len() {
+            1 => ("1 cable ends in another VLAN".to_owned(), String::new()),
+            n => (format!("{n} cables end in another VLAN"), format!(" The same goes for {} more.", n - 1)),
+        };
+        let detail = format!(
+            "{}{more} Taking the VLAN along sets the port of the switch to it, in place of what it has now. \
+             Where the other VLAN is meant, choose the cable and say so.",
+            first.message
+        );
+        let to_do = format!("Set the right VLAN for {}", cables(vlans.len()));
+        let s = list.add(Warn, Cabling, OTHER_VLAN.into(), title, detail, to_do);
+        s.count = vlans.len();
+        (s.fix, s.objects) = (Some(Fix::TakeAlong(wanting.clone())), wanting);
     }
 
     if let Some(first) = findings.first() {

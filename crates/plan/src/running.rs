@@ -164,8 +164,7 @@ mod tests {
     fn a_copy_brings_what_runs_on_it_and_hangs_together() {
         let (mut doc, docker, _, films, host) = sample();
         doc.services.update(films.as_str(), |s| {
-            s.workaround = Some("Watch the television".into());
-            (s.steps, s.not_needed) = (vec!["Ask at the desk".into()], vec!["mail-server".into()]);
+            s.start = Some("Ask at the desk".into());
         });
         let made = duplicate(&mut doc, &HashSet::from([docker.clone(), films]));
         assert_eq!((doc.services.len(), made.len()), (6, 2));
@@ -177,9 +176,7 @@ mod tests {
         // The network storage is the same one.
         assert_eq!(films2.needs[1].any_of[0].kind, TargetKind::Device);
         assert_eq!(films2.address, None);
-        let of = |s: &Service| (s.workaround.clone(), s.steps.clone(), s.not_needed.clone());
-        assert_eq!(of(films2), of(by("Films")));
-        assert_eq!(films2.steps.len(), 1);
+        assert_eq!(films2.start.as_deref(), Some("Ask at the desk"));
         assert_eq!((&films2.project, &films2.container), (&None, &None), "a copy is another container");
         assert_ne!(films2.needs[0].id, by("Films").needs[0].id);
         assert!(Running::new(&doc).loose().is_empty());

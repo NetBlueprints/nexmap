@@ -186,6 +186,11 @@
           "summary": "Cable port to port, follow a run and estimate lengths."
         },
         {
+          "file": "rack-moves.md",
+          "title": "Move a cable to another port",
+          "summary": "Swap two cables, and take the VLAN and the note along."
+        },
+        {
           "file": "rack-ports.md",
           "title": "Ports and parts of a device",
           "summary": "Put supplies, cards and ports on a device, or use a ready-made layout."

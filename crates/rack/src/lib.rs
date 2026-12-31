@@ -24,6 +24,7 @@ pub mod layout;
 pub mod layouts;
 pub mod models;
 pub mod mounting;
+pub mod moves;
 pub mod notes;
 pub mod onto_diagram;
 pub mod ordering;

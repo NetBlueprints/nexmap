@@ -210,6 +210,54 @@ sw9(config-if-range)#end");
 }
 
 #[test]
+fn a_phone_with_a_computer_behind_it_and_a_trunk_keep_all_their_vlans() {
+    let config = "sw1#show run
+interface Gi1/0/1
+ switchport access vlan 10
+ switchport voice vlan 20
+ switchport mode access
+interface Gi1/0/2
+ switchport trunk native vlan 40
+ switchport trunk allowed vlan 10,20,40
+ switchport trunk allowed vlan add 30-31
+ switchport mode trunk
+interface Gi1/0/3
+ switchport trunk native vlan 40
+ switchport trunk allowed vlan all
+ switchport mode trunk
+interface Gi1/0/4
+ switchport access vlan 10
+ switchport trunk allowed vlan 10,20
+ switchport mode access
+interface Gi1/0/5
+ switchport trunk allowed vlan 10,20
+ switchport trunk allowed vlan remove 20
+ switchport mode trunk
+end";
+    let (doc, _) = one(config);
+    let told = |name| {
+        let port = port(named(&doc, "sw1"), name);
+        (port.vlan, port.tagged_vlans.clone())
+    };
+    assert_eq!(told("Gi1/0/1"), (Some(10), vec![20]));
+    assert_eq!(told("Gi1/0/2"), (Some(40), vec![10, 20, 30, 31]));
+    // It carries whatever there is, and must not look like a port for one device.
+    assert_eq!(told("Gi1/0/3"), (None, vec![]));
+    assert_eq!(told("Gi1/0/4"), (Some(10), vec![]), "a port for one device, whatever it was before");
+    assert_eq!(told("Gi1/0/5"), (None, vec![10]));
+
+    // Pasted once more nothing is new, and another voice VLAN is a difference to look at.
+    let (_, again) = import(config, &doc);
+    assert_eq!(again.changes.len(), 0);
+    let (after, _) = import(&config.replace("voice vlan 20", "voice vlan 21"), &doc);
+    assert_eq!(
+        port(named(&after, "sw1"), "Gi1/0/1").tagged_vlans,
+        [20],
+        "what is there wins until a person says"
+    );
+}
+
+#[test]
 fn a_piece_of_configuration_belongs_to_a_nameless_device() {
     let (doc, preview) =
         import("interface Gi1/0/1\n description Printer\n switchport access vlan 7", &empty());

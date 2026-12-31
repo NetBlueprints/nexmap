@@ -36,7 +36,7 @@ Choose **Suggestions** at the top right, or press the number beside it. They com
 - **Worth fixing**: a risk, such as devices on one power feed.
 - **Good to know**: nothing is wrong.
 
-Click a suggestion to go to what it is about. Some have a button, such as **Estimate lengths**, **Fill in depths**, **Balance feeds**, **Add PDU on feed B** or **Move to U12**. Links that have no cable yet have **Patch from the diagram**, which lists the cables before it adds them.
+Click a suggestion to go to what it is about. Some have a button, such as **Estimate lengths**, **Fill in depths**, **Balance feeds**, **Add PDU on feed B** or **Move to U12**. Links that have no cable yet have **Patch from the diagram**, which lists the cables before it adds them. **Take all 8 along** sets ports to the VLANs of the [cables you moved](rack-moves.md#another-vlan) there.
 
 **Fix all safe** presses the buttons that only fill in blanks: missing lengths, and the depths of known models. It moves nothing.
 

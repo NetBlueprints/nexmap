@@ -69,7 +69,7 @@ impl Group {
         Some(match title {
             "owner" | "looked_after_by" => Self::People,
             "serial" | "asset_tag" | "warranty_expiry" | "circuit_id" | "price_usd" => Self::Purchase,
-            "notes" => Self::Notes,
+            "notes" | "port_note" => Self::Notes,
             _ => return None,
         })
     }
@@ -272,6 +272,8 @@ pub fn cable_schedule(document: &Document, scope: RackScope, unit: LengthUnit) -
         "kind",
         "modules",
         "feed",
+        "port_note",
+        "notes",
     ];
     let rows = schedules::cable_rows(document, scope, unit);
     let rows = rows.iter().map(|r| {
@@ -295,6 +297,8 @@ pub fn cable_schedule(document: &Document, scope: RackScope, unit: LengthUnit) -
             &r.kind,
             &r.modules,
             &r.feed,
+            &r.port_note,
+            &r.note,
         ]
     });
     file(document, &suffix(document, scope, "cables"), table(&titles, rows))
@@ -558,7 +562,7 @@ mod tests {
         );
         assert!(bom.lines().any(|l| l.contains(",Cable,")), "{bom}");
         let list = text(cable_schedule(&d, RackScope::All, LengthUnit::Metres));
-        assert!(list.lines().next().unwrap().ends_with("kind,modules,feed"));
+        assert!(list.lines().next().unwrap().ends_with("kind,modules,feed,port_note,notes"));
         assert!(list.contains("SFP+ copper module"), "{list}");
     }
 }

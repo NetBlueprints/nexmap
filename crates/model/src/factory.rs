@@ -220,8 +220,6 @@ impl Device {
             redundancy: None,
             hostname: None,
             system: None,
-            workaround: None,
-            steps: Vec::new(),
             hardware: Vec::new(),
             pools: Vec::new(),
             wifi: Vec::new(),
@@ -514,6 +512,7 @@ impl RackCable {
             estimated_ft: None,
             given_ft: None,
             kind: None,
+            notes: None,
             as_is: None,
             other: Map::new(),
         }
@@ -638,8 +637,6 @@ impl Service {
             backup: None,
             backup_to: Vec::new(),
             start: None,
-            workaround: None,
-            steps: Vec::new(),
             start_order: None,
             priority: None,
             notes: None,
@@ -649,7 +646,6 @@ impl Service {
             container: None,
             status: None,
             suggested: Vec::new(),
-            not_needed: Vec::new(),
             order: None,
             other: Map::new(),
         }

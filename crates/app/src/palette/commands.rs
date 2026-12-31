@@ -314,7 +314,7 @@ commands! {
         "Close or open a room" Location Nothing "collapse expand fold area" => rack::FoldArea;
         "All rooms" Table Nothing "areas list manage rename delete merge order" => rack::ShowRooms;
         "Move to room" Location Nothing "area racks put into" => rack::MoveToRoom;
-        "Rename the room or rack" Edit Nothing "area name title" => rack::Rename;
+        "Rename the device, cable, room or rack" Edit Nothing "area name title label" => rack::Rename;
         "Open the menu of what is chosen" More Keyboard "context right click" => rack::OpenMenu;
         "Overview of all racks" Fit Nothing "areas rooms everything whole row small" => rack::ShowOverview;
         "See the other side" Rotate Nothing "front rear flip back" => rack::FlipSide;

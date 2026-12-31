@@ -281,7 +281,6 @@ impl<'a> Book<'a> {
                 self.text(&mut said, "hostname", host, Said::Host)
             }
         }
-        self.left += usize::from(own.workaround.is_some()) + own.steps.len();
         let kind = own.device_type.clone();
         let label = kind.label().to_owned();
         // "NAS" stays as it is, and "Access point" is no name.
@@ -695,9 +694,7 @@ impl<'a> Book<'a> {
             .count();
         self.left += usize::from(own.start_order.is_some())
             + usize::from(own.priority.is_some())
-            + usize::from(own.open_place().is_some())
-            + usize::from(own.workaround.is_some())
-            + own.steps.len();
+            + usize::from(own.open_place().is_some());
         self.left +=
             [&own.data_on, &own.backup_to].iter().map(|t| t.len()).sum::<usize>() + own.keepers.len();
         // These come last, as names after them belong to them.

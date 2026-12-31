@@ -51,6 +51,12 @@ pub(crate) struct PortFacts {
     pub media: Option<Fact<Said>>,
     /// Carries several VLANs, so it has no access VLAN.
     pub trunk: bool,
+    /// The VLANs that go through it with their tags: those a trunk is held to, or that of a phone.
+    pub tagged: Option<Fact<Vec<u16>>>,
+    /// What the configuration says of a trunk and of a phone, until all of it is read.
+    native: Option<u16>,
+    allowed: Option<BTreeSet<u16>>,
+    voice: Option<u16>,
     /// Belongs to a port-channel.
     pub member: bool,
     /// The first address learned here, and how many there were.
@@ -165,6 +171,9 @@ pattern! {
     VLAN_NAME = r"(?i)^name +(.+)$";
     DESCRIPTION = r"(?i)^desc(?:ription)? +(.+)$";
     ACCESS_VLAN = r"(?i)^switchport access vlan +([0-9]+)$";
+    VOICE_VLAN = r"(?i)^switchport (?:voice|phone) vlan +([0-9]+)$";
+    NATIVE_VLAN = r"(?i)^switchport trunk native vlan +([0-9]+)$";
+    ALLOWED_VLANS = r"(?i)^switchport trunk allowed vlan +(.+)$";
     PORT_MODE = r"(?i)^switchport mode +(\S+)";
     CHANNEL = r"(?i)^(?:channel-group|channel-protocol) ";
     SPEED = r"(?i)^speed +(?:forced +)?(\S+)";
@@ -209,6 +218,10 @@ pub(super) fn one_of(words: &[&str], text: &str) -> bool {
 
 fn is_duplex(text: &str) -> bool {
     one_of(&["full", "half", "auto", "unconf"], text.strip_prefix("a-").unwrap_or(text))
+}
+
+fn stated<T>(value: T) -> Fact<T> {
+    Fact { value, source: Command::Config, trust: Trust::Stated }
 }
 
 fn vlan_number(text: &str) -> Option<u16> {
@@ -457,6 +470,10 @@ impl Reader {
             description: None,
             media: None,
             trunk: false,
+            tagged: None,
+            native: None,
+            allowed: None,
+            voice: None,
             member: false,
             mac: None,
             mac_count: 0,
@@ -978,6 +995,12 @@ impl Reader {
             self.set_description(place, &description, Command::Config, Trust::Best);
         } else if let Some(vlan) = find(&ACCESS_VLAN).and_then(|v| vlan_number(&v)) {
             self.set_vlan(place, vlan, Command::Config, Trust::Stated);
+        } else if let Some(vlan) = find(&VOICE_VLAN).and_then(|v| vlan_number(&v)) {
+            self.port_mut(place).into_iter().for_each(|port| port.voice = Some(vlan));
+        } else if let Some(vlan) = find(&NATIVE_VLAN).and_then(|v| vlan_number(&v)) {
+            self.port_mut(place).into_iter().for_each(|port| port.native = Some(vlan));
+        } else if let Some(list) = find(&ALLOWED_VLANS) {
+            self.allow(place, &list.to_ascii_lowercase());
         } else if let Some(mode) = find(&PORT_MODE) {
             if let Some(port) = self.port_mut(place) {
                 port.trunk = mode.eq_ignore_ascii_case("trunk");
@@ -1002,6 +1025,21 @@ impl Reader {
                 let ip = with_prefix(ip, prefix.as_deref());
                 self.set_ip(place, ip, Command::Config, Trust::Best);
             }
+        }
+    }
+
+    /// `10,20-22`, `add 30`, `remove 20`, `all`, `none` or `except 5`: what a trunk is held to.
+    fn allow(&mut self, place: usize, list: &str) {
+        let (word, rest) = list.split_once(' ').unwrap_or((list, list));
+        let read = vlan_list(rest, &mut self.room);
+        let Some(port) = self.port_mut(place) else { return };
+        match word {
+            "add" => port.allowed.iter_mut().for_each(|all| all.extend(&read)),
+            "remove" => port.allowed.iter_mut().for_each(|all| all.retain(|v| !read.contains(v))),
+            "none" => port.allowed = Some(BTreeSet::new()),
+            // It carries whatever there is, and that is not a list.
+            "all" | "except" => port.allowed = None,
+            _ => port.allowed = Some(read).filter(|all| !all.is_empty() && all.len() < 4094),
         }
     }
 
@@ -1047,9 +1085,16 @@ impl Reader {
             // NX-OS lists a trunk under every VLAN it carries; IOS lists access ports only.
             port.trunk |= port.listed_in.len() > 1;
             if port.trunk {
-                port.vlan = None;
+                // The VLAN without a tag alone would look like a port for one device.
+                let tagged = port.allowed.take().map(|all| (port.native, all));
+                port.vlan = tagged.as_ref().and_then(|(native, _)| *native).map(stated);
+                port.tagged = tagged
+                    .map(|(native, all)| all.into_iter().filter(|v| Some(*v) != native).collect())
+                    .filter(|all: &Vec<u16>| !all.is_empty())
+                    .map(stated);
                 continue;
             }
+            port.tagged = port.voice.map(|v| stated(vec![v]));
             if port.member {
                 continue;
             }

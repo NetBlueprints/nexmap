@@ -158,6 +158,35 @@ fn few() -> Document {
 
 const SIZES: [(&str, f32, f32); 3] = [("", 1440., 900.), ("-mid", 1000., 700.), ("-small", 880., 600.)];
 
+/// The switch of a shop, with what hangs on it by the notes of its ports.
+fn shop() -> Document {
+    let mut document = kinds();
+    let set =
+        [(1, 10, "Till 1"), (2, 10, "Till 2"), (3, 20, "Phone 3"), (4, 30, "Camera yard"), (5, 10, "Office")];
+    let number = |p: &Interface| p.name.strip_prefix("Gi1/0/").and_then(|n| n.parse::<usize>().ok());
+    document.devices.update("access-01", |d| {
+        for port in &mut d.interfaces {
+            let Some(n) = number(port) else { continue };
+            let own = set.iter().find(|s| s.0 == n);
+            port.vlan = Some(own.map_or(if n > 30 { 20 } else { 10 }, |s| s.1));
+            port.notes = own.map(|s| s.2.into());
+        }
+    });
+    let names = [(10, "Staff"), (20, "Voice"), (30, "Cameras")];
+    document.vlans.extend(names.map(|(number, name)| nexmap_model::Vlan::new(number, name)));
+    document
+}
+
+/// Puts the end of a cable from one port of the shop's switch in another, as a hand does.
+fn move_end(this: &mut super::RackDesigner, from: usize, to: usize, cx: &mut Context<super::RackDesigner>) {
+    this.show_single(true, cx);
+    let [from, to] = [from, to].map(|n| at("access-01", &format!("Gi1/0/{n}")));
+    this.pointer = this.port_point(&to).map(|p| this.window_point(p)).unwrap_or_default();
+    if let Some((moving, _)) = this.plug_in(&from) {
+        this.move_plug(&moving, to, cx);
+    }
+}
+
 pub(super) fn shots() -> Vec<Shot> {
     let mut shots = Vec::new();
     let mut add = |name: &str, width: f32, height: f32, document: fn() -> Document, set: Set| {
@@ -184,6 +213,21 @@ pub(super) fn shots() -> Vec<Shot> {
             this.connect(a, b, cx);
         });
     }
+    for (size, width, height) in SIZES {
+        add(&format!("used{size}"), width, height, shop, |this, _, cx| move_end(this, 1, 3, cx));
+        add(&format!("vlan{size}"), width, height, shop, |this, _, cx| move_end(this, 3, 12, cx));
+        add(&format!("vlans{size}"), width, height, shop, |this, window, cx| {
+            move_end(this, 1, 3, cx);
+            this.swap_cables(window, cx);
+        });
+    }
+    add("vlan-later", 1440., 900., shop, |this, window, cx| {
+        for (from, to) in [(3, 12), (4, 14), (5, 35)] {
+            move_end(this, from, to, cx);
+            this.drop_matter(window, cx);
+        }
+        this.tab = super::view::Tab::Checks;
+    });
     add("checks", 1440., 900., kinds, |this, _, cx| {
         this.show_single(true, cx);
         this.tab = super::view::Tab::Checks;

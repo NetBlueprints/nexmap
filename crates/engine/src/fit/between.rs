@@ -643,7 +643,7 @@ fn copper(gbps: f64) -> &'static Module {
     &MODULES[usize::from(gbps >= 10.)]
 }
 
-fn speed_words(gbps: f64) -> String {
+pub fn speed_words(gbps: f64) -> String {
     if gbps < 1. { format!("{} Mb/s", (gbps * 1000.).round()) } else { format!("{gbps}G") }
 }
 

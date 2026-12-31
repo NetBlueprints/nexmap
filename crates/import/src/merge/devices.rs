@@ -65,6 +65,7 @@ fn pasted_ports(facts: Option<&DeviceFacts>, management_ip: Option<&str>) -> Vec
         let mut sources = Vec::new();
         let commands = [
             port.vlan.as_ref().map(|f| f.source),
+            port.tagged.as_ref().map(|f| f.source),
             port.speed.as_ref().map(|f| f.source),
             port.ip.as_ref().map(|f| f.source),
             port.description.as_ref().map(|f| f.source),
@@ -80,6 +81,7 @@ fn pasted_ports(facts: Option<&DeviceFacts>, management_ip: Option<&str>) -> Vec
             name: port.name.clone(),
             values: PortValues {
                 vlan: port.vlan.as_ref().map(|f| f.value),
+                tagged: port.tagged.as_ref().map(|f| f.value.clone()),
                 speed: port.speed.as_ref().map(|f| f.value.clone()),
                 ip: ip.map(|f| f.value.clone()),
                 notes: port.description.as_ref().map(|f| f.value.clone()),
@@ -126,6 +128,11 @@ fn sources(facts: &DeviceFacts) -> String {
     facts.commands.iter().map(|c| c.typed()).collect::<Vec<_>>().join(", ")
 }
 
+/// "10, 20, 30"
+fn numbers(all: &[u16]) -> String {
+    all.iter().map(u16::to_string).collect::<Vec<_>>().join(", ")
+}
+
 /// The name of a module that is recorded by its key.
 fn module_name(text: &str) -> &str {
     Module::find(text).map_or(text, |m| m.name)
@@ -134,6 +141,7 @@ fn module_name(text: &str) -> &str {
 pub(crate) fn describe_values(values: &PortValues) -> String {
     let parts = [
         values.vlan.map(|v| format!("VLAN {v}")),
+        values.tagged.as_deref().map(|all| format!("tagged {}", numbers(all))),
         values.speed.clone(),
         values.ip.clone(),
         values.kind.clone(),
@@ -430,6 +438,12 @@ pub(crate) fn port_changes(
         let (have, vlan_text) = (old.vlan.map(|v| v.to_string()), vlan.to_string());
         let group = compare_text(have.as_deref(), &vlan_text, |_| false);
         weigh(group, "VLAN", have.as_deref(), &vlan_text, PortValues { vlan: Some(vlan), ..blank() });
+    }
+    if let Some(tagged) = &values.tagged {
+        let have = (!old.tagged_vlans.is_empty()).then(|| numbers(&old.tagged_vlans));
+        let group = compare_text(have.as_deref(), &numbers(tagged), |_| false);
+        let set = PortValues { tagged: Some(tagged.clone()), ..blank() };
+        weigh(group, "tagged VLANs", have.as_deref(), &numbers(tagged), set);
     }
     if let Some(speed) = &values.speed {
         let have = old.speed.as_deref();

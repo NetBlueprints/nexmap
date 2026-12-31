@@ -241,7 +241,7 @@ impl Kind {
                 (Group::Purchase, "Serial numbers, asset tags, warranty"),
                 (Group::Notes, "Notes"),
             ],
-            Self::Ports => &[(Group::Notes, "Notes")],
+            Self::Ports | Self::Cables => &[(Group::Notes, "Notes")],
             Self::Links => &[(Group::Purchase, "Circuit numbers")],
             Self::Services => &[(Group::People, "Who looks after it"), (Group::Notes, "Notes")],
             Self::PartsList => &[(Group::Purchase, "Prices")],

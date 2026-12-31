@@ -244,7 +244,7 @@ impl RackDesigner {
                 }
                 fields
             }
-            Target::Cable(_) => vec![Label, Length],
+            Target::Cable(_) => vec![Label, Length, Notes],
             Target::Several(_) => vec![Owner, FirstTag],
             Target::Device(id) => {
                 let mut fields = vec![Name, Vendor, Model, Role, Watts, Weight, Depth, Span];
@@ -290,6 +290,7 @@ impl RackDesigner {
                 match field {
                     Field::Label => text(&cable.label),
                     Field::Length => cable.length_ft.map_or(String::new(), |feet| self.unit.number(feet)),
+                    Field::Notes => text(&cable.notes),
                     _ => String::new(),
                 }
             }
@@ -547,6 +548,7 @@ impl RackDesigner {
                 self.edit("Edit cable", cx, |d| {
                     d.rack_cables.update(id.as_str(), |c| match field {
                         Field::Label => c.label = words(value),
+                        Field::Notes => c.notes = words(value),
                         _ => c.give_length(number),
                     });
                 });
@@ -1811,6 +1813,10 @@ impl RackDesigner {
             LengthUnit::Metres => "Length, m",
             LengthUnit::Feet => "Length, ft",
         };
+        let told =
+            nexmap_rack::schedules::port_notes([&cable.a_end, &cable.b_end].map(|end| {
+                self.floor.device(&end.device_id).and_then(|d| d.interface(end.iface_id.as_str()))
+            }));
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let between = areas::is_between(&Fleet::new(self.document()), &cable);
@@ -1841,6 +1847,7 @@ impl RackDesigner {
                         .on_click(cx.listener(move |this, _, _, cx| this.reveal(&device, cx)))
                 }),
             )))
+            .children(self.render_cable_vlan(id, cx))
             .children(self.render_cable_kind(id, cx))
             .child(
                 section("Cable", cx)
@@ -1848,6 +1855,7 @@ impl RackDesigner {
                         self.field(Field::Label, "Label", cx),
                         self.field(Field::Length, length_label, cx),
                     ))
+                    .children(self.field(Field::Notes, "Note", cx))
                     .child(div().flex().flex_col().gap_1p5().child(eyebrow("Colour", cx)).child({
                         let id = id.clone();
                         let choose = move |this: &mut Self, value: &'static str, cx: &mut Context<Self>| {
@@ -1858,6 +1866,7 @@ impl RackDesigner {
                         };
                         self.colours(&cable.color, choose, cx)
                     }))
+                    .children((!told.is_empty()).then(|| fact("Note of the port", told, cx)))
                     .children(route.map(|route| fact("Runs through", route, cx)))
                     .when(between, |el| {
                         el.child(div().text_xs().text_color(muted).child(if cable.length_ft.is_some() {

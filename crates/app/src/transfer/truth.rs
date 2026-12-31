@@ -152,6 +152,12 @@ fn more(d: &mut Document) {
     };
     let mut between = RackCable::new(free(&first), free(&second), CABLE);
     between.label = Some("qbetween0x".into());
+    between.notes = Some("password: hunter2hunter".into());
+    let end = between.a_end.clone();
+    d.devices.update(end.device_id.as_str(), |x| {
+        let port = x.interfaces.iter_mut().find(|p| p.id == end.iface_id).unwrap();
+        port.notes = Some(format!("password: hunter2hunter {}", port.notes.take().unwrap_or_default()));
+    });
     d.rack_cables.insert(between);
     // A sheet shows the first line of these.
     let services: Vec<Id> = d.services.ids().cloned().collect();
@@ -562,7 +568,7 @@ fn decided(kind: Kind, switch: Switch) -> Result<(), &'static str> {
         Switch::LeaveKinds => &[SafeCopy, Floor],
         Switch::Hardware | Switch::Floors | Switch::FloorPictures => &[SafeCopy],
         Switch::Configs => &[Package],
-        Switch::Columns => &[Inventory, Links, Ports, Services],
+        Switch::Columns => &[Inventory, Links, Ports, Services, Cables],
         Switch::Secrets => &[
             Diagram,
             Pdf,
@@ -574,6 +580,9 @@ fn decided(kind: Kind, switch: Switch) -> Result<(), &'static str> {
             Services,
             TypedList,
             Package,
+            Cables,
+            Ports,
+            Labels,
         ],
     };
     if checked.contains(&kind) {
@@ -757,7 +766,8 @@ fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
                 if racks.iter().flatten().any(|r| inside(r)) {
                     for (end, own) in [&cable.a_end, &cable.b_end].into_iter().zip(ends) {
                         let port = own.interfaces.iter().find(|p| p.id == end.iface_id).unwrap();
-                        gone.retain(|w| !full.of(&(&own.name, &port.name)).contains(w));
+                        // Its note often says what hangs there.
+                        gone.retain(|w| !full.of(&(&own.name, &port.name, &port.notes)).contains(w));
                     }
                     // It may go past the cable managers there.
                     let past = d.devices.iter().filter(|x| nexmap_rack::gear::is_cable_manager(x));
@@ -839,6 +849,7 @@ fn turn(full: &Full, switch: Switch, c: &mut Choices) -> BTreeSet<String> {
                 Kind::Inventory => &["devices.owner", "devices.serial", "devices.assetTag", "devices.notes"],
                 Kind::Links => &["links.circuitId"],
                 Kind::Ports => &["interfaces.notes"],
+                Kind::Cables => &["interfaces.notes", "rackCables.notes"],
                 _ => &["people.name", "services.notes"],
             };
             let is_own = |of: &str| own.contains(&of);
@@ -1035,25 +1046,17 @@ fn without_names_nobodys_own_words_are_in_any_file() {
             s.needs.push(named("qopenneed"));
             (s.runs_on, s.runs_on_named) = (Vec::new(), Some("qopenplace".into()));
             s.priority = Some("qhowmuch".into());
-            (s.workaround, s.steps) = (Some("quntilthen".into()), vec!["qfirststep".into()]);
-        });
-    }
-    for id in design.devices.ids().cloned().collect::<Vec<Id>>() {
-        design.devices.update(id.as_str(), |d| {
-            (d.workaround, d.steps) = (Some("quntilthen".into()), vec!["qfirststep".into()]);
         });
     }
     let says = |c: &Choices| {
         let all = words(&make(&design, c).unwrap().bytes);
-        ["qopenneed", "qopenplace", "qhowmuch", "quntilthen", "qfirststep"].map(|w| all.contains(w))
+        ["qopenneed", "qopenplace", "qhowmuch"].map(|w| all.contains(w))
     };
     for kind in [Diagram, Pdf, Viewer, RackDrawing, Plan, Floor, Documentation, Package, SafeCopy] {
         let bare = Choices { kind, labels: false, names: false, ..Default::default() };
-        assert_eq!(says(&bare), [false; 5], "{kind:?}");
+        assert_eq!(says(&bare), [false; 3], "{kind:?}");
     }
-    // What to do is in no list yet.
-    let told = [true, true, true, false, false];
-    assert_eq!(says(&Choices { kind: Services, ..Default::default() }), told);
+    assert_eq!(says(&Choices { kind: Services, ..Default::default() }), [true; 3]);
 }
 
 #[test]
@@ -1229,6 +1232,7 @@ fn a_label_does_not_say_what_is_left_off_it() {
         cable_label: _,
         near: _,
         far: _,
+        note: _,
         colour: _,
         length: _,
         kind: _,
@@ -1251,6 +1255,11 @@ fn a_label_does_not_say_what_is_left_off_it() {
             c.kind = Some(CableKind::Cat6a);
         });
     }
+    let end = full.design.rack_cables.at(0).unwrap().a_end.clone();
+    full.design.devices.update(end.device_id.as_str(), |d| {
+        let port = d.interfaces.iter_mut().find(|p| p.id == end.iface_id).unwrap();
+        port.notes = Some("Till 77".into());
+    });
     let of = |field: &str| -> BTreeSet<String> {
         full.said.iter().filter(|(_, f)| f.as_str() == field).map(|(w, _)| w.clone()).collect()
     };
@@ -1258,9 +1267,10 @@ fn a_label_does_not_say_what_is_left_off_it() {
     let panel = |d: &&Device| d.device_type == DeviceType::PatchPanel;
     let ends = full.design.devices.iter().filter(|d| !panel(d)).flat_map(|d| marks(&d.name)).collect();
     type Off = fn(&mut labels::Fields);
-    let each: [(labels::Kind, Off, BTreeSet<String>); 9] = [
+    let each: [(labels::Kind, Off, BTreeSet<String>); 10] = [
         (labels::Kind::Cables, |f| f.cable_label = false, of("rackCables.label")),
         (labels::Kind::Cables, |f| (f.near, f.far) = (false, false), of("devices.name")),
+        (labels::Kind::Cables, |f| f.note = false, one("till 77")),
         (labels::Kind::Cables, |f| f.colour = false, one("green")),
         (labels::Kind::Cables, |f| f.length = false, one(" 77.7 m")),
         (labels::Kind::Cables, |f| f.kind = false, one("cat 6a")),

@@ -360,7 +360,7 @@ pub fn first_free_behind(
 }
 
 /// `moving` is a cable that is out of its ports, so it is not in its own way.
-fn check_ends(
+pub(crate) fn check_ends(
     document: &Document,
     a: &PortRef,
     b: &PortRef,
@@ -410,6 +410,13 @@ impl Plug {
             Self::B => (&cable.b_end, &cable.a_end),
         }
     }
+
+    pub(crate) fn end_mut(self, cable: &mut RackCable) -> &mut PortRef {
+        match self {
+            Self::A => &mut cable.a_end,
+            Self::B => &mut cable.b_end,
+        }
+    }
 }
 
 /// Checks that one end of a cable can go to another port.
@@ -437,24 +444,32 @@ pub fn move_end(
     unit: LengthUnit,
 ) -> Result<bool, ConnectError> {
     check_move(document, cable, plug, &to)?;
+    Ok(set_end(document, cable, plug, to, unit))
+}
+
+/// The same for a port that is known to take it.
+pub(crate) fn set_end(
+    document: &mut Document,
+    cable: &str,
+    plug: Plug,
+    to: PortRef,
+    unit: LengthUnit,
+) -> bool {
     let fleet = Fleet::new(document);
     let lengths = Lengths::new(&fleet, unit);
-    let old = document.rack_cables.get(cable).ok_or(ConnectError::NoPort)?;
+    let Some(old) = document.rack_cables.get(cable) else { return false };
     let (from, far) = plug.of(old);
     let estimated = old
         .length_ft
         .is_none_or(|feet| old.is_estimated().unwrap_or_else(|| lengths.is_estimate(feet, from, far)));
     let length = lengths.between(&to, far);
     document.rack_cables.update(cable, |c| {
-        match plug {
-            Plug::A => c.a_end = to,
-            Plug::B => c.b_end = to,
-        }
+        *plug.end_mut(c) = to;
         if estimated {
             c.estimate(length);
         }
     });
-    Ok(estimated)
+    estimated
 }
 
 /// Every port with a cable in it.

@@ -76,6 +76,9 @@ pub enum ServiceValue {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PortValues {
     pub vlan: Option<u16>,
+    /// The VLANs that go through it with their tags.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tagged: Option<Vec<u16>>,
     pub speed: Option<String>,
     pub ip: Option<String>,
     pub notes: Option<String>,
@@ -1038,6 +1041,7 @@ impl PortValues {
     fn of(port: &Interface) -> Self {
         Self {
             vlan: port.vlan,
+            tagged: (!port.tagged_vlans.is_empty()).then(|| port.tagged_vlans.clone()),
             speed: port.speed.clone(),
             ip: port.ip.clone(),
             notes: port.notes.clone(),
@@ -1051,6 +1055,7 @@ impl PortValues {
     pub(crate) fn or(self, other: Self) -> Self {
         Self {
             vlan: self.vlan.or(other.vlan),
+            tagged: self.tagged.or(other.tagged),
             speed: self.speed.or(other.speed),
             ip: self.ip.or(other.ip),
             notes: self.notes.or(other.notes),
@@ -1063,6 +1068,7 @@ impl PortValues {
     /// Overwrites the port with every value given.
     pub(crate) fn replace(self, port: &mut Interface) {
         port.vlan = self.vlan.or(port.vlan);
+        port.tagged_vlans = self.tagged.unwrap_or_else(|| std::mem::take(&mut port.tagged_vlans));
         port.speed = self.speed.or_else(|| port.speed.take());
         port.ip = self.ip.or_else(|| port.ip.take());
         port.notes = self.notes.or_else(|| port.notes.take());

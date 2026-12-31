@@ -60,8 +60,6 @@ pub(super) fn is_free(name: &str) -> bool {
             | "named"
             | "runsOnNamed"
             | "priority"
-            | "workaround"
-            | "steps"
     )
 }
 

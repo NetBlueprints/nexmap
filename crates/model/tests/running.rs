@@ -364,54 +364,20 @@ fn what_a_table_said_is_kept_in_the_newest_format() {
 }
 
 #[test]
-fn what_to_do_when_something_is_gone_is_kept_within_bounds() {
+fn a_note_on_a_cable_makes_it_a_file_of_the_new_format() {
     let mut doc = Document::new("Shop");
-    let host = gear(&mut doc, "Host");
-    let desk = service(&mut doc, "Desk", vec![], vec![]);
+    let [a, b] = ["Host", "Switch"].map(|name| gear(&mut doc, name));
+    let end = |device: &Id| PortRef { device_id: device.clone(), iface_id: "p".into() };
+    doc.rack_cables.insert(RackCable::new(end(&a), end(&b), "#2563eb"));
     let format = |doc: &Document| {
         let file: Value = serde_json::from_str(&to_json(doc).unwrap()).unwrap();
         file["schemaVersion"].as_u64().unwrap()
     };
-    assert_eq!(format(&doc), 12);
-    doc.services.update(desk.as_str(), |s| s.not_needed = vec!["mail-server".into(), "a-later-kind".into()]);
+    assert!(format(&doc) < 15);
+    let cable = doc.rack_cables.at(0).unwrap().id.clone();
+    doc.rack_cables.update(cable.as_str(), |c| c.notes = Some("Behind the ceiling".into()));
     assert_eq!(format(&doc), 15);
-    doc.services.update(desk.as_str(), |s| s.not_needed.clear());
-    doc.devices.update(host.as_str(), |d| {
-        d.workaround = Some("Use the printer in the hall".into());
-        d.steps = ["Switch it off", " ", "Switch it on"].map(str::to_owned).into();
-    });
-    assert_eq!(format(&doc), 15);
-    // A step that is still empty is in the window, and in no file.
-    let mut file: Value = serde_json::from_str(&to_json(&doc).unwrap()).unwrap();
-    assert_eq!(file["devices"][0]["steps"], json!(["Switch it off", "Switch it on"]));
-
-    let many: Vec<Value> = (0..60).map(|n| json!("é".repeat(400 + n * 10))).chain([json!(7)]).collect();
-    file["devices"][0]["steps"] = many.into();
-    file["services"][0]["steps"] = json!("none");
-    let read = load(file.to_string().as_bytes()).unwrap();
-    let steps = &read.document.devices.get(host.as_str()).unwrap().steps;
-    assert_eq!(steps.len(), MOST_STEPS);
-    assert!(steps.iter().all(|s| s.chars().count() <= LONGEST_STEP));
-    assert!(read.document.services.get(desk.as_str()).unwrap().steps.is_empty());
-    assert!(read.repairs.iter().any(|r| r.contains("10 steps of what to do")), "{:?}", read.repairs);
-    assert!(
-        doc.without_own_words().unwrap().devices.iter().all(|d| d.workaround.is_none() && d.steps.is_empty())
-    );
-}
-
-#[test]
-fn a_password_among_the_steps_is_found_and_taken_out() {
-    let mut doc = Document::new("Shop");
-    let desk = service(&mut doc, "Desk", vec![], vec![]);
-    doc.services.update(desk.as_str(), |s| {
-        s.steps = vec!["Open the door".into(), "password: Tr0ub4dor&3".into()];
-        s.workaround = Some("Ask at the desk, password: Tr0ub4dor&3".into());
-    });
-    assert_eq!(doc.secrets(Care::Plain).len(), 2);
-    let clean = to_json(&doc.without_secrets(Care::Plain)).unwrap();
-    assert!(
-        !clean.contains("Tr0ub4dor") && clean.contains("Open the door") && clean.contains("Ask at the desk")
-    );
+    assert_eq!(load(to_json(&doc).unwrap().as_bytes()).unwrap().document, doc);
 }
 
 #[test]

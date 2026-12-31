@@ -441,7 +441,23 @@ fn gigabits(text: &str) -> f64 {
 /// The connectors to choose from, by the words that are recorded with a port, in the groups
 /// a list shows them in. Any other words may be typed.
 pub const CONNECTORS: [(&str, &[&str]); 8] = [
-    ("Network", &["RJ45", "SFP", "SFP+", "SFP28", "SFP56", "QSFP+", "QSFP28", "QSFP56", "QSFP-DD", "OSFP"]),
+    (
+        "Network",
+        &[
+            "RJ45",
+            "RJ45 PoE",
+            "RJ45 PoE+",
+            "SFP",
+            "SFP+",
+            "SFP28",
+            "SFP56",
+            "QSFP+",
+            "QSFP28",
+            "QSFP56",
+            "QSFP-DD",
+            "OSFP",
+        ],
+    ),
     (
         "Fibre",
         &[

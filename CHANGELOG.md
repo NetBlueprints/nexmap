@@ -18,8 +18,22 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   hypervisor works too.
 - **The same table again doubles nothing.** Where it says something else than your design, you see both and decide.
 
+### Racks
+
+- **Move a cable to a port that is in use**, and choose: swap the two, or send the other one to a free port. The free ports
+  in its VLAN are on top.
+- **NexMap asks when a cable ends up in another VLAN.** Take the VLANs along, choose another port, or say that it is meant to
+  change. It counts them all, as with a phone that has a computer behind it, or an access point with several networks. What
+  you leave open stays in Suggestions, where one button does it for all.
+- **A move warns you** when the new port gives no power to a phone, an access point or a camera, or is slower, if your
+  design says so. If it does not, you read that it is not known.
+- **The note of a port, such as "Till 1", goes with its cable**, and is in the list of cables, the install packet, on labels
+  and in Find. A cable has a note of its own too.
+- **F2 renames the chosen device**, and labels the chosen cable.
+
 ### Import
 
+- **The voice VLAN and the VLANs of a trunk** are read from the configuration of a switch.
 - **Choose the sheet** of a workbook, or a second table further down on it. A cell that spans several rows counts for each.
 
 ## 0.8.0

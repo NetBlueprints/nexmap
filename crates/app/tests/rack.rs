@@ -673,6 +673,20 @@ fn the_cable_tool_takes_the_power_port_that_fits_the_other_end(cx: &mut TestAppC
     }
 }
 
+/// A cord that is new says why. One that is moved to a used outlet has a choice, which is left here.
+#[track_caller]
+fn told(view: &View, is_moved: bool, what: &str, cx: &mut VisualTestContext) {
+    settle(cx);
+    if view.read_with(cx, |v, _| v.is_asking()) {
+        assert!(is_moved && cx.debug_bounds("rack-swap").is_some(), "{what}");
+        cx.simulate_keystrokes("escape");
+        return settle(cx);
+    }
+    let said = view.read_with(cx, |v, _| v.notice_words()).unwrap_or_default();
+    let why = ["already has a cable", "no free port"];
+    assert!(why.iter().any(|w| said.contains(w)), "{what}: {said:?}");
+}
+
 /// Red on the way, and then not a word.
 #[gpui_kit::test]
 fn a_cord_let_go_on_a_used_outlet_says_why_nothing_came_of_it(cx: &mut TestAppContext) {
@@ -721,15 +735,13 @@ fn a_cord_let_go_on_a_used_outlet_says_why_nothing_came_of_it(cx: &mut TestAppCo
         drag(cx, from, to);
         drop_at(cx, to);
         assert_eq!(session.read_with(cx, |s, _| s.document().rack_cables.len()), before, "{what}");
-        let said = view.read_with(cx, |v, _| v.notice_words()).unwrap_or_default();
-        assert!(said.contains("already has a cable"), "{what}: {said:?}");
+        told(&view, is_moved, &what, cx);
         // A fast hand lets go where no move was told of yet.
         cx.executor().advance_clock(std::time::Duration::from_secs(7));
         cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(point(from.x, from.y + px(9.)), MouseButton::Left, Modifiers::default());
         drop_at(cx, to);
-        let said = view.read_with(cx, |v, _| v.notice_words()).unwrap_or_default();
-        assert!(said.contains("already has a cable"), "{what}, at once: {said:?}");
+        told(&view, is_moved, &format!("{what}, at once"), cx);
         // Anywhere on the strip, and so on the cords that lie over it too.
         let last = at("pdu", *outlets.last().unwrap(), cx);
         let first = at("pdu", outlets[0], cx);
@@ -742,9 +754,7 @@ fn a_cord_let_go_on_a_used_outlet_says_why_nothing_came_of_it(cx: &mut TestAppCo
                 drag(cx, from, to);
                 drop_at(cx, to);
                 assert_eq!(session.read_with(cx, |s, _| s.document().rack_cables.len()), before, "{what}");
-                let said = view.read_with(cx, |v, _| v.notice_words()).unwrap_or_default();
-                let why = ["already has a cable", "no free port"];
-                assert!(why.iter().any(|w| said.contains(w)), "{what}, {step} {beside}: {said:?}");
+                told(&view, is_moved, &format!("{what}, {step} {beside}"), cx);
             }
         }
     }

@@ -23,7 +23,7 @@ impl RackDesigner {
         self.dialog.is_some()
             || self.popup.is_some()
             || self.schedule.is_some()
-            || self.asking.is_some()
+            || self.is_asking()
             || self.renaming.is_some()
             || self.writing.is_some()
     }

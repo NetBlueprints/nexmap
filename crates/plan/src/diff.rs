@@ -730,7 +730,6 @@ fn compare_devices(f: &mut Fields, b: &Device, a: &Device, (old, new): Sides) {
     f.opt("managementIp", "Management IP", &b.management_ip, &a.management_ip);
     f.opt("hostname", "Name in the network", &b.hostname, &a.hostname);
     f.opt("system", "System", &b.system, &a.system);
-    compare_help(f, (&b.workaround, &b.steps), (&a.workaround, &a.steps));
     f.text("hardware", "Inside it", &inside_of(b), &inside_of(a));
     f.text("pools", "Storage", &pools_of(b), &pools_of(a));
     f.text("wifi", "Wi-Fi", &wifi_of(b), &wifi_of(a));
@@ -810,16 +809,6 @@ fn reach_of(all: &Option<Vec<MayReach>>, side: &Side) -> Option<String> {
     Some(all.iter().map(one).collect::<Vec<_>>().join(", "))
 }
 
-/// What people do until something is back, and what brings it back.
-fn compare_help(f: &mut Fields, b: (&Option<String>, &[String]), a: (&Option<String>, &[String])) {
-    f.opt("workaround", "Until it is back", b.0, a.0);
-    let steps = |all: &[String]| {
-        let all = all.iter().filter(|s| !s.trim().is_empty()).enumerate();
-        all.map(|(n, step)| format!("{}. {}", n + 1, step.trim())).collect::<Vec<_>>().join(" ")
-    };
-    f.text("steps", "What to do", &clip(&steps(b.1), MAX_NOTES), &clip(&steps(a.1), MAX_NOTES));
-}
-
 fn compare_services(f: &mut Fields, b: &Service, a: &Service, (old, new): Sides) {
     f.text("name", "Name", &b.name, &a.name);
     f.opt("kind", "Kind", &b.kind, &a.kind);
@@ -846,7 +835,6 @@ fn compare_services(f: &mut Fields, b: &Service, a: &Service, (old, new): Sides)
     f.opt("backup", "Backup", &b.backup, &a.backup);
     f.shown("backupTo", "Backed up to", old.targets(&b.backup_to, ", "), new.targets(&a.backup_to, ", "));
     f.opt("start", "How to start it", &b.start, &a.start);
-    compare_help(f, (&b.workaround, &b.steps), (&a.workaround, &a.steps));
     f.value("startOrder", "Start again", b.start_order.as_ref(), a.start_order.as_ref());
     f.opt("priority", "Priority", &b.priority, &a.priority);
     f.opt("version", "Version", &b.version, &a.version);
@@ -855,7 +843,6 @@ fn compare_services(f: &mut Fields, b: &Service, a: &Service, (old, new): Sides)
     f.opt("container", "Container", &b.container, &a.container);
     let status = |s: &Service| s.status.clone().unwrap_or(Lifecycle::Active);
     f.value("status", "Status", Some(status(b)), Some(status(a)));
-    f.text("notNeeded", "Does not need", &b.not_needed.join(", "), &a.not_needed.join(", "));
     f.notes(&b.notes, &a.notes);
 }
 
@@ -1041,6 +1028,7 @@ fn compare_cables(f: &mut Fields, b: &RackCable, a: &RackCable, (old, new): Side
     let kind = |c: &RackCable| c.kind.as_ref().map(|k| cable::name(k).to_owned());
     f.opt("kind", "Kind", &kind(b), &kind(a));
     f.value("asIs", "Left as it is", b.as_is, a.as_is);
+    f.notes(&b.notes, &a.notes);
 }
 
 fn compare_locations(f: &mut Fields, b: &Location, a: &Location, (old, new): Sides) {

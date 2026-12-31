@@ -137,14 +137,12 @@ A panel of a project from before NexMap 0.8 may not be wired. It stays as it is,
 
 ## Change a cable
 
-Click it. The details have its **Label**, **Kind**, **Length** and **Colour**, and say which cable managers it **Runs through**.
+Click it. The details have its **Label**, **Kind**, **Length**, **Note** and **Colour**, and say which cable managers it **Runs through**.
 
 | To | Do this |
 | --- | --- |
-| Move one end | Drag it out of its port to another, or choose **Move** and click the port |
+| [Move one end](rack-moves.md) | Drag it out of its port to another, free or in use, or choose **Move** and click the port |
 | Take it out | <kbd>Delete</kbd>, or **Delete cable** |
-
-When you move an end, NexMap estimates the length again. If you typed the length yourself, it stays, and you are told to check it.
 
 ## Follow a run
 

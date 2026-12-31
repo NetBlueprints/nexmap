@@ -1212,6 +1212,7 @@ impl ExportWindow {
                 ("label-name", "Cable label", |f| &mut f.cable_label),
                 ("label-near", "This end", |f| &mut f.near),
                 ("label-far", "Far end", |f| &mut f.far),
+                ("label-note", "Note of the port", |f| &mut f.note),
                 ("label-colour", "Colour", |f| &mut f.colour),
                 ("label-length", "Length", |f| &mut f.length),
                 ("label-kind", "Kind and module", |f| &mut f.kind),

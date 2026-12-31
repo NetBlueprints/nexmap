@@ -67,6 +67,9 @@ pub(super) enum Named {
     Row(Id),
     /// A building, a floor or a site.
     Home(Id),
+    Device(Id),
+    /// The label of a cable.
+    Cable(Id),
     /// A row that is not there yet, for these racks.
     NewRow(Vec<Id>),
 }
@@ -913,6 +916,10 @@ impl RackDesigner {
                 d.locations.get(id.as_str()).map(|l| l.name.clone()).unwrap_or_default()
             }
             Named::Rack(id) => d.racks.get(id.as_str()).map(|r| r.name.clone()).unwrap_or_default(),
+            Named::Device(id) => self.floor.device(id).map(|d| d.name.clone()).unwrap_or_default(),
+            Named::Cable(id) => {
+                d.rack_cables.get(id.as_str()).and_then(|c| c.label.clone()).unwrap_or_default()
+            }
             Named::NewRow(racks) => {
                 let room =
                     racks.first().and_then(|r| self.floor.place_of(r)).and_then(|i| self.area_of_rack(i));
@@ -923,8 +930,17 @@ impl RackDesigner {
         }
     }
 
-    /// Changes the name of the chosen room, or of the rack in hand.
+    /// Changes the name of what is chosen: a device, a cable or a room, and otherwise of the rack in
+    /// hand.
     pub fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.session.read(cx).selection();
+        let mut chosen = chosen.iter().filter(|id| self.floor.device(id).is_some()).cloned();
+        match (chosen.next(), chosen.next(), self.cable.clone()) {
+            (Some(one), None, _) => return self.start_naming(Named::Device(one), window, cx),
+            (Some(_), Some(_), _) => return self.refuse("Choose one device to give it another name.", cx),
+            (None, _, Some(cable)) => return self.start_naming(Named::Cable(cable), window, cx),
+            _ => {}
+        }
         let what = match (&self.area, self.picked.first().or(self.rack.as_ref())) {
             (Some(Some(place)), _) => Named::Room(place.clone()),
             (Some(None), _) => {
@@ -994,6 +1010,16 @@ impl RackDesigner {
             Named::Rack(id) => {
                 self.edit("Rename rack", cx, |d| {
                     d.racks.update(id.as_str(), |r| r.name = text);
+                });
+            }
+            Named::Device(id) => {
+                self.edit("Rename device", cx, |d| {
+                    d.devices.update(id.as_str(), |d| d.name = text);
+                });
+            }
+            Named::Cable(id) => {
+                self.edit("Label cable", cx, |d| {
+                    d.rack_cables.update(id.as_str(), |c| c.label = Some(text));
                 });
             }
             Named::NewRow(racks) => {
@@ -1082,6 +1108,8 @@ impl RackDesigner {
             Named::Room(_) => ("Rename room", "Labels and lists use this name.".into()),
             Named::Rack(_) => ("Rename rack", "Labels and lists use this name.".into()),
             Named::Row(_) => ("Rename row", "Labels and lists use this name.".into()),
+            Named::Device(_) => ("Rename device", "The diagram, labels and lists use this name.".into()),
+            Named::Cable(_) => ("Label of the cable", "Labels and lists use it.".into()),
             Named::Home(_) => ("Rename", "Every room in it says where it is with this name.".into()),
             Named::NewRow(racks) => ("New row", format!("For {} of this room.", count(racks.len(), "rack"))),
         }

@@ -1487,6 +1487,7 @@ fn packet_pages(
                     "" => String::new(),
                     number => format!("{number} {}", unit.short()),
                 };
+                let note = r.notes();
                 vec![
                     tick(),
                     Cell { text: colour::name(hue).to_owned(), swatch: Some(hue) },
@@ -1502,6 +1503,7 @@ fn packet_pages(
                     length.into(),
                     r.modules.into(),
                     r.route.into(),
+                    note.into(),
                 ]
             })
             .collect();
@@ -1520,6 +1522,7 @@ fn packet_pages(
             Column::mono("Length"),
             Column::text("Modules"),
             Column::text("Through"),
+            Column::text("Note"),
         ];
         flow.table(&columns, &rows);
     }

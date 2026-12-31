@@ -27,6 +27,8 @@ pub struct Fields {
     pub cable_label: bool,
     pub near: bool,
     pub far: bool,
+    /// The note of the ports, which often says what hangs there.
+    pub note: bool,
     pub colour: bool,
     pub length: bool,
     /// What kind of cable it is, and the module it plugs into.
@@ -50,6 +52,7 @@ impl Default for Fields {
             cable_label: true,
             near: true,
             far: true,
+            note: true,
             colour: true,
             length: true,
             kind: true,
@@ -240,6 +243,8 @@ fn cables(index: &Index, scope: &LabelScope, f: Fields, near_only: bool) -> Vec<
         if let Some(feet) = c.length_ft.filter(|l| f.length && l.is_finite()) {
             facts.push(f.unit.text(feet));
         }
+        let port = |at: &PortRef| index.device(at).and_then(|d| d.interface(at.iface_id.as_str()));
+        let note = clean(&nexmap_rack::schedules::port_notes([port(near), port(far)]));
         let mut end = |from: &PortRef, to: &PortRef| {
             let (Some(d), Some(e)) = (index.device(from), index.device(to)) else { return };
             let ((_, d_port), (_, e_port)) = (index.port(from), index.port(to));
@@ -253,6 +258,9 @@ fn cables(index: &Index, scope: &LabelScope, f: Fields, near_only: bool) -> Vec<
             }
             if f.far {
                 lines.push(LabelLine::port("To ", clean(display_name(e)), e_port));
+            }
+            if f.note && !note.is_empty() {
+                lines.push(LabelLine::new(note.clone()));
             }
             if !facts.is_empty() {
                 lines.push(LabelLine::new(facts.join("  ")));

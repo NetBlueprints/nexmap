@@ -19,8 +19,9 @@ use nexmap_rack::{
     Side,
     cabling::{
         COLOURS, ConnectError, Plug, first_free, first_free_behind, following, is_from_a_room, left_without,
-        move_end, settle_move, used_ports,
+        settle_move, used_ports,
     },
+    moves::move_all,
     placement::{Slot, belongs_in_a_rack},
     power::nearest_outlet,
 };
@@ -300,6 +301,7 @@ impl RackDesigner {
                 (self.cable_from, self.moving) = (None, None);
                 self.move_to(&moving, to, None, cx);
             }
+            Some(Instead::Bring(went)) => self.bring(vec![*went], cx),
             Some(Instead::InFront(Waiting::Nothing)) | None => cx.notify(),
         }
     }
@@ -372,7 +374,13 @@ impl RackDesigner {
     /// Whether what is in the hand may end at a port.
     pub(super) fn may_end(&self, from: &PortRef, moving: Option<&Moving>, to: &PortRef) -> bool {
         match moving {
-            Some(m) => settle_move(&self.fitted_out([to]), m.cable.as_str(), m.plug, to.clone()).is_ok(),
+            // One that is in use has a choice of its own.
+            Some(m) => match settle_move(&self.fitted_out([to]), m.cable.as_str(), m.plug, to.clone()) {
+                Ok(_) => true,
+                Err(ConnectError::Taken { cable, .. }) => cable != m.cable,
+                Err(ConnectError::Full { .. }) => true,
+                Err(_) => false,
+            },
             None => self.may_connect(from, to).is_ok(),
         }
     }
@@ -400,6 +408,7 @@ impl RackDesigner {
             settle_move(&self.fitted_out([&meant]), moving.cable.as_str(), moving.plug, meant.clone());
         let to = match settled {
             Ok(to) => to,
+            Err(why) if self.offer_places(moving, &meant, &why, cx) => return true,
             Err(why) => {
                 self.refuse_cable(why, Waiting::Move(moving.clone(), meant), cx);
                 return false;
@@ -425,23 +434,20 @@ impl RackDesigner {
         words: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let (device, port) = self.port_name(&to);
         let unit = self.unit;
         let outfits = self.outfits.borrow().clone();
         let done = self.attempt("Move cable end", cx, |d| {
             super::view::fit_out(d, &outfits, [&to]);
-            let estimated = move_end(d, moving.cable.as_str(), moving.plug, to, unit)?;
+            let went = move_all(d, &[(moving.cable.clone(), moving.plug, to)], unit)?;
             // What the design does without asking it does here too.
             super::between::settle_remembered(d, &moving.cable, unit)?;
-            Ok::<_, ConnectError>(estimated)
+            Ok::<_, ConnectError>(went)
         });
-        let Some(estimated) = done else { return false };
+        let Some(went) = done else { return false };
         audio::play(Sound::Connect, cx);
         self.edited(cx);
         self.choose_cable(moving.cable.clone(), cx);
-        let check = if estimated { "" } else { " Its length was measured, so check it." };
-        let moved = words.unwrap_or_else(|| format!("Moved to {device} {port}."));
-        self.say_done(format!("{moved}{check}"), cx);
+        self.tell_move(went, words, cx);
         true
     }
 

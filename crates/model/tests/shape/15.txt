@@ -103,8 +103,6 @@ devices[].ruSpan: whole number
 devices[].serial: text
 devices[].side: text
 devices[].status: text
-devices[].steps: list
-devices[].steps[]: text
 devices[].system: text
 devices[].topologyRole: text
 devices[].type: text
@@ -120,7 +118,6 @@ devices[].wifi[].name: text
 devices[].wifi[].notes: text
 devices[].wifi[].vlan: whole number
 devices[].wifi[]: object
-devices[].workaround: text
 devices[].x: number
 devices[].y: number
 devices[].z: number
@@ -413,6 +410,7 @@ rackCables[].id: text
 rackCables[].kind: text
 rackCables[].label: text
 rackCables[].lengthFt: number
+rackCables[].notes: text
 rackCables[]: object
 racks: list
 racks[].depthMm: number
@@ -476,8 +474,6 @@ services[].needs[].role: text
 services[].needs[].suggested: yes or no
 services[].needs[]: object
 services[].network: text
-services[].notNeeded: list
-services[].notNeeded[]: text
 services[].notes: text
 services[].order: number
 services[].pictureId: text
@@ -504,14 +500,11 @@ services[].size: text
 services[].start: text
 services[].startOrder: text
 services[].status: text
-services[].steps: list
-services[].steps[]: text
 services[].subnetId: text
 services[].suggested: list
 services[].suggested[]: text
 services[].throughId: text
 services[].version: text
-services[].workaround: text
 services[]: object
 spots: list
 spots[].floorPlanId: text

@@ -59,7 +59,7 @@ Click its name to see its details: what it holds, its racks, its cables to other
 
 | To | Do this |
 | --- | --- |
-| **Rename the room or rack** | Double-click its name, or press <kbd>F2</kbd> |
+| **Rename the device, cable, room or rack** | Press <kbd>F2</kbd>, or double-click the name of a room or a rack |
 | Move it along the row | Drag it by its name, or press <kbd>Alt</kbd>+<kbd>Left</kbd> or <kbd>Alt</kbd>+<kbd>Right</kbd> |
 | Make another like it | **Duplicate room**, or <kbd>Ctrl</kbd>+<kbd>D</kbd>: with its rows, racks, gear and the cables inside it |
 | Make two rooms one | **Merge into**. Racks, rows and note go to the other room. |

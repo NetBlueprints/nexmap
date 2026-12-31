@@ -218,6 +218,8 @@ pub(super) enum Instead {
     Wire(Id, usize, Waiting),
     /// A cable from a room that goes to the front of a panel after all.
     InFront(Waiting),
+    /// The VLANs and the note of a port that a cable has left, for the one it is in now.
+    Bring(Box<nexmap_rack::moves::Went>),
 }
 
 /// A cable that could not go where it was meant to.
@@ -325,6 +327,7 @@ pub struct RackDesigner {
     pub(super) made: usize,
     /// The question what goes in between two ports.
     pub(super) asking: Option<super::between::Asking>,
+    pub(super) deciding: Option<super::moves::Deciding>,
     pub(super) trace: Option<(Rc<Traced>, Readout, Instant)>,
     pub(super) failure: Option<(Feed, Instant)>,
     /// What would help most, and the change it shows on the racks.
@@ -362,7 +365,7 @@ pub struct RackDesigner {
     /// Parts of the gear library that are closed.
     pub(super) folded: Vec<nexmap_rack::catalogue::Group>,
     pub(super) find: Entity<InputState>,
-    pub(super) found: Vec<Id>,
+    pub(super) found: Vec<nexmap_rack::search::Found>,
     pub(super) found_at: usize,
     finding: Task<()>,
     pub(super) fields: Fields,
@@ -486,6 +489,7 @@ impl RackDesigner {
             own_colour: false,
             made: 0,
             asking: None,
+            deciding: None,
             trace: None,
             failure: None,
             helps,
@@ -627,6 +631,7 @@ impl RackDesigner {
         self.check_run();
         // Whatever it asked about has just changed.
         self.asking = None;
+        self.deciding.take_if(|d| d.revision != now);
         if matches!(self.dialog, Some(Dialog::Ports(_))) {
             self.read_ports(cx);
         }
@@ -732,9 +737,12 @@ impl RackDesigner {
     // ---- saying things ---------------------------------------------------
 
     pub(super) fn say(&mut self, text: impl Into<SharedString>, tone: Tone, cx: &mut Context<Self>) {
-        self.notice = Some(Notice { text: text.into(), tone, undo: None, offer: None });
+        let text: SharedString = text.into();
+        // Long enough to read it.
+        let time = Duration::from_secs((text.split_whitespace().count() as u64 / 3).max(6));
+        self.notice = Some(Notice { text, tone, undo: None, offer: None });
         self.notice_over = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(6)).await;
+            cx.background_executor().timer(time).await;
             let _ = this.update(cx, |this, cx| {
                 this.notice = None;
                 cx.notify();
@@ -1613,9 +1621,7 @@ impl RackDesigner {
             return;
         }
         let document = self.document().clone();
-        let search = cx.background_spawn(async move {
-            nexmap_rack::search::find(&document, &text).into_iter().map(|d| d.id.clone()).collect::<Vec<_>>()
-        });
+        let search = cx.background_spawn(async move { nexmap_rack::search::find(&document, &text) });
         self.finding = cx.spawn(async move |this, cx| {
             let found = search.await;
             let _ = this.update(cx, |this, cx| {
@@ -1639,8 +1645,11 @@ impl RackDesigner {
             (at, true) => (at + 1) % count,
             (at, false) => (at - 1).min(count - 1),
         };
-        if let Some(id) = self.found.get(self.found_at).cloned() {
-            self.reveal(&id, cx);
+        if let Some(found) = self.found.get(self.found_at).cloned() {
+            self.reveal(&found.device, cx);
+            if let Some(cable) = found.cable {
+                self.choose_cable(cable, cx);
+            }
         }
     }
 

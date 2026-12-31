@@ -164,36 +164,23 @@ impl Document {
         }
     }
 
-    /// The design without the words of somebody's table and of what to do when something is gone,
-    /// for whoever may not see any names. `None` where there are none.
+    /// The design without the words of somebody's table, for whoever may not see any names. `None` where there are none.
     pub fn without_own_words(&self) -> Option<Self> {
         let mut out = self.clone();
         let is_named = |needs: &[Need]| needs.iter().any(|n| n.named.is_some());
-        let has = |s: &&Service| {
-            s.priority.is_some()
-                || s.runs_on_named.is_some()
-                || s.workaround.is_some()
-                || !s.steps.is_empty()
-                || is_named(&s.needs)
-        };
-        let devices = self.devices.iter().filter(|d| d.workaround.is_some() || !d.steps.is_empty());
-        let devices: Vec<&Id> = devices.map(|d| &d.id).collect();
+        let has = |s: &&Service| s.priority.is_some() || s.runs_on_named.is_some() || is_named(&s.needs);
         let services: Vec<&Id> = self.services.iter().filter(has).map(|s| &s.id).collect();
         let people: Vec<&Id> = self.people.iter().filter(|p| is_named(&p.needs)).map(|p| &p.id).collect();
         for id in &services {
             out.services.update(id.as_str(), |s| {
-                (s.priority, s.runs_on_named, s.workaround) = (None, None, None);
-                s.steps.clear();
+                (s.priority, s.runs_on_named) = (None, None);
                 s.needs.iter_mut().for_each(|n| n.named = None);
             });
         }
         for id in &people {
             out.people.update(id.as_str(), |p| p.needs.iter_mut().for_each(|n| n.named = None));
         }
-        for id in &devices {
-            out.devices.update(id.as_str(), |d| (d.workaround, d.steps) = (None, Vec::new()));
-        }
-        (services.len() + people.len() + devices.len() > 0).then_some(out)
+        (services.len() + people.len() > 0).then_some(out)
     }
 
     /// "Nobody has said yet what “mail server” is, which 3 services need." Whatever is said of

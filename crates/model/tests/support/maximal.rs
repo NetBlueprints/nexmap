@@ -119,8 +119,6 @@ fn service(name: &str, runs_on: Vec<Target>, status: Lifecycle) -> Service {
         backup: text("Every night, kept for a month"),
         backup_to: targets(),
         start: text("Start the store first, then this."),
-        workaround: text("Write orders on paper"),
-        steps: vec!["Look whether the light is on".to_owned(), "Call the desk".to_owned()],
         start_order: turn(StartOrder::ALL, name.len()),
         priority: text("P1"),
         notes: text("Moved here in spring"),
@@ -130,7 +128,6 @@ fn service(name: &str, runs_on: Vec<Target>, status: Lifecycle) -> Service {
         container: text("host-1"),
         status: Some(status),
         suggested: vec!["address".to_owned(), "a-later-field".to_owned()],
-        not_needed: vec!["mail-server".to_owned(), "a-later-kind".to_owned()],
         order: Some(2.),
         other: unknown("service"),
     }
@@ -225,8 +222,6 @@ fn device(n: usize, device_type: DeviceType) -> Device {
         redundancy: turn(Redundancy::ALL, n),
         hostname: text("kestrel.example.net"),
         system: text("KestrelOS 4.2"),
-        workaround: text("Use the printer in the hall"),
-        steps: vec!["Switch it off and on".to_owned(), "Wait two minutes".to_owned()],
         hardware: HardwareKind::ALL
             .iter()
             .map(|kind| Hardware {
@@ -460,6 +455,7 @@ pub fn maximal(name: &str) -> Document {
         estimated_ft: Some(6.5),
         given_ft: Some(6.5),
         kind: Some(kind.clone()),
+        notes: text("Behind the ceiling"),
         as_is: Some(true),
         other: unknown("cable"),
     };

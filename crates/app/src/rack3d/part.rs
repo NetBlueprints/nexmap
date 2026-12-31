@@ -74,7 +74,7 @@ impl Shown {
             proposed: this.proposed.now().cloned().map(Known),
             helps_open: this.helps.read(cx).is_open(),
             selection: this.session.read(cx).selection().clone(),
-            found: this.found.clone(),
+            found: this.found.iter().map(|f| f.device.clone()).collect(),
             cable: this.cable.clone(),
             rack: this.rack.clone(),
             side: this.side,

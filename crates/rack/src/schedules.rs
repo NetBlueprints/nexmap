@@ -10,7 +10,7 @@ use nexmap_engine::{
         cable::{Facts, Family},
     },
 };
-use nexmap_model::{Device, DeviceType, Document, Id, Link, PortRef, PowerFeed, Rack, RackCable};
+use nexmap_model::{Device, DeviceType, Document, Id, Interface, Link, PortRef, PowerFeed, Rack, RackCable};
 
 use crate::{
     Fleet,
@@ -86,6 +86,10 @@ pub struct CableRow {
     pub feed: String,
     /// The managers it runs through.
     pub route: String,
+    /// The notes of its ports, which often say what hangs there: "Till 1".
+    pub port_note: String,
+    /// What somebody says about the cable itself.
+    pub note: String,
     /// "HQ/28/MDF/sw-01/Gi1/0/1", when the design has locations.
     pub from_path: String,
     pub to_path: String,
@@ -97,6 +101,28 @@ impl CableRow {
     pub fn is_between(&self) -> bool {
         self.between
     }
+
+    /// Both notes, for one column.
+    pub fn notes(&self) -> String {
+        [&self.port_note, &self.note]
+            .map(String::as_str)
+            .into_iter()
+            .filter(|n| !n.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+}
+
+/// The notes of the two ports of a cable in one line. One that both have is said once.
+pub fn port_notes(ports: [Option<&Interface>; 2]) -> String {
+    let mut all: Vec<String> = ports.into_iter().flatten().map(|p| in_a_line(&p.notes)).collect();
+    all.retain(|note| !note.is_empty());
+    all.dedup();
+    all.join(" · ")
+}
+
+fn in_a_line(note: &Option<String>) -> String {
+    note.as_deref().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Every cable, in file order. In one rack's list that rack's end comes first.
@@ -190,6 +216,8 @@ pub fn cable_rows(document: &Document, scope: Scope, unit: LengthUnit) -> Vec<Ca
                 _ => String::new(),
             },
             route: lanes.describe(&fleet, &cable.id),
+            port_note: port_notes([port(near), port(far)]),
+            note: in_a_line(&cable.notes),
         });
     }
     rows

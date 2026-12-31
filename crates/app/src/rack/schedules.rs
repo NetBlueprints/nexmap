@@ -110,6 +110,7 @@ impl Table {
                     code("Units", 0.7),
                     code("To", 2.),
                     code("Units", 0.7),
+                    words("Note", 1.4),
                     code("Length", 0.9),
                     words("Modules", 1.6),
                     words("Runs through", 1.6),
@@ -118,7 +119,7 @@ impl Table {
                     .into_iter()
                     .filter(&mut picked)
                     .map(|r| {
-                        let between = r.is_between();
+                        let (between, note) = (r.is_between(), r.notes());
                         let to =
                             if r.cross_rack.is_empty() { r.to } else { format!("{} · {}", r.to, r.to_rack) };
                         let length = match r.length.as_str() {
@@ -136,6 +137,7 @@ impl Table {
                                 r.from_units,
                                 to,
                                 r.to_units,
+                                note,
                                 length,
                                 r.modules,
                                 r.route,
@@ -344,7 +346,8 @@ impl Table {
             table.leave_out(0);
         }
         // Most racks have no modules, and many no managers or prices. The room goes to the rest.
-        for name in ["Modules", "Runs through", "Price"] {
+        let own = if kind == Schedule::Cables { "Note" } else { "" };
+        for name in ["Modules", "Runs through", "Price", own] {
             let at = table.columns.iter().position(|c| c.name == name);
             let blank = |i: usize| table.rows.iter().all(|r| r.cells.get(i).is_none_or(|c| c.is_empty()));
             if let Some(at) = at.filter(|i| !table.rows.is_empty() && blank(*i)) {

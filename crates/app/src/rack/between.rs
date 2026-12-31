@@ -18,10 +18,11 @@ use nexmap_engine::{
 };
 use nexmap_model::{CableKind, Document, Id, PortRef};
 use nexmap_rack::{
-    cabling::{ConnectError, move_end},
+    cabling::ConnectError,
     joining::{
         self, AS_IS, Joined, ask, colour_by_kind, join, join_all, remembered, settle, settle_all, unsettled,
     },
+    moves::move_all,
     reconcile::Settle,
 };
 
@@ -63,10 +64,23 @@ pub(super) struct Asking {
     focused: bool,
 }
 
+/// What a card over the racks is made of, besides what stands in it.
+pub(super) struct Card<'a> {
+    pub id: &'static str,
+    pub close: &'static str,
+    pub title: &'static str,
+    /// Where the pointer let go, in the window.
+    pub at: gpui_kit::Point<Pixels>,
+    pub height: f32,
+    pub focus: &'a FocusHandle,
+    pub keys: fn(&mut RackDesigner, &KeyDownEvent, &mut Window, &mut Context<RackDesigner>),
+    pub drop: fn(&mut RackDesigner, &mut Window, &mut Context<RackDesigner>),
+}
+
 impl RackDesigner {
     /// Whether a question is on the screen. Used by tests.
     pub fn is_asking(&self) -> bool {
-        self.asking.is_some()
+        self.asking.is_some() || self.deciding.is_some()
     }
 
     fn question(
@@ -347,15 +361,18 @@ impl RackDesigner {
                 let outfits = self.outfits.borrow().clone();
                 let moved = self.attempt("Move cable end", cx, |d| {
                     super::view::fit_out(d, &outfits, [&to]);
-                    move_end(d, moving.cable.as_str(), moving.plug, to, unit)?;
+                    let went = move_all(d, &[(moving.cable.clone(), moving.plug, to)], unit)?;
                     keep_answer(d, keep);
-                    settle_all(d, std::slice::from_ref(&moving.cable), key, unit)
+                    settle_all(d, std::slice::from_ref(&moving.cable), key, unit)?;
+                    Ok::<_, ConnectError>(went)
                 });
-                if moved.is_some() {
+                if let Some(went) = moved {
                     audio::play(Sound::Connect, cx);
                     self.edited(cx);
+                    // With a converter in between there are two cables, and this one is gone.
                     if self.document().rack_cables.contains(moving.cable.as_str()) {
                         self.choose_cable(moving.cable, cx);
+                        self.tell_move(went, None, cx);
                     }
                 }
             }
@@ -483,27 +500,66 @@ impl RackDesigner {
     }
 
     /// The card where the cable was let go.
-    pub(super) fn render_question_card(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn render_question_card(&self, cx: &mut Context<Self>) -> Option<Div> {
         let asking = self.asking.as_ref().filter(|_| self.dialog.is_none())?;
+        let border = cx.theme().border;
+        let body = div()
+            .id("rack-question-body")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px_3p5()
+            .py_2()
+            .child(self.render_question(asking, cx));
+        let foot = div()
+            .flex_none()
+            .px_3p5()
+            .pb_3()
+            .pt_2()
+            .flex()
+            .flex_col()
+            .gap_2p5()
+            .border_t_1()
+            .border_color(border)
+            .child(self.render_again(asking, cx))
+            .child(self.question_buttons(cx));
+        let card = Card {
+            id: "rack-question",
+            close: "rack-way-close",
+            title: "What goes in between?",
+            at: asking.at,
+            // About what it takes. It scrolls inside where the window is too low for that.
+            height: 226. + ways::answers(&asking.between).len() as f32 * 80.,
+            focus: &asking.focus,
+            keys: Self::question_key,
+            drop: Self::drop_question,
+        };
+        let mark = crate::tour::mark("rack-question").into_any_element();
+        self.render_card(card, vec![mark, body.into_any_element(), foot.into_any_element()], cx)
+    }
+
+    /// A card beside the ports it is about, over the racks. A press beside it closes it.
+    pub(super) fn render_card(
+        &self,
+        card: Card,
+        parts: Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let whole = self.root.get();
         let (wide, tall) = (f32::from(whole.size.width), f32::from(whole.size.height));
         if wide <= 0. {
             return None;
         }
+        let Card { id, close, title, at, height, focus, keys, drop } = card;
         let width = 380f32.min(wide - 24.);
-        // About what it takes. It scrolls inside where the window is too low for that.
-        let answers = ways::answers(&asking.between).len() as f32;
-        let height = (226. + answers * 80.).min(tall - 24.);
-        let from = asking.at - whole.origin;
+        let height = height.min(tall - 24.);
+        let from = at - whole.origin;
         // To the side of the ports where there is more room, so that they stay in sight.
         let (x, y) = (f32::from(from.x), f32::from(from.y));
         let left = if x + 28. + width < wide { x + 28. } else { x - 28. - width };
         let left = left.clamp(12., (wide - width - 12.).max(12.));
         let top = (y - height * 0.35).clamp(12., (tall - height - 12.).max(12.));
         let theme = cx.theme();
-        let (border, popover) = (theme.border, theme.popover);
-        let _ = window;
-        let body = self.render_question(asking, cx);
         Some(
             div()
                 .absolute()
@@ -511,16 +567,16 @@ impl RackDesigner {
                 .occlude()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _, window, cx| this.drop_question(window, cx)),
+                    cx.listener(move |this, _, window, cx| drop(this, window, cx)),
                 )
                 .child(
                     div()
-                        .id("rack-question")
-                        .debug_selector(|| "rack-question".into())
+                        .id(id)
+                        .debug_selector(move || id.into())
                         .role(Role::Dialog)
-                        .aria_label("What goes in between?")
-                        .track_focus(&asking.focus)
-                        .on_key_down(cx.listener(Self::question_key))
+                        .aria_label(title)
+                        .track_focus(focus)
+                        .on_key_down(cx.listener(keys))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .absolute()
                         .left(px(left))
@@ -531,10 +587,9 @@ impl RackDesigner {
                         .flex_col()
                         .rounded(px(6.))
                         .border_1()
-                        .border_color(border)
-                        .bg(popover)
+                        .border_color(theme.border)
+                        .bg(theme.popover)
                         .shadow_lg()
-                        .child(crate::tour::mark("rack-question"))
                         .child(
                             div()
                                 .flex()
@@ -543,40 +598,12 @@ impl RackDesigner {
                                 .pl_3p5()
                                 .pr_2()
                                 .pt_2()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child("What goes in between?"),
-                                )
-                                .child(tool("rack-way-close", Icon::Close, "Cancel", false).on_click(
-                                    cx.listener(|this, _, window, cx| this.drop_question(window, cx)),
+                                .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(title))
+                                .child(tool(close, Icon::Close, "Cancel", false).on_click(
+                                    cx.listener(move |this, _, window, cx| drop(this, window, cx)),
                                 )),
                         )
-                        .child(
-                            div()
-                                .id("rack-question-body")
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_y_scroll()
-                                .px_3p5()
-                                .py_2()
-                                .child(body),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .px_3p5()
-                                .pb_3()
-                                .pt_2()
-                                .flex()
-                                .flex_col()
-                                .gap_2p5()
-                                .border_t_1()
-                                .border_color(border)
-                                .child(self.render_again(asking, cx))
-                                .child(self.question_buttons(cx)),
-                        ),
+                        .children(parts),
                 ),
         )
     }

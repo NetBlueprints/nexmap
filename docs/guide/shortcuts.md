@@ -183,7 +183,7 @@ These work in the rack designer, in 3D too.
 | Close or open a room | <kbd>T</kbd> | <kbd>T</kbd> |
 | All rooms | <kbd>R</kbd> | <kbd>R</kbd> |
 | Move to room | <kbd>M</kbd> | <kbd>M</kbd> |
-| Rename the room or rack | <kbd>F2</kbd> | <kbd>F2</kbd> |
+| Rename the device, cable, room or rack | <kbd>F2</kbd> | <kbd>F2</kbd> |
 | Open the menu of what is chosen | <kbd>Shift</kbd>+<kbd>F10</kbd> or <kbd>Menu</kbd> | <kbd>Shift</kbd>+<kbd>F10</kbd> or <kbd>Menu</kbd> |
 | Overview of all racks | <kbd>O</kbd> | <kbd>O</kbd> |
 | See the other side | <kbd>F</kbd> | <kbd>F</kbd> |

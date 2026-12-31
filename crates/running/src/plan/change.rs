@@ -304,28 +304,6 @@ fn link(document: &mut Document, a: &Id, b: &Id) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Takes out what the last change has answered: names that are known by now, and a No to a kind of
-/// need that is there after all, in whatever way it came.
-pub fn settle(document: &mut Document) {
-    document.settle_names();
-    let kinds = |t: &Target| document.services.get(t.service_id()?.as_str())?.kind.as_deref();
-    let is_there = |s: &Service, word: &str| {
-        s.needs.iter().filter(|n| n.suggested != Some(true)).any(|n| {
-            n.role.as_deref().is_some_and(|role| role == word || meets(role, word))
-                || n.any_of.iter().filter_map(kinds).any(|kind| meets(kind, word))
-        })
-    };
-    let asked = document.services.iter().filter(|s| !s.not_needed.is_empty());
-    let left: Vec<(Id, Vec<String>)> = asked
-        .map(|s| (s.id.clone(), s.not_needed.iter().filter(|w| !is_there(s, w)).cloned().collect()))
-        .collect();
-    for (id, words) in left {
-        if document.services.get(id.as_str()).is_some_and(|s| s.not_needed != words) {
-            document.services.update(id.as_str(), |s| s.not_needed = words);
-        }
-    }
-}
-
 /// Whether a kind does what a role asks for.
 fn meets(kind: &str, role: &str) -> bool {
     fills(kind, role) || (find(kind).is_some() && find(role).is_some() && purpose(kind) == purpose(role))

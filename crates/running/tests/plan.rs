@@ -664,33 +664,6 @@ fn a_design_has_as_many_services_wherever_they_are_counted() {
     assert!(folded > 1, "{folded}");
 }
 
-#[test]
-fn a_no_is_forgotten_when_there_is_such_a_need_after_all() {
-    let mut document = Document::new("Shop");
-    let words = ["database", "mail-server", "a-later-kind"].map(str::to_owned).to_vec();
-    let store = Service { kind: Some("postgresql".into()), ..Service::new("Store") };
-    let shop = Service { not_needed: words.clone(), ..Service::new("Shop") };
-    let (store, shop) = {
-        let ids = (store.id.clone(), shop.id.clone());
-        document.services.extend([store, shop]);
-        ids
-    };
-    let left = |document: &mut Document, needs: Vec<nexmap_model::Need>| {
-        document.services.update(shop.as_str(), |s| (s.needs, s.not_needed) = (needs, words.clone()));
-        settle(document);
-        document.services.get(shop.as_str()).unwrap().not_needed.clone()
-    };
-    assert_eq!(left(&mut document, vec![]), words);
-    // Drawn by hand, it does not say what it is for.
-    let drawn = nexmap_model::Need::new([Target::service(store)]);
-    assert_eq!(left(&mut document, vec![drawn.clone()]), words[1..]);
-    // NexMap only thinks so.
-    let suggested = nexmap_model::Need { suggested: Some(true), ..drawn };
-    assert_eq!(left(&mut document, vec![suggested]), words);
-    let open = nexmap_model::Need { role: Some("mail-server".into()), ..nexmap_model::Need::new([]) };
-    assert_eq!(left(&mut document, vec![open]), [words[0].clone(), words[2].clone()]);
-}
-
 /// Of several cords one moves and the others stay, and what is tried in Rooms does the same.
 #[test]
 fn a_cord_moves_and_the_others_stay() {

@@ -419,11 +419,6 @@
         }
       ],
       "redundancy": "none",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "interfaces": [
         {
           "id": "device-router-port-0",
@@ -827,11 +822,6 @@
         }
       ],
       "redundancy": "n+1",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "interfaces": [
         {
           "id": "device-switch-port-0",
@@ -1235,11 +1225,6 @@
         }
       ],
       "redundancy": "n+n",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "interfaces": [
         {
           "id": "device-firewall-port-0",
@@ -2504,6 +2489,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "cat5e",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -2534,6 +2520,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "cat6",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -2564,6 +2551,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "cat6a",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -2594,6 +2582,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "cat8",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -2624,6 +2613,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "om3",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -2654,6 +2644,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "om4",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -2684,6 +2675,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "om5",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -2714,6 +2706,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "os2",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -2744,6 +2737,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "dac",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -2774,6 +2768,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "aoc",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -2804,6 +2799,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "breakout",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -2834,6 +2830,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "stacking",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -2864,6 +2861,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "power",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -2894,6 +2892,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "console",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -2924,6 +2923,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "coax",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -2954,6 +2954,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "usb",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -2984,6 +2985,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "phone",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -3645,11 +3647,6 @@
         }
       ],
       "start": "Start the store first, then this.",
-      "workaround": "Write orders on paper",
-      "steps": [
-        "Look whether the light is on",
-        "Call the desk"
-      ],
       "startOrder": "soon",
       "priority": "P1",
       "notes": "Moved here in spring",
@@ -3661,10 +3658,6 @@
       "suggested": [
         "address",
         "a-later-field"
-      ],
-      "notNeeded": [
-        "mail-server",
-        "a-later-kind"
       ],
       "order": 2,
       "fromElsewhere": {
@@ -3929,11 +3922,6 @@
         }
       ],
       "start": "Start the store first, then this.",
-      "workaround": "Write orders on paper",
-      "steps": [
-        "Look whether the light is on",
-        "Call the desk"
-      ],
       "startOrder": "soon",
       "priority": "P1",
       "notes": "Moved here in spring",
@@ -3945,10 +3933,6 @@
       "suggested": [
         "address",
         "a-later-field"
-      ],
-      "notNeeded": [
-        "mail-server",
-        "a-later-kind"
       ],
       "order": 2,
       "fromElsewhere": {
@@ -4213,11 +4197,6 @@
         }
       ],
       "start": "Start the store first, then this.",
-      "workaround": "Write orders on paper",
-      "steps": [
-        "Look whether the light is on",
-        "Call the desk"
-      ],
       "startOrder": "soon",
       "priority": "P1",
       "notes": "Moved here in spring",
@@ -4229,10 +4208,6 @@
       "suggested": [
         "address",
         "a-later-field"
-      ],
-      "notNeeded": [
-        "mail-server",
-        "a-later-kind"
       ],
       "order": 2,
       "fromElsewhere": {
@@ -4497,11 +4472,6 @@
         }
       ],
       "start": "Start the store first, then this.",
-      "workaround": "Write orders on paper",
-      "steps": [
-        "Look whether the light is on",
-        "Call the desk"
-      ],
       "startOrder": "soon",
       "priority": "P1",
       "notes": "Moved here in spring",
@@ -4513,10 +4483,6 @@
       "suggested": [
         "address",
         "a-later-field"
-      ],
-      "notNeeded": [
-        "mail-server",
-        "a-later-kind"
       ],
       "order": 2,
       "fromElsewhere": {

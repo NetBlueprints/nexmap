@@ -358,6 +358,7 @@ const CABLES: Headings = &[
     (Field::Length, &["length", "length_m", "length_ft", "cable_length", "metres", "meters", "feet"]),
     (Field::LengthUnit, &["length_unit", "unit_of_length", "unit"]),
     (Field::Colour, &["color", "colour", "cable_color", "cable_colour"]),
+    (Field::Notes, &["notes", "note", "comment", "comments", "remark", "remarks"]),
 ];
 const SUBNETS: Headings = &[
     (Field::Cidr, &["cidr", "subnet", "prefix", "network", "range", "ip_range"]),
@@ -1234,6 +1235,7 @@ impl Table {
                 vlan: self
                     .vlan_or_blank(row, n, plan, "it was left blank")
                     .and_then(|v| u16::try_from(v).ok()),
+                tagged: None,
                 speed: self.short(row, Field::Speed).map(|s| speed_of(&s)),
                 ip: self.short(row, Field::Address),
                 notes: self.cell(row, Field::Notes).and_then(long),
@@ -1377,6 +1379,7 @@ impl Table {
                 length_ft: length,
                 given_ft: length,
                 kind,
+                notes: self.cell(row, Field::Notes).and_then(long),
                 ..RackCable::new(
                     a_end,
                     b_end,

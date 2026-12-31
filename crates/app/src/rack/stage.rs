@@ -807,7 +807,7 @@ impl RackDesigner {
                 Gesture::Marquee { from, to, .. } => Some(between(from, to)),
                 _ => None,
             },
-            found: self.found.iter().cloned().collect(),
+            found: self.found.iter().map(|f| f.device.clone()).collect(),
             beside: if self.key_shows() { KEY_BESIDE } else { 0. },
         }
     }
@@ -1460,6 +1460,10 @@ impl RackDesigner {
                     let button = match offer {
                         Instead::Wire(_, count, _) => button.primary().label(wire_words(*count)),
                         Instead::InFront(_) => button.outline().label("Put it in front"),
+                        Instead::Bring(went) if went.gives.serves(&went.needs).is_none() => {
+                            button.outline().label(format!("Take {} along", went.needs.short_words()))
+                        }
+                        Instead::Bring(_) => button.outline().label("Take the note along"),
                     };
                     el.child(button.xsmall().on_click(cx.listener(|this, _, _, cx| this.take_offer(cx))))
                 })
@@ -1486,7 +1490,11 @@ impl RackDesigner {
                 let mut facts = Vec::new();
                 facts.extend(port_of.speed.clone());
                 facts.extend(port_of.vlan.map(|v| format!("VLAN {v}")));
+                facts.extend(port_of.notes.as_deref().map(nexmap_rack::suggestions::short));
                 let state = match (self.floor.cabled.contains(port), self.cable_from.is_some()) {
+                    (true, true) if self.moving.is_some() => {
+                        "In use. Choose it to swap the two, or to move the other one."
+                    }
                     (true, true) => "In use.",
                     (false, true) => "Free.",
                     (true, false) => "In use. Drag to move this end.",

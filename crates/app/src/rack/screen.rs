@@ -618,6 +618,7 @@ impl Render for RackDesigner {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_fields(window, cx);
         self.attend_question(window, cx);
+        self.attend_matter(window, cx);
         // It fills the window. What was measured is a frame old, and after a change of the scale
         // or the size it can stay so for good, with the buttons past the edge.
         let width = f32::from(window.viewport_size().width);
@@ -730,7 +731,8 @@ impl Render for RackDesigner {
         let screen = screen
             .children(self.render_in_hand(cx))
             .children(self.render_dialog(window, cx))
-            .children(self.render_question_card(window, cx))
+            .children(self.render_question_card(cx))
+            .children(self.render_matter(cx))
             .children(self.render_popup());
         self.listen(screen, cx)
     }

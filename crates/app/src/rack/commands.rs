@@ -167,6 +167,8 @@ impl RackDesigner {
             self.finish_naming(false, window, cx);
         } else if self.asking.is_some() {
             self.drop_question(window, cx);
+        } else if self.deciding.is_some() {
+            self.drop_matter(window, cx);
         } else if self.dialog.is_some() {
             self.close_dialog(window, cx);
         } else if let super::view::Gesture::Note { id, was, .. } = self.gesture.clone() {

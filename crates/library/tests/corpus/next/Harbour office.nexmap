@@ -421,11 +421,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-router-cpu",
@@ -1003,11 +998,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-switch-cpu",
@@ -1585,11 +1575,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-firewall-cpu",
@@ -2167,11 +2152,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-access-point-cpu",
@@ -2749,11 +2729,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-wireless-controller-cpu",
@@ -3331,11 +3306,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-server-cpu",
@@ -3913,11 +3883,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-storage-cpu",
@@ -4495,11 +4460,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-load-balancer-cpu",
@@ -5077,11 +5037,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-end-user-cpu",
@@ -5659,11 +5614,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-printer-cpu",
@@ -6241,11 +6191,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-iot-cpu",
@@ -6823,11 +6768,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-isp-cpu",
@@ -7405,11 +7345,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-cloud-cpu",
@@ -7987,11 +7922,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-vm-cpu",
@@ -8569,11 +8499,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-container-cpu",
@@ -9151,11 +9076,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-rack-cpu",
@@ -9733,11 +9653,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-patch-panel-cpu",
@@ -10315,11 +10230,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-ups-cpu",
@@ -10897,11 +10807,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-camera-cpu",
@@ -11479,11 +11384,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-laptop-cpu",
@@ -12061,11 +11961,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-ip-phone-cpu",
@@ -12643,11 +12538,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-mobile-cpu",
@@ -13225,11 +13115,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-modem-cpu",
@@ -13807,11 +13692,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-nas-cpu",
@@ -14389,11 +14269,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-vpc-cpu",
@@ -14971,11 +14846,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-cloud-subnet-cpu",
@@ -15553,11 +15423,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-internet-gateway-cpu",
@@ -16135,11 +16000,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-nat-gateway-cpu",
@@ -16717,11 +16577,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-route-table-cpu",
@@ -17299,11 +17154,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-security-group-cpu",
@@ -17881,11 +17731,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-vpn-gateway-cpu",
@@ -18463,11 +18308,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-k8s-cpu",
@@ -19045,11 +18885,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-managed-db-cpu",
@@ -19627,11 +19462,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-object-storage-cpu",
@@ -20209,11 +20039,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-sdwan-edge-cpu",
@@ -20791,11 +20616,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-cellular-router-cpu",
@@ -21373,11 +21193,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-media-converter-cpu",
@@ -21955,11 +21770,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-poe-injector-cpu",
@@ -22537,11 +22347,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-network-tap-cpu",
@@ -23119,11 +22924,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-kvm-switch-cpu",
@@ -23701,11 +23501,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-time-server-cpu",
@@ -24283,11 +24078,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-phone-system-cpu",
@@ -24865,11 +24655,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-satellite-terminal-cpu",
@@ -25447,11 +25232,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-microwave-link-cpu",
@@ -26029,11 +25809,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-base-station-cpu",
@@ -26611,11 +26386,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-dslam-cpu",
@@ -27193,11 +26963,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-olt-cpu",
@@ -27775,11 +27540,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-ont-cpu",
@@ -28357,11 +28117,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-optical-mux-cpu",
@@ -28939,11 +28694,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-ids-cpu",
@@ -29521,11 +29271,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-nac-cpu",
@@ -30103,11 +29848,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-waf-cpu",
@@ -30685,11 +30425,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-proxy-cpu",
@@ -31267,11 +31002,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-pos-cpu",
@@ -31849,11 +31579,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-digital-sign-cpu",
@@ -32431,11 +32156,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-tv-cpu",
@@ -33013,11 +32733,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-conference-unit-cpu",
@@ -33595,11 +33310,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-projector-cpu",
@@ -34177,11 +33887,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-set-top-box-cpu",
@@ -34759,11 +34464,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-media-player-cpu",
@@ -35341,11 +35041,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-speaker-cpu",
@@ -35923,11 +35618,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-video-recorder-cpu",
@@ -36505,11 +36195,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-plc-cpu",
@@ -37087,11 +36772,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-machine-cpu",
@@ -37669,11 +37349,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-iot-gateway-cpu",
@@ -38251,11 +37926,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-sensor-cpu",
@@ -38833,11 +38503,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-meter-cpu",
@@ -39415,11 +39080,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-ev-charger-cpu",
@@ -39997,11 +39657,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-door-controller-cpu",
@@ -40579,11 +40234,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-intercom-cpu",
@@ -41161,11 +40811,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-smart-speaker-cpu",
@@ -41743,11 +41388,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-thermostat-cpu",
@@ -42325,11 +41965,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-doorbell-cpu",
@@ -42907,11 +42542,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-light-cpu",
@@ -43489,11 +43119,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-game-console-cpu",
@@ -44071,11 +43696,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-wearable-cpu",
@@ -44653,11 +44273,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-appliance-cpu",
@@ -45235,11 +44850,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-web-app-cpu",
@@ -45817,11 +45427,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-api-gateway-cpu",
@@ -46399,11 +46004,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-serverless-cpu",
@@ -46981,11 +46581,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-queue-cpu",
@@ -47563,11 +47158,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-message-broker-cpu",
@@ -48145,11 +47735,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-cache-cpu",
@@ -48727,11 +48312,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-cdn-cpu",
@@ -49309,11 +48889,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-dns-cpu",
@@ -49891,11 +49466,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-identity-cpu",
@@ -50473,11 +50043,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-secret-store-cpu",
@@ -51055,11 +50620,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-monitoring-cpu",
@@ -51637,11 +51197,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-mail-server-cpu",
@@ -52219,11 +51774,6 @@
       "redundancy": "n+n",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-repository-cpu",
@@ -52801,11 +52351,6 @@
       "redundancy": "none",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-generic-cpu",
@@ -53383,11 +52928,6 @@
       "redundancy": "n+1",
       "hostname": "kestrel.example.net",
       "system": "KestrelOS 4.2",
-      "workaround": "Use the printer in the hall",
-      "steps": [
-        "Switch it off and on",
-        "Wait two minutes"
-      ],
       "hardware": [
         {
           "id": "device-a-later-type-cpu",
@@ -59767,6 +59307,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "cat5e",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59797,6 +59338,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "cat6",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59827,6 +59369,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "cat6a",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59857,6 +59400,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "cat8",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59887,6 +59431,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "om3",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59917,6 +59462,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "om4",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59947,6 +59493,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "om5",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -59977,6 +59524,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "os2",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -60007,6 +59555,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "dac",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -60037,6 +59586,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "aoc",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -60067,6 +59617,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "breakout",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -60097,6 +59648,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "stacking",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -60127,6 +59679,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "power",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -60157,6 +59710,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "console",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -60187,6 +59741,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "coax",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -60217,6 +59772,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "usb",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -60247,6 +59803,7 @@
       "estimatedFt": 6.5,
       "givenFt": 6.5,
       "kind": "phone",
+      "notes": "Behind the ceiling",
       "asIs": true,
       "fromElsewhere": {
         "of": "cable",
@@ -60913,11 +60470,6 @@
         }
       ],
       "start": "Start the store first, then this.",
-      "workaround": "Write orders on paper",
-      "steps": [
-        "Look whether the light is on",
-        "Call the desk"
-      ],
       "startOrder": "soon",
       "priority": "P1",
       "notes": "Moved here in spring",
@@ -60929,10 +60481,6 @@
       "suggested": [
         "address",
         "a-later-field"
-      ],
-      "notNeeded": [
-        "mail-server",
-        "a-later-kind"
       ],
       "order": 2,
       "fromElsewhere": {
@@ -61202,11 +60750,6 @@
         }
       ],
       "start": "Start the store first, then this.",
-      "workaround": "Write orders on paper",
-      "steps": [
-        "Look whether the light is on",
-        "Call the desk"
-      ],
       "startOrder": "soon",
       "priority": "P1",
       "notes": "Moved here in spring",
@@ -61218,10 +60761,6 @@
       "suggested": [
         "address",
         "a-later-field"
-      ],
-      "notNeeded": [
-        "mail-server",
-        "a-later-kind"
       ],
       "order": 2,
       "fromElsewhere": {
@@ -61491,11 +61030,6 @@
         }
       ],
       "start": "Start the store first, then this.",
-      "workaround": "Write orders on paper",
-      "steps": [
-        "Look whether the light is on",
-        "Call the desk"
-      ],
       "startOrder": "soon",
       "priority": "P1",
       "notes": "Moved here in spring",
@@ -61507,10 +61041,6 @@
       "suggested": [
         "address",
         "a-later-field"
-      ],
-      "notNeeded": [
-        "mail-server",
-        "a-later-kind"
       ],
       "order": 2,
       "fromElsewhere": {
@@ -61780,11 +61310,6 @@
         }
       ],
       "start": "Start the store first, then this.",
-      "workaround": "Write orders on paper",
-      "steps": [
-        "Look whether the light is on",
-        "Call the desk"
-      ],
       "startOrder": "soon",
       "priority": "P1",
       "notes": "Moved here in spring",
@@ -61796,10 +61321,6 @@
       "suggested": [
         "address",
         "a-later-field"
-      ],
-      "notNeeded": [
-        "mail-server",
-        "a-later-kind"
       ],
       "order": 2,
       "fromElsewhere": {
