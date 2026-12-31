@@ -300,12 +300,19 @@ umount /var/tmp
 is "it ends with" "$(last)" "error The disk is full.*"
 is_as_before
 
+# Changes the one byte at a place to another, whatever it was. A fixed one can be there already.
+damage() {
+  local was
+  was=$(dd if="$1" bs=1 skip="$2" count=1 2>/dev/null | od -An -tu1 | tr -d ' ')
+  printf "\\$(printf %03o $((was ^ 1)))" | dd of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null
+}
+
 begin "A damaged download"
 start_over
 go
 until_said '^ready'
 file=$(sed -n 's/^ready //p' "$work/log")
-printf 'x' | dd of="$file" bs=1 seek=5000 conv=notrunc status=none
+damage "$file" 5000
 agent answer person "$PASSWORD"
 press_install
 finish
@@ -322,7 +329,7 @@ agent answer person "$PASSWORD" "$work/go"
 press_install
 for _ in $(seq 100); do grep -q asked: "$work/agent" && break; sleep 0.2; done
 # Far enough in that none of it has been handed on yet.
-printf 'x' | dd of="$file" bs=1 seek=5000000 conv=notrunc status=none
+damage "$file" 5000000
 touch "$work/go"
 finish
 is "it ends with" "$(last)" "error The download was damaged*"
