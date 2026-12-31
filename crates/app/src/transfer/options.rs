@@ -187,7 +187,7 @@ impl ExportWindow {
                 });
             out.push(field("Passwords", own, cx).into_any_element());
         }
-        out.extend(self.prices_option(cx));
+        out.extend(self.buying_option(cx));
         if kind == Kind::PartsList {
             out.push(self.there_option(cx));
         }
@@ -1040,36 +1040,53 @@ impl ExportWindow {
         out.push(own.into_any_element());
     }
 
-    /// What devices cost is nobody else's business, unless somebody says so.
-    fn prices_option(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let count = self.design.priced();
-        if self.choices.kind != Kind::Package || count == 0 {
+    /// What things cost and where they come from is for whoever does the job, unless they say so.
+    fn buying_option(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let (priced, stocked) = (self.design.priced(), self.design.stocked());
+        if self.choices.kind != Kind::Package || priced + stocked == 0 {
             return None;
         }
-        let on = self.choices.prices;
-        let whose = if count == 1 {
-            "1 device has a price.".into()
-        } else {
-            format!("{count} devices have a price.")
-        };
+        let on = self.choices.buying;
+        let mut there = Vec::new();
+        if priced > 0 {
+            there.push(count(priced, "device with a price", "devices with a price"));
+        }
+        if stocked > 0 {
+            there.push(count(stocked, "line with stock or a note", "lines with stock or a note"));
+        }
+        let there = there.join(" and ");
         let words = match on {
-            true => "Prices are in the parts list and in the project file.",
+            true => format!("In the package: {there}. Whoever gets the project file sees them."),
             false => {
-                "Prices are left out of the parts list and of the project file. Your project keeps them."
+                let has_own = self.design.purchases.iter().any(|p| p.own == Some(true));
+                let own = if has_own {
+                    " Lines you added to the parts list stay, without their notes."
+                } else {
+                    ""
+                };
+                format!("Left out of the package: {there}.{own} Your project keeps everything.")
             }
         };
         let own = div()
-            .debug_selector(|| "export-prices".into())
+            .debug_selector(|| "export-buying".into())
             .flex()
             .flex_col()
             .gap_1p5()
-            .child(toggle("keep-prices", "Prices", on, cx, Self::pick(cx, |c, v| c.prices = v)))
-            .child(quiet(format!("{whose} {words}"), cx))
+            .child(toggle(
+                "keep-buying",
+                "Prices, stock and buying notes",
+                on,
+                cx,
+                Self::pick(cx, |c, v| c.buying = v),
+            ))
+            .child(quiet(words, cx))
             .when(!on && matches!(self.choices.sealed, Sealed::Protected(_)), |el| {
-                let words = "The project file in the package has a password of its own. It goes along whole, with the prices in it.";
-                el.child(remark(Tone::Warning, words, cx))
+                let words = "The project file in the package has a password of its own. It goes along whole, with prices, stock and buying notes in it.";
+                el.child(
+                    div().debug_selector(|| "buying-goes-along".into()).child(remark(Tone::Warning, words, cx)),
+                )
             });
-        Some(field("Prices", own, cx).into_any_element())
+        Some(field("Buying", own, cx).into_any_element())
     }
 
     /// What does not have to be ordered.

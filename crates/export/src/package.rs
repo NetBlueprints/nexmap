@@ -37,7 +37,7 @@ pub struct PackageOptions {
     /// protected project stays protected.
     pub project: Option<Vec<u8>>,
     /// Say what things cost, in the list of parts and in the project's copy.
-    pub prices: bool,
+    pub buying: bool,
 }
 
 impl Default for PackageOptions {
@@ -49,7 +49,7 @@ impl Default for PackageOptions {
             configs: true,
             unit: LengthUnit::default(),
             project: None,
-            prices: false,
+            buying: false,
         }
     }
 }
@@ -158,8 +158,8 @@ pub fn has_sheet(document: &Document) -> bool {
 /// The whole project: the editable file, the diagram as SVG, PNG and PDF, the lists,
 /// the documentation, and for racks their drawings and install packet.
 pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, ExportError> {
-    let unpriced = (!options.prices).then(|| document.without_prices()).flatten();
-    let document = unpriced.as_ref().unwrap_or(document);
+    let bare = (!options.buying).then(|| document.without_buying()).flatten();
+    let document = bare.as_ref().unwrap_or(document);
     let diagram = &options.diagram;
     let page = Page { paper: options.paper, landscape: true };
     let all = RackScope::All;
@@ -342,7 +342,7 @@ mod tests {
         let get =
             |name: &str| files.iter().find(|f| f.0 == name).unwrap_or_else(|| panic!("{name}")).1.clone();
         let loaded = nexmap_model::load(&get("project.nexmap"));
-        assert_eq!(loaded.map(|l| l.document).ok().as_ref(), Some(&d.without_prices().unwrap()));
+        assert_eq!(loaded.map(|l| l.document).ok().as_ref(), Some(&d.without_buying().unwrap()));
         let diagram = String::from_utf8(get("diagram.svg")).unwrap();
         assert!(diagram.contains("fw-01") && !diagram.contains("core-02"));
         for name in ["documentation.html", "documentation.md", "inventory.csv"] {
@@ -357,23 +357,39 @@ mod tests {
     }
 
     #[test]
-    fn prices_go_along_only_where_they_are_asked_for() {
-        let d = office();
+    fn prices_stock_and_buying_notes_go_along_only_where_they_are_asked_for() {
+        let mut d = office();
         assert!(d.priced() > 0);
-        let with = |prices: bool| {
-            let files =
-                open(&handoff(&d, &PackageOptions { scale: 0.1, prices, ..Default::default() }).unwrap());
-            let texts = files.iter().filter(|f| !f.0.ends_with(".png") && !f.0.ends_with(".pdf"));
-            let tells = |text: &str| text.contains("priceUsd") || text.contains("price_usd");
-            let mut names: Vec<String> =
-                texts.filter(|f| tells(&String::from_utf8_lossy(&f.1))).map(|f| f.0.clone()).collect();
-            names.sort();
-            names
+        let own = nexmap_rack::buying::add_line(&mut d, "Cage nuts, M6");
+        let say = |p: &mut nexmap_model::Purchase| {
+            (p.have, p.spare, p.note) = (Some(15.), Some(3.), Some("Lies in the van".into()));
         };
-        assert_eq!(with(false), [""; 0]);
-        let told = with(true);
-        assert!(told.contains(&"project.nexmap".into()), "{told:?}");
-        assert!(told.iter().any(|name| name.ends_with("bill-of-materials.csv")), "{told:?}");
+        d.purchases.update(own.as_str(), |p| {
+            say(p);
+            p.quantity = Some(40.);
+        });
+        let mut stock = nexmap_model::Purchase::new();
+        say(&mut stock);
+        stock.model = Some("In a box".into());
+        d.purchases.insert(stock);
+        let with = |buying: bool| {
+            let options = PackageOptions { scale: 0.1, buying, ..Default::default() };
+            let files = open(&handoff(&d, &options).unwrap());
+            let texts = files.iter().filter(|f| !f.0.ends_with(".png") && !f.0.ends_with(".pdf"));
+            let texts: Vec<_> =
+                texts.map(|f| (f.0.clone(), String::from_utf8_lossy(&f.1).into_owned())).collect();
+            let telling = |words: &'static str| {
+                texts.iter().filter(|f| f.1.contains(words)).map(|f| f.0.clone()).collect::<Vec<_>>()
+            };
+            let secret = ["priceUsd", "price_usd", "Lies in the van", "\"have\"", "In a box"];
+            (secret.into_iter().flat_map(telling).collect::<Vec<_>>(), telling("Cage nuts"))
+        };
+        let (told, own) = with(false);
+        assert_eq!(told, [""; 0]);
+        let list = |all: &[String]| all.iter().any(|name| name.ends_with("bill-of-materials.csv"));
+        assert!(list(&own) && own.contains(&"project.nexmap".into()), "what somebody added stays: {own:?}");
+        let (told, _) = with(true);
+        assert!(list(&told) && told.contains(&"project.nexmap".into()), "{told:?}");
     }
 
     #[test]

@@ -1931,23 +1931,29 @@ fn what_a_version_had_is_there_already(cx: &mut TestAppContext) {
     assert!(!file(cx).lines().next().unwrap().contains("there"));
 }
 
-/// A package is for others, so what things cost stays out of it until somebody ticks it.
+/// An office where one thing has a price and one line of the parts list has stock and a note.
+fn priced() -> Document {
+    let mut design = racked();
+    let id = design.devices.at(0).unwrap().id.clone();
+    design.devices.update(id.as_str(), |d| d.price_usd = Some(4321.));
+    let own = nexmap_rack::buying::add_line(&mut design, "Cage nuts");
+    design.purchases.update(own.as_str(), |p| (p.have, p.note) = (Some(7.), Some("In the van".into())));
+    design
+}
+
+/// A package is for others, so what things cost and what lies in stock stay out until somebody ticks it.
 #[gpui_kit::test]
-fn a_package_says_that_prices_are_left_out(cx: &mut TestAppContext) {
-    let mut design = office();
-    let (bench, cx) = {
-        let id = design.devices.at(0).unwrap().id.clone();
-        design.devices.update(id.as_str(), |d| d.price_usd = Some(4321.));
-        open(cx, design)
-    };
+fn a_package_says_that_prices_and_stock_are_left_out(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, priced());
     for (ticked, name) in [(false, "Without.zip"), (true, "With.zip")] {
         press(cx, "secondary-e");
         let view = bench.choose(cx, Kind::Package);
-        assert!(cx.debug_bounds("export-prices").is_some());
-        assert!(!view.read_with(cx, |v, _| v.choices().prices), "each package asks again");
+        assert!(cx.debug_bounds("export-buying").is_some());
+        assert!(cx.debug_bounds("buying-goes-along").is_none(), "no password, no warning");
+        assert!(!view.read_with(cx, |v, _| v.choices().buying), "each package asks again");
         if ticked {
-            button(cx, "keep-prices");
-            assert!(view.read_with(cx, |v, _| v.choices().prices));
+            button(cx, "keep-buying");
+            assert!(view.read_with(cx, |v, _| v.choices().buying));
         }
         press(cx, "secondary-enter");
         if !cx.did_prompt_for_new_path() {
@@ -1955,7 +1961,30 @@ fn a_package_says_that_prices_are_left_out(cx: &mut TestAppContext) {
         }
         bench.answer(cx, name);
         let project = unpack(&fs::read(bench.out(name)).unwrap(), "project.nexmap");
-        assert_eq!(String::from_utf8(project).unwrap().contains("4321"), ticked);
+        let project = String::from_utf8(project).unwrap();
+        assert!(project.contains("Cage nuts"));
+        assert_eq!(["4321", "In the van"].map(|w| project.contains(w)), [ticked; 2]);
     }
-    assert!(bench.design(cx).priced() == 1, "the project keeps them");
+    let design = bench.design(cx);
+    assert_eq!((design.priced(), design.stocked()), (1, 1), "the project keeps them");
+}
+
+/// Nothing can be taken out of a project with a password, so that is said where it is switched off.
+#[gpui_kit::test]
+fn a_package_with_a_password_says_that_prices_go_along(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, priced());
+    set_password(&bench, cx);
+    press(cx, "secondary-e");
+    bench.choose(cx, Kind::Package);
+    settle(cx);
+    assert!(cx.debug_bounds("buying-goes-along").is_some());
+    press(cx, "secondary-enter");
+    if !cx.did_prompt_for_new_path() {
+        press(cx, "secondary-enter");
+    }
+    bench.answer(cx, "Sealed.zip");
+    let package = fs::read(bench.out("Sealed.zip")).unwrap();
+    let list = String::from_utf8(unpack(&package, "racks/bill-of-materials.csv")).unwrap();
+    assert!(list.contains("Cage nuts"));
+    assert!(!list.contains("4321") && !list.contains("In the van"), "{list}");
 }

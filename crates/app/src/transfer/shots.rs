@@ -315,7 +315,9 @@ pub fn shots() -> Vec<Shot> {
         open(Kind::PartsList, t, w, cx);
         choose(t, cx, |c| c.there = nexmap_rack::buying::There::Marked);
     });
-    add("package-prices", WIDE, harbour_priced, Plain, |t, w, cx| open(Kind::Package, t, w, cx));
+    for (name, kept) in [("package-prices", Plain), ("package-prices-protected", Protected)] {
+        add(name, WIDE, harbour_priced, kept, |t, w, cx| open(Kind::Package, t, w, cx));
+    }
     add("import", WIDE, harbour, Nowhere, |t, w, cx| t.import(None, w, cx));
     add("import-plan", WIDE, harbour, Nowhere, |t, w, cx| t.import_all(plans(), w, cx));
     add("import-plan-small", SMALL, harbour, Nowhere, |t, w, cx| t.import_all(plans(), w, cx));
@@ -511,6 +513,8 @@ fn harbour_priced() -> Document {
     for id in &ids {
         d.devices.update(id.as_str(), |x| x.price_usd = Some(640.));
     }
+    let own = nexmap_rack::buying::add_line(&mut d, "Cage nuts, M6");
+    d.purchases.update(own.as_str(), |p| (p.have, p.note) = (Some(20.), Some("In the van".into())));
     d
 }
 

@@ -334,6 +334,23 @@ pub fn shots() -> Vec<Shot> {
         },
     ));
     shots.extend(bench(
+        "compare-prices",
+        FULL,
+        || template("small-office"),
+        |b, _, cx| {
+            let before = b.session().read(cx).document().clone();
+            b.session().update(cx, |s, cx| {
+                s.edit("Change", cx, |d| {
+                    let ids: Vec<Id> = d.devices.ids().take(2).cloned().collect();
+                    for id in &ids {
+                        d.devices.update(id.as_str(), |d| d.price_usd = Some(640.));
+                    }
+                });
+            });
+            b.compare_with("version 3", before, cx);
+        },
+    ));
+    shots.extend(bench(
         "colour",
         FULL,
         || template("redundant-office"),

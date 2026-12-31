@@ -169,15 +169,31 @@ impl Document {
         self.devices.iter().filter(|d| d.price_usd.is_some_and(|p| p > 0.)).count()
     }
 
-    /// The design without what things cost, for whoever is not to know. `None` where it says nothing.
-    pub fn without_prices(&self) -> Option<Self> {
+    /// How many lines of the list of what to buy have stock, spares or a note.
+    pub fn stocked(&self) -> usize {
+        let says = |p: &&Purchase| p.have.is_some() || p.spare.is_some() || p.note.is_some();
+        self.purchases.iter().filter(says).count()
+    }
+
+    /// The design without what things cost, what lies in stock and the notes about buying: that is for
+    /// whoever does the job. What somebody added stays, with how many. `None` where it says nothing.
+    pub fn without_buying(&self) -> Option<Self> {
         let priced = self.devices.iter().filter(|d| d.price_usd.is_some());
         let priced: Vec<&Id> = priced.map(|d| &d.id).collect();
+        if priced.is_empty() && self.purchases.is_empty() {
+            return None;
+        }
         let mut out = self.clone();
         for id in &priced {
             out.devices.update(id.as_str(), |d| d.price_usd = None);
         }
-        (!priced.is_empty()).then_some(out)
+        out.purchases = Default::default();
+        for p in self.purchases.iter().filter(|p| p.own == Some(true)) {
+            let (id, name) = (p.id.clone(), p.name.clone());
+            let bare = Purchase { id, own: Some(true), name, quantity: p.quantity, ..Purchase::new() };
+            out.purchases.insert(bare);
+        }
+        (out != *self).then_some(out)
     }
 
     /// The design without the words of somebody's table, for whoever may not see any names. `None` where there are none.

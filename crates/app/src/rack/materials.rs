@@ -81,14 +81,14 @@ pub(super) fn columns(
 ) -> (Vec<Column>, Vec<Vec<String>>, String) {
     let is_priced = list.priced > 0;
     let mut columns = vec![
-        typed("Item", 2.8, Typed::Name),
+        typed("Item", 3.6, Typed::Name),
         words("Kind", 1.1),
         typed("Needed", 0.8, Typed::Needed),
         code("There", 0.7),
         typed("In stock", 1., Typed::Have),
         typed("Spare", 0.7, Typed::Spare),
         code("To order", 1.),
-        typed("Note", 1.4, Typed::Note),
+        typed("Note", 1.2, Typed::Note),
         code("Power", 0.8),
         code("Weight", 0.8),
         code("Price", 0.7),
@@ -448,10 +448,23 @@ impl RackDesigner {
         }
         let cell = cell.when(column.mono, |el| el.font_family(MONO));
         let can_type = line.is_some_and(|line| what.is_for(line));
-        let words = div().min_w_0().truncate().child(match (text.is_empty(), can_type) {
+        // What is to be known of a line, such as "not drawn yet", stays in sight when its name is cut.
+        let remark = line.filter(|_| what == Typed::Name).map(Line::remark).filter(|r| !r.is_empty());
+        let words = div().min_w_0().truncate().child(match (text.is_empty(), can_type, &remark) {
             // An empty cell that can be typed in looks like a field, and one that cannot does not.
-            (true, false) if line.is_some() => "–".into(),
+            (true, false, _) if line.is_some() => "–".into(),
+            (_, _, Some(_)) => line.map(|line| line.name(self.unit)).unwrap_or_default().into(),
             _ => text.clone(),
+        });
+        let words = div()
+            .flex()
+            .min_w_0()
+            .gap_2()
+            .child(words)
+            .children(remark.map(|r| div().flex_none().text_color(cx.theme().muted_foreground).child(r)));
+        let whole = text.clone();
+        let cell = cell.when(matches!(what, Typed::Name | Typed::Note) && !text.is_empty(), |el| {
+            el.tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
         });
         if !can_type {
             return cell.child(words);

@@ -871,6 +871,49 @@ fn comparing_a_rack_design_stays_with_the_racks(cx: &mut TestAppContext) {
     assert!(bench.session(cx).read_with(cx, |s, _| s.selection().contains(&switch)));
 }
 
+/// Both windows that copy a change log leave prices out until somebody ticks them, and say so.
+#[gpui_kit::test]
+fn a_change_log_has_prices_only_when_they_are_ticked(cx: &mut TestAppContext) {
+    let copied = |cx: &mut VisualTestContext| cx.read_from_clipboard().and_then(|c| c.text()).unwrap();
+    let priced = |bench: &Bench, cx: &mut VisualTestContext| {
+        bench.session(cx).update(cx, |s, cx| {
+            let id = s.document().devices.at(0).unwrap().id.clone();
+            s.edit("Set price", cx, |d| {
+                d.devices
+                    .update(id.as_str(), |d| (d.price_usd, d.model) = (Some(4321.), Some("CR-9".into())));
+            });
+        });
+        press(cx, "secondary-s");
+        settle(cx);
+        cx.update(|window, cx| bench.shell.update(cx, |s, cx| s.show_history(window, cx)));
+        settle(cx);
+        click(cx, "history-compare");
+    };
+    let (mut racks, mut network) = (Id::default(), Id::default());
+    let (bench, cx) = open(cx, |l| {
+        racks = add(l, server_room());
+        network = add(l, nexmap_plan::templates::build("small-office").unwrap());
+    });
+    for (id, copy) in [(&network, "copy-changes"), (&racks, "rack-changes-copy")] {
+        bench.go(id, Then::Show, cx);
+        priced(&bench, cx);
+        cx.update(|window, cx| window.click(copy, cx));
+        settle(cx);
+        let text = copied(cx);
+        assert!(text.contains("CR-9") && !text.contains("4321"), "{copy}: {text}");
+        if copy == "rack-changes-copy" {
+            // The window closes with the copy.
+            cx.update(|window, cx| bench.shell.update(cx, |s, cx| s.show_history(window, cx)));
+            settle(cx);
+            click(cx, "history-compare");
+        }
+        click(cx, "log-prices");
+        cx.update(|window, cx| window.click(copy, cx));
+        settle(cx);
+        assert!(copied(cx).contains("4321"), "{copy}");
+    }
+}
+
 // ---------- the library ----------
 
 #[gpui_kit::test]

@@ -401,8 +401,8 @@ pub struct Choices {
     pub configs: bool,
     pub syntaxes: HashMap<Id, Syntax>,
     pub label: LabelChoices,
-    /// What the devices cost, in a package. Only where somebody asks for it.
-    pub prices: bool,
+    /// Prices, stock and buying notes, in a package. Only where somebody asks for them.
+    pub buying: bool,
     /// What does not have to be ordered, for the parts list.
     pub there: There,
     /// Columns that a list goes without.
@@ -483,7 +483,7 @@ impl Default for Choices {
                 fields: Fields::default(),
                 page: 0,
             },
-            prices: false,
+            buying: false,
             there: There::default(),
             no_columns: Vec::new(),
             keep_hardware: true,
@@ -978,9 +978,9 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
     let whole = clean.as_ref().unwrap_or(whole);
     let unnamed = choices.without_containers(whole);
     let whole = unnamed.as_ref().unwrap_or(whole);
-    let hides_prices = choices.kind == Kind::Package && !choices.prices;
-    let unpriced = hides_prices.then(|| whole.without_prices()).flatten();
-    let whole = unpriced.as_ref().unwrap_or(whole);
+    let hides_buying = choices.kind == Kind::Package && !choices.buying;
+    let unbought = hides_buying.then(|| whole.without_buying()).flatten();
+    let whole = unbought.as_ref().unwrap_or(whole);
     let bare = choices.bare(whole);
     let design = bare.as_ref().unwrap_or(whole);
     let seen = choices.with_hidden(design);
@@ -1078,7 +1078,7 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
                 paper: choices.paper,
                 configs: choices.configs,
                 unit: choices.unit,
-                prices: choices.prices,
+                buying: choices.buying,
                 project,
             };
             let shown = crops(design).then(|| crate::ground::only_shown(design));

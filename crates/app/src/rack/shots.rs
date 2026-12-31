@@ -958,8 +958,27 @@ pub fn site() -> Document {
             };
             if i % 3 != 0 {
                 d.asset_tag = Some(format!("HH-{:04}", 100 + i));
-                d.vendor = Some("Northwind".into());
-                d.model = Some(format!("N{}00", 1 + i % 9));
+            }
+            let model = match d.name.split('-').next().unwrap_or_default() {
+                "patch" => "PF-48 patch panel",
+                "fibre" => "FP-24 fibre panel",
+                "cm" => "CM-1 cable manager",
+                "core" => "CR-2400 core switch",
+                "dist" => "DS-48 switch",
+                "tor" => "TS-48X switch",
+                "router" => "RT-210 router",
+                "border" => "BR-420 router",
+                "fw" => "FW-320 firewall",
+                "lb" => "LB-40 load balancer",
+                "san" => "ST-424 storage",
+                "blade" => "BL-16 blade chassis",
+                "esxi" | "mgmt" => "SV-2200 server",
+                "ups" => "UP-3000 UPS",
+                "pdu" => "PD-24 power strip",
+                _ => "",
+            };
+            if !model.is_empty() {
+                (d.vendor, d.model) = (Some("Northwind".into()), Some(model.into()));
             }
             if matches!(d.name.as_str(), "esxi-02" | "lb-01" | "mgmt-01") {
                 d.power_feed = Some(PowerFeed::A);

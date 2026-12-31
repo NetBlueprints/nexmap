@@ -35,7 +35,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   what you marked as there. The list says how much it takes as there, and why.
 - **Type your stock, spares and notes** right in the list, and add lines for what the design cannot know, such as cage nuts.
 - **Cable in the wall** is one line for each kind, with the length of all runs together.
-- **Prices stay with you.** The handoff package and a copied change log leave them out unless you tick them.
+- **Prices, stock and buying notes stay with you.** The handoff package leaves them out unless you switch them on, and a
+  copied change log leaves out prices.
 
 ### Import
 

@@ -101,6 +101,18 @@ pub fn shots() -> Vec<Shot> {
         add("add-diagram", server_room, |s, window, cx| s.add_side(Side::Diagram, window, cx));
         add("add-racks", office, |s, window, cx| s.add_side(Side::Racks, window, cx));
         add("changes", server_room, later);
+        add("changes-prices", server_room, |shell, window, cx| {
+            let before = server_room();
+            let mut now = before.clone();
+            let ids: Vec<nexmap_model::Id> = now.devices.ids().take(2).cloned().collect();
+            for id in &ids {
+                now.devices.update(id.as_str(), |d| {
+                    (d.price_usd, d.asset_tag) = (Some(640.), Some("HH-0200".into()))
+                });
+            }
+            shell.show(now, window, cx);
+            shell.compare("Agreed with the client".into(), before, window, cx);
+        });
         add("export", server_room, |_, window, cx| {
             window.dispatch_action(Box::new(crate::editor::Export), cx);
         });
