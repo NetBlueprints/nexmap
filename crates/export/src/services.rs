@@ -999,8 +999,11 @@ pub(crate) fn after_a_power_cut(document: &Document) -> (Vec<Vec<String>>, Optio
 }
 
 /// What takes the most with it, the worst first, with the parts that the network falls into, how many more take something
-/// with them, and what to say of what is only planned.
-pub(crate) fn heaviest(document: &Document, most: usize) -> (Vec<Vec<String>>, usize, Planned) {
+/// with them, what to say of what is only planned, and what all of it takes for granted.
+pub(crate) fn heaviest(
+    document: &Document,
+    most: usize,
+) -> (Vec<Vec<String>>, usize, Planned, Option<String>) {
     let design = Design::new(document);
     let weights = Weights::until(&design, &crate::progress::stopper());
     crate::progress::check();
@@ -1026,7 +1029,7 @@ pub(crate) fn heaviest(document: &Document, most: usize) -> (Vec<Vec<String>>, u
         ]
     };
     let more = rows.clone().count().saturating_sub(most);
-    (rows.take(most).map(row).collect(), more, design.net.planned)
+    (rows.take(most).map(row).collect(), more, design.net.planned, design.granted_words())
 }
 
 /// Every service with everything that is written down about it, for a spreadsheet.

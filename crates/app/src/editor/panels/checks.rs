@@ -551,6 +551,10 @@ impl Panel {
                     .child(self.ask_button(cx)),
             )
             .child(div().flex_none().px_4().pb_2().text_xs().text_color(muted).child(SCORE_EXPLAINED))
+            // What the numbers take for granted, once beside all of them.
+            .children(health.granted.iter().map(|words| {
+                div().flex_none().px_4().pb_2().text_xs().text_color(muted).child(words.clone())
+            }))
             .child(
                 div()
                     .id("risks")

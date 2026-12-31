@@ -90,7 +90,6 @@ fn holds(devs: &[DeviceType], links: &[(usize, usize)], right: &[usize]) {
 /// A line that comes in through one box after another. All of it hangs on the line, and what is
 /// behind each box on that box.
 #[test]
-#[ignore = "waits for the rule about a second way out"]
 fn a_line_through_several_boxes_is_one_line() {
     holds(&[Isp, Modem, Router, Laptop], &[(0, 1), (1, 2), (2, 3)], &[3, 2, 1]);
     for first in [
@@ -119,7 +118,6 @@ fn a_line_through_several_boxes_is_one_line() {
 
 /// A modem or an ONT beside the line may have no line of its own: that would have to be drawn.
 #[test]
-#[ignore = "waits for the rule about a second way out"]
 fn a_modem_beside_a_line_is_no_second_one() {
     for kind in [Modem, Ont] {
         holds(&[Isp, Router, kind.clone(), Laptop], &[(0, 1), (1, 2), (1, 3)], &[3, 2, 0]);
@@ -130,7 +128,6 @@ fn a_modem_beside_a_line_is_no_second_one() {
 /// A satellite terminal or a cellular router beside the line is one, and it is said that its line is
 /// not drawn. Only while it runs: not without power, and not when it is planned or out of use.
 #[test]
-#[ignore = "waits for the rule about a second way out"]
 fn a_dish_beside_a_line_is_a_second_way_out() {
     for kind in [SatelliteTerminal, CellularRouter] {
         let p = plan(&[Isp, Router, kind.clone(), Switch, Laptop], &[(0, 1), (1, 2), (1, 3), (3, 4)]);
@@ -206,7 +203,6 @@ fn with_a_service(mut p: Plan) -> Plan {
 /// A line that is only taken for granted is named beside every answer that rests on it, and in every
 /// file with a list that shows only the numbers. Nowhere if the line comes through the box.
 #[test]
-#[ignore = "waits for the rule about a second way out"]
 fn a_line_that_is_not_drawn_is_named_everywhere() {
     for kind in [SatelliteTerminal, CellularRouter] {
         let beside = [(0, 1), (1, 2), (1, 3), (3, 4)];
@@ -226,7 +222,6 @@ fn a_line_that_is_not_drawn_is_named_everywhere() {
 
 /// If the internet itself is gone, a line of its own is no help.
 #[test]
-#[ignore = "waits for the rule about a second way out"]
 fn no_second_way_helps_without_the_internet() {
     for kind in [SatelliteTerminal, CellularRouter] {
         let mut p = with_a_service(plan(
@@ -266,7 +261,6 @@ const OVER_A_VPN: &str = "Sites are joined by a VPN here. NexMap takes it that t
 /// The line of one site fails. Whoever is counted as reached over the VPN is said to be so, in every
 /// view, and without a VPN nothing is said of one.
 #[test]
-#[ignore = "waits for the sentence about a VPN"]
 fn an_answer_that_goes_over_a_vpn_says_so() {
     let [lines, ..] = two_sites();
     let mut cabled = lines.clone();
@@ -287,7 +281,6 @@ fn an_answer_that_goes_over_a_vpn_says_so() {
 
 /// A mobile line or a dish at the other end is no way out over the VPN: the first site is without.
 #[test]
-#[ignore = "waits for the rule about a second way out"]
 fn a_dish_behind_a_vpn_is_no_way_out() {
     let [_, others @ ..] = two_sites();
     for doc in others {

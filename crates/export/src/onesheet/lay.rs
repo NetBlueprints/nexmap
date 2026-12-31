@@ -89,7 +89,7 @@ pub enum Pairs {
 
 /// What is off before anything stops and what is only planned, under all that stops.
 fn beside_it(b: &mut Block, tolls: &Tolls) {
-    for words in [&tolls.off, &tolls.planned].into_iter().flatten() {
+    for words in [&tolls.off, &tolls.planned, &tolls.granted].into_iter().flatten() {
         let high = b.lines((0., b.h + 14.), words, b.w, 3, BODY, None);
         b.h += high + 6.;
     }
@@ -2398,6 +2398,7 @@ impl Lay<'_> {
         let foot = 74.
             + if tolls.off.is_some() { 30. } else { 0. }
             + if tolls.planned.is_some() { 20. } else { 0. }
+            + if tolls.granted.is_some() { 30. } else { 0. }
             + if tiles.is_empty() { 0. } else { list };
         self.brief = true;
         let mut made = Vec::new();

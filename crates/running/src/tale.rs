@@ -68,6 +68,8 @@ pub struct Tale {
     pub cut_people: Vec<usize>,
     /// Into which parts the network has fallen.
     pub falls: Falls,
+    /// What all of that takes for granted, a sentence each.
+    pub granted: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -107,6 +109,7 @@ impl Tale {
             offline: Vec::new(),
             cut_people: Vec::new(),
             falls: Falls::default(),
+            granted: Vec::new(),
         }
     }
 
@@ -243,6 +246,7 @@ impl Tale {
             cut,
             offline,
             cut_people,
+            granted: outcome.granted.words(net),
         }
     }
 
@@ -483,6 +487,7 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
     if clock >= ARRIVES {
         then.extend(open_words(net, tale));
     }
+    then.extend(tale.granted.iter().cloned());
     Words { what, then: then.join(" ") }
 }
 

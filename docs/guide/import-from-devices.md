@@ -59,7 +59,7 @@ If the output has no name in it, NexMap takes the device you had selected.
 
 NexMap puts the ports of a device in the order of their numbers, whatever the output names first: `Gi1/0/1`, `Gi1/0/2` and so on, then the uplinks, then the next unit of a stack.
 
-A device you imported with an older version may have them in another order, and so in the wrong holes of its picture. Paste its output again. If it differs, the list has **Order of the ports**. With cables on the device it is not ticked. Tick it, and every cable and link stays in the port it has. Only the picture changes, and how long a cable has to be. NexMap estimates the [lengths](rack-cabling.md#lengths) it had estimated anew. Lengths you typed stay, and it says how many, so look at those.
+A device you imported with an older version may have them in another order, and so in the wrong holes of its picture. Paste its output again. If it differs, the list has **Order of the ports**. With cables on the device it is not ticked. Tick it, and every cable and link stays in the port it has. Only the picture changes, and how long a cable has to be. NexMap works out again the [lengths](rack-cabling.md#lengths) it had estimated itself. Lengths you typed stay, and it says how many, so look at those.
 
 ## Conflicts
 

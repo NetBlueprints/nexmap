@@ -663,6 +663,12 @@ impl Design {
         self.net.planned.words()
     }
 
+    /// What every number about it takes for granted, to be said once beside a list of them.
+    pub fn granted_words(&self) -> Option<String> {
+        let all = self.net.granted().words(&self.net);
+        (!all.is_empty()).then(|| all.join(" "))
+    }
+
     /// What is not written down, and where to do that.
     pub(super) fn unsaid(&self, doubt: Doubt, thing: usize) -> Unsaid {
         let name = |n: usize| self.net.nodes.get(n).map_or("", |n| n.name.trim());

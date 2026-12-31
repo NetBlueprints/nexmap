@@ -2072,7 +2072,8 @@ impl Plan {
             .border_color(border)
             .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(name))
             .child(div().text_sm().text_color(muted).child(words))
-            .children(self.design.planned_words().map(|words| Self::quiet(words, cx).pt_1()));
+            .children(self.design.planned_words().map(|words| Self::quiet(words, cx).pt_1()))
+            .children(self.design.granted_words().map(|words| Self::quiet(words, cx).pt_1()));
         let heavy: Vec<Carries> = self
             .weights
             .all

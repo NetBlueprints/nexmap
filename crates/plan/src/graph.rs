@@ -7,13 +7,22 @@ use nexmap_engine::topology::expects_logical_links;
 use nexmap_model::{Device, DeviceType};
 
 /// Each device's neighbours once, however many links join them, with the first of
-/// those links.
+/// those links. A VPN is only taken where nothing else joins the two.
 pub(crate) fn neighbours(graph: &Graph) -> Vec<Vec<Edge>> {
-    let mut seen_by = vec![usize::MAX; graph.devices().len()];
+    let mut seen_by = vec![(usize::MAX, 0); graph.devices().len()];
     (0..graph.devices().len())
         .map(|from| {
-            let edges = graph.edges(from).iter();
-            edges.filter(|e| std::mem::replace(&mut seen_by[e.to], from) != from).copied().collect()
+            let mut out: Vec<Edge> = Vec::new();
+            for edge in graph.edges(from) {
+                let seen = &mut seen_by[edge.to];
+                if seen.0 != from {
+                    *seen = (from, out.len());
+                    out.push(*edge);
+                } else if out[seen.1].tunnel && !edge.tunnel {
+                    out[seen.1] = *edge;
+                }
+            }
+            out
         })
         .collect()
 }
@@ -49,7 +58,7 @@ pub(crate) fn walk<'g>(
         for edge in edges(at) {
             if tree.hops[edge.to].is_none() {
                 tree.hops[edge.to] = Some(hops + 1);
-                tree.back[edge.to] = Some(Edge { to: at, link: edge.link });
+                tree.back[edge.to] = Some(Edge { to: at, ..*edge });
                 queue.push_back(edge.to);
             }
         }
@@ -79,7 +88,7 @@ pub(crate) fn disjoint_paths(graph: &Graph, from: usize, to: usize, usable: impl
                 {
                     continue;
                 }
-                back[edge.to] = Some(Edge { to: at, link: edge.link });
+                back[edge.to] = Some(Edge { to: at, ..*edge });
                 if edge.to == to {
                     break 'search;
                 }

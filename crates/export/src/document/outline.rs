@@ -340,6 +340,7 @@ fn health(document: &Document, points: &[nexmap_engine::health::SinglePoint]) ->
             .collect();
         section.table = Table::new(&["Device", "Type", "Devices cut off"], rows);
     }
+    section.bullets.extend(health.granted);
     Some(section)
 }
 
@@ -492,7 +493,7 @@ fn running(document: &Document) -> Option<Section> {
             ..Section::new("After a power cut")
         });
     }
-    let (mut heavy, more, planned) = services::heaviest(document, 10);
+    let (mut heavy, more, planned, granted) = services::heaviest(document, 10);
     // Where nothing in use hangs on anything, that is said if something planned would.
     if let (true, Planned::Some(_), Some(words)) = (heavy.is_empty(), planned, planned.words()) {
         section.sections.push(Section { intro: words, ..Section::new("What stops the most") });
@@ -505,7 +506,8 @@ fn running(document: &Document) -> Option<Section> {
             1 => format!("{intro} One more takes others with it."),
             n => format!("{intro} {n} more take others with them."),
         };
-        let intro = planned.words().map_or_else(|| intro.clone(), |planned| format!("{intro} {planned}"));
+        let beside = planned.words().into_iter().chain(granted);
+        let intro = beside.fold(intro, |intro, words| format!("{intro} {words}"));
         let mut titles = vec![
             "If this stops",
             "Services that stop too",

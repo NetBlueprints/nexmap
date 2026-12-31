@@ -65,6 +65,8 @@ pub struct Tolls {
     pub off: Option<String>,
     /// That all of it is planned, or how much is and does not count.
     pub planned: Option<String>,
+    /// What all of it takes for granted.
+    pub granted: Option<String>,
     services: usize,
     devices: usize,
 }
@@ -102,6 +104,7 @@ impl Tolls {
             missing: design.missing(),
             off: design.without_power(),
             planned: design.planned_words(),
+            granted: design.granted_words(),
             most: (
                 known.values().map(|w| w.0.services).max().unwrap_or(0),
                 known.values().map(|w| w.0.dark.max(w.0.lost).max(w.1.len())).max().unwrap_or(0),

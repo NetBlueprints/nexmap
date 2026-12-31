@@ -23,6 +23,7 @@ mod read;
 mod solve;
 
 pub(crate) use reach::Fallen;
+pub use reach::Granted;
 use solve::Calm;
 pub use solve::{Doubt, Load, Root, State, World};
 
@@ -210,6 +211,10 @@ pub struct Net {
     lines: Vec<usize>,
     /// The ways out of the network, as Health has them.
     exits: Vec<usize>,
+    /// Those that have a way to the internet of their own beside the line, and nobody has drawn it.
+    own_ways: Vec<usize>,
+    /// The leads that are a VPN.
+    tunnels: HashSet<usize>,
     /// Services and people, each after what it runs on.
     order: Vec<usize>,
     /// Power leads by the node they feed.
@@ -397,6 +402,7 @@ impl Net {
         net.without_circles();
         net.find_doubtful();
         net.find_exits(document);
+        net.find_own_ways(document);
         net.running(document);
         net.lean();
         net.settle();

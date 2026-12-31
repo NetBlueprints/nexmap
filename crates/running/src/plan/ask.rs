@@ -106,6 +106,8 @@ pub struct Ask {
     pub tripped: Vec<usize>,
     /// Services that go on in another place than usual, and what that is.
     pub moved: Vec<(usize, usize)>,
+    /// What the answer takes for granted, a sentence each.
+    pub granted: Vec<String>,
 }
 
 /// Something that is not written down, in words, and where to write it.
@@ -229,6 +231,7 @@ impl Ask {
             alone: Vec::new(),
             perhaps: Vec::new(),
             away: Vec::new(),
+            granted: outcome.granted.words(&design.net),
         };
         ask.add_cut(design, &outcome);
         Some(ask)
@@ -368,7 +371,8 @@ impl Ask {
             falls => said.extend(falls.map(|falls| format!(" {falls}"))),
         }
         let more = [self.way_words(), self.no_line_words(design), open, design.missing()];
-        more.into_iter().flatten().for_each(|words| said += &format!(" {words}"));
+        let more = more.into_iter().flatten().chain(self.granted.iter().cloned());
+        more.for_each(|words| said += &format!(" {words}"));
         said
     }
 
@@ -652,6 +656,7 @@ impl Ask {
             && self.away.is_empty()
             && self.strays.is_empty()
             && self.falls.is_none()
+            && self.granted.is_empty()
             && !(0..design.things.len()).any(|i| !self.is_broken(i) && self.end(i).is_finite())
     }
 
@@ -1110,7 +1115,7 @@ pub fn advice(design: &Design, ask: &Ask) -> Option<String> {
             format!("Everything here hangs on {name}. A second supply for the busiest machine would keep it going.")
         }
         Is::Line => match design.count(|i| *i == Is::Line) {
-            1 => "There is one line. A second one of another kind, such as a mobile line, would keep what needs the internet going.".into(),
+            1 if design.net.granted().ways.is_empty() => "There is one line. A second one of another kind, such as a mobile line, would keep what needs the internet going.".into(),
             _ => return None,
         },
         Is::Machine(_) | Is::Host => match heaviest() {

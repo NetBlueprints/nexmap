@@ -371,17 +371,21 @@ impl Page<'_> {
             self.title("Without power");
             let _ = write!(self.out, "<p>{}</p>", e(off));
         }
-        let planned = tolls.planned.as_ref().map(|words| format!("<p class=\"quiet\">{}</p>", e(words)));
+        let beside: String = [&tolls.planned, &tolls.granted]
+            .into_iter()
+            .flatten()
+            .map(|words| format!("<p class=\"quiet\">{}</p>", e(words)))
+            .collect();
         if tolls.all.is_empty() && tolls.wide.is_empty() {
-            if let Some(planned) = planned {
+            if !beside.is_empty() {
                 self.title("If it stops");
-                self.out.push_str(&planned);
+                self.out.push_str(&beside);
             }
             return;
         }
         self.out.push_str("<div class=\"keep\">");
         self.title("If it stops");
-        self.out.extend(planned);
+        self.out.push_str(&beside);
         if let Some(why) = &tolls.missing {
             let _ = write!(self.out, "<p class=\"quiet\">At least that. {}</p>", e(why));
         }
