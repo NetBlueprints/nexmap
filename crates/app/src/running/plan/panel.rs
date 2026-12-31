@@ -1709,7 +1709,8 @@ impl Plan {
             })
             .collect();
         let open = self.is_open("unsaid");
-        let title = format!("Not known, {}", ask.unknown.len() + ask.perhaps.len());
+        let (stop, cut) = ask.open(&self.design);
+        let title = format!("Not known, {}", stop.len() + cut.len());
         Some(self.section("unsaid", title, cx).when(open, |el| {
             el.child(Self::quiet(
                 "They may stop, be cut off or go on. Something about them is not written down.",
@@ -2390,7 +2391,7 @@ impl Plan {
             .take(shown)
             .enumerate()
             .map(|(n, i)| {
-                let on = design.machine(*i);
+                let on = design.runs_on(*i);
                 let aside =
                     if on == *i { things[*i].address.to_string() } else { things[on].name.to_string() };
                 div()

@@ -66,6 +66,9 @@ These were wrong, and are right now:
   bought yet kept everything going. Now they keep nothing going, and are not counted as stopping either. NexMap says how
   many it has not counted, and Health, which does count them, says that beside its numbers. If no device of yours is in use yet, the whole design is a plan, and the answer is for the
   finished job. NexMap says that too.
+- **The Sheet could say "Nothing stops. Everything has the other feed." when the strip on the other feed was only planned**,
+  or out of use. It was wrong: what hung on the first feed would have stopped. Now such a strip is no other feed, and
+  what is plugged into it is not said to have power.
 - **A service whose needs have no machine yet** was said to go on, whatever failed. Now it says that this is not known.
 - **A UPS without a size** got one that NexMap had guessed, and showed minutes that nobody had measured. Now it says that the
   time is not known. If one battery is known and another is not, it names both.

@@ -598,31 +598,26 @@ fn a_planned_server_does_not_go_dark_with_its_feed() {
 }
 
 #[test]
-#[ignore = "a planned strip counts as the other feed: 'Everything has the other feed.'"]
 fn a_planned_strip_is_no_other_feed() {
     assert_kept(&only(vec![strip(0, USED), strip(1, PLANNED), gear(DeviceType::Server, Some(2), USED)]));
 }
 
 #[test]
-#[ignore = "'1 stop' for a feed that is only planned"]
 fn nothing_stops_with_a_feed_that_is_only_planned() {
     assert_kept(&only(vec![strip(0, PLANNED), gear(DeviceType::Server, Some(0), USED)]));
 }
 
 #[test]
-#[ignore = "what goes on by another UPS is told under the planned one"]
 fn a_planned_ups_holds_nothing() {
     assert_kept(&only(vec![ups(0, PLANNED), ups(1, USED), gear(DeviceType::Server, Some(2), USED)]));
 }
 
 #[test]
-#[ignore = "drawn as off before, not as planned"]
 fn planned_without_an_outlet_is_planned() {
     assert_kept(&only(vec![strip(0, USED), gear(DeviceType::Server, Some(1), PLANNED)]));
 }
 
 #[test]
-#[ignore = "the column On names the planned machine, though the service runs on the other"]
 fn after_a_power_cut_a_service_is_on_what_is_in_use() {
     let hosts = vec![To::Dev(0), To::Dev(1)];
     let svcs = vec![Svc { hosts, ..Svc::default() }];
@@ -631,7 +626,6 @@ fn after_a_power_cut_a_service_is_on_what_is_in_use() {
 }
 
 #[test]
-#[ignore = "names the planned server among what has no watts written down"]
 fn no_watts_are_missed_of_what_is_planned() {
     let new = Dev { watts: None, ..gear(DeviceType::Server, Some(0), PLANNED) };
     let old = gear(DeviceType::Server, Some(0), USED);

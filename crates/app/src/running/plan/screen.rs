@@ -339,7 +339,8 @@ impl Plan {
         parts.extend(some(ask.offline.len(), "without internet", "without internet"));
         parts.extend(ask.strays_by_way().into_iter().map(|(way, all)| stray_words(all.len(), way)));
         parts.extend(ask.falls.short());
-        parts.extend(some(ask.unknown.len() + ask.perhaps.len(), "not known", "not known"));
+        let (stop, cut) = ask.open(&self.design);
+        parts.extend(some(stop.len() + cut.len(), "not known", "not known"));
         if parts.is_empty() {
             let people = ask.noticing(&self.design) as usize;
             parts.extend(some(people, "person notices", "people notice"));
@@ -349,7 +350,8 @@ impl Plan {
         }
         let mut text = parts.join(" · ");
         let before = (0..self.design.things.len())
-            .filter(|i| self.design.things[*i].is == Is::Service && self.design.is_off(*i))
+            .filter(|i| self.design.things[*i].is == Is::Service)
+            .filter(|i| self.design.is_off(*i) && !self.design.is_planned(*i))
             .count();
         if before > 0 {
             text += &format!(" · {before} off before");

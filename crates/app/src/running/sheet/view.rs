@@ -903,7 +903,9 @@ impl SheetView {
         if let Some(spot) = self.at.and_then(|at| self.spot(at)) {
             let mut words = spot.words.clone();
             if let (What::Thing(thing), Some(stops)) = (spot.what, &self.stops) {
+                let facts = self.made.facts.as_ref();
                 words += match stops.state(thing) {
+                    State::On if facts.is_some_and(|f| f.design.is_planned(thing)) => ", is only planned",
                     State::Broken => ", asked about",
                     State::Off => ", stops",
                     State::Later(_) => ", stops later",

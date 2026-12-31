@@ -20,7 +20,7 @@ use nexmap_rack::schedules::Scope;
 use nexmap_running::{
     examples, lasts,
     net::Net,
-    plan::{Ask, Design, Weights, advice},
+    plan::{Ask, Design, Key, Weights, advice},
     samples,
     tale::{Mishap, Tale, words},
 };
@@ -232,4 +232,145 @@ fn no_time_that_nobody_knows_is_ever_told_as_a_number() {
         }
     }
     assert!(seen > 20, "no times found: {seen}");
+}
+
+/// Gear in one rack: a strip or a server, its feed, and its status.
+fn in_a_rack(gear: &[(&str, bool, PowerFeed, Lifecycle)]) -> Document {
+    let mut document = Document::new("Rack");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    let rack = Rack::new("Rack 1", 42);
+    for (n, (name, is_strip, feed, status)) in gear.iter().enumerate() {
+        let kind = if *is_strip { DeviceType::Ups } else { DeviceType::Server };
+        let mut own = Device::new(kind, 0., 0., layer.clone());
+        (own.id, own.name, own.status) = ((*name).into(), (*name).into(), Some(status.clone()));
+        (own.rack_id, own.ru, own.power_feed) =
+            (Some(rack.id.clone()), Some(3 * n as i32 + 1), Some(feed.clone()));
+        own.interfaces = Vec::new();
+        if *is_strip {
+            own.look = Some("strip".into());
+            own.interfaces = (0..8).map(|n| Interface::new(format!("Outlet {n}"))).collect();
+        } else {
+            own.watts = Some(50.);
+        }
+        document.devices.insert(own);
+    }
+    document.racks.insert(rack);
+    document
+}
+
+/// What the Sheet says of each feed: its name, how many go dark, and the sentence for when no service
+/// stops.
+fn feeds(document: &Document) -> Vec<(String, usize, String)> {
+    let facts = Facts::read(document);
+    facts.feeds.iter().map(|f| (f.name.clone(), f.dark, f.fine.clone())).collect()
+}
+
+/// A strip that is only planned is no other feed, and the Sheet says of a feed what the Plan says.
+#[test]
+fn a_feed_goes_by_what_is_in_use() {
+    use Lifecycle::{Active, Planned};
+    use PowerFeed::{A, B, Both};
+    const ONE: &str = "No service stops, but 1 device goes dark.";
+    const NONE: &str = "Nothing hangs on it yet.";
+    const WELL: &str = "Nothing stops. Everything has the other feed.";
+    let said = |gear: &[(&str, bool, PowerFeed, Lifecycle)]| {
+        let document = in_a_rack(gear);
+        let design = Design::new(&document);
+        for (name, dark, _) in feeds(&document) {
+            let on = if name == "Feed A" { A } else { B };
+            let strips = gear.iter().filter(|g| g.1 && g.2 == on && g.3 == Active);
+            let strips: Vec<Key> = strips.map(|g| Key::Device(g.0.into())).collect();
+            let ask = Ask::new(&design, &strips).unwrap();
+            assert_eq!(ask.dark(&design), dark, "{name}: {}", ask.sentence(&design));
+        }
+        let all = feeds(&document).into_iter();
+        all.map(|(name, dark, fine)| format!("{name}, {dark}: {fine}")).collect::<Vec<_>>()
+    };
+    let strip = |name, feed, status| (name, true, feed, status);
+    let server = |name, feed, status| (name, false, feed, status);
+    let (a, b) = (strip("a", A, Active), strip("b", B, Active));
+    let both = server("s", Both, Active);
+    // The other strip is only planned.
+    assert_eq!(said(&[a.clone(), strip("b", B, Planned), both.clone()]), [format!("Feed A, 1: {ONE}")]);
+    // Or out of use, or the server is: that hangs on nothing any more.
+    let out = Lifecycle::Decommissioned;
+    let all = [a.clone(), strip("b", B, out.clone()), both.clone()];
+    assert_eq!(said(&all), [format!("Feed A, 1: {ONE}")]);
+    assert_eq!(said(&[a.clone(), server("s", Both, out.clone())]), [format!("Feed A, 0: {NONE}")]);
+    // Both are there. What is planned on one of them does not hang on it yet.
+    let all = [a.clone(), b.clone(), both.clone()];
+    assert_eq!(said(&all), [format!("Feed A, 0: {WELL}"), format!("Feed B, 0: {WELL}")]);
+    let all = [a.clone(), b.clone(), server("s", A, Active), server("new", Both, Planned)];
+    assert_eq!(said(&all), [format!("Feed A, 1: {ONE}"), format!("Feed B, 0: {NONE}")]);
+    // Gear in use on a feed that is only planned is off already.
+    let all = [strip("a", A, Planned), b, server("s", A, Active)];
+    assert_eq!(said(&all), ["Feed B, 0: Nothing more stops, but 1 device has no power even now."]);
+    // All of it is a plan: it answers for the finished job.
+    let all = [strip("a", A, Planned), strip("b", B, Planned), server("s", Both, Planned)];
+    assert_eq!(feeds(&in_a_rack(&all)).len(), 2);
+    assert!(feeds(&in_a_rack(&all)).iter().all(|f| f.2 == WELL));
+}
+
+/// A cord that somebody has plugged into a planned strip is in nothing yet, though the racks alone
+/// would find it another outlet.
+#[test]
+fn a_cord_in_a_planned_strip_is_in_nothing_yet() {
+    use Lifecycle::{Active, Planned};
+    use PowerFeed::{A, B, Both};
+    let mut document = in_a_rack(&[
+        ("a", true, A, Active),
+        ("b", true, B, Active),
+        ("new", true, B, Planned),
+        ("s", false, Both, Active),
+    ]);
+    let supply = |name: &str, feed: PowerFeed| DevicePart {
+        id: name.into(),
+        feed: Some(feed),
+        ..DevicePart::new(PartKind::Supply)
+    };
+    document.devices.update("s", |d| {
+        d.parts = vec![supply("one", A), supply("two", B)];
+        let inlet = |name: &str| Interface {
+            id: format!("in {name}").as_str().into(),
+            part_id: Some(name.into()),
+            kind: Some("C14 inlet".into()),
+            ..Interface::new(name)
+        };
+        d.interfaces = vec![inlet("one"), inlet("two")];
+    });
+    assert!(feeds(&document).iter().all(|f| f.1 == 0), "{:?}", feeds(&document));
+    let cord = |document: &mut Document, inlet: &str, strip: &str, outlet: usize| {
+        let port = document.devices.get(strip).unwrap().interfaces[outlet].id.clone();
+        let from = PortRef { device_id: "s".into(), iface_id: inlet.into() };
+        let to = PortRef { device_id: strip.into(), iface_id: port };
+        drop(document.rack_cables.insert(RackCable::new(from, to, "#000000")));
+    };
+    cord(&mut document, "in two", "new", 0);
+    let all = feeds(&document);
+    assert_eq!((all[0].1, all[1].1), (1, 0), "{all:?}");
+    cord(&mut document, "in one", "new", 1);
+    let all = feeds(&document);
+    assert!(all.iter().all(|f| f.1 == 0 && f.2.contains("1 device has no power even now")), "{all:?}");
+}
+
+/// What is only planned and finds no outlet has not lost any power, and is not said to have none.
+#[test]
+fn what_is_planned_is_not_without_power() {
+    use PowerFeed::{A, B};
+    for (status, has) in [(Lifecycle::Active, true), (Lifecycle::Planned, false)] {
+        let document = in_a_rack(&[
+            ("a", true, A, Lifecycle::Active),
+            ("old", false, A, Lifecycle::Active),
+            ("new", false, B, status),
+        ]);
+        let facts = Facts::read(&document);
+        assert_eq!(stops::weigh(&facts).off.is_some(), has);
+        assert_eq!(facts.gear.iter().any(|g| g.role.contains("no power")), has);
+        let net = Net::new(&document);
+        assert_eq!(words(&net, &Tale::calm(&net), 0.).what != "Everything works.", has);
+        // Neither does a question draw it as off before.
+        let stops = Stops::new(&facts, &[Key::Device("old".into())]).unwrap();
+        let new = facts.design.at(&Key::Device("new".into())).unwrap();
+        assert_eq!(stops.state(new) == State::Before, has);
+    }
 }

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use nexmap_running::{
     lasts::Lasts,
-    plan::{Ask, Carries, Is, Key, ask_each},
+    plan::{Ask, Carries, Is, Key, Standing, ask_each},
 };
 
 use super::read::Facts;
@@ -288,6 +288,10 @@ fn words_of(f: &Facts, toll: &Toll) -> String {
 pub fn cut_words(f: &Facts, battery: usize) -> String {
     let design = &f.design;
     let own = &f.batteries[battery];
+    // One that is only planned holds nothing yet. What goes on does so by another.
+    if f.gear[own.gear].thing.is_some_and(|t| design.is_planned(t)) {
+        return String::new();
+    }
     let Some(ask) = Ask::new(design, &[Key::Mains]) else { return String::new() };
     let name = |g: &usize| f.gear[*g].name.clone();
     let on: Vec<usize> = own
@@ -384,32 +388,26 @@ pub struct Stops {
     pub ask: Ask,
     /// What all that fails is called together, such as a rack or a feed.
     pub called: Option<String>,
-    /// What was off before.
-    off: HashSet<usize>,
-    /// When each thing stops, of what is there.
-    ends: Vec<f32>,
+    /// How each thing is after it.
+    fates: Vec<Standing>,
 }
 
 impl Stops {
     /// `None` when none of it is there any more.
     pub fn new(f: &Facts, broken: &[Key]) -> Option<Self> {
         let design = &f.design;
-        let off = (0..design.things.len()).filter(|i| design.is_off(*i)).collect();
         let ask = Ask::new(design, broken)?;
-        let ends = (0..design.things.len()).map(|i| ask.end_in_use(design, i)).collect();
-        Some(Self { ask, called: None, off, ends })
+        let fates = (0..design.things.len()).map(|i| ask.fate(design, i)).collect();
+        Some(Self { ask, called: None, fates })
     }
 
     pub fn state(&self, thing: usize) -> State {
-        if self.ask.is_broken(thing) {
-            return State::Broken;
-        }
-        if self.off.contains(&thing) {
-            return State::Before;
-        }
-        match self.ends.get(thing).copied().unwrap_or(f32::INFINITY) {
-            end if end <= self.ask.minute => State::Off,
-            end if end.is_finite() => State::Later(end),
+        match self.fates.get(thing).copied().unwrap_or(Standing::GoesOn) {
+            Standing::Asked => State::Broken,
+            Standing::Planned => State::On,
+            Standing::Before => State::Before,
+            Standing::Stops(end) if end <= self.ask.minute => State::Off,
+            Standing::Stops(end) => State::Later(end),
             _ if self.ask.is_open(thing) => State::Unknown,
             _ if [&self.ask.cut, &self.ask.offline].iter().any(|c| c.contains(&thing))
                 || self.ask.cut_at(thing).is_some_and(|t| t <= self.ask.minute) =>

@@ -121,6 +121,23 @@ pub struct Unsaid {
     pub which: Vec<usize>,
 }
 
+/// Things of which something is not written down, with what that is.
+pub type Open = Vec<(usize, Doubt)>;
+
+/// How a thing is once what is asked about has failed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Standing {
+    /// It is asked about itself, planned or not.
+    Asked,
+    /// It is not there yet, so it neither stops nor was off before.
+    Planned,
+    /// It was off already.
+    Before,
+    /// After so many minutes.
+    Stops(f32),
+    GoesOn,
+}
+
 /// A moment at which something stops.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Moment {
@@ -345,9 +362,18 @@ impl Ask {
         all.map(|(_, t)| if let Is::People(n) = t.is { n } else { 0 }).fold(0, u32::saturating_add)
     }
 
+    /// What may stop or not, and what may be cut off or not, for all that tells or counts it. Of
+    /// what is only planned that is no question yet.
+    pub fn open(&self, design: &Design) -> (Open, Open) {
+        let own = |all: &[(usize, Doubt)]| {
+            all.iter().filter(|(i, _)| !design.is_planned(*i)).copied().collect::<Open>()
+        };
+        (own(&self.unknown), own(&self.perhaps))
+    }
+
     /// Services that may stop or not.
     pub fn unsure(&self, design: &Design) -> usize {
-        self.unknown.iter().filter(|(i, _)| design.things[*i].is == Is::Service).count()
+        self.open(design).0.iter().filter(|(i, _)| design.things[*i].is == Is::Service).count()
     }
 
     /// The answer, wherever it is given: the worst that is true, and then what is not known.
@@ -380,14 +406,15 @@ impl Ask {
     /// known.
     fn without_place(&self, design: &Design) -> Option<String> {
         let mut places: Vec<usize> = Vec::new();
-        for (_, doubt) in self.unknown.iter().chain(&self.perhaps) {
+        let (stop, cut) = self.open(design);
+        for (_, doubt) in stop.iter().chain(&cut) {
             let Doubt::Place(own) = doubt else { return None };
             places.push(*own);
         }
         places.sort_unstable();
         places.dedup();
         let is_place = |i: usize| design.node(i).is_some_and(|n| places.contains(&n));
-        let with = self.unknown.iter().filter(|u| !is_place(u.0)).count();
+        let with = stop.iter().filter(|u| !is_place(u.0)).count();
         let (own, them) = match places.len() {
             0 => return None,
             1 => ("One service has no place".to_owned(), "it"),
@@ -500,7 +527,8 @@ impl Ask {
         parts.extend(lost);
         let people = self.noticing(design);
         if parts.is_empty() {
-            return match (people, self.unknown.is_empty() && self.perhaps.is_empty(), missing) {
+            let (stop, cut) = self.open(design);
+            return match (people, stop.is_empty() && cut.is_empty(), missing) {
                 (0, true, false) => NOTHING.into(),
                 // Not that nothing stops: that is not known.
                 (0, false, _) => NOT_SURE.into(),
@@ -521,9 +549,10 @@ impl Ask {
     /// "Of 2 services it is not known." with why, where that is one thing.
     pub fn open_words(&self, design: &Design) -> Option<String> {
         let is = |i: usize| &design.things[i].is;
-        let services = self.unknown.iter().filter(|u| *is(u.0) == Is::Service).copied().collect();
-        let stop = if self.unsure(design) > 0 { services } else { self.unknown.clone() };
-        let cut = self.perhaps.iter().filter(|u| !matches!(is(u.0), Is::People(_))).copied().collect();
+        let (stop, cut) = self.open(design);
+        let services: Vec<_> = stop.iter().filter(|u| *is(u.0) == Is::Service).copied().collect();
+        let stop = if services.is_empty() { stop } else { services };
+        let cut = cut.into_iter().filter(|u| !matches!(is(u.0), Is::People(_))).collect();
         // "More" than those that were named before.
         let (now, later, _) = self.count(design);
         let is_dark = self.dark(design) > 0;
@@ -562,7 +591,8 @@ impl Ask {
 
     /// What is not written down and leaves part of the answer open, what the most hangs on first.
     pub fn unsaid(&self, design: &Design) -> Vec<Unsaid> {
-        unsaid(design, self.unknown.iter().chain(&self.perhaps))
+        let (stop, cut) = self.open(design);
+        unsaid(design, stop.iter().chain(&cut))
     }
 
     /// What else there is to say, a sentence each: what moves, what nobody here reaches, what
@@ -647,8 +677,9 @@ impl Ask {
 
     /// Whether it takes nothing with it, touches nobody, and nothing about that is open.
     pub fn is_nothing(&self, design: &Design) -> bool {
-        self.unknown.is_empty()
-            && self.perhaps.is_empty()
+        let (stop, cut) = self.open(design);
+        stop.is_empty()
+            && cut.is_empty()
             && self.cut.is_empty()
             && self.offline.is_empty()
             && self.cut_later.is_empty()
@@ -709,6 +740,17 @@ impl Ask {
         if design.is_planned(thing) && !self.is_broken(thing) { f32::INFINITY } else { self.end(thing) }
     }
 
+    /// How a thing is after it, the one rule for all that draws it or reads it out.
+    pub fn fate(&self, design: &Design, thing: usize) -> Standing {
+        match self.end(thing) {
+            _ if self.is_broken(thing) => Standing::Asked,
+            _ if design.is_planned(thing) => Standing::Planned,
+            _ if design.is_off(thing) => Standing::Before,
+            end if end.is_finite() => Standing::Stops(end),
+            _ => Standing::GoesOn,
+        }
+    }
+
     /// The moments at which something stops, the first at once.
     pub fn moments(&self, design: &Design) -> Vec<Moment> {
         let ends = (0..design.things.len()).map(|i| self.end_in_use(design, i));
@@ -751,20 +793,23 @@ impl Ask {
         })
     }
 
-    /// What somebody who cannot go on misses: the needs of theirs that are not met any more.
+    /// What somebody who cannot go on misses: the needs of theirs that are not met any more. What is
+    /// only planned met none of them.
     pub fn missed(&self, design: &Design, person: usize) -> Vec<usize> {
         let Some(thing) = design.things.get(person) else { return Vec::new() };
         let gone = |i: &usize| self.end(*i).is_finite() || design.is_off(*i);
         let mut out: Vec<usize> = Vec::new();
         for need in thing.needs.iter().filter(|n| !n.optional) {
-            let left = need.any.iter().filter(|i| !gone(i)).count();
-            if left < (need.least as usize).min(need.any.len()) {
-                out.extend(need.any.iter().filter(|i| gone(i)));
+            let there: Vec<usize> = need.any.iter().copied().filter(|i| !design.is_planned(*i)).collect();
+            let left = there.iter().filter(|i| !gone(i)).count();
+            if left < (need.least as usize).min(there.len()) {
+                out.extend(there.into_iter().filter(gone));
             }
         }
         // They sit at something that stops, or are cut off from what they use.
         if out.is_empty() {
-            out.extend(self.because.get(person).copied().flatten());
+            let cause = self.because.get(person).copied().flatten();
+            out.extend(cause.filter(|i| !design.is_planned(*i)));
         }
         out.dedup();
         out

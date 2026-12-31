@@ -15,7 +15,7 @@ use nexmap_services::{Group, find};
 use super::ask::Unsaid;
 use crate::{
     lasts::{Lasts, SOMETIME},
-    net::{Doubt, Kind, Net, Status, Upset},
+    net::{Doubt, Kind, Net, Root, Status, Upset},
     scene::look_of,
     what_if::what_if,
 };
@@ -643,6 +643,10 @@ impl Design {
                 if !seen.insert(lead.to) {
                     continue;
                 }
+                // What is only planned draws nothing yet, and neither does what would be behind it.
+                if self.net.status[lead.to] == Status::Planned {
+                    continue;
+                }
                 next.push(lead.to);
                 if matches!(self.net.nodes[lead.to].kind, Kind::Gear { watts: None, .. }) {
                     out.extend(self.thing_of(lead.to));
@@ -686,9 +690,10 @@ impl Design {
         Unsaid { words, doubt, at: self.thing_of(at), which: vec![thing] }
     }
 
-    /// Whether it is itself without power, and not what runs on something without.
+    /// Whether it is itself without power, and not what runs on something without. What is only
+    /// planned needs none yet.
     pub fn is_dark(&self, thing: usize) -> bool {
-        self.node(thing).is_some_and(|n| self.net.dark.contains(&n))
+        self.node(thing).is_some_and(|n| self.net.dark.contains(&n)) && !self.is_planned(thing)
     }
 
     /// Why a thing is off before anything happens, as a sentence about it.
@@ -699,7 +704,7 @@ impl Design {
         if self.node(thing).is_some_and(|n| self.net.status[n] == Status::Out) {
             return Some("It is out of use.".into());
         }
-        if self.is_dark(thing) {
+        if self.node(thing).is_some_and(|n| self.net.dark.contains(&n)) {
             return Some("It has no power, because no outlet is left for it in its rack.".into());
         }
         // Back to where it begins.
@@ -729,7 +734,7 @@ impl Design {
             [a, b] => (format!("{a} and {b} have"), "them in their"),
             [a, b, more @ ..] => (format!("{a}, {b} and {} more have", more.len()), "them in their"),
         };
-        let off = |i: &usize| self.things[*i].is == Is::Service && self.is_off(*i);
+        let off = |i: &usize| self.things[*i].is == Is::Service && self.is_off(*i) && !self.is_planned(*i);
         let services = match (0..self.things.len()).filter(off).count() {
             0 => String::new(),
             1 => " One service does not run because of that.".into(),
@@ -763,6 +768,22 @@ impl Design {
 
     pub fn machine(&self, thing: usize) -> usize {
         self.above(thing).last().copied().unwrap_or(thing)
+    }
+
+    /// The machine that it runs on as things are. What may run on several is drawn on the first of
+    /// them, which can be one that is only planned.
+    pub fn runs_on(&self, thing: usize) -> usize {
+        let drawn = self.machine(thing);
+        if !self.is_planned(drawn) || self.is_planned(thing) {
+            return drawn;
+        }
+        let places = self.node(thing).and_then(|n| self.net.rest.places.get(n));
+        let now = places.into_iter().flatten().find_map(|place| match place {
+            Root::Device(node) => self.thing_of(*node),
+            Root::Outside => self.at(&Key::Internet),
+            Root::Unknown | Root::Somewhere => None,
+        });
+        now.unwrap_or(drawn)
     }
 
     /// Who needs a thing. Those that need one of several count too.

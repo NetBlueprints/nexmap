@@ -991,7 +991,7 @@ pub(crate) fn after_a_power_cut(document: &Document) -> (Vec<Vec<String>>, Optio
     let design = Design::new(document);
     let Some(ask) = Ask::new(&design, &[Key::Mains]) else { return Default::default() };
     let row = |(n, at): (usize, usize)| {
-        let on = design.machine(at);
+        let on = design.runs_on(at);
         let on = if on == at { String::new() } else { design.things[on].name.to_string() };
         vec![(n + 1).to_string(), design.things[at].name.to_string(), on]
     };

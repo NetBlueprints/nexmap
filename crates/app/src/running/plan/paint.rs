@@ -13,7 +13,7 @@ use gpui_kit::{
     font, outline, point, px, quad, size,
 };
 
-use nexmap_running::plan::{Arranged, Ask, Design, Is, Part, Spot, Thing, heading, kind_name};
+use nexmap_running::plan::{Arranged, Ask, Design, Is, Part, Spot, Standing, Thing, heading, kind_name};
 
 use super::{
     own::Pictures,
@@ -241,29 +241,23 @@ impl Pen<'_, '_> {
 
 impl Scene<'_> {
     fn state(&self, thing: usize) -> State {
-        if self.design.is_off(thing) && !self.ask.is_some_and(|a| a.is_broken(thing)) {
-            return State::Off;
-        }
-        let Some(ask) = self.ask else { return State::On };
-        let end = ask.end_in_use(self.design, thing);
-        if ask.is_broken(thing) {
-            State::Broken
-        } else if end <= ask.minute {
-            State::Off
-        } else if end.is_finite() {
-            State::Later(end)
-        } else {
-            State::On
+        let Some(ask) = self.ask else {
+            let is_off = self.design.is_off(thing) && !self.design.is_planned(thing);
+            return if is_off { State::Off } else { State::On };
+        };
+        match ask.fate(self.design, thing) {
+            Standing::Asked => State::Broken,
+            Standing::Before => State::Off,
+            Standing::Stops(end) if end <= ask.minute => State::Off,
+            Standing::Stops(end) => State::Later(end),
+            Standing::Planned | Standing::GoesOn => State::On,
         }
     }
 
     /// What is to say of something that goes on all the same, in a word or two.
     fn note(&self, thing: usize) -> Option<&'static str> {
-        let ask =
-            self.ask.filter(|a| !a.is_broken(thing) && !a.end_in_use(self.design, thing).is_finite())?;
-        if self.design.is_off(thing) {
-            None
-        } else if ask.is_open(thing) {
+        let ask = self.ask.filter(|a| a.fate(self.design, thing) == Standing::GoesOn)?;
+        if ask.is_open(thing) {
             Some("not known")
         } else if ask.cut.contains(&thing) {
             Some("cut off")

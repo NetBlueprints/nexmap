@@ -223,12 +223,15 @@ impl Tale {
         let is_there = |i: &usize| state.up[*i] && net.rest.up[*i];
         let every = || (0..net.nodes.len()).filter(is_there);
         let is_person = |i: &usize| matches!(net.nodes[*i].kind, Kind::Person(_));
-        let open: Vec<usize> = every().filter(|i| matches!(outcome.fates[*i], Fate::NotKnown(_))).collect();
+        // Whether something goes on that is only planned is no question yet.
+        let in_use = |i: &usize| net.status[*i] != Status::Planned;
+        let open: Vec<usize> =
+            every().filter(in_use).filter(|i| matches!(outcome.fates[*i], Fate::NotKnown(_))).collect();
         // As in the Plan, a way out that is left alone is not cut off.
         let is_way_out = |i: &usize| net.is_way_out(*i);
         let is_unsure =
             |i: &usize| matches!(outcome.cut[*i], Fate::NotKnown(_)) && !open.contains(i) && !is_way_out(i);
-        let perhaps = every().filter(is_unsure).collect();
+        let perhaps = every().filter(in_use).filter(is_unsure).collect();
         let is_lost = |i: &usize| matches!(outcome.cut[*i], Fate::Stops { after, .. } if after <= 0.);
         let (cut_people, lost): (Vec<usize>, Vec<usize>) = every().filter(is_lost).partition(is_person);
         let lost = lost.into_iter().filter(|i| !is_way_out(i));
@@ -356,19 +359,22 @@ pub struct Words {
 /// Puts a tale into words, as far as it has come.
 pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
     let lower = |i: usize| net.nodes.get(i).map_or_else(String::new, |n| named(&n.name));
+    let in_use = |i: &usize| net.status[*i] != Status::Planned;
+    let dark: Vec<usize> = net.dark.iter().copied().filter(in_use).collect();
     let Some(mishap) = tale.mishap else {
         return if tale.waking {
             Words { what: "Everything wakes up again.".into(), then: woken(net, tale) }
-        } else if !net.dark.is_empty() {
+        } else if !dark.is_empty() {
             // The racks say so too, and nobody is to be told here that all is well.
             let name = |i: &usize| net.nodes.get(*i).map_or("", |n| n.name.as_str());
-            let (who, them) = match net.dark.as_slice() {
+            let (who, them) = match dark.as_slice() {
                 [one] => (format!("{} has", name(one)), "it"),
                 more => (format!("{} devices have", more.len()), "them"),
             };
             let off = |want: &dyn Fn(usize, &Node) -> bool| {
                 let all = net.nodes.iter().enumerate();
-                all.filter(|(i, n)| !net.rest.up[*i] && !net.dark.contains(i) && want(*i, n)).count()
+                let all = all.filter(|(i, _)| !net.rest.up[*i] && !dark.contains(i) && in_use(i));
+                all.filter(|(i, n)| want(*i, n)).count()
             };
             let services = off(&|i, _| net.counts_as_service(i));
             let mut then = format!("No outlet is left for {them} in the rack.");

@@ -365,7 +365,14 @@ fn agree(document: &Document, what: &str) {
         };
         let well = said.fine.contains("Everything has the other feed");
         let both = facts.feeds.len() == 2;
-        assert_eq!(well, both && goes == 0 && open.is_empty() && dark.is_empty(), "{what}: {}", said.fine);
+        // Where nothing is on a feed it says that, and not that all of it has the other one.
+        let nothing = both && said.fine.contains("Nothing hangs on it yet");
+        let is_well = both && goes == 0 && open.is_empty() && dark.is_empty();
+        assert_eq!(well || nothing, is_well, "{what}: {}", said.fine);
+        let on = |p: &nexmap_rack::power::RackPower| {
+            p.cords.iter().any(|c| c.plug.is_some() && (c.feed == feed || p.is_switched(c)))
+        };
+        assert!(!nothing || !all.racks.iter().any(|r| on(&r.power)), "{what}: something is on feed {feed}");
         // Either it is said of the feed, or of the one thing that it is.
         let told = tolls.all.iter().any(|t| said.things.contains(&t.thing) && t.how.dark >= goes);
         let told = told || tolls.wide.iter().any(|w| w.name == said.name && w.how.dark == goes);

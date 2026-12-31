@@ -944,6 +944,80 @@ fn what_is_only_planned_is_neither_drawn_as_stopped_nor_brought_back() {
     assert!(seen > 100, "{seen}");
 }
 
+/// Whoever has lost what they use reads only what was there, and a machine that is only planned is
+/// not where a service runs.
+#[test]
+fn nobody_misses_what_is_only_planned() {
+    let mut document = typed("s: switch\na: server\n  Old\n  New\nb: server\n  Third\nd: laptop");
+    let planned = |document: &mut Document, name: &str| {
+        let id = service(document, name);
+        document.services.update(id.as_str(), |s| s.status = Some(Lifecycle::Planned));
+    };
+    let one = |document: &Document, names: &[&str]| {
+        nexmap_model::Need::new(names.iter().map(|n| Target::service(service(document, n))))
+    };
+    let (all, both) = (one(&document, &["New", "Old"]), one(&document, &["Third", "Old"]));
+    sits(&mut document, "Kim", "d", vec![all]);
+    sits(&mut document, "Lee", "d", vec![both]);
+    let missed = |document: &Document, who: &str| {
+        let design = Design::new(document);
+        let ask = Ask::new(&design, &[key(&design, "a")]).unwrap();
+        let person = at(&design, who);
+        let names = ask.missed(&design, person).iter().map(|i| design.things[*i].name.to_string()).collect();
+        (ask.end(person).is_finite(), names)
+    };
+    let names = |all: &[&str]| all.iter().map(|n| (*n).to_owned()).collect::<Vec<String>>();
+    assert_eq!(missed(&document, "Kim"), (true, names(&["New", "Old"])));
+    planned(&mut document, "New");
+    assert_eq!(missed(&document, "Kim"), (true, names(&["Old"])));
+    // The other one that would do goes on, and is only planned.
+    planned(&mut document, "Third");
+    assert_eq!(missed(&document, "Lee"), (true, names(&["Old"])));
+
+    let id = service(&document, "Old");
+    let hosts = ["b", "a"].map(|n| Target::device(device(&document, n)));
+    document.services.update(id.as_str(), |s| s.runs_on = hosts.into());
+    let on = |document: &Document| {
+        let design = Design::new(document);
+        design.things[design.runs_on(at(&design, "Old"))].name.to_string()
+    };
+    assert_eq!(on(&document), "b");
+    let b = device(&document, "b");
+    document.devices.update(b.as_str(), |d| d.status = Some(Lifecycle::Planned));
+    assert_eq!(on(&document), "a");
+}
+
+/// Whether something goes on is no question while it is only planned, in the Plan and in Rooms. Where
+/// all of it is planned it is one again.
+#[test]
+fn what_is_only_planned_is_not_named_among_what_is_not_known() {
+    use nexmap_running::tale::{Mishap, Tale, words};
+    let mut document = typed("s: switch\na: server\n  Web\nn: nas\n  Files");
+    link(&mut document, &[("s", "a"), ("s", "n")]);
+    let web = service(&document, "Web");
+    let lost = Service::new("Lost");
+    let need = nexmap_model::Need::new(vec![Target::service(lost.id.clone())]);
+    document.services.update(web.as_str(), |s| s.needs = vec![need]);
+    document.services.insert(lost);
+    let said = |document: &Document| {
+        let design = Design::new(document);
+        let ask = Ask::new(&design, &[key(&design, "n")]).unwrap();
+        let net = &design.net;
+        let broken = net.of(&device(document, "n")).unwrap();
+        let tale = Tale::happen(net, Mishap::Coffee(broken), 0., &Tale::calm(net));
+        let which = ask.unsaid(&design).iter().flat_map(|u| u.which.clone()).collect::<Vec<_>>();
+        let names: Vec<String> = which.iter().map(|i| design.things[*i].name.to_string()).collect();
+        (names, ask.sentence(&design), words(net, &tale, 1e6).then)
+    };
+    let (names, plan, rooms) = said(&document);
+    assert!(names.contains(&"Web".into()), "{names:?} {plan} / {rooms}");
+    document.services.update(web.as_str(), |s| s.status = Some(Lifecycle::Planned));
+    let (names, plan, rooms) = said(&document);
+    assert!(!names.contains(&"Web".into()) && !plan.contains("Web") && !rooms.contains("Web"));
+    let all = all_of_it(&document, Lifecycle::Planned);
+    assert!(said(&all).0.contains(&"Web".into()), "{:?}", said(&all));
+}
+
 /// Health and Lifelines go by the same devices for what is planned: whether that is all of it, a
 /// part, or none.
 #[test]
