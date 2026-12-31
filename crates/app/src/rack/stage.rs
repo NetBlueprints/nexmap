@@ -781,6 +781,7 @@ impl RackDesigner {
             active: self.active(),
             detail: camera.detail,
             names: self.names,
+            health: true,
             cables: self.cables,
             kinds: self.kinds(),
             selection: self.session.read(cx).selection().clone(),

@@ -12,11 +12,11 @@ Press <kbd>F5</kbd>, or choose **Present** in the menu with three dots. From the
 
 They come in this order:
 
-1. The whole diagram, as you have it: flat, in 3D or as a blueprint.
+1. The whole diagram, as you have it: flat, in 3D or as a blueprint. If nothing on it is joined or grouped yet, it comes last, unless you start from it.
 2. Each of your [views](views-and-colours.md#keep-a-view), in the order you made them.
-3. Each rack.
-4. [What runs](services.md) on the machines, as a sheet, as a plan and then as rooms, if you have written it down.
-5. Each floor of [Whereabouts](whereabouts.md), with what stands there.
+3. Each rack with its cables.
+4. Each floor of [Whereabouts](whereabouts.md), with what stands there.
+5. [What runs](services.md) on the machines, as a sheet, as a plan and then as rooms, if you have written it down.
 
 If the project has a [logo](logo.md), it stands at the bottom right.
 

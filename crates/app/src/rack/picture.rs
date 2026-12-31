@@ -1,6 +1,9 @@
 //! The racks of a design as pictures, for showing rather than changing.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    rc::Rc,
+};
 
 use gpui_kit::{IntoElement, Styled as _, canvas, px};
 use nexmap_model::{Document, Id};
@@ -13,12 +16,14 @@ use super::{
 
 pub struct Racks {
     floor: Rc<Floor>,
+    /// Where the cables run, once a rack is shown.
+    work: OnceCell<Rc<Work>>,
     faces: Rc<RefCell<Faces>>,
 }
 
 impl Racks {
     pub fn new(document: &Document) -> Self {
-        Self { floor: Rc::new(Floor::new(document)), faces: Rc::default() }
+        Self { floor: Rc::new(Floor::new(document)), work: OnceCell::new(), faces: Rc::default() }
     }
 
     /// The racks in the order they stand.
@@ -26,19 +31,28 @@ impl Racks {
         &self.floor.racks
     }
 
-    /// One rack, as large as fits, with the names of its gear beside it.
+    /// One rack with its cables, as large as fits, with the names of its gear beside it.
     pub fn picture(&self, index: usize, side: Side) -> impl IntoElement + use<> {
         let (floor, faces) = (self.floor.clone(), self.faces.clone());
+        let work = self.work.get_or_init(|| Rc::new(Work::new(&floor.document, None, None))).clone();
         canvas(
             |_, _, _| (),
             move |bounds, (), window, cx| {
-                let mut look = Look { side, only: Some(index), names: true, cables: true, ..Look::plain() };
+                // Others are looking on, and a score is for whoever works on it.
+                let mut look = Look {
+                    side,
+                    only: Some(index),
+                    names: true,
+                    health: false,
+                    cables: true,
+                    ..Look::plain()
+                };
                 // The designer leaves room below for its tools. There are none here.
                 let mut room = bounds;
                 room.size.height += px(44.);
-                look.view = paint::fit(&floor, None, &look, room);
+                look.view = paint::fit(&floor, Some(&work), &look, room);
                 look.detail = Detail::Low.for_zoom(look.view.scale * UNIT_MM);
-                paint::paint(&floor, None, &look, &mut faces.borrow_mut(), bounds, window, cx);
+                paint::paint(&floor, Some(&work), &look, &mut faces.borrow_mut(), bounds, window, cx);
             },
         )
         .size_full()

@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 use nexmap_ground::plans;
-use nexmap_model::{Document, Id, Projection, View};
+use nexmap_model::{CanvasObject, Document, Id, Projection, View};
 use nexmap_rack::Side;
 use nexmap_running::plan::Arranged;
 #[cfg(feature = "frames")]
@@ -144,9 +144,18 @@ impl Presentation {
         let mut steps = Vec::new();
         let mut names: Vec<SharedString> = Vec::new();
         let runs = !document.services.is_empty();
-        if drawn || (racks.ids().is_empty() && !runs && document.floor_plans.is_empty()) {
+        let others = !racks.ids().is_empty() || runs || !document.floor_plans.is_empty();
+        // Symbols without a line between them tell nobody anything, so they come after what does,
+        // unless it is the diagram that somebody shows.
+        let is_joined =
+            !document.links.is_empty() || document.objects.iter().any(CanvasObject::is_on_diagram);
+        let last = others && !is_joined && *begin != Begin::Diagram;
+        let diagram = |steps: &mut Vec<Step>, names: &mut Vec<SharedString>| {
             steps.push(Step::Diagram);
             names.push("Whole diagram".into());
+        };
+        if (drawn || !others) && !last {
+            diagram(&mut steps, &mut names);
         }
         for view in document.views.iter() {
             steps.push(Step::View(view.id.clone()));
@@ -187,6 +196,9 @@ impl Presentation {
                 names.push(if name.is_empty() { "As rooms".into() } else { name });
             }
             rooms = Some(shown);
+        }
+        if drawn && last {
+            diagram(&mut steps, &mut names);
         }
         let floors = (!document.floor_plans.is_empty())
             .then(|| cx.new(|cx| Floors::to_show(session.clone(), window, cx)));

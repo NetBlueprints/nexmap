@@ -88,6 +88,8 @@ pub struct Look {
     pub active: Option<usize>,
     pub detail: Detail,
     pub names: bool,
+    /// Its health under the rack, for whoever works on it.
+    pub health: bool,
     pub cables: bool,
     /// Which kinds of cable show, and in what colours.
     pub kinds: Rc<Kinds>,
@@ -1563,7 +1565,7 @@ fn labels(
         let text = text + &notes;
         pen.text(&text, foot + point(px(0.), px(36.)), line);
     }
-    if wide < 48. || report.budget.used == 0 {
+    if !look.health || wide < 48. || report.budget.used == 0 {
         // Those of neighbours would run into each other, and an empty rack has none.
         return;
     }
@@ -2006,6 +2008,7 @@ impl Look {
             active: None,
             detail: Detail::Low,
             names: false,
+            health: true,
             cables: false,
             kinds: Rc::default(),
             selection: HashSet::new(),

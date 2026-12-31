@@ -1453,6 +1453,30 @@ fn a_floor_is_exported_and_presented(cx: &mut TestAppContext) {
     assert_eq!(bench.document(cx), before);
 }
 
+/// Symbols without a line between them say nothing to somebody who sees them on the wall.
+#[gpui_kit::test]
+fn a_diagram_that_joins_nothing_is_shown_last(cx: &mut TestAppContext) {
+    let mut design = samples::office();
+    design.objects = Default::default();
+    let ends: Vec<Id> = design.devices.ids().take(2).cloned().collect();
+    let link = nexmap_model::Link::new(ends[0].clone(), ends[1].clone(), "".into());
+    let (bench, cx) = open(cx, design);
+    let steps = |cx: &mut VisualTestContext| {
+        press(cx, "f5");
+        let shown = bench.shell.read_with(cx, |s, _| s.presentation()).unwrap();
+        let steps = shown.read_with(cx, |p, _| p.steps().to_vec());
+        press(cx, "escape");
+        steps
+    };
+    let last = steps(cx);
+    assert!(last.len() > 1 && last.last() == Some(&Step::Diagram), "{last:?}");
+    let session = bench.shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).session.clone());
+    session.update(cx, |s, cx| s.edit("Join", cx, |d| drop(d.links.insert(link))));
+    settle(cx);
+    let first = steps(cx);
+    assert!(first.len() == last.len() && first[0] == Step::Diagram, "{first:?}");
+}
+
 #[gpui_kit::test]
 fn several_things_are_chosen_with_the_keys_alone(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, samples::office());

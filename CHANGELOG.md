@@ -51,6 +51,12 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **What is in a rack is listed where its rack is**, in the inventory, the documentation and the list of devices. Until now
   it stood under "No location" if only the rack had a place.
 
+### Present
+
+- **Racks are shown with their cables**, and without the score that is for whoever works on them.
+- **A diagram that joins nothing comes last**, after the racks and the floors, unless it is the diagram you show. Until now
+  a presentation could begin with symbols and no line between them.
+
 ### Import
 
 - **Change where devices are in a spreadsheet**: export the list of devices, change its column `place`, and bring it in
