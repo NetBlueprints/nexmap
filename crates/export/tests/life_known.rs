@@ -14,6 +14,8 @@ use nexmap_running::plan::{Ask, Design, Key};
 mod away;
 #[path = "life_views/fast.rs"]
 mod fast;
+#[path = "life_views/feeds.rs"]
+mod feeds;
 #[path = "life_views/late.rs"]
 mod late;
 #[path = "life_views/mixed.rs"]
@@ -268,12 +270,14 @@ fn is_doubtful(p: &Plan, l: &(usize, usize, bool, How)) -> bool {
 
 /// What gear in the rack is fed by where nobody has drawn its cords: the strip of its feed, or
 /// the UPS of that feed where the rack has no strips, or the wall. A strip hangs on the UPS of its
-/// feed. With strips in the rack and none on its own feed, it has no outlet.
+/// feed. With strips in the rack and none on its own feed, it has no outlet. For gear in use what is
+/// planned or out of use is not there: nobody has plugged it in, so it is in what works today.
 fn in_rack(p: &Plan, d: usize, feed: u8) -> Vec<Option<usize>> {
+    let is_there = |o: &Dev| p.devs[d].status != Status::Used || o.status == Status::Used;
     let on = |strip: bool, f: u8| {
         (0..p.devs.len()).find(|i| {
             let o = &p.devs[*i];
-            o.kind == DeviceType::Ups && o.strip == strip && o.rack == Some(f)
+            o.kind == DeviceType::Ups && o.strip == strip && o.rack == Some(f) && is_there(o)
         })
     };
     if p.devs[d].kind == DeviceType::Ups {

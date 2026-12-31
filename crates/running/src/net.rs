@@ -216,6 +216,8 @@ pub struct Net {
     pub leads: Vec<Lead>,
     /// Gear that the racks say has no power now, as it found no outlet.
     pub dark: Vec<usize>,
+    /// Whether a rack has gear that needs power, and nothing that it could come from.
+    pub has_open_racks: bool,
     /// How things are before anything happens. What is dark is off, with all that needs it, and it
     /// is never said to stop: it has.
     pub rest: State,

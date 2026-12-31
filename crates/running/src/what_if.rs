@@ -214,6 +214,24 @@ impl Run {
         }
         None
     }
+
+    /// Of what had several sources only one is named as the cause, and that can be the one that
+    /// was asked about. Another of them may have given out under a load that nobody knows.
+    fn gave_way(&self, net: &Net, node: usize) -> Option<Doubt> {
+        let gave: Vec<usize> = self.tripped.iter().filter(|t| t.1).map(|t| t.0).collect();
+        let mut next = vec![node];
+        let mut seen: HashSet<usize> = HashSet::from([node]);
+        while let Some(at) = next.pop().filter(|_| !gave.is_empty()) {
+            if gave.contains(&at) {
+                return Some(Doubt::Load(at));
+            }
+            // What it runs on, or what gives it power.
+            let lost = self.because[at];
+            let into = net.leads.iter().filter(|l| l.power && l.to == at).map(|l| l.from);
+            next.extend(into.chain(lost).filter(|n| seen.insert(*n)));
+        }
+        None
+    }
 }
 
 /// Lets trouble run its course, also after the batteries are empty. What is not written down is
@@ -256,8 +274,9 @@ pub fn what_if(net: &Net, upset: &Upset) -> Outcome {
         fates.push(if all.iter().all(|run| !end(run).is_finite()) {
             if less.contains(&node) { Fate::Less } else { Fate::GoesOn }
         } else if all.iter().any(|run| !end(run).is_finite()) {
-            let worst = all.iter().filter(|run| end(run).is_finite());
-            let doubt = worst.map(|run| run.doubt(node)).find(Option::is_some).flatten();
+            let worst = || all.iter().filter(|run| end(run).is_finite());
+            let doubt = worst().find_map(|run| run.doubt(node));
+            let doubt = doubt.or_else(|| worst().find_map(|run| run.gave_way(net, node)));
             Fate::NotKnown(doubt.unwrap_or(Doubt::Cable(node)))
         } else {
             let same = all.iter().all(|run| (end(run) - first).abs() < 1e-3);

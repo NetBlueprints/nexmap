@@ -40,11 +40,14 @@ pub struct Wide {
     pub things: Vec<usize>,
     pub how: Carries,
     pub words: String,
+    /// Whether the design leaves open what else stops.
+    pub is_open: bool,
 }
 
 impl Wide {
     pub fn count_words(&self) -> String {
-        self.how.words()
+        // "0 stop" would say that nothing does.
+        if self.is_open && self.how.is_none() { "not known".into() } else { self.how.words() }
     }
 }
 
@@ -67,6 +70,8 @@ pub struct Tolls {
     pub planned: Option<String>,
     /// What all of it takes for granted.
     pub granted: Option<String>,
+    /// Whether the design leaves open what else stops with one thing or another.
+    is_open: bool,
     services: usize,
     devices: usize,
 }
@@ -76,7 +81,7 @@ impl Tolls {
     pub fn new(f: &Facts) -> Self {
         let design = &f.design;
         let gives = |thing: usize| matches!(design.things[thing].is, Is::Power(_) | Is::Strip(_));
-        let known: HashMap<usize, (Carries, Vec<usize>)> = {
+        let known: HashMap<usize, (Carries, Vec<usize>, bool)> = {
             // Also what runs nothing itself and is used by what does, such as a file server.
             let joins = design.net.joins();
             let leans = |thing: usize| {
@@ -92,7 +97,7 @@ impl Tolls {
             let count = |thing: usize, ask: &Ask| {
                 let gone = ask.cut.iter().chain(&ask.offline).chain(&ask.strays);
                 let gone = gone.filter_map(|t| f.at(design.things[*t].key.device()?));
-                (Carries { thing, ..ask.carries(design) }, gone.collect())
+                (Carries { thing, ..ask.carries(design) }, gone.collect(), !ask.open(design).0.is_empty())
             };
             let found = ask_each(design, &things, &crate::progress::stopper(), count);
             crate::progress::check();
@@ -109,12 +114,13 @@ impl Tolls {
                 known.values().map(|w| w.0.services).max().unwrap_or(0),
                 known.values().map(|w| w.0.dark.max(w.0.lost).max(w.1.len())).max().unwrap_or(0),
             ),
+            is_open: known.values().any(|w| w.2),
             ..Self::default()
         };
         let lines: HashSet<usize> = f.ways.iter().flat_map(|w| w.chain.clone()).collect();
         for (i, own) in f.gear.iter().enumerate() {
             let Some(thing) = own.thing.filter(|_| !lines.contains(&i)) else { continue };
-            let (how, mut gone) = known.get(&thing).cloned().unwrap_or_default();
+            let (how, mut gone, _) = known.get(&thing).cloned().unwrap_or_default();
             gone.sort_unstable();
             // What takes one thing with it says little. One of three is much, though.
             let many = how.services > 1 || how.lost.max(gone.len()) > 1 || how.dark > 1;
@@ -149,6 +155,15 @@ impl Tolls {
             (1, 1) => Some("No single device takes more than one service or device with it."),
             _ => None,
         }
+    }
+
+    /// The same as it is told: that nothing is known of is no all-clear.
+    pub fn alone_words(&self) -> Option<String> {
+        let words = self.alone()?;
+        Some(match words.strip_prefix("No ").filter(|_| self.is_open) {
+            Some(rest) => format!("As far as is known, no {rest}"),
+            None => words.into(),
+        })
     }
 
     /// The share of the whole that several things at once take.
@@ -187,8 +202,13 @@ impl Tolls {
         if self.all.len() >= 5 {
             return;
         }
-        let made =
-            |name: String, things: Vec<usize>, how: Carries, words: String| Wide { name, things, how, words };
+        let made = |name: String, things: Vec<usize>, how: Carries, words: String| Wide {
+            name,
+            things,
+            how,
+            words,
+            is_open: false,
+        };
         let lost = |how: &Carries| how.services + how.lost;
         let pairs = f.pairs.iter().map(|p| (p, ask(&p.things)));
         if let Some((pair, how)) =
@@ -232,11 +252,12 @@ impl Tolls {
                     && (t.how.services, t.how.lost) == (how.services, how.lost)
                     && t.how.dark >= feed.dark
             };
-            if self.all.iter().any(said) {
+            if !feed.is_open && self.all.iter().any(said) {
                 continue;
             }
             let words = if lost(&how) == 0 { feed.fine.clone() } else { feed.bad.clone() };
-            self.wide.push(made(feed.name.clone(), feed.things.clone(), how, words));
+            let own = made(feed.name.clone(), feed.things.clone(), how, words);
+            self.wide.push(Wide { is_open: feed.is_open, ..own });
         }
     }
 }

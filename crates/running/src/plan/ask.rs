@@ -589,6 +589,30 @@ impl Ask {
         (!said.is_empty()).then(|| said.join(" "))
     }
 
+    /// The same in few words and by the devices, for what is said of a whole feed: "Whether NAS and 2
+    /// others go on is not known: 2 things about that are not written down."
+    pub fn open_briefly(&self, design: &Design) -> Option<String> {
+        let (stop, _) = self.open(design);
+        let of = |is: fn(&Is) -> bool| -> Vec<(usize, Doubt)> {
+            stop.iter().filter(|u| is(&design.things[u.0].is)).copied().collect()
+        };
+        let kinds: [fn(&Is) -> bool; 3] =
+            [|is| matches!(is, Is::Machine(_)), |is| *is == Is::Service, |_| true];
+        let own = kinds.into_iter().map(of).find(|own| !own.is_empty());
+        let Some(own) = own else { return self.open_words(design) };
+        let first = &design.things[own[0].0].name;
+        let what = match own.len() - 1 {
+            0 => format!("{first} goes on"),
+            1 => format!("{first} and one other go on"),
+            n => format!("{first} and {n} others go on"),
+        };
+        let why = match unsaid(design, own.iter()).as_slice() {
+            [one] => lower_first(&one.words),
+            all => format!("{} things about that are not written down.", all.len()),
+        };
+        Some(format!("Whether {what} is not known: {why}"))
+    }
+
     /// What is not written down and leaves part of the answer open, what the most hangs on first.
     pub fn unsaid(&self, design: &Design) -> Vec<Unsaid> {
         let (stop, cut) = self.open(design);

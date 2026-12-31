@@ -771,7 +771,7 @@ impl Design {
     }
 
     /// The machine that it runs on as things are. What may run on several is drawn on the first of
-    /// them, which can be one that is only planned.
+    /// them, which can be one that is only planned. The thing itself where it is on none of ours.
     pub fn runs_on(&self, thing: usize) -> usize {
         let drawn = self.machine(thing);
         if !self.is_planned(drawn) || self.is_planned(thing) {
@@ -783,7 +783,7 @@ impl Design {
             Root::Outside => self.at(&Key::Internet),
             Root::Unknown | Root::Somewhere => None,
         });
-        now.unwrap_or(drawn)
+        now.unwrap_or(thing)
     }
 
     /// Who needs a thing. Those that need one of several count too.

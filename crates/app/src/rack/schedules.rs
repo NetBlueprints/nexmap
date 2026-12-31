@@ -19,7 +19,7 @@ use nexmap_rack::{
     power::{kilos, kilowatts},
     reconcile::Settle,
     schedules::{
-        CableRow, Scope, bill_of_materials, cable_rows, power_cord_rows, power_source_rows,
+        CableRow, Scope, bill_of_materials, cable_rows, power_cord_rows, power_not_in_use, power_source_rows,
         strip_cords_words, strips_without_cord,
     },
 };
@@ -65,6 +65,8 @@ pub struct Table {
     pub columns: Vec<Column>,
     pub rows: Vec<Line>,
     pub total: Option<String>,
+    /// What to know before reading it, above the list.
+    pub note: Option<String>,
     /// Every line that can be settled by adding something.
     additions: Vec<Settle>,
     /// The kinds of cable there are before one is picked out, with how many of each.
@@ -97,6 +99,7 @@ impl Table {
             area: None,
         };
         let mut total = None;
+        let note = (kind == Schedule::Sources).then(|| power_not_in_use(document, scope)).flatten();
         let mut additions = Vec::new();
         let mut families = BTreeMap::new();
         // Counts every kind, and keeps the one that is asked for.
@@ -347,7 +350,7 @@ impl Table {
             let all: usize = families.iter().map(|(_, n)| n).sum();
             total = Some(format!("{} of {all}", rows.len()));
         }
-        let mut table = Self { kind, columns, rows, total, additions, families };
+        let mut table = Self { kind, columns, rows, total, note, additions, families };
         // One rack's own name on every line says nothing.
         if alone && table.columns.first().is_some_and(|c| c.name == "Rack") {
             table.leave_out(0);
@@ -614,6 +617,11 @@ impl RackDesigner {
                                 .on_click(cx.listener(|this, _, _, cx| this.show_schedule(None, cx))),
                         ),
                 )
+                .children(table.as_ref().and_then(|t| t.note.clone()).map(|note| {
+                    let line = div().flex_none().px_3().py_1().border_b_1().border_color(border);
+                    let line = line.text_xs().text_color(muted).child(note);
+                    line.debug_selector(|| "rack-schedule-note".into())
+                }))
                 .child(div().flex_1().min_h_0().child(body)),
         )
     }

@@ -19,7 +19,7 @@ use nexmap_model::*;
 use nexmap_rack::schedules::Scope;
 use nexmap_running::{
     examples, lasts,
-    net::Net,
+    net::{self, Net},
     plan::{Ask, Design, Key, Weights, advice},
     samples,
     tale::{Mishap, Tale, words},
@@ -373,4 +373,175 @@ fn what_is_planned_is_not_without_power() {
         let new = facts.design.at(&Key::Device("new".into())).unwrap();
         assert_eq!(stops.state(new) == State::Before, has);
     }
+}
+
+/// Numbers that are the same every time.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % sides
+    }
+}
+
+/// How the cords are written down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Cords {
+    Nothing,
+    Plugs,
+    Cables,
+}
+
+/// Up to two strips or UPS units on each feed, with gear on them in the rack and beside it.
+fn some_rack(dice: &mut Dice, cords: Cords, mixed: bool) -> Document {
+    let status = |dice: &mut Dice| match dice.roll(6) {
+        0 | 1 if mixed => Lifecycle::Planned,
+        2 if mixed => Lifecycle::Decommissioned,
+        _ => Lifecycle::Active,
+    };
+    let mut names: Vec<(String, bool, PowerFeed, Lifecycle)> = Vec::new();
+    for feed in [PowerFeed::A, PowerFeed::B] {
+        for n in 0..dice.roll(3) {
+            names.push((format!("strip {feed:?} {n}"), true, feed.clone(), status(dice)));
+        }
+    }
+    let sources = names.len();
+    for n in 0..1 + dice.roll(5) {
+        let feed = [PowerFeed::A, PowerFeed::B, PowerFeed::Both][dice.roll(3) as usize].clone();
+        names.push((format!("gear {n}"), false, feed, status(dice)));
+    }
+    let gear: Vec<_> = names.iter().map(|(n, s, f, l)| (n.as_str(), *s, f.clone(), l.clone())).collect();
+    let mut document = in_a_rack(&gear);
+    for (n, (name, ..)) in names.iter().enumerate() {
+        let rated = [None, Some(60.), Some(120.), Some(1000.)][dice.roll(4) as usize];
+        let (is_battery, is_outside) = (dice.roll(3) == 0, dice.roll(5) == 0);
+        let is_unsaid = dice.roll(6) == 0;
+        document.devices.update(name.as_str(), |d| {
+            if n >= sources {
+                d.rack_id = d.rack_id.take().filter(|_| !is_outside);
+                d.watts = d.watts.filter(|_| !is_unsaid);
+            } else if is_battery {
+                (d.look, d.rated_watts) = (Some("rack".into()), rated);
+            } else {
+                (d.rated_amps, d.rated_volts) = (rated.map(|w| w / 10.), rated.map(|_| 10.));
+            }
+        });
+        if cords == Cords::Nothing || sources == 0 {
+            continue;
+        }
+        let most = if n < sources { dice.roll(2) } else { dice.roll(3) };
+        for cord in 0..most {
+            let into = dice.roll(sources as u64) as usize;
+            if n < sources && into >= n {
+                continue;
+            }
+            let (own, strip) = (Id::from(name.as_str()), Id::from(names[into].0.as_str()));
+            if cords == Cords::Plugs {
+                document.plugs.insert(Plug::new(own, Some(strip)));
+                continue;
+            }
+            let mut port = |id: &Id, name: String, kind: &str, part: Option<Id>| {
+                let kind = Some(kind.into());
+                let port = Interface { kind, part_id: part, ..Interface::new(name) };
+                let end = PortRef { device_id: id.clone(), iface_id: port.id.clone() };
+                document.devices.update(id.as_str(), |d| d.interfaces.push(port.clone()));
+                end
+            };
+            let part = DevicePart::new(PartKind::Supply);
+            let from = port(&own, format!("PSU {cord}"), "C14 inlet", Some(part.id.clone()));
+            let to = port(&strip, format!("Outlet {name} {cord}"), "C13 outlet", None);
+            document.devices.update(own.as_str(), |d| d.parts.push(part.clone()));
+            document.rack_cables.insert(RackCable::new(from, to, "#000000"));
+        }
+    }
+    document
+}
+
+/// For each feed the Sheet says what the Plan says when all that is on that feed in the wall fails:
+/// whatever the cords, and whatever is in use, planned or out of use.
+#[test]
+fn the_sheet_says_of_every_feed_what_the_plan_says() {
+    let mut dice = Dice(0x2545_f491_4f6c_dd1d);
+    let (mut calm, mut lost, mut open) = (0, 0, 0);
+    for round in 0..3000 {
+        let cords = [Cords::Nothing, Cords::Plugs, Cords::Cables][round % 3];
+        let document = some_rack(&mut dice, cords, round % 4 > 0);
+        let (facts, design) = (Facts::read(&document), Design::new(&document));
+        for (feed, own) in [("Feed A", PowerFeed::A), ("Feed B", PowerFeed::B)] {
+            let net = &design.net;
+            let is_other = |from: usize| {
+                let device = net.nodes[from].device.as_ref().and_then(|id| document.devices.get(id.as_str()));
+                device.is_some_and(|d| d.power_feed != Some(own.clone()))
+                    && net.status[from] == net::Status::InUse
+            };
+            let is_source = |d: &&Device| {
+                let node = net.of(&d.id).unwrap();
+                d.device_type == DeviceType::Ups
+                    && d.power_feed == Some(own.clone())
+                    && net.status[node] == net::Status::InUse
+                    && !design.is_off(design.thing_of(node).unwrap())
+                    && !net.leads.iter().any(|l| l.power && l.to == node && is_other(l.from))
+            };
+            let sources: Vec<Key> =
+                document.devices.iter().filter(is_source).map(|d| Key::Device(d.id.clone())).collect();
+            let told = facts.feeds.iter().find(|f| f.name == feed);
+            assert_eq!(told.is_none(), sources.is_empty(), "{feed} {cords:?}");
+            let Some(told) = told else { continue };
+            let ask = Ask::new(&design, &sources).unwrap();
+            let stops: Vec<&str> = document
+                .devices
+                .iter()
+                .filter(|d| d.device_type != DeviceType::Ups)
+                .filter(|d| {
+                    let thing = design.at(&Key::Device(d.id.clone())).unwrap();
+                    !design.is_planned(thing) && !design.is_off(thing) && ask.end(thing).is_finite()
+                })
+                .map(|d| d.name.as_str())
+                .collect();
+            if told.fine.contains("Everything has the other feed") {
+                calm += 1;
+                assert!(stops.is_empty(), "{feed} {cords:?}: {} but {stops:?} stop", told.fine);
+            }
+            lost += usize::from(!stops.is_empty());
+            // The all-clear is only where the Plan leaves nothing open, and else both are said.
+            let is_open = !ask.open(&design).0.is_empty();
+            open += usize::from(is_open);
+            assert_eq!(told.fine.contains("not known"), is_open, "{feed} {cords:?}: {}", told.fine);
+            assert_eq!(told.bad.contains("not known"), is_open, "{feed} {cords:?}: {}", told.bad);
+            assert_eq!(told.dark, stops.len(), "{feed} {cords:?}: {} but {stops:?} stop", told.fine);
+        }
+    }
+    assert!(calm > 100 && lost > 100 && open > 40, "{calm} {lost} {open}");
+}
+
+/// Two strips, of which B carries 120 W, and gear on both that nobody has written the watts of: the
+/// foot of the Sheet says that it is not known, whole, and no line there says that nothing stops.
+#[test]
+fn the_foot_says_what_is_not_known_and_why() {
+    let gear = [
+        ("Strip A", true, PowerFeed::A, Lifecycle::Active),
+        ("Strip B", true, PowerFeed::B, Lifecycle::Active),
+        ("NAS", false, PowerFeed::Both, Lifecycle::Active),
+    ];
+    let mut document = in_a_rack(&gear);
+    document.devices.update("Strip B", |d| (d.rated_amps, d.rated_volts) = (Some(1.), Some(120.)));
+    let feed = |document: &Document| {
+        let facts = Facts::read(document);
+        let tolls = nexmap_export::onesheet::Tolls::new(&facts);
+        let own = tolls.wide.iter().find(|w| w.name == "Feed A").unwrap().clone();
+        (own.count_words(), own.words, tolls.alone_words().unwrap())
+    };
+    document.devices.update("NAS", |d| d.watts = Some(50.));
+    let known = feed(&document);
+    assert_eq!(known.1, "Nothing stops. Everything has the other feed.");
+    assert_eq!((known.0.as_str(), known.2.starts_with("No single device")), ("0 stop", true));
+    document.devices.update("NAS", |d| d.watts = None);
+    let open = feed(&document);
+    let why = "what hangs on Strip B has no watts written down, and may be too much for it.";
+    assert_eq!(open.1, format!("Whether NAS goes on is not known: {why}"));
+    assert_eq!(open.0, "not known");
+    assert!(open.2.starts_with("As far as is known, no single device"), "{}", open.2);
 }

@@ -696,7 +696,7 @@ fn in_cables(p: &Plan) -> Document {
 }
 
 /// Where the Sheet says other things of a feed than the Plan does for all that gives it.
-fn feeds_apart(doc: &Document) -> Found {
+pub fn feeds_apart(doc: &Document) -> Found {
     let (design, facts) = (Design::new(doc), Facts::read(doc));
     let mut out = Found::new();
     let tolls = Tolls::new(&facts);
@@ -946,7 +946,6 @@ fn nobody_misses_what_is_only_planned() {
 
 /// Nobody has drawn a cord. The plan of the racks puts the strip of feed B on the planned UPS.
 #[test]
-#[ignore = "fails: the Sheet says that everything has the other feed, the Plan that the NAS stops"]
 fn a_planned_ups_on_the_other_feed() {
     let nas = gear(DeviceType::Nas, Some(2), USED);
     let p = only(vec![strip(0, USED), ups(1, PLANNED), strip(1, USED), nas]);
@@ -955,7 +954,6 @@ fn a_planned_ups_on_the_other_feed() {
 
 /// Nobody has drawn a cord. The plan of the racks puts the NAS on the strip that is only planned.
 #[test]
-#[ignore = "fails: by the Plan the NAS is off already, by the Sheet it goes dark with feed A"]
 fn a_second_strip_that_is_planned_turns_nothing_off() {
     let nas = gear(DeviceType::Nas, Some(2), USED);
     let p = only(vec![strip(0, USED), strip(0, PLANNED), nas]);
@@ -967,7 +965,6 @@ fn a_second_strip_that_is_planned_turns_nothing_off() {
 
 /// All in use, and the NAS written down as plugged into the strip of feed A alone.
 #[test]
-#[ignore = "fails: the racks do not read what is written down as plugged in, the Plan does"]
 fn plugged_into_one_strip_has_no_other_feed() {
     let nas = gear(DeviceType::Nas, Some(2), USED);
     let p = Plan { plugs: vec![cord(2, 0)], ..only(vec![strip(0, USED), strip(1, USED), nas]) };
@@ -975,7 +972,6 @@ fn plugged_into_one_strip_has_no_other_feed() {
 }
 
 #[test]
-#[ignore = "fails: gear outside the racks is not counted: \"Nothing hangs on it yet.\""]
 fn gear_outside_the_rack_hangs_on_its_strip() {
     let server = gear(DeviceType::Server, None, USED);
     let p = Plan { plugs: vec![cord(1, 0)], ..only(vec![strip(0, USED), server]) };
@@ -1001,7 +997,6 @@ fn a_service_and_what_is_on_it_run_on_what_is_in_use() {
 
 /// It can run on the planned server or out on the internet, so now it is out there.
 #[test]
-#[ignore = "fails: it is said to be on the planned server"]
 fn a_service_out_there_is_not_on_a_planned_server() {
     let now = [places_now(To::Net, 1), places_now(To::Net, 0)];
     assert!(!now.concat().contains(&"d0".to_owned()), "with a line and without: {now:?}");

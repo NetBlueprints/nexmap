@@ -69,6 +69,14 @@ These were wrong, and are right now:
 - **The Sheet could say "Nothing stops. Everything has the other feed." when the strip on the other feed was only planned**,
   or out of use. It was wrong: what hung on the first feed would have stopped. Now such a strip is no other feed, and
   what is plugged into it is not said to have power.
+- **The Sheet's sentence about a feed** left out gear outside the racks, devices that have their
+  power from a switch, and what is written down as plugged into one strip only. Now it is the Plan's own answer to the
+  failure of all that gives this feed. In the sample office, 10 devices go dark with feed A, not 7, as a camera, a phone
+  and an access point have their power from a switch there. Where a strip may get too
+  much to carry and nobody has written down the watts, it says that this is not known, where it said that nothing stops.
+- **Cords that nobody has drawn yet** could be taken to be in a strip that is only planned, although one in use stood
+  beside it, and a planned server could take the last outlet from one that runs. Now what is in use comes first, and only goes into what is in use.
+- **The order after a power cut** could say of a service that it is on a server that is only planned, in its column "On".
 - **A service whose needs have no machine yet** was said to go on, whatever failed. Now it says that this is not known.
 - **A UPS without a size** got one that NexMap had guessed, and showed minutes that nobody had measured. Now it says that the
   time is not known. If one battery is known and another is not, it names both.
@@ -93,7 +101,7 @@ These were wrong, and are right now:
   can change. None of the ready-made ones does.
 - **Two sites with a VPN between them**: when the line of one fails, NexMap still takes it that the VPN works, and now
   it says so, and that a VPN needs the internet line at both ends.
-- **The order after a power cut** did not say that some services need each other all round if one of them had gone on.
+- **The order after a power cut** also did not say that some services need each other all round if one of them had gone on.
 
 And this is new:
 

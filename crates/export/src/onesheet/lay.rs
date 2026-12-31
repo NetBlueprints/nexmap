@@ -101,6 +101,8 @@ struct Foot {
     count: String,
     share: f64,
     words: String,
+    /// Over how many lines the words go at most.
+    lines: usize,
     what: What,
 }
 
@@ -849,6 +851,7 @@ impl<'a> Lay<'a> {
             count: toll.count_words(),
             share: toll.share(tolls),
             words: toll.words.clone(),
+            lines: 2,
             what: What::Thing(toll.thing),
         });
         let mut shown: Vec<Foot> = single.collect();
@@ -859,6 +862,8 @@ impl<'a> Lay<'a> {
                 count: wide.count_words(),
                 share: tolls.share_of(wide),
                 words: wide.words.clone(),
+                // Why something is not known is at the end, and goes on it.
+                lines: if wide.is_open { 8 } else { 2 },
                 what,
             });
         }
@@ -873,8 +878,8 @@ impl<'a> Lay<'a> {
             beside_it(&mut b, tolls);
             return b;
         }
-        if let Some(words) = tolls.alone() {
-            b.text(used + 10., 9., words, w - used - 10., BODY, None);
+        if let Some(words) = tolls.alone_words() {
+            b.text(used + 10., 9., &words, w - used - 10., BODY, None);
         }
         if let Some(why) = &tolls.missing
             && !tolls.all.is_empty()
@@ -886,6 +891,7 @@ impl<'a> Lay<'a> {
         }
         const APART: f64 = 14.;
         let cw = ((w + APART) / shown.len() as f64 - APART).min(420.);
+        let mut more = 0f64;
         for (n, foot) in shown.into_iter().enumerate() {
             let x = n as f64 * (cw + APART);
             let taken = CODE.width(&foot.count) + 8.;
@@ -895,11 +901,13 @@ impl<'a> Lay<'a> {
             if foot.share > 0. {
                 b.fill(rect(x, 31., (cw * foot.share).max(3.), 3.), 1.5, Tone::Bad, None);
             }
-            b.lines((x, 46.), &foot.words, cw, 2, QUIET, None);
+            let h = b.lines((x, 46.), &foot.words, cw, foot.lines, QUIET, None);
+            let own = (h - 2. * QUIET.step()).max(0.);
+            more = more.max(own);
             let words = format!("If {} stops: {}. {}", foot.name, foot.count, foot.words);
-            b.spots.push(Spot { at: rect(x, 14., cw, 46.), what: foot.what, asks: true, words });
+            b.spots.push(Spot { at: rect(x, 14., cw, 46. + own), what: foot.what, asks: true, words });
         }
-        b.h = 60.;
+        b.h = 60. + more;
         beside_it(&mut b, tolls);
         b
     }

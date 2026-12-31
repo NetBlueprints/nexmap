@@ -16,7 +16,11 @@ A rack that has no power strip yet gives no answer. The line then says how many 
 
 The test counts strips, UPS units and gear that are planned or out of use as if they were in use. Where there are some, it says how many right beside the answer, such as **1 planned device counts here as if it were in use.** [Lifelines](what-stops.md) leaves them out, so it can say that something stops where this test says that it stays on.
 
+The test does not follow one thing with a [transfer switch](#a-transfer-switch). When the switch goes over to a strip that then has too much to carry, the line says that this strip trips, but still counts the gear in the switch as up. That gear loses its power too. Lifelines follows it, so look there if a strip under a transfer switch trips.
+
 The score, the loads, the watts and the weight of a rack count planned gear on purpose, because they are for planning: they show whether the rack can take it.
+
+The list of [power strips](#lists) and the install packet say the same sentence above the loads. The CSV file has no place for it: its column `load_if_other_feed_fails` counts planned gear and gear out of use as if it were in use.
 
 ## Say which feed gear is on
 
