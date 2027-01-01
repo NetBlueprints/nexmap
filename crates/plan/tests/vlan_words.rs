@@ -23,3 +23,18 @@ fn names_and_addresses_beside_a_number_stay() {
         assert!(now == wanted || is_named && now == text, "{text:?}: {now:?}");
     }
 }
+
+#[test]
+#[ignore = "A slot, speed or circuit number beside a VLAN changes with it"]
+fn a_port_name_is_not_a_list_of_vlans() {
+    for suffix in [" to Gi1/1/20", ", rack 2/20", ", 20 Mbps", ", circuit ID 20"] {
+        let mut d = Document::new("Site");
+        let layer = d.layers.at(0).unwrap().id.clone();
+        let text = format!("20{suffix}");
+        d.links.insert(Link { vlan: Some(text.clone()), ..Link::new("a".into(), "b".into(), layer) });
+        let named = still_on(&d, 20).unclear == 1;
+        take_along(&mut d, 20, 30);
+        let now = d.links.at(0).unwrap().vlan.as_deref().unwrap();
+        assert!(now == format!("30{suffix}") || named && now == text, "{text} became {now}");
+    }
+}

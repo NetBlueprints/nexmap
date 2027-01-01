@@ -81,3 +81,13 @@ fn a_link_on_another_port_than_its_cable_is_named_on_paper() {
     );
     assert!(lines[2].ends_with(','), "{text}");
 }
+
+#[test]
+#[ignore = "A link with only the switch port assigned is called agreed even on the wrong port"]
+fn one_named_port_still_has_to_match_the_cable() {
+    let mut doc = office();
+    doc.links.update("l0", |l| l.target_iface_id = None);
+    doc.rack_cables.update("c0", |c| c.a_end.iface_id = "sw-5".into());
+    let text = String::from_utf8(csv::links(&doc, &Scope::Whole).bytes).unwrap();
+    assert!(text.contains("cable_in_the_racks") && text.contains("sw Gi5"), "{text}");
+}

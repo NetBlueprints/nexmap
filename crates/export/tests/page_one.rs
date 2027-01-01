@@ -378,3 +378,112 @@ fn the_order_after_a_power_cut_names_the_services_that_it_leaves_out() {
     let intro = words(&doc);
     assert!(intro.contains("as it is not known whether they stop: Shop and Wiki."), "{intro}");
 }
+
+fn just_switches() -> Document {
+    let mut doc = Document::new("Office");
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    for id in ["East", "West"] {
+        doc.devices.insert(Device {
+            id: id.into(),
+            name: id.into(),
+            ..Device::new(DeviceType::Switch, 0., 0., layer.clone())
+        });
+    }
+    doc.links.insert(Link::new("East".into(), "West".into(), layer));
+    doc.services.insert(Service { runs_on_named: Some("missing".into()), ..Service::new("Files") });
+    doc
+}
+
+#[test]
+#[ignore = "With only switches the service without a place is missed and Health gives 100"]
+fn an_unplaced_service_is_open_before_the_first_server_is_drawn() {
+    let all = outline(&just_switches(), "2027-01-01").sections;
+    let health = section(&all, "Health and risks").unwrap();
+    assert!(!health.figures.iter().any(|(n, _)| n == "100 / 100"), "{:?}", health.figures);
+    assert!(health.bullets.join(" ").contains("Files"));
+}
+
+#[test]
+#[ignore = "A power cut that stops only switches leaves an unplaced service out without a word"]
+fn the_start_order_says_what_has_no_place_even_before_a_server_is_drawn() {
+    let all = outline(&just_switches(), "2027-01-01").sections;
+    let list = section(&all, "After a power cut").unwrap();
+    assert!(list.intro.contains("Files"), "{}", list.intro);
+}
+
+#[test]
+#[ignore = "As soon as a failure is known, page one drops what is not known"]
+fn page_one_does_not_forget_an_open_service_beside_a_known_risk() {
+    let mut doc = just_switches();
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    for id in ["One", "Two"] {
+        doc.devices.insert(Device {
+            id: id.into(),
+            name: id.into(),
+            ..Device::new(DeviceType::Server, 0., 0., layer.clone())
+        });
+        doc.links.insert(Link::new("East".into(), id.into(), layer.clone()));
+    }
+    let all = outline(&doc, "2027-01-01").sections;
+    let words = section(&all, "Summary").unwrap().paragraphs.join(" ");
+    assert!(section(&all, "Health and risks").unwrap().bullets.join(" ").contains("Files"));
+    assert!(words.contains("not known"), "{words}");
+}
+
+#[test]
+#[ignore = "The planned device at the supply end of a plug is left out of the count of planned devices"]
+fn a_planned_ups_in_the_list_is_said_to_be_planned() {
+    let mut doc = Document::new("Office");
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    for (id, kind) in [("Backup", DeviceType::Ups), ("One", DeviceType::Server), ("Two", DeviceType::Server)]
+    {
+        let planned = id == "Backup";
+        doc.devices.insert(Device {
+            id: id.into(),
+            name: id.into(),
+            status: planned.then_some(Lifecycle::Planned),
+            ..Device::new(kind, 0., 0., layer.clone())
+        });
+        if !planned {
+            doc.plugs.insert(Plug::new(id.into(), Some("Backup".into())));
+        }
+    }
+    let all = outline(&doc, "2027-01-01").sections;
+    let health = section(&all, "Health and risks").unwrap();
+    assert!(health.table.as_ref().unwrap().rows.iter().any(|r| r[0] == "Backup" && r.last().unwrap() == "2"));
+    assert!(health.bullets.join(" ").contains("planned"), "{:?}", health.bullets);
+}
+
+#[test]
+#[ignore = "An entirely planned design counts as in use but its open wall sockets do not"]
+fn the_open_end_of_a_planned_network_is_open_too() {
+    let mut doc = Document::new("Office");
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    let end = |id: &str| PortRef { device_id: id.into(), iface_id: format!("{id}-1").into() };
+    for (id, kind) in [
+        ("East", DeviceType::Switch),
+        ("West", DeviceType::Switch),
+        ("Desk", DeviceType::from("wall-outlet")),
+    ] {
+        let port = Interface { id: end(id).iface_id, kind: Some("RJ45".into()), ..Interface::new("1") };
+        doc.devices.insert(Device {
+            id: id.into(),
+            name: id.into(),
+            interfaces: vec![port],
+            status: Some(Lifecycle::Planned),
+            ..Device::new(kind, 0., 0., layer.clone())
+        });
+    }
+    doc.links.insert(Link::new("East".into(), "West".into(), layer));
+    doc.rack_cables.insert(RackCable::new(end("East"), end("Desk"), "#000"));
+    let words = |doc: &Document| {
+        let all = outline(doc, "2027-01-01").sections;
+        section(&all, "Health and risks").unwrap().bullets.join(" ")
+    };
+    let planned = words(&doc);
+    for id in ["East", "West", "Desk"] {
+        doc.devices.update(id, |d| d.status = None);
+    }
+    assert!(words(&doc).contains("wall socket"));
+    assert!(planned.contains("wall socket"), "{planned}");
+}

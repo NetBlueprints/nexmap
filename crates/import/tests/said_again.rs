@@ -64,3 +64,58 @@ fn a_list_that_says_active_is_taken_at_its_word() {
     assert!(document.devices.iter().all(|d| d.device_type == DeviceType::Switch));
     assert_eq!(all, [Some(Lifecycle::Active), Some(Lifecycle::Planned), None]);
 }
+
+#[test]
+#[ignore = "An unread Start again column splits the two changes derived from Priority"]
+fn an_unread_column_cannot_separate_a_priority_from_its_step() {
+    let mut doc = Document::new("Site");
+    let mut first = read_text(&table(&["1", "2", "3"]), &doc).unwrap();
+    answer(&mut first, &doc, &Meant::LowFirst);
+    first.apply(&mut doc);
+    let text = "Service\tRuns on\tPriority\tStart again\n\
+              Service 0\tsrv-01\t3\ttbd\n\
+              Service 1\tsrv-01\t2\ttbd\n\
+              Service 2\tsrv-01\t1\ttbd\n";
+    let mut again = read_text(text, &doc).unwrap();
+    assert!(said(&again).contains("left out"));
+    // Take just the first change. Whichever it is, both fields must agree.
+    for (i, c) in again.changes.iter_mut().enumerate() {
+        c.on = i == 0;
+    }
+    again.apply(&mut doc);
+    let first = doc.services.at(0).unwrap();
+    assert_eq!(
+        (first.priority.as_deref(), first.start_order.as_ref()),
+        (Some("3"), Some(&StartOrder::Later))
+    );
+}
+
+#[test]
+#[ignore = "When every priority becomes the same number it can still keep three different steps"]
+fn a_repeated_table_with_one_level_does_not_leave_the_old_order_unexplained() {
+    let mut doc = Document::new("Site");
+    let mut first = read_text(&table(&["1", "2", "3"]), &doc).unwrap();
+    answer(&mut first, &doc, &Meant::LowFirst);
+    first.apply(&mut doc);
+    let mut again = read_text(&table(&["3", "3", "3"]), &doc).unwrap();
+    again.changes.iter_mut().for_each(|c| c.on = true);
+    again.apply(&mut doc);
+    let first = doc.services.at(0).unwrap();
+    let conflict =
+        doc.services.iter().any(|s| s.priority == first.priority && s.start_order != first.start_order);
+    assert!(!conflict || said(&again).contains("stays as it is"), "{}", said(&again));
+}
+
+#[test]
+#[ignore = "An explicit Active on a second import is called identical to Not set"]
+fn not_set_and_active_are_different_in_a_returning_table() {
+    let mut doc = Document::new("Site");
+    let table = "Service\tRuns on\tStatus\nFiles\tsrv\t\nMail\tsrv\tActive\n";
+    read_text(table, &doc).unwrap().apply(&mut doc);
+    let again = read_text(&table.replace("srv\t\n", "srv\tActive\n"), &doc).unwrap();
+    assert!(
+        !said(&again).contains("2 services are in your design already, just as the table says"),
+        "{}",
+        said(&again)
+    );
+}
