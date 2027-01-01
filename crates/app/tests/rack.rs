@@ -1854,7 +1854,7 @@ fn what_is_marked_as_there_is_not_to_order(cx: &mut TestAppContext) {
     assert!(line("server").contains(", 1, 1, , , 0, "), "{lines:?}");
     assert!(line("switch").contains(", 1, 0, , , 1, "), "{lines:?}");
     let said = view.read_with(cx, |v, _| v.list_says()).join(" ");
-    assert!(said.contains("1 piece") && said.contains("no status"), "{said}");
+    assert!(said.contains("3 pieces") && said.contains("no status"), "{said}");
 }
 
 #[gpui_kit::test]

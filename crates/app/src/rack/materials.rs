@@ -147,9 +147,11 @@ fn total(list: &Buying, whole: bool) -> String {
         _ if !whole => String::new(),
         n => format!("{n} of {} lines to order · ", list.lines.len()),
     };
+    let racks: usize = list.lines.iter().filter(|l| l.key.sort == Sort::Rack).map(|l| l.pieces).sum();
     format!(
-        "{order}{} items{}{}{}{price}",
+        "{order}{} items{}{}{}{}{price}",
         list.quantity,
+        said(racks > 0, if racks == 1 { "1 rack".into() } else { format!("{racks} racks") }),
         // First what is not in it, as a narrow window cuts the rest off.
         said(list.elsewhere > 0, format!("{} more outside it", list.elsewhere)),
         said(list.watts > 0., kilowatts(list.watts)),

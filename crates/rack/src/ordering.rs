@@ -3,11 +3,12 @@
 
 use std::sync::LazyLock;
 
-use nexmap_model::{Device, DeviceType, Id};
+use nexmap_model::{Device, DeviceType, Id, Rack};
 
 use crate::{
     catalogue::{GEAR, Gear},
     gear::{has_slot, is_cable_manager, is_power_port, kind_label, plural, span_of},
+    mounting,
     placement::{Fixing, Slot},
 };
 
@@ -52,6 +53,17 @@ fn in_library(device: &Device) -> Option<&'static Gear> {
     }
     let mut deep = std::iter::once(first).chain(rest).filter(|gear| gear.depth_mm == device.depth_mm);
     deep.next().filter(|_| deep.next().is_none())
+}
+
+/// "12U wall cabinet, 400 mm deep"
+pub fn rack_name(rack: &Rack) -> String {
+    let mut kind = mounting::describe(rack).to_owned();
+    if let Some(first) = kind.get_mut(..1) {
+        first.make_ascii_lowercase();
+    }
+    let depth = rack.depth_mm.filter(|d| d.is_finite() && *d > 0.);
+    let deep = depth.map_or(String::new(), |d| format!(", {} deep", mounting::millimetres(d)));
+    format!("{}U {kind}{deep}", rack.ru_height)
 }
 
 /// "Switch", "Cable manager", or what somebody called it where its kind says nothing.

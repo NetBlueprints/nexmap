@@ -37,7 +37,7 @@ A project from elsewhere may have prices for its gear. **Materials** adds them u
 
 ### What to order
 
-**Materials**, and **Parts list** in the export window, have one line for each make and model, each kind of [module](rack-cabling.md#something-in-between), and each kind and length of cable.
+**Materials**, and **Parts list** in the export window, have one line for each make and model, each kind of [module](rack-cabling.md#something-in-between), and each kind and length of cable. A rack or a cabinet has a line too, such as **12U wall cabinet**, without its rails and screws: nobody has said which ones you use. Add a line for them if you need to order some.
 
 - Gear without a model has its name from the library, such as **Cable manager (1U)** or **48-port PoE switch, 4 uplinks**. Where you changed its ports, the list says what is known: **Switch, 12 ports, 1U**.
 - **Planned, not drawn yet** marks power cords that your gear needs and nobody has drawn. Once you draw one, it is in the line of the cords that are there, and never in both. They are counted in racks with a power strip or a UPS that feeds a rack. **Plug and length not known** stands where no outlet is free or a feed has no strip.
@@ -46,7 +46,7 @@ A project from elsewhere may have prices for its gear. **Materials** adds them u
 - **Cable in the wall** is a run from a patch panel or a rack to a wall outlet, or from a panel to gear outside the racks. It is one line for each kind, with the length of all runs together. A run without a length is said beside it.
 - **Estimate lengths** is above the list while cables in the racks have none. It fills them in from where the gear sits.
 - The internet provider, and what runs in a cloud or on a machine, is no part and is not listed.
-- Racks, screws, cage nuts, jacks and boxes of cable are not in the list. [Add a line](#stock-spares-and-lines-of-your-own) for what you need of them.
+- Rails, screws, cage nuts, jacks and boxes of cable are not in the list. [Add a line](#stock-spares-and-lines-of-your-own) for what you need of them.
 - A link on the diagram without a cable has no kind and no length. The list does not count it, and says how many there are.
 
 A list of one rack or room says how many things of your project stand outside it, such as access points and outlets. **Include everything** in the export window takes them all, and a project without racks has a parts list too.

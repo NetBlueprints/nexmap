@@ -10,7 +10,7 @@ use nexmap_engine::{
     LengthUnit,
     fit::{self, cable::Family},
 };
-use nexmap_model::{Device, DeviceType, Document, Id, Lifecycle, PortRef, Purchase};
+use nexmap_model::{Device, DeviceType, Document, Id, Lifecycle, PortRef, Purchase, Rack};
 
 use crate::{
     Fleet,
@@ -26,6 +26,8 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Sort {
     Gear,
+    /// A rack or a cabinet, without what is in it.
+    Rack,
     Module,
     Cable,
     /// Cable that is pulled into a building. It is bought by its length, and not in pieces.
@@ -49,6 +51,7 @@ pub struct Key {
     pub colour: String,
 }
 
+const RACK: &str = "Rack";
 const MODULE: &str = "Module";
 const CABLE: &str = "Cable";
 const WALL: &str = "Cable in the wall";
@@ -65,6 +68,7 @@ impl Key {
 
     fn of(own: &Purchase) -> Self {
         let sort = match own.kind.as_deref() {
+            Some(RACK) => Sort::Rack,
             Some(MODULE) => Sort::Module,
             Some(CABLE) => Sort::Cable,
             Some(WALL) => Sort::Wall,
@@ -101,6 +105,7 @@ fn hundredths(feet: f64) -> Option<u64> {
 /// Which piece of the design it is, for finding it again in another version.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Which {
+    Rack(Id),
     Device(Id),
     Module(PortRef),
     /// The one large plug of a breakout cable, whose legs are cables of their own in a design.
@@ -116,6 +121,7 @@ struct Piece<'a> {
     /// The devices it is in or hangs on. A list of one rack has it when it has one of them.
     on: Vec<&'a Device>,
     device: Option<&'a Device>,
+    rack: Option<&'a Rack>,
     /// The feet of a run in the wall.
     feet: f64,
     /// A cord that the plan counts on and nobody has drawn.
@@ -159,11 +165,23 @@ fn pieces<'a>(document: &'a Document, unit: LengthUnit) -> Vec<Piece<'a>> {
         is_to_come: on.iter().any(|d| is_to_come(d)),
         on,
         device: None,
+        rack: None,
         feet: 0.,
         is_planned: false,
         there: false,
         is_reused: false,
     };
+    // A rack has no status of its own, so it goes by what is in it, and an empty one by the design.
+    let all_to_come = |gear: &[&Device]| !gear.is_empty() && gear.iter().all(|d| is_to_come(d));
+    let whole: Vec<&Device> = document.devices.iter().collect();
+    for rack in document.racks.iter() {
+        let gear: Vec<&Device> =
+            whole.iter().filter(|d| d.rack_id.as_ref() == Some(&rack.id)).copied().collect();
+        let to_come = all_to_come(if gear.is_empty() { &whole } else { &gear });
+        let key = Key::new(Sort::Rack, RACK, &ordering::rack_name(rack));
+        let piece = one(key, Which::Rack(rack.id.clone()), Vec::new());
+        out.push(Piece { rack: Some(rack), is_marked: !to_come, is_to_come: to_come, ..piece });
+    }
     for device in document.devices.iter() {
         if ordering::is_a_part(device) {
             let text = |t: &Option<String>| t.as_deref().unwrap_or_default().trim().to_owned();
@@ -412,6 +430,9 @@ impl Line {
         if self.is_gone {
             out.push("no longer in the design".to_owned());
         }
+        if self.key.sort == Sort::Rack && !self.is_gone {
+            out.push("rails and screws are not counted".to_owned());
+        }
         if self.is_by_length() && self.pieces > 0 {
             out.push(plural(self.pieces, "run"));
         }
@@ -430,7 +451,7 @@ impl Line {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Buying {
     pub lines: Vec<Line>,
-    /// The gear among it, without modules, cables and lines of one's own.
+    /// The gear among it, without racks, modules, cables and lines of one's own.
     pub quantity: usize,
     pub watts: f64,
     pub weight_kg: f64,
@@ -465,7 +486,10 @@ pub fn buying(document: &Document, scope: Scope, there: &There, unit: LengthUnit
     let mut out = Buying::default();
     let mut lines: BTreeMap<Key, Line> = BTreeMap::new();
     let mut prices: HashMap<Key, (f64, usize)> = HashMap::new();
-    for piece in all.iter().filter(|p| p.on.iter().any(|d| covers(d))) {
+    let is_here = |p: &&Piece| {
+        p.on.iter().any(|d| covers(d)) || p.rack.is_some_and(|rack| scope.covers(document, &rack.id))
+    };
+    for piece in all.iter().filter(is_here) {
         let line = lines.entry(piece.key.clone()).or_insert_with(|| Line::new(piece.key.clone()));
         let amount = if line.is_by_length() { piece.feet } else { 1. };
         line.needed += amount;

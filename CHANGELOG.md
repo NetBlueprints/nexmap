@@ -61,6 +61,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **The note of a port, such as "Till 1", goes with its cable**, and is in the list of cables, the install packet, on labels
   and in Find. A cable has a note of its own too.
 - **F2 renames the chosen device**, and labels the chosen cable.
+- **Racks and cabinets are in the list of materials and the install packet**, and the list says that their rails and screws
+  are not counted.
 - **The list of materials says what is left to order.** Choose what is there already: nothing, what an earlier version had, or
   what you marked as there. The list says how much it takes as there, and why.
 - **Type your stock, spares and notes** right in the list, and add lines for what the design cannot know, such as cage nuts.

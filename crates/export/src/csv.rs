@@ -431,8 +431,10 @@ fn parts_list(
     // Whoever gets the parts of a design has no use for a line that is on it no longer.
     let mut rows: Vec<Vec<String>> = list.lines.iter().filter(|l| to_order || !l.is_gone).map(row).collect();
     let is_only_gear = list.lines.iter().all(|l| l.key.sort == Sort::Gear);
+    let has_racks = list.lines.iter().any(|l| l.key.sort == Sort::Rack && !l.is_gone);
     let total = match (list.priced, list.quantity) {
         (p, q) if (p == q || p == 0) && is_only_gear => "Total".to_owned(),
+        (p, q) if (p == q || p == 0) && has_racks => "Total without racks, modules and cables".to_owned(),
         (p, q) if p == q || p == 0 => "Total without modules and cables".to_owned(),
         // A sum of some prices must not pass for the cost of everything.
         (p, q) => format!("Total ({p} of {q} units have a price)"),

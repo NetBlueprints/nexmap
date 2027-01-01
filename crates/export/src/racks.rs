@@ -1584,12 +1584,25 @@ fn packet_pages(
     }
     let materials = schedules::bill_of_materials(document, scope, unit);
     let left_out = materials.left_out(scope);
-    if !materials.rows.is_empty() || !left_out.is_empty() {
-        let all = format!("{} in all.", names::plural(materials.quantity, "unit"));
+    let has_parts = !materials.rows.is_empty() || !materials.racks.is_empty();
+    if has_parts || !left_out.is_empty() {
+        let units = names::plural(materials.quantity, "unit");
+        let all = match materials.racks.iter().map(|(_, count)| count).sum::<usize>() {
+            0 => format!("{units} in all."),
+            n => format!(
+                "{units} in all, and {}, whose rails and screws are not counted.",
+                names::plural(n, "rack")
+            ),
+        };
         let words: Vec<String> = std::iter::once(all).chain(left_out).collect();
         flow.section("Parts", &words.join(" "));
     }
-    if !materials.rows.is_empty() {
+    if has_parts {
+        let racks = materials.racks.iter().map(|(name, count)| {
+            [count.to_string(), name.clone(), "Rack".into(), String::new(), String::new()]
+                .map(Cell::from)
+                .into()
+        });
         let rows: Vec<Vec<Cell>> = materials
             .rows
             .iter()
@@ -1604,6 +1617,7 @@ fn packet_pages(
                 .map(Cell::from)
                 .into()
             })
+            .chain(racks)
             .collect();
         let columns = [
             Column::mono("Quantity"),
@@ -1682,6 +1696,17 @@ mod tests {
         assert!(!said(&d, Scope::All));
         d.devices.update("own strip", |d| d.status = Some(nexmap_model::Lifecycle::Planned));
         assert!(said(&d, Scope::All) && said(&d, Scope::Rack(rack.as_str())));
+    }
+
+    #[test]
+    fn the_packet_and_the_parts_list_have_the_cabinet_too() {
+        let mut d = Document::new("x");
+        d.racks.insert(Rack { id: "r".into(), ..Rack::new("Hall", 12) });
+        let bytes = crate::csv::bill_of_materials(&d, Scope::All, LengthUnit::Metres).bytes;
+        let list = String::from_utf8(bytes).unwrap();
+        assert!(list.contains("1,,12U floor cabinet,Rack,"), "{list}");
+        let pages = packet_pages(&d, Scope::All, Paper::A4, &"2026-12-31".into(), LengthUnit::Metres);
+        assert!(pages.iter().any(|p| words(p).contains(&"12U floor cabinet")));
     }
 
     #[test]

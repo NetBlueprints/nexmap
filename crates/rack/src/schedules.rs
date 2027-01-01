@@ -503,6 +503,8 @@ impl MaterialRow {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Materials {
+    /// The racks and cabinets, by what they are. They are not in the quantity.
+    pub racks: Vec<(String, usize)>,
     pub rows: Vec<MaterialRow>,
     pub quantity: usize,
     pub watts: f64,
@@ -526,7 +528,7 @@ pub struct Materials {
 
 impl Materials {
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.modules.is_empty() && self.cables.is_empty()
+        self.racks.is_empty() && self.rows.is_empty() && self.modules.is_empty() && self.cables.is_empty()
     }
 
     /// What is not in the list and has to be said beside it.
@@ -659,6 +661,11 @@ pub fn bill_of_materials(document: &Document, scope: Scope, unit: LengthUnit) ->
         out.priced += usize::from(price.is_some());
     }
     out.rows = lines.into_values().collect();
+    let mut racks: BTreeMap<String, usize> = BTreeMap::new();
+    for rack in document.racks.iter().filter(|r| scope.covers(document, &r.id)) {
+        *racks.entry(ordering::rack_name(rack)).or_default() += 1;
+    }
+    out.racks = racks.into_iter().collect();
     let small = small_parts(document, |device| covered(&device));
     (out.modules, out.cables) = (small.modules.into_iter().collect(), small.cables);
     out.cables.extend(planned_cords(document, scope, unit));

@@ -85,7 +85,7 @@ fn what_a_version_had_is_there_and_the_list_says_so() {
     // Nothing goes from the list. It is there with nothing to order.
     assert_eq!(list.lines.len(), buying(&now, Scope::All, &There::Nothing, M).lines.len());
     let said = list.there.unwrap();
-    assert_eq!(said, "9 pieces on 6 lines count as there already, as in the version “As found”.");
+    assert_eq!(said, "10 pieces on 7 lines count as there already, as in the version “As found”.");
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn only_what_somebody_has_marked_is_there() {
     assert_eq!(line(&list, "yellow").to_order(), 1.);
     assert_eq!(
         list.there.unwrap(),
-        "4 pieces on 3 lines count as there already, marked as there. 3 devices have no status set, and are to order."
+        "5 pieces on 4 lines count as there already, marked as there. 3 devices have no status set, and are to order."
     );
     doc.rack_cables.update("c1", |c| c.status = Some(Lifecycle::Planned));
     assert_eq!(line(&buying(&doc, Scope::All, &There::Marked, M), "1 m, blue").to_order(), 1.);
@@ -292,7 +292,8 @@ fn nothing_is_left_out_whatever_the_design() {
             }
             for there in [There::Nothing, There::Marked, before(then.clone())] {
                 let list = buying(&now, scope, &there, M);
-                assert_eq!(list.pieces(), bill.quantity + small, "{seed} {scope:?}");
+                let racks: usize = bill.racks.iter().map(|r| r.1).sum();
+                assert_eq!(list.pieces(), bill.quantity + small + racks, "{seed} {scope:?}");
                 assert_eq!((list.quantity, list.elsewhere), (bill.quantity, bill.elsewhere));
                 assert_eq!(list.left_out, bill.not_counted());
                 let mut found = BTreeMap::new();
@@ -369,4 +370,25 @@ fn a_thousand_is_read_as_people_write_it() {
         assert_eq!(super::read_number(text, whole), wanted, "{text} {whole}");
     }
     assert!(super::is_unclear("1,500 m") && !super::is_unclear("x") && !super::is_unclear("1,5"));
+}
+
+/// A rack is bought too. It has no status of its own, so it is there when something in it is.
+#[test]
+fn a_cabinet_is_on_the_list_and_there_when_something_in_it_is() {
+    let mut doc = office();
+    let rack = |doc: &Document, there: There| {
+        let list = buying(doc, Scope::All, &there, M);
+        let line = list.lines.into_iter().find(|l| l.key.sort == Sort::Rack).unwrap();
+        (line.name(M), line.to_order())
+    };
+    assert_eq!(rack(&doc, There::Nothing), ("12U floor cabinet".to_owned(), 1.));
+    assert_eq!(rack(&doc, There::Marked).1, 0.);
+    let all: Vec<Id> = doc.devices.ids().cloned().collect();
+    for id in &all {
+        doc.devices.update(id.as_str(), |d| d.status = Some(Lifecycle::Planned));
+    }
+    assert_eq!(rack(&doc, There::Marked).1, 1.);
+    let then = office();
+    doc.racks.insert(nexmap_model::Rack::new("Second", 12));
+    assert_eq!(rack(&doc, before(then)).1, 1.);
 }
