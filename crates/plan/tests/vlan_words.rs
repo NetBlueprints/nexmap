@@ -8,7 +8,6 @@ use nexmap_plan::vlan_moves::{still_on, take_along};
 /// Either only the VLAN changes, or the text stays as it is and is named. The name of a device and an
 /// address beside it are no VLAN.
 #[test]
-#[ignore = "fails: every group of digits that is the number is changed (vlan_moves.rs, swapped)"]
 fn names_and_addresses_beside_a_number_stay() {
     for (text, wanted) in [
         ("20 (10.0.20.0/24)", "30 (10.0.20.0/24)"),

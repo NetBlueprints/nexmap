@@ -192,9 +192,9 @@ fn renumbered(text: &str, from: u16, to: u16) -> Option<String> {
     let has_words = parts.iter().any(|p| !is_word(p) && read(p).is_empty());
     // Mostly it stands there by itself, and then nothing round it changes.
     if !names(text, to) || has_words {
-        let plain = swapped(text, from, to);
-        if read(&plain) == wanted && !is_end_of_range(text, from) {
-            return Some(plain);
+        let plain = swapped(text, from, to).filter(|plain| read(plain) == wanted);
+        if plain.is_some() && !is_end_of_range(text, from) {
+            return plain;
         }
     }
     if has_words {
@@ -227,19 +227,50 @@ fn renumbered(text: &str, from: u16, to: u16) -> Option<String> {
     Some(out.join(", ")).filter(|next| read(next) == wanted)
 }
 
-/// The text with each number that is just `from` written as `to`.
-fn swapped(text: &str, from: u16, to: u16) -> String {
-    let (mut out, mut digits) = (String::new(), String::new());
-    for c in text.chars().map(Some).chain([None]) {
-        if let Some(c) = c.filter(char::is_ascii_digit) {
-            digits.push(c);
-            continue;
+/// The text with `to` wherever `from` stands by itself as a VLAN. `None` where such a number may be
+/// something else: the end of an address, a port, or what follows a word, as in "rack 20".
+fn swapped(text: &str, from: u16, to: u16) -> Option<String> {
+    /// What can stand before the number of a VLAN.
+    const BEFORE: [&str; 26] = [
+        "vlan", "vlans", "vid", "vids", "pvid", "id", "and", "or", "plus", "untagged", "tagged", "native",
+        "access", "trunk", "allowed", "und", "oder", "et", "ou", "y", "o", "en", "of", "&", "+", "-",
+    ];
+    let (mut out, mut before, mut rest) = (String::new(), String::new(), text);
+    // What is between the one before and this one.
+    let mut gap = String::new();
+    while !rest.is_empty() {
+        let part = &rest[..rest.find(is_between).unwrap_or(rest.len())];
+        rest = &rest[part.len()..];
+        let plain = part.to_lowercase();
+        let digits = plain.trim_start_matches("vlans").trim_start_matches("vlan");
+        if digits.parse() == Ok(from) && digits.bytes().all(|b| b.is_ascii_digit()) {
+            let is_list =
+                |t: &str| t.bytes().all(|b| b.is_ascii_digit()) && t.parse::<u16>().is_ok_and(|v| v > 0);
+            let word = before.trim_end_matches(':');
+            let is_free = match gap.trim() {
+                "/" => is_list(&before),
+                "" => before.is_empty() || is_list(&before) || BEFORE.contains(&word),
+                _ => true,
+            };
+            // And none of a row such as "20/0/1".
+            let next = rest.strip_prefix('/').map(|t| &t[..t.find(is_between).unwrap_or(t.len())]);
+            if !is_free || next.is_some_and(|t| !is_list(t)) {
+                return None;
+            }
+            out += &part[..part.len() - digits.len()];
+            out += &to.to_string();
+        } else {
+            out += part;
         }
-        out += &if digits.parse() == Ok(from) { to.to_string() } else { std::mem::take(&mut digits) };
-        digits.clear();
-        out.extend(c);
+        if !part.is_empty() {
+            before = plain;
+        }
+        let between = &rest[..rest.find(|c| !is_between(c)).unwrap_or(rest.len())];
+        out += between;
+        gap = between.to_owned();
+        rest = &rest[between.len()..];
     }
-    out
+    Some(out)
 }
 
 /// Whether `from` is where a range begins or ends. Changing it there would change all between.
@@ -279,6 +310,18 @@ mod tests {
         ] {
             assert_eq!(renumbered(text, 20, 30).as_deref(), Some(wanted), "{text}");
             assert!(!is_unclear(text, 20), "{text}");
+        }
+        for (text, wanted) in [
+            ("Vlan20, 10", "Vlan30, 10"),
+            ("10/20/40", "10/30/40"),
+            ("10, 20, sw20, 192.0.20.0/24", "10, 30, sw20, 192.0.20.0/24"),
+            ("native 20, x20y", "native 30, x20y"),
+        ] {
+            assert_eq!(renumbered(text, 20, 30).as_deref(), Some(wanted), "{text}");
+        }
+        // The length of a network, a port, a room: nobody can know that it is a VLAN.
+        for text in ["192.0.2.0/20", "10, rack 20", "Gi1/0/20", "1/0/20", "20/0/1", "see room 20"] {
+            assert!(is_unclear(text, 20) && renumbered(text, 20, 30).is_none(), "{text}");
         }
         for text in ["all from 20 - 22", "voice 18-20", "22-20", "10+20", "x20"] {
             assert!(is_unclear(text, 20), "{text}");
