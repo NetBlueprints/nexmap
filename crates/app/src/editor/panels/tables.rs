@@ -5,7 +5,7 @@ use std::{cmp::Ordering, collections::HashMap, net::IpAddr, ops::Range};
 use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _,
-        button::Button,
+        button::{Button, ButtonVariants as _},
         menu::{DropdownMenu as _, PopupMenuItem},
     },
     prelude::FluentBuilder as _,
@@ -17,7 +17,12 @@ use nexmap_engine::{
     topology::display_name,
 };
 use nexmap_model::{Device, Document, Id, Lifecycle, Link, Subnet, Vlan};
-use nexmap_plan::{address, colour::parse_vlan_list, places};
+use nexmap_plan::{
+    address,
+    colour::parse_vlan_list,
+    places,
+    vlan_moves::{still_on, take_along},
+};
 use nexmap_rack::{
     Fleet,
     budget::rack_budget,
@@ -855,7 +860,7 @@ impl Panel {
         let (edge, muted) = (row_edge(cx), cx.theme().muted_foreground);
         let mark = crate::theme::Signal::of(cx).spark.opacity(0.08);
         let marked = self.tables.marked.clone().map(|(id, _)| id);
-        let rows: Vec<Stateful<Div>> = document
+        let rows: Vec<Div> = document
             .vlans
             .iter()
             .map(|v| {
@@ -897,8 +902,10 @@ impl Panel {
                             }))
                         })
                     });
+                let selector = format!("vlan-number-{}", v.name);
                 let cells = [
                     div()
+                        .debug_selector(move || selector)
                         .flex()
                         .items_center()
                         .gap_2()
@@ -910,14 +917,12 @@ impl Panel {
                     field(Field::VlanReach, window, cx),
                     field(Field::VlanNotes, window, cx),
                 ];
-                div()
+                let row = div()
                     .id(ElementId::Name(format!("vlan-{}", v.id).into()))
                     .flex()
                     .items_center()
                     .min_h(px(34.))
                     .px_3()
-                    .border_b_1()
-                    .border_color(edge)
                     .when(marked.as_ref() == Some(&v.id), |el| el.bg(mark))
                     .children(cells.into_iter().zip(COLUMNS).map(|(c, col)| cell(col.share).child(c)))
                     .child(
@@ -932,7 +937,9 @@ impl Panel {
                                 document.vlans.remove(gone.as_str());
                             });
                         })),
-                    )
+                    );
+                let left_behind = self.left_behind(&document, v, number, cx);
+                div().border_b_1().border_color(edge).child(row).children(left_behind)
             })
             .collect();
         div()
@@ -943,6 +950,64 @@ impl Panel {
             .child(self.table_head(&COLUMNS, false, cx).pr(px(32.)))
             .child(div().id("vlan-rows").flex_1().min_h_0().overflow_y_scroll().children(rows))
             .into_any_element()
+    }
+}
+
+impl Panel {
+    /// Below a VLAN that got another number: what still says the old one, and whether it is to go
+    /// along. Nothing waits for the answer.
+    fn left_behind(&self, document: &Document, vlan: &Vlan, now: u16, cx: &mut Context<Self>) -> Option<Div> {
+        let was = *self.session.read(cx).renumbered.get(&vlan.id)?;
+        if was == now {
+            return None;
+        }
+        let still = still_on(document, was).words(was)?;
+        let other = document.vlans.iter().find(|v| v.id != vlan.id && v.vlan_id == i64::from(was));
+        let words = match other {
+            // Nobody can tell which of the two they meant.
+            Some(other) => format!("{still}, which is the number of {} too.", other.name),
+            None => format!("{still}."),
+        };
+        let id = vlan.id.clone();
+        let is_free = other.is_none();
+        Some(
+            div()
+                .debug_selector(|| "vlan-left-behind".into())
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .pb_2()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(div().id("vlan-still").role(Role::Status).aria_label(words.clone()).child(words))
+                .when(is_free, |el| {
+                    el.child(
+                        Button::new(ElementId::Name(format!("vlan-along-{}", vlan.id).into()))
+                            .debug_selector(|| "vlan-along".into())
+                            .outline()
+                            .xsmall()
+                            .label("Take them along")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.edit("Take the VLAN along", cx, |d| take_along(d, was, now));
+                            })),
+                    )
+                })
+                .child(
+                    Button::new(ElementId::Name(format!("vlan-leave-{}", vlan.id).into()))
+                        .debug_selector(|| "vlan-leave".into())
+                        .ghost()
+                        .xsmall()
+                        .label(if is_free { "Leave them" } else { "All right" })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.session.update(cx, |session, cx| {
+                                session.renumbered.remove(&id);
+                                cx.notify();
+                            });
+                        })),
+                ),
+        )
     }
 }
 

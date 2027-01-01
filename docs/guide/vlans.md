@@ -13,6 +13,8 @@ A VLAN splits one physical network into separate ones, such as staff and guests 
 
 The square in front of a VLAN is its colour. Click it to choose another. **Used by** counts the links, ports and subnets that name it. The cross removes the VLAN from the list, and leaves the links and ports as they are.
 
+If you give a VLAN another number and something still uses the old one, a line under it says so: "3 links and 2 ports still use 20". **Take them along** changes them all in one step, subnets and Wi-Fi networks too. **Leave them** keeps them as they are. If another VLAN has the old number as well, NexMap only tells you, because it cannot know which of the two is meant.
+
 You can use a number without adding it here. The drawing then shows it as VLAN 30 instead of 30 Guests.
 
 ## Say which VLANs a link carries

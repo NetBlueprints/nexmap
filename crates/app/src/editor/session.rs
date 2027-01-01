@@ -1,4 +1,7 @@
-use std::{collections::HashSet, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use gpui_kit::{Context, EventEmitter, SharedString};
 use nexmap_engine::{
@@ -141,6 +144,9 @@ pub struct Session {
     /// What the last edit did to cables, and which revision that made.
     beside: (u64, Beside),
     said_planned: bool,
+    /// VLANs that somebody gave another number, with the one before. What still says that one is
+    /// asked about beside the VLAN, until it is answered.
+    pub renumbered: HashMap<Id, u16>,
     /// The design as it was before each large change, until the project keeps it.
     earlier: Vec<(VersionReason, Document)>,
     /// The place that is shown by itself. How one looks at a design is not part of it.
@@ -171,6 +177,7 @@ impl Session {
             refused: None,
             beside: (0, Beside::default()),
             said_planned: false,
+            renumbered: HashMap::new(),
             earlier: Vec::new(),
             focus: None,
             hides_rack_gear: false,

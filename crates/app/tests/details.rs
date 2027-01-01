@@ -39,6 +39,12 @@ fn settle(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// As the window does it for Tab.
+fn next_field(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.focus_next(cx));
+    settle(cx);
+}
+
 fn click(cx: &mut VisualTestContext, at: ScreenPoint<Pixels>) {
     cx.simulate_click(at, Modifiers::default());
     settle(cx);
@@ -461,6 +467,7 @@ fn a_number_that_cannot_be_leaves_the_old_one(cx: &mut TestAppContext) {
     }
     let (bench, session, cx) = bench(document, cx);
     bench.update(cx, |b, cx| b.open_tab(Tab::Checks, cx));
+    cx.update(|window, _| window.activate_window());
     settle(cx);
     // That two VLANs have one number is the worst there is here.
     let row = at(cx, "finding-0");
@@ -474,12 +481,70 @@ fn a_number_that_cannot_be_leaves_the_old_one(cx: &mut TestAppContext) {
     press(cx, "secondary-a");
     cx.simulate_input("5000");
     assert_eq!(numbers(cx), [727, 727]);
-    press(cx, "tab");
+    next_field(cx);
     assert_eq!(numbers(cx), [727, 727]);
-    press(cx, "shift-tab secondary-a");
+    cx.update(|window, cx| window.focus_prev(cx));
+    settle(cx);
+    press(cx, "secondary-a");
     cx.simulate_input("500");
-    press(cx, "tab");
+    next_field(cx);
     assert_eq!(numbers(cx), [500, 727]);
+}
+
+/// Its links went on with the old number, and nobody was told: "Used by: Nothing yet".
+#[gpui_kit::test]
+fn what_says_the_old_number_of_a_vlan_is_asked_about(cx: &mut TestAppContext) {
+    let mut document = noted();
+    document.vlans.insert(Vlan::new(20, "Office"));
+    document.devices.update("sw", |d| {
+        let port = |i: u32| Interface { vlan: Some(20), ..Interface::new(format!("Gi0/{i}")) };
+        d.interfaces = vec![port(1), port(2)];
+    });
+    let (bench, session, cx) = bench(document, cx);
+    // Only the window in front tells its fields that the keyboard has left.
+    cx.update(|window, _| window.activate_window());
+    bench.update(cx, |b, cx| b.open_tab(Tab::Vlans, cx));
+    settle(cx);
+    let number = |cx: &mut VisualTestContext, text: &str| {
+        let spot = cx.debug_bounds("vlan-number-Office").unwrap();
+        cx.simulate_click(point(spot.right() - px(30.), spot.center().y), Modifiers::default());
+        press(cx, "secondary-a");
+        cx.simulate_input(text);
+        next_field(cx);
+    };
+    let ports = |cx: &mut VisualTestContext| {
+        session.read_with(cx, |s, _| {
+            let ports = &s.document().devices.get("sw").unwrap().interfaces;
+            ports.iter().map(|p| p.vlan.unwrap()).collect::<Vec<_>>()
+        })
+    };
+    let asks = |cx: &mut VisualTestContext| cx.debug_bounds("vlan-left-behind").is_some();
+    assert!(!asks(cx));
+    number(cx, "30");
+    assert!(asks(cx));
+    assert_eq!(ports(cx), [20, 20], "nothing goes along by itself");
+    let along = at(cx, "vlan-along");
+    click(cx, along);
+    assert_eq!(ports(cx), [30, 30]);
+    assert!(!asks(cx));
+    session.update(cx, |s, cx| s.undo(cx));
+    settle(cx);
+    assert_eq!(ports(cx), [20, 20], "one step");
+
+    assert!(asks(cx), "and it is asked again");
+    let leave = at(cx, "vlan-leave");
+    click(cx, leave);
+    assert!(!asks(cx));
+    assert_eq!(ports(cx), [20, 20]);
+
+    // Another VLAN that has the old number may be the one that is meant.
+    number(cx, "20");
+    session.update(cx, |s, cx| {
+        s.edit("Add", cx, |d| drop(d.vlans.insert(Vlan::new(20, "Guests"))));
+    });
+    settle(cx);
+    number(cx, "60");
+    assert!(asks(cx) && cx.debug_bounds("vlan-along").is_none());
 }
 
 /// What is typed would go to one of them, which may be out of sight.

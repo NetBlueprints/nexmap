@@ -30,6 +30,7 @@ pub mod running;
 pub mod sites;
 pub mod subnets;
 pub mod templates;
+pub mod vlan_moves;
 pub mod wiring;
 
 #[cfg(test)]

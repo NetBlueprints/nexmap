@@ -889,7 +889,21 @@ impl FieldInput {
             InputEvent::PressEnter { .. } if matches!(self.input, TextField::Area(_)) => {}
             InputEvent::Blur | InputEvent::PressEnter { .. } => {
                 self.session.update(cx, |session, cx| session.finish_typing(cx));
-                self.before = None;
+                let before = self.before.take();
+                if let (Field::VlanNumber, Some(before)) = (&self.field, before) {
+                    self.session.update(cx, |session, _| {
+                        for (id, was) in self.ids.iter().zip(before) {
+                            if let Some(was) = nexmap_engine::port_vlan::parse_vlan(&was) {
+                                // Of two changes in a row it is the first that the rest still says.
+                                let first = session.renumbered.get(id).copied().filter(|first| {
+                                    nexmap_plan::vlan_moves::still_on(session.document(), *first)
+                                        != Default::default()
+                                });
+                                session.renumbered.insert(id.clone(), first.unwrap_or(was));
+                            }
+                        }
+                    });
+                }
                 secrets::left_field(&self.input.value(cx), cx);
                 self.reload(true, window, cx);
             }
