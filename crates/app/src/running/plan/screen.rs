@@ -670,12 +670,16 @@ impl Plan {
     }
 }
 
+/// What leads to the order, wherever it stands.
+pub(super) const ORDER: &str = "What to start first after a power cut";
+
 /// What can be done here that has no button of its own.
 fn more(menu: PopupMenu) -> PopupMenu {
     menu.min_w(px(240.))
         .menu_with_icon("Type in what there is", icon(Icon::Keyboard), Box::new(act::TypeIn))
         .menu_with_icon("Paste a Compose file", icon(Icon::Import), Box::new(act::ReadCompose))
         .menu_with_icon("What helps most?", icon(Icon::Health), Box::new(act::WhatHelps))
+        .menu_with_icon(ORDER, icon(Icon::Power), Box::new(act::StartOrder))
         .menu_with_icon("Add people", icon(Icon::People), Box::new(act::AddPeople))
         .menu_with_icon("Import a table or file", icon(Icon::Table), Box::new(crate::editor::Import))
         .menu_with_icon("Export", icon(Icon::Export), Box::new(crate::editor::Export))
@@ -757,6 +761,7 @@ impl Render for Plan {
             .on_action(cx.listener(|this, _: &act::AddService, window, cx| this.start_adding(window, cx)))
             .on_action(cx.listener(|this, _: &act::AddPeople, _, cx| this.add_people(cx)))
             .on_action(cx.listener(|this, _: &act::WhatStops, _, cx| this.ask_or_calm(cx)))
+            .on_action(cx.listener(|this, _: &act::StartOrder, _, cx| this.ask_order(cx)))
             .on_action(cx.listener(|this, _: &act::ShowDrawn, _, cx| this.show_device(cx)))
             .on_action(cx.listener(|this, _: &act::OpenMenu, window, cx| this.open_menu_here(window, cx)))
             .on_action(cx.listener(|this, _: &act::ReadCompose, _, cx| {

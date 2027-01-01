@@ -393,6 +393,7 @@ commands! {
         "Type in what there is" Keyboard Nothing "list quick write outline lab network text enter all" => p::TypeIn;
         "Paste a Compose file" Import Nothing "docker compose yaml yml import containers" => p::ReadCompose;
         "What stops if\u{2026}?" StressTest Nothing "impact failure outage simulate break depends" => p::WhatStops;
+        "What to start first after a power cut" Power Nothing "start order bring back again boot restart outage blackout sequence up" => p::StartOrder;
         "What helps most?" Health Nothing "add improve next backup redundancy resilience advice recommend weak safer budget money spend buy cost invest" => p::WhatHelps;
         "Say that one thing needs another" Connect Nothing "join tool depends dependency connect" => p::JoinTool;
         "By machine or by need" Blueprint Nothing "arrange arrangement turn layout" => p::Turn;

@@ -630,6 +630,9 @@ impl Render for RackDesigner {
         let empty = self.is_bare();
         let border = cx.theme().border;
         let wide = width >= WIDE;
+        let details = if wide { 300. } else { 272. };
+        // What a list has between the two panels.
+        let beside = width - if library { 248. } else { 0. } - if inspector { details } else { 0. };
         let root = self.root.clone();
 
         let screen = div()
@@ -717,12 +720,12 @@ impl Render for RackDesigner {
                                         .children(watch::over_the_drawing(self.task_note.as_ref())),
                                 )
                             })
-                            .children(self.render_schedule(wide, short, cx)),
+                            .children(self.render_schedule((wide, beside), short, cx)),
                     )
                     .when(inspector, |el| {
                         el.child(
                             div()
-                                .w(px(if wide { 300. } else { 272. }))
+                                .w(px(details))
                                 .h_full()
                                 .flex_none()
                                 .border_l_1()

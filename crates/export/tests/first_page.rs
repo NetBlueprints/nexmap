@@ -218,3 +218,23 @@ fn page_one_never_denies_what_a_later_page_says() {
         check(&made, name);
     }
 }
+
+/// Whoever only looks after services is known for nothing else, so nobody can say that no one notices.
+#[test]
+fn nobody_is_counted_as_noticing_nothing_where_no_use_is_written_down() {
+    let noticing = |d: &Document| {
+        let made = outline(d, "2027-01-01");
+        let own = section(&made.sections, "What stops the most").unwrap();
+        let table = own.table.as_ref().unwrap();
+        let at = table.columns.iter().position(|t| t == "People who notice").unwrap();
+        table.rows.iter().map(|r| r[at].to_string()).collect::<Vec<_>>()
+    };
+    let mut d = school();
+    let tom = Person::new("Tom", PersonKind::Person);
+    let id = tom.id.clone();
+    d.people.insert(tom);
+    d.services.update("Files", |s| s.keepers = vec![id.clone()]);
+    assert!(noticing(&d).iter().all(|n| n == "Not said"), "{:?}", noticing(&d));
+    d.people.update(id.as_str(), |p| p.needs = vec![Need::new(vec![Target::service("Backup".into())])]);
+    assert!(noticing(&d).iter().all(|n| n == "1"), "{:?}", noticing(&d));
+}

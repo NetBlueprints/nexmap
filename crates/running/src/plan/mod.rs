@@ -11,6 +11,7 @@ mod chain;
 mod change;
 mod design;
 mod section;
+mod who;
 
 pub use alone::{Alone, Alones, is_many};
 pub use ask::{

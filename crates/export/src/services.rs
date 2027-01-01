@@ -1029,11 +1029,13 @@ pub(crate) fn heaviest(
         let ask = Ask::new(design, &[design.things[own.thing].key.clone()]);
         ask.and_then(|ask| ask.falls.detail(named)).unwrap_or_default()
     };
+    // Where there are people and nobody's use is written down, nobody knows who notices.
+    let is_said = !matches!(design.users_said(), (0, 1..));
     let row = |own: &Carries| {
         vec![
             named(own.thing),
             own.services.to_string(),
-            own.people.to_string(),
+            if is_said || own.people > 0 { own.people.to_string() } else { "Not said".into() },
             own.dark.to_string(),
             own.lost.to_string(),
             parts(own),

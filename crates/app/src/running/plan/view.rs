@@ -140,6 +140,8 @@ pub struct Plan {
     pub(super) shut: HashSet<&'static str>,
     /// Lists of which all is shown, and not the first few.
     pub(super) whole: HashSet<&'static str>,
+    /// The order to start things again was asked for, so it comes first in the answer.
+    pub(super) order_first: bool,
     pub(super) library_open: Option<bool>,
     pub(super) panel_open: Option<bool>,
     pub(super) weights: Rc<Weights>,
@@ -275,6 +277,7 @@ impl Plan {
             open: HashSet::new(),
             shut: HashSet::new(),
             whole: HashSet::new(),
+            order_first: false,
             library_open: None,
             panel_open: None,
             weights: Rc::default(),
@@ -523,6 +526,7 @@ impl Plan {
         (self.adding, self.picking, self.waits) = (None, None, false);
         self.ask = Ask::new(&self.design, &keys);
         self.whole.clear();
+        self.order_first = false;
         if self.ask.is_some() {
             self.panel_scroll.set_offset(Point::default());
             self.picked = keys;
@@ -530,6 +534,23 @@ impl Plan {
             audio::play(Sound::Fail, cx);
         }
         cx.notify();
+    }
+
+    /// What to start first after a power cut: all of the order, before the rest of the answer.
+    pub(super) fn ask_order(&mut self, cx: &mut Context<Self>) {
+        let ask = Ask::new(&self.design, &[Key::Mains]);
+        if ask.is_none_or(|ask| ask.back(&self.design).is_empty()) {
+            return self.say(
+                "Nothing here stops in a power cut, so nothing has to be started.",
+                Tone::Info,
+                cx,
+            );
+        }
+        self.ask_keys(vec![Key::Mains], cx);
+        self.order_first = true;
+        self.whole.insert("back");
+        self.shut.remove("back");
+        self.panel_open = Some(true);
     }
 
     /// Asks about what is chosen, or about what carries the most.

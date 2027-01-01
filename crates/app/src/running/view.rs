@@ -199,6 +199,7 @@ impl Render for RunningView {
         let el = Self::in_plan::<super::Turn>(el, cx);
         // The sheet answers these itself, and so nothing of them comes up here.
         let el = Self::in_plan::<super::WhatStops>(el, cx);
+        let el = Self::in_plan::<super::StartOrder>(el, cx);
         Self::in_plan::<super::Find>(el, cx).child(view)
     }
 }

@@ -73,6 +73,8 @@ actions!(
         TypeIn,
         /// Which single change would keep most going.
         WhatHelps,
+        /// What to start first after a power cut.
+        StartOrder,
         Find,
         Turn,
         JoinTool,

@@ -24,6 +24,12 @@ Move cables without surprises, order what is missing, and bring in the list of s
   something needs still comes before it, and where the two do not agree, NexMap tells you.
 - **Nothing is started again before what it needs**, also where services lead back to each other through one that never
   stopped.
+- **What to start first after a power cut is one press away**, from Lifelines and the command palette: the whole order, before
+  the rest of the answer.
+- **"Not said who uses this"** stands where nobody has written down who uses a service. Until now it said that nobody
+  notices, with a green dot beside everybody who only looks after something. Who looks after what stops is now named as that.
+- **The small cards of the sheet say what their services need**, and a page without room for it says at its foot that it is
+  left out.
 - **Machines that are not in your design come along**, unless you untick them. A list of virtual machines from your
   hypervisor works too.
 - **The same table again doubles nothing.** Where it says something else than your design, you see both and decide.
@@ -56,6 +62,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
   a click, the menu and a drag, in 3D too. Until now a drag from a lower port could do nothing at all. A right-click there
   has the menu of the cable, and the way to its gear.
 - **The ends of a chosen cable are easier to take**, and a drag on the middle of a cable says where to take it.
+- **Labels and the amounts to order are no longer cut off** in the lists between the two panels. What matters less gives way.
 - **F2 renames the chosen device**, and labels the chosen cable.
 - **The list of materials says what is left to order.** Choose what is there already: nothing, what an earlier version had, or
   what you marked as there. The list says how much it takes as there, and why.

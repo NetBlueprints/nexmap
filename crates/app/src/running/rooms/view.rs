@@ -1106,6 +1106,11 @@ impl Rooms {
             let Kind::Person(who) = node.kind else { return None };
             let who = net.people.get(who)?;
             let on = self.tale.goes_on(i, clock);
+            // Nobody knows whether those notice of whom nothing says what they use.
+            let own = self.design.at(&Key::Person(who.id.clone()));
+            if on && !own.is_some_and(|own| self.design.says_use(own)) {
+                return None;
+            }
             let is_cut = self.tale.cut_people.contains(&i);
             Some(
                 div()
@@ -1134,6 +1139,7 @@ impl Rooms {
             )
         });
         let people: Vec<_> = people.collect();
+        let unsaid = self.design.unsaid_users();
         let section = || div().flex().flex_col().gap_3().p_4().border_b_1().border_color(border);
         div()
             .w(px(if f32::from(window.viewport_size().width) < 1000. { 250. } else { 340. }))
@@ -1170,11 +1176,14 @@ impl Rooms {
                         ),
                     )
                     .children(below.map(|below| section().child(below)))
-                    .when(!people.is_empty(), |el| {
+                    .when(!people.is_empty() || unsaid.is_some(), |el| {
                         el.child(
                             section()
                                 .child(eyebrow("Who notices", cx))
-                                .child(div().flex().flex_col().gap_2().children(people)),
+                                .when(!people.is_empty(), |el| {
+                                    el.child(div().flex().flex_col().gap_2().children(people))
+                                })
+                                .children(unsaid.map(|words| quiet(words, cx).text_sm())),
                         )
                     })
                     .when(self.tried.is_some(), |el| {

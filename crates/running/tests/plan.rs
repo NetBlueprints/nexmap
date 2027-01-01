@@ -1304,3 +1304,67 @@ fn a_service_without_a_place_is_what_is_not_written_down() {
     document.services.update(id.as_str(), |s| s.runs_on = vec![Target::service(host.clone())]);
     assert_eq!(why(&document, "Router 1", "Films"), "Nobody has said where Containers runs.");
 }
+
+/// A server with two services, somebody who only looks after them, and who else there is.
+fn kept(more: impl FnOnce(&mut Document, &Id)) -> Design {
+    let mut document = Document::new("School");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    let host = Device { name: "SRV-01".into(), ..Device::new(DeviceType::Server, 0., 0., layer) };
+    let tom = Person { name: "Tom".into(), ..Person::new("Tom", PersonKind::Person) };
+    for name in ["Files", "Print"] {
+        let mut own = Service::new(name);
+        own.runs_on = vec![Target::device(host.id.clone())];
+        own.keepers = vec![tom.id.clone()];
+        document.services.insert(own);
+    }
+    document.devices.insert(host);
+    document.people.insert(tom);
+    let files = service(&document, "Files");
+    more(&mut document, &files);
+    Design::new(&document)
+}
+
+/// Of somebody who only looks after services nobody knows whether they use them, so nothing says that
+/// they notice nothing.
+#[test]
+fn whoever_only_looks_after_it_is_not_told_as_unharmed() {
+    let design = kept(|_, _| {});
+    let ask = Ask::new(&design, &[key(&design, "SRV-01")]).unwrap();
+    assert_eq!(ask.notice_words(&design), "Not said who uses this.");
+    assert!(ask.known_people(&design).is_empty(), "no dot beside anybody");
+    assert_eq!(design.use_words(), "2 services. Not said who uses them.");
+    let keepers = ask.keepers(&design);
+    assert_eq!(keepers, [(at(&design, "Tom"), vec![at(&design, "Files"), at(&design, "Print")])]);
+}
+
+#[test]
+fn what_is_known_of_the_others_is_said_beside_it() {
+    let sales = |needs: bool| {
+        kept(move |document, files| {
+            let mut own = Person { size: Some(3), ..Person::new("Sales", PersonKind::Team) };
+            if needs {
+                own.needs = vec![nexmap_model::Need::new([Target::service(files.clone())])];
+            } else {
+                // At a device that goes on.
+                let layer = document.layers.at(0).unwrap().id.clone();
+                let desk = Device { name: "Desk".into(), ..Device::new(DeviceType::EndUser, 0., 0., layer) };
+                own.devices = vec![desk.id.clone()];
+                document.devices.insert(desk);
+            }
+            // Whoever is in the team needs to say nothing.
+            let member = Person { teams: vec![own.id.clone()], ..Person::new("Kim", PersonKind::Person) };
+            document.people.insert(own);
+            document.people.insert(member);
+        })
+    };
+    let design = sales(true);
+    let ask = Ask::new(&design, &[key(&design, "SRV-01")]).unwrap();
+    assert_eq!(ask.notice_words(&design), "3 people notice. Not said what one other uses.");
+    assert_eq!(ask.known_people(&design), [at(&design, "Sales")]);
+    let design = sales(false);
+    let ask = Ask::new(&design, &[key(&design, "SRV-01")]).unwrap();
+    assert_eq!(
+        ask.notice_words(&design),
+        "Nobody notices, as far as is written down. Not said what one other uses."
+    );
+}

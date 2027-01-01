@@ -1531,3 +1531,31 @@ fn the_wheel_slides_the_plan_wherever_it_is_pressed_and_from_afar_names_are_said
     settle(cx);
     assert!(bounds(cx, "plan-hint").is_none(), "nothing is under the pointer any more");
 }
+
+/// The order to start things again is one press away, all of it, and before the rest of the answer.
+#[gpui_kit::test]
+fn what_to_start_first_after_a_power_cut_is_one_press_away(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, sizes::lab());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    click(cx, "plan-start-order");
+    let plan = bench.plan(cx);
+    let (all, shown) = cx.update(|_, cx| plan.read(cx).to_bring_back());
+    assert!(all > 6 && shown == all, "{shown} of {all}");
+    let top =
+        |cx: &mut VisualTestContext, name: &str| bounds(cx, name).unwrap_or_else(|| panic!("{name}")).top();
+    assert!(top(cx, "plan-section-back") < top(cx, "plan-section-when"));
+    // From the sheet too, and an ordinary question is answered as ever.
+    press(cx, "escape");
+    press(cx, "secondary-shift-2");
+    settle(cx);
+    cx.dispatch_action(nexmap_app::running::StartOrder);
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    settle(cx);
+    assert_eq!(cx.update(|_, cx| plan.read(cx).to_bring_back()), (all, all));
+    press(cx, "escape");
+    press(cx, "w");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    settle(cx);
+    assert!(top(cx, "plan-section-when") < top(cx, "plan-section-back"));
+}
