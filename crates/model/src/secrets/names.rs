@@ -754,6 +754,14 @@ pub enum Account {
     Verb,
 }
 
+/// Whether a word ends with one that `admin/x` begins with.
+pub fn account_ends(word: &str) -> bool {
+    let word = word.as_bytes();
+    ["admin", "root", "administrator"].iter().any(|w| {
+        word.len().checked_sub(w.len()).is_some_and(|at| word[at..].eq_ignore_ascii_case(w.as_bytes()))
+    })
+}
+
 pub fn account(word: &str) -> Option<Account> {
     let word = word.trim_end_matches([':', '/']);
     // Most words are longer or shorter than these, which costs nothing to see.
@@ -886,12 +894,53 @@ pub fn is_key_data(line: &str) -> bool {
         || line.starts_with("DEK-Info:")
 }
 
+/// What stands before the name of something else in one word, as in "zebrafinchUplink:". A line break
+/// was lost there.
+pub fn before_label(word: &str) -> Option<&str> {
+    let name = word.strip_suffix(':')?;
+    let lower = clip(name, 12).to_lowercase();
+    if is_keeper(&lower) || ["bitlocker", "yubikey"].iter().any(|w| lower.starts_with(w)) {
+        return None;
+    }
+    // A quote ends before the name.
+    if let Some(at) = name.rfind(['"', '\''])
+        && name[at + 1..].starts_with(char::is_alphabetic)
+        && at > 0
+    {
+        return Some(&name[..=at]);
+    }
+    let (mut last, mut joint) = (' ', None);
+    for (at, c) in name.char_indices().take(200) {
+        if c.is_uppercase() && (last.is_lowercase() || last.is_ascii_digit()) {
+            joint = Some(at);
+        }
+        last = c;
+    }
+    let part = joint.map(|at| &name[..at]);
+    // With capitals, small letters and figures mixed it is no word that somebody says, wherever the
+    // name in small letters begins: "Zq7markchroot:". "5GHzTokens:" is one.
+    let is_mixed = || !name.starts_with(|c: char| c.is_ascii_digit()) && is_told(name, true);
+    if !part.is_some_and(is_odd) && is_mixed() && !name.contains([':', '=']) && name_of(name).is_none() {
+        return Some(name);
+    }
+    part
+}
+
+fn clip(text: &str, count: usize) -> &str {
+    text.char_indices().nth(count).map_or(text, |(at, _)| &text[..at])
+}
+
 /// Programs that keep passwords.
 pub fn is_keeper(word: &str) -> bool {
-    let word = word.to_lowercase();
+    keeper(word) > 0
+}
+
+/// How long the name of such a program is that a word begins with, or 0.
+pub fn keeper(word: &str) -> usize {
     ["1password", "keepass", "lastpass", "enpass", "nordpass", "passbolt", "proton", "vault", "bitwarden"]
         .iter()
-        .any(|k| word.starts_with(k))
+        .find(|k| word.as_bytes().get(..k.len()).is_some_and(|w| w.eq_ignore_ascii_case(k.as_bytes())))
+        .map_or(0, |k| k.len())
 }
 
 /// What stands for a secret or says that there is none.
@@ -954,6 +1003,15 @@ pub fn says_where(first: &str) -> bool {
         "rotated", "expires", "no", "none", "bei", "im", "siehe", "steht", "beim", "en", "de", "letter",
     ];
     WHERE.contains(&first.to_lowercase().as_str())
+}
+
+/// The same where something without a space follows that cannot belong to it, such as "Schlüssel".
+pub fn begins_shape(word: &str) -> Option<&'static str> {
+    is_shape(word).or_else(|| {
+        let of = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+        let to = word.find(|c| !of(c))?;
+        is_shape(&word[..to])
+    })
 }
 
 /// Tokens that say by their form what they are, and how they begin.

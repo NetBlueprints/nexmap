@@ -3,7 +3,7 @@
 
 use std::sync::LazyLock;
 
-use super::names::{self, ABROAD, JOINED, KEYS, KEYWORDS, PASSWORD, is_keeper, is_shape};
+use super::names::{self, ABROAD, JOINED, KEYS, KEYWORDS, PASSWORD, begins_shape, keeper};
 
 /// Where in a word something begins that may announce a secret.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,10 +121,12 @@ const SAID: &[(&str, &[&str])] = &[
 /// How "draws" and "laws" end. After a figure, a sign, or in capitals after small letters it counts.
 const SHORT: &str = "aws";
 /// Further names of one word.
-const MORE: &[&str] = &["pass", "pin", "luks", "snmp", "wpa", "community", "authorization", "schlüssel"];
+const MORE: &[&str] =
+    &["pass", "pin", "luks", "snmp", "wpa", "community", "authorization", "cookie", "schlüssel"];
 /// First words of a line of a configuration that nobody has at the end of a word. "user", "set",
 /// "line", "ip" and "no" are none: "superuser", "reset", "online", "ship" and "casino" end in them.
 const CONFIG: &[&str] = &[
+    "password",
     "enable",
     "username",
     "snmp-server",
@@ -181,11 +183,15 @@ fn starts(text: &str, word: &str) -> Option<usize> {
 #[derive(Clone, Copy, PartialEq)]
 enum Way {
     Whole,
+    /// The same, and a stroke may follow it: "admin/x".
+    Account,
     /// One of several words, or of a script without spaces.
     Abroad,
     /// With "key" or "community" after it.
     With(&'static str),
     Config,
+    /// The same, for a word that others end in, so what follows has to be one of these.
+    Rare(&'static [&'static str]),
     Key,
 }
 
@@ -196,10 +202,18 @@ static KNOWN: LazyLock<[Vec<Known>; 27]> = LazyLock::new(|| {
     let mut out = [const { Vec::new() }; 27];
     let mut add = |word: &'static str, way: Way| out[letter(word)].push((word, way));
     CONFIG.iter().for_each(|w| add(w, Way::Config));
-    [PASSWORD, JOINED, KEYWORDS, MORE, ACCOUNTS].into_iter().flatten().for_each(|w| add(w, Way::Whole));
+    add("line", Way::Rare(&["vty"]));
+    add("ip", Way::Rare(&["ospf"]));
+    add("set", Way::Rare(&["mgtuser", "auth-pwd", "psksecret", "private-key"]));
+    [PASSWORD, JOINED, KEYWORDS, MORE].into_iter().flatten().for_each(|w| add(w, Way::Whole));
+    ACCOUNTS.iter().for_each(|w| add(w, Way::Account));
     ABROAD.iter().for_each(|w| add(w, Way::Abroad));
     KEYS.iter().chain(&["wi-fi", "pre-shared"]).for_each(|w| add(w, Way::With("key")));
     add("snmp", Way::With("community"));
+    for word in ["seed", "recovery", "backup"] {
+        add(word, Way::With("phrase"));
+        add(word, Way::With("codes"));
+    }
     add("key", Way::Key);
     out
 });
@@ -223,9 +237,12 @@ fn is_over(rest: &str) -> bool {
 /// from the start of the word.
 pub(super) fn joints(word: &str, rest: &str) -> Vec<Joint> {
     let mut out = Vec::new();
-    if word.len() < 3 || is_keeper(word.trim_start_matches(|c: char| !c.is_alphanumeric())) {
+    if word.len() < 3 {
         return out;
     }
+    // "KeePass" ends in no key word, and "KeePasspw" does.
+    let bare = word.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let from = word.len() - bare.len() + keeper(bare);
     // "wifi key: x" is known by both of its words, and not as "fi key".
     if KEYS.iter().any(|w| w.eq_ignore_ascii_case(word)) {
         return out;
@@ -233,11 +250,14 @@ pub(super) fn joints(word: &str, rest: &str) -> Vec<Joint> {
     let mut before = None;
     for (at, c) in word.char_indices().take_while(|(at, _)| *at < DEEP) {
         let last = before.replace(c);
-        let Some(last) = last else { continue };
+        let Some(last) = last.filter(|_| at >= from) else { continue };
         // After a stroke or a space it is a word by itself, and the search knows those.
         if last.is_whitespace()
             || matches!(last, '-' | '_' | '/' | '\\' | '@' | '$')
-            || !c.is_alphanumeric() && c != '$'
+            || !c.is_alphanumeric()
+                && c != '$'
+                && !word[at..].starts_with("--")
+                && !word[at..].starts_with("/snmp")
         {
             continue;
         }
@@ -249,6 +269,12 @@ pub(super) fn joints(word: &str, rest: &str) -> Vec<Joint> {
         }
     }
     out
+}
+
+/// Whether a line soon has a word that may announce one.
+fn may_say(rest: &str) -> bool {
+    let near: String = rest.chars().take(80).collect();
+    !near.is_ascii() || names::may_announce(&near)
 }
 
 /// What begins at the start of `own`, the rest of a word, and of `rest`, that of its line.
@@ -270,7 +296,7 @@ fn begins(before: &str, last: char, own: &str, rest: &str) -> Option<Kind> {
         let whole = format!("{}{}", &before[from..], &own[..len]).to_lowercase();
         // "8pin" is a plug.
         all.iter().any(|w| whole == *w || whole.ends_with("spin") && word == "pin")
-            || word == "pin" && last.is_ascii_digit()
+            || word == "pin" && last.is_ascii_digit() && !first.is_uppercase()
     };
     let has = |(word, way): &Known| {
         let Some(len) = starts(rest, word) else { return false };
@@ -278,11 +304,21 @@ fn begins(before: &str, last: char, own: &str, rest: &str) -> Option<Kind> {
         match way {
             Way::Abroad => is_over(&rest[len..]),
             Way::Whole => own.len() >= len && is_over(&own[len..]) && !is_said(word, len),
+            Way::Account => {
+                let after = own.get(len..);
+                after.is_some_and(|a| is_over(a) || a.starts_with('/')) && !is_said(word, len)
+            }
             Way::With(next) => {
                 let after = rest[len..].trim_start_matches([' ', '-', '_']);
                 after.len() < rest.len() - len
                     && starts(after, next).is_some_and(|len| is_over(&after[len..]))
                     && !is_said(word, len)
+            }
+            Way::Rare(next) => {
+                is_end && !is_said(word, len) && {
+                    let mut words = rest[len..].split_whitespace();
+                    words.next().is_some_and(|w| next.contains(&w)) && names::may_announce(rest)
+                }
             }
             Way::Config => {
                 let line = || rest.chars().take(200).collect::<String>().to_lowercase();
@@ -304,14 +340,32 @@ fn begins(before: &str, last: char, own: &str, rest: &str) -> Option<Kind> {
     let may = |(word, _): &&Known| first.len_utf8() > 1 || word.as_bytes().get(1).copied() == second;
     if let Some((_, way)) = KNOWN[letter(own)].iter().filter(may).find(|known| has(known)) {
         return Some(match way {
-            Way::Config => Kind::Config,
+            Way::Config | Way::Rare(_) => Kind::Config,
             Way::Key => Kind::Key,
             _ => Kind::Name,
         });
     }
+    // "Ask Mia!DB_PASSWORD: x": the end of a sentence parts two. "Changed in MarchDB_PASSWORD: x" has a
+    // capital, and then what only settings are called.
+    let near = own.char_indices().nth(DEEP).map_or(own, |(at, _)| &own[..at]);
+    let head = near.find([':', '=']).map(|at| &near[..at]);
+    let is_setting = |h: &str| h.contains('_') && names::name_of(h) == Some(names::Name::Setting);
+    if matches!(last, '!' | '?' | ')') && first.is_alphanumeric() && may_say(rest)
+        || parted && first.is_uppercase() && head.is_some_and(is_setting)
+    {
+        return Some(Kind::Name);
+    }
+    // The router says it with a stroke before it.
+    if rest.starts_with("/snmp community ") {
+        return Some(Kind::Config);
+    }
+    // "Attic--password x"
+    if own.strip_prefix("--").is_some_and(|name| name.starts_with(char::is_alphabetic)) {
+        return Some(Kind::Name);
+    }
     // "sk-" is how "desk-" and "disk-" end.
     let is_new = !last.is_ascii_digit() || !first.is_ascii_digit();
     let may = own.len() >= 12 && is_new && matches!(first, '$' | '0'..='9' | 'A'..='Z' | 'a'..='z');
-    (may && !own.starts_with("sk-") && is_shape(own.trim_end_matches(super::is_mark)).is_some())
-        .then_some(Kind::Shape)
+    let is_disk = own.starts_with("sk-") && !["sk-ant-", "sk-proj-"].iter().any(|w| own.starts_with(w));
+    (may && !is_disk && begins_shape(near.trim_end_matches(super::is_mark)).is_some()).then_some(Kind::Shape)
 }

@@ -1,7 +1,10 @@
 //! Small pieces shared by every screen, from the Signal design language.
 
 use gpui_kit::{
-    component::{ActiveTheme as _, input::InputState},
+    component::{
+        ActiveTheme as _,
+        input::{IndentInline, InputState, OutdentInline},
+    },
     prelude::FluentBuilder as _,
     *,
 };
@@ -11,6 +14,21 @@ use crate::{
     assets::icon,
     theme::{MONO, Signal},
 };
+
+/// Round a field of several lines: Tab and Shift+Tab leave it, as they leave every other field, and
+/// write no spaces into it.
+pub fn tab_leaves(field: impl IntoElement) -> Div {
+    div()
+        .capture_action(|_: &IndentInline, window, cx| {
+            cx.stop_propagation();
+            window.focus_next(cx);
+        })
+        .capture_action(|_: &OutdentInline, window, cx| {
+            cx.stop_propagation();
+            window.focus_prev(cx);
+        })
+        .child(field)
+}
 
 /// Whether the processor draws this window, because there is no graphics card. Every frame
 /// then costs many times as much, so nothing moves that need not. Windows does not call the

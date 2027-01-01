@@ -45,7 +45,7 @@ use crate::{
     audio::{self, Sound},
     editor::fields::{TALL, TextField},
     theme::MONO,
-    ui::{Held, Tone, eyebrow, name_field, put_name},
+    ui::{Held, Tone, eyebrow, name_field, put_name, tab_leaves},
     watch,
 };
 
@@ -698,7 +698,7 @@ impl RackDesigner {
         let input = match &entry.input {
             TextField::Line(state) => Input::new(state).small().aria_label(label).into_any_element(),
             TextField::Area(state) => {
-                Textarea::new(state).h(TALL).aria_label(label).text_sm().into_any_element()
+                tab_leaves(Textarea::new(state).h(TALL).aria_label(label).text_sm()).into_any_element()
             }
         };
         Some(

@@ -16,7 +16,7 @@ use crate::{
     assets::icon,
     home::pieces::{icon_button, quiet},
     overlay::{self, Dismissed},
-    ui::Tone,
+    ui::{Tone, tab_leaves},
 };
 
 pub struct Report {
@@ -113,7 +113,7 @@ impl Render for Report {
                         .child(div().font_weight(FontWeight::MEDIUM).child(name))
                         .child(quiet(hint, cx).min_w_0().truncate()),
                 )
-                .child(Textarea::new(area).h(px(height)).aria_label(name).text_sm())
+                .child(tab_leaves(Textarea::new(area).h(px(height)).aria_label(name).text_sm()))
         };
         let head = div()
             .h(px(57.))

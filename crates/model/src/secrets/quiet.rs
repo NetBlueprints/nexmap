@@ -80,7 +80,9 @@ fn is_plain_word(word: &str) -> bool {
     let is_said = || bytes.iter().all(|c| c.is_ascii_lowercase() || matches!(c, b'.' | b','));
     // An option of a command, and "admin/x", but not "Gi1/0/12"
     let is_pair = slash.is_some_and(|at| !bytes[..at].iter().any(u8::is_ascii_digit));
-    *first != b'-' && !is_pair && (is_short || is_said())
+    // "3admin/x"
+    let is_sign_in = word.rmatch_indices('/').any(|(at, _)| names::account_ends(&word[..at]));
+    *first != b'-' && !is_pair && !is_sign_in && (is_short || is_said())
 }
 
 /// It stops at the first text that needs a closer look. It holds the name of the field.
@@ -303,7 +305,7 @@ mod tests {
         words.dedup();
         let more = "core Gi1/0/12 host-4000 10.0.12.1/24 443 48 ports 4711 a1b2 Kx7Qm2 AKIA¦0123456789ABCDEF \
                     abcdefghijklm Ab3dEf6hIj9kLm2 pw -p -u -a -- --password admin root/x7k9 login user Kx7-Qm2x / mysql \
-                    enable set user key onepw Sparesnmp-server Oldenable Miausername 4key monkey Atticadmin Atticlogin md5 aws is for of the . , ↔ → 2c RoBiNsOn wpa2 community snmp-server";
+                    enable set user key onepw Sparesnmp-server Oldenable Miausername 4key monkey Atticadmin 3admin/Zq7mark zebrafinchUplink: Atticlogin md5 aws is for of the . , ↔ → 2c RoBiNsOn wpa2 community snmp-server";
         let more = more.replace('¦', "");
         words.extend(more.split_whitespace());
         let joins = [" ", " ", " ", "-", "_", "/", ".", ", ", ":", ": ", "=", "\t", "\n"];
@@ -330,7 +332,7 @@ mod tests {
         }
         for _ in 0..12_000 {
             // Few of the samples are quiet, so most are made of the plain ones.
-            let from = if roll(3) == 0 { 0 } else { words.len() - 58 };
+            let from = if roll(3) == 0 { 0 } else { words.len() - 60 };
             let mut text = String::new();
             for n in 0..1 + roll(5) {
                 if n > 0 {
