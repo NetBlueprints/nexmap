@@ -20,6 +20,7 @@ use crate::{
     assets::service_paths,
     editor::sprites::{Finish, Sprites},
     theme::{MONO, SANS, Signal},
+    ui::on_one_line,
 };
 
 /// Between one page and the next, and round them.
@@ -297,8 +298,9 @@ impl Pen<'_, '_> {
             }),
         };
         let shape = |text: String, window: &Window| {
+            let text = on_one_line(text);
             let runs = [run(text.len())];
-            window.text_system().shape_line(text.into(), px(shown), &runs, None)
+            window.text_system().shape_line(text, px(shown), &runs, None)
         };
         let high = px(shown * 1.3);
         // The baseline is where the letters stand, which is lower than the middle of the line.

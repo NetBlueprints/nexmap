@@ -18,7 +18,7 @@ use crate::{
     assets::icon,
     editor::fields::{Pick, chooser},
     theme::{MONO, Signal},
-    ui::eyebrow,
+    ui::{eyebrow, tab_leaves},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -217,13 +217,13 @@ impl Panel {
                     .flex_col()
                     .gap_1()
                     .child(eyebrow("Networks and how many devices", cx))
-                    .child(
+                    .child(tab_leaves(
                         Textarea::new(&self.calculator.needs)
                             .h(px(96.))
                             .font_family(MONO)
                             .text_xs()
                             .aria_label("Networks and how many devices each holds"),
-                    )
+                    ))
                     .into_any_element();
                 match subnets::plan_vlsm(&range, &needs, taken.iter()) {
                     Err(e) => (Some(form), wrong(e.to_string()), Vec::new()),

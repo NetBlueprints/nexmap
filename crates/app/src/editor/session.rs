@@ -469,8 +469,10 @@ impl Session {
             nexmap_rack::trace::keep_backs(&was, document);
             beside.lost = nexmap_rack::areas::let_lengths_go(&was, document);
             beside.optical = nexmap_rack::joining::turned_optical(&was, document);
-            // Names that are known by now, in whatever way it came.
-            document.settle_names();
+            // Names that are known by now, in whatever way it came. That alone is no change.
+            if *document != was {
+                document.settle_names();
+            }
         };
         let check = |before: &Document, next: &Document| {
             rules::check_enforced(before, next).inspect_err(|_| after = Some(next.clone()))

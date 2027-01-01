@@ -36,6 +36,7 @@ use crate::{
     helps::{Proposed, Shades, kept},
     settings,
     theme::{MONO, SANS, Signal},
+    ui::on_one_line,
 };
 
 /// Names are hidden below this zoom, where they could not be read.
@@ -376,6 +377,7 @@ impl Pen<'_> {
         if text.is_empty() {
             return;
         }
+        let text = on_one_line(text);
         let mut face = font(if style.mono { MONO } else { SANS });
         face.weight = style.weight;
         let run = TextRun {

@@ -92,6 +92,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
   rooms**, and the list of cables names the room of the phone. Until now only cables from rack to rack did.
 - **A safe copy says when the last one had the floor plans** and this one does not, and what a floor without rooms shows.
 - **The interactive page finds ports in its drawing too**, and not only on its sheet.
+- **Of two passwords in lines that ran together, the second is found more often too**, in exports and safe copies.
+- **Tab leaves the parts list, the design as text and the planner for networks**, as it leaves notes.
 - **Esc gives a field in Racks its old value back.** Until now it kept what was typed. A note of several lines stays as
   typed. Esc in the name of a task no longer closes the whole panel.
 - **A number that cannot be leaves the old one**: whoever typed 5000 for a VLAN was left with 500. The end of a warranty in

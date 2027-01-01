@@ -44,7 +44,7 @@ use crate::{
     notes::{self, Whose},
     overlay,
     theme::{MONO, Signal},
-    ui::{Tone, eyebrow},
+    ui::{Tone, eyebrow, tab_leaves},
 };
 
 pub enum Dialog {
@@ -732,7 +732,7 @@ impl RackDesigner {
             .flex()
             .flex_col()
             .gap_4()
-            .child(Textarea::new(&list.input).aria_label("Parts list"))
+            .child(tab_leaves(Textarea::new(&list.input).aria_label("Parts list")))
             .children(
                 list.problem
                     .as_ref()

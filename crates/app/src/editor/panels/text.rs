@@ -20,7 +20,7 @@ use crate::{
     audio::{self, Sound},
     secrets::{self, Row},
     theme::MONO,
-    ui::{Tone, badge, eyebrow},
+    ui::{Tone, badge, eyebrow, tab_leaves},
 };
 
 pub struct State {
@@ -295,11 +295,14 @@ impl Panel {
                     .min_h_0()
                     .child(
                         div().flex_1().min_w_0().h_full().p_2().child(
-                            Textarea::new(&self.text.typed)
-                                .h(relative(1.))
-                                .font_family(MONO)
-                                .text_xs()
-                                .aria_label("The design as text"),
+                            tab_leaves(
+                                Textarea::new(&self.text.typed)
+                                    .h(relative(1.))
+                                    .font_family(MONO)
+                                    .text_xs()
+                                    .aria_label("The design as text"),
+                            )
+                            .h_full(),
                         ),
                     )
                     .child(side),

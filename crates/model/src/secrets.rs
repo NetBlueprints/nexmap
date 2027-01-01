@@ -506,6 +506,8 @@ impl<'a> Reader<'a> {
         let mut since = 0;
         // Nothing before this is looked at twice.
         let mut done = at;
+        // Where the last secret began, with what announces it.
+        let mut began = at;
         let mut i = 0;
         while i < all.len() {
             let word = all[i];
@@ -525,16 +527,34 @@ impl<'a> Reader<'a> {
                 let to = word.at + long.map_or(rest.len(), |n| from + n);
                 let to = to.max(word.at + from + 1);
                 self.add(n, start..to, begins);
-                done = to;
+                (began, done) = (start, to);
                 while i < all.len() && all[i].at < to {
                     i += 1;
                 }
                 since = i;
                 continue;
             }
-            let hit = self.at_word(&all, since, i, end, (config, indented));
+            // Of two lines that ran together the second may begin in the last word of a secret.
+            let second = if i > 0 && all[i - 1].end() == done {
+                let last = all[i - 1];
+                // Not in its own name: "--requirepass=x" has "pass" in it.
+                let sign = last.text.find([':', '=']).filter(|_| began >= last.at);
+                let value = last.at + sign.unwrap_or_default();
+                self.glued(&mut all, i - 1, &line[last.at - at..], end, |hit| {
+                    hit.from > value && hit.to > done
+                })
+            } else {
+                None
+            };
+            let hit = match second {
+                Some((hit, is_config)) => {
+                    config |= is_config;
+                    Some(hit)
+                }
+                None => self.at_word(&all, since, i, end, (config, indented)),
+            };
             let hit = hit.or_else(|| {
-                let (hit, is_config) = self.glued(&mut all, i, &line[word.at - at..], end)?;
+                let (hit, is_config) = self.glued(&mut all, i, &line[word.at - at..], end, |_| true)?;
                 // A command may have a second one: "auth sha x priv aes 128 y".
                 config |= is_config;
                 Some(hit)
@@ -549,7 +569,7 @@ impl<'a> Reader<'a> {
                     if hit.to >= end {
                         return;
                     }
-                    done = hit.to;
+                    (began, done) = (hit.from, hit.to);
                     while i < all.len() && all[i].at < hit.to {
                         i += 1;
                     }
@@ -567,14 +587,22 @@ impl<'a> Reader<'a> {
 
     /// What a word at the end of another one announces, as "Old onepw: x" has it. What stands
     /// before it stays.
-    fn glued(&self, all: &mut [Word<'a>], i: usize, rest: &'a str, end: usize) -> Option<(Hit, bool)> {
+    fn glued(
+        &self,
+        all: &mut [Word<'a>],
+        i: usize,
+        rest: &'a str,
+        end: usize,
+        counts: impl Fn(&Hit) -> bool,
+    ) -> Option<(Hit, bool)> {
         let whole = all[i];
         let hit = glued::joints(whole.text, rest).into_iter().find_map(|glued::Joint { at, kind }| {
             let own = Word { at: whole.at + at, text: &whole.text[at..] };
             if kind == Kind::Shape {
                 let to = own.text.find(['"', '\'', '`', '<']).unwrap_or(own.text.len());
                 let begins = begins_shape(own.core())?;
-                return Some((Hit::word(own.at, own.at + to, begins.into()), false));
+                return Some((Hit::word(own.at, own.at + to, begins.into()), false))
+                    .filter(|(h, _)| counts(h));
             }
             all[i] = own;
             // A command has what it announces a few words on: "username robin password x".
@@ -582,7 +610,7 @@ impl<'a> Reader<'a> {
             let of = (config, kind == Kind::Key);
             let own = &all[i..];
             let hit = (0..own.len().min(10)).find_map(|n| self.at_word(own, 0, n, end, of))?;
-            Some((hit, config))
+            Some((hit, config)).filter(|(h, _)| counts(h))
         });
         all[i] = whole;
         // It begins where the other word ends, whatever was found.

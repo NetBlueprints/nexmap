@@ -33,7 +33,10 @@ use super::{
     ink::{Ink, P2},
     letters::{Pen, Stroke, write},
 };
-use crate::theme::{MONO, SANS};
+use crate::{
+    theme::{MONO, SANS},
+    ui::on_one_line,
+};
 
 const UNIT: f32 = UNIT_MM as f32;
 
@@ -185,8 +188,9 @@ pub fn paint_pointer(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window,
 
 impl Tag {
     fn paint(self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let text = on_one_line(self.text);
         let run = TextRun {
-            len: self.text.len(),
+            len: text.len(),
             font: Font {
                 weight: FontWeight::SEMIBOLD,
                 ..font(SharedString::new_static(if self.mono { MONO } else { SANS }))
@@ -196,7 +200,7 @@ impl Tag {
             underline: None,
             strikethrough: None,
         };
-        let line = window.text_system().shape_line(self.text.into(), px(self.size), &[run], None);
+        let line = window.text_system().shape_line(text, px(self.size), &[run], None);
         let height = px(self.size * 1.3);
         let at = bounds.origin + point(px(self.at.0) - line.width / 2., px(self.at.1) - height / 2.);
         if let Some(ground) = self.ground {

@@ -160,7 +160,19 @@ fn add(library: &mut Library, document: Document) -> Id {
     library.create_project(document, &NewProject::default()).unwrap().project.id().clone()
 }
 
+/// As a keyboard sends it. `simulate_keystrokes` also types a line break after it, which no field of
+/// one line shows but which counts as typing.
+fn real_enter(cx: &mut VisualTestContext) {
+    let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
+    assert!(keystroke.key_char.is_none());
+    cx.simulate_event(gpui_kit::KeyDownEvent { keystroke, is_held: false, prefer_character_input: false });
+    settle(cx);
+}
+
 fn press(cx: &mut VisualTestContext, keys: &str) {
+    if keys == "enter" {
+        return real_enter(cx);
+    }
     cx.simulate_keystrokes(keys);
     settle(cx);
 }
@@ -728,3 +740,6 @@ fn the_details_of_a_project_stay_as_they_are(cx: &mut TestAppContext) {
     cx.update(|window, cx| home.update(cx, |h, cx| h.keep_typed(window, cx)));
     assert_eq!(read(cx), was);
 }
+
+#[path = "untouched/walk.rs"]
+mod walk;

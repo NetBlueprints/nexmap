@@ -20,7 +20,10 @@ use nexmap_running::{
     tale::{ARRIVES, Mishap, Tale},
 };
 
-use crate::theme::{MONO, SANS};
+use crate::{
+    theme::{MONO, SANS},
+    ui::on_one_line,
+};
 
 /// Where the drawing is on the screen: pixels to a centimetre, and its corner.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -947,8 +950,9 @@ impl Text {
     }
 
     fn paint(self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let text = on_one_line(self.text);
         let run = TextRun {
-            len: self.text.len(),
+            len: text.len(),
             font: Font {
                 weight: FontWeight::MEDIUM,
                 ..font(SharedString::new_static(if self.mono { MONO } else { SANS }))
@@ -958,7 +962,7 @@ impl Text {
             underline: None,
             strikethrough: None,
         };
-        let line = window.text_system().shape_line(self.text.into(), px(self.size), &[run], None);
+        let line = window.text_system().shape_line(text, px(self.size), &[run], None);
         let height = px(self.size * 1.35);
         let dot = if self.dot.is_some() { px(9.) } else { px(0.) };
         let wide = line.width + dot;

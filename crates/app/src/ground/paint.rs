@@ -22,6 +22,7 @@ use crate::{
     editor,
     editor::sprites::{Finish, Sprites},
     theme::{MONO, SANS, Signal},
+    ui::on_one_line,
 };
 
 /// What was worked out for the last frame.
@@ -70,6 +71,7 @@ fn shape(text: &str, words: Words, colour: Hsla, window: &Window) -> ShapedLine 
 fn shape_large(text: &str, words: Words, large: f32, colour: Hsla, window: &Window) -> ShapedLine {
     let (size, font) = font_of(words);
     let size = size * large;
+    let text = on_one_line(text.to_owned());
     let run = TextRun {
         len: text.len(),
         font,
@@ -78,7 +80,7 @@ fn shape_large(text: &str, words: Words, large: f32, colour: Hsla, window: &Wind
         underline: None,
         strikethrough: None,
     };
-    window.text_system().shape_line(text.to_owned().into(), px(size), &[run], None)
+    window.text_system().shape_line(text, px(size), &[run], None)
 }
 
 struct Pen<'w> {

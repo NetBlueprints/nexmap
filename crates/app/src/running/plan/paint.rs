@@ -23,6 +23,7 @@ use crate::{
     assets::service_paths,
     editor::sprites::{Finish, Sprites},
     theme::{MONO, SANS, Signal},
+    ui::on_one_line,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -150,6 +151,7 @@ impl Pen<'_, '_> {
         let heavy = words.weight.0 > 450.;
         let key = (text.clone(), shown.to_bits(), room.to_bits(), words.mono, heavy);
         let shape = |window: &Window, text: SharedString| {
+            let text = on_one_line(text);
             window.text_system().shape_line(text.clone(), px(shown), &[run(&text)], None)
         };
         let text = match self.kept.cut.get(&key) {
@@ -694,6 +696,7 @@ fn machine(scene: &Scene, spot: &Spot, sprites: &mut Sprites, pen: &mut Pen) {
 }
 
 fn measure(text: &SharedString, words: Words, pen: &Pen) -> f32 {
+    let text = on_one_line(text.clone());
     let run = TextRun {
         len: text.len(),
         font: Font {
@@ -705,8 +708,7 @@ fn measure(text: &SharedString, words: Words, pen: &Pen) -> f32 {
         underline: None,
         strikethrough: None,
     };
-    let line =
-        pen.window.text_system().shape_line(text.clone(), px(words.size * pen.eye.scale), &[run], None);
+    let line = pen.window.text_system().shape_line(text, px(words.size * pen.eye.scale), &[run], None);
     f32::from(line.width) / pen.eye.scale
 }
 

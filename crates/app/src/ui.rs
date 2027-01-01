@@ -15,6 +15,15 @@ use crate::{
     theme::{MONO, Signal},
 };
 
+/// A text for one line of a drawing, where a line break has no place.
+pub fn on_one_line(text: impl Into<SharedString>) -> SharedString {
+    let text = text.into();
+    if !text.contains(char::is_control) {
+        return text;
+    }
+    text.replace(char::is_control, " ").into()
+}
+
 /// Round a field of several lines: Tab and Shift+Tab leave it, as they leave every other field, and
 /// write no spaces into it.
 pub fn tab_leaves(field: impl IntoElement) -> Div {
