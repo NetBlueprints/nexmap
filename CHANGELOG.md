@@ -50,6 +50,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
   you leave open stays in Suggestions, where one button does it for all.
 - **A move warns you** when the new port gives no power to a phone, an access point or a camera, or is slower, if your
   design says so. If it does not, you read that it is not known.
+- **A pasted list of gear is taken at its word**: "24-port PoE switch" is the one with PoE, and "UPS 5 kVA" the one of that
+  size. Where the library has nothing that fits, you get the nearest, marked as a guess.
 - **Phones, access points and cameras on a switch without PoE are named**: when you connect them, in Suggestions, in the
   install packet and in the documentation. Where your design does not say whether the switch gives power, you read that it is
   not known.

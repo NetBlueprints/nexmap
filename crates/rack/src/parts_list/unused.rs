@@ -1,6 +1,6 @@
 //! What a line says beyond what was made of it.
 
-use super::{AMPS, HEIGHT, Line, PORTS, THREE_PHASE, VOLTS, WATTS, cells, plain};
+use super::{AMPS, HEIGHT, Line, PORTS, THREE_PHASE, VOLTS, WATTS, cells, fitting, plain};
 
 /// Words that say what kind of gear it is, or nothing more than that it is gear. In the singular.
 const KNOWN: &str = "a an the and or of for with in to by x item unit device rack rackmount rackmounted mount \
@@ -38,7 +38,11 @@ pub(super) fn words(name: &str, beside: &[String], line: &Line) -> Vec<String> {
     for (i, text) in std::iter::once(name).chain(beside.iter().map(String::as_str)).enumerate() {
         // Figures that were taken, each only where it says the same as the gear.
         let mut left = PORTS.replace_all(text, |c: &regex::Captures| {
-            if c[1].parse() == Ok(gear.ports) { " ".to_owned() } else { c[0].to_owned() }
+            if c[1].parse().is_ok_and(|n| fitting::has_ports(gear, n)) {
+                " ".to_owned()
+            } else {
+                c[0].to_owned()
+            }
         });
         let mut take = |pattern: &regex::Regex| left = pattern.replace_all(&left, " ").into_owned().into();
         if HEIGHT.captures(text).is_some_and(|c| c[1].parse() == Ok(line.span)) {
@@ -52,7 +56,7 @@ pub(super) fn words(name: &str, beside: &[String], line: &Line) -> Vec<String> {
         }
         let words: Vec<&str> = left.split([' ', '\t', ';', '|']).filter(|w| !w.is_empty()).collect();
         // "Patch panel, 24" gives its ports. A cell with only a number in it does not.
-        let is_ports = |w: &str| w.parse() == Ok(gear.ports);
+        let is_ports = |w: &str| w.parse().is_ok_and(|n| fitting::has_ports(gear, n));
         // An "x" is a times sign beside a number, and says something of its own without one.
         let is_mark = |w: &str| w.eq_ignore_ascii_case("x") && !is_times(text);
         let is_unknown = |w: &&str| {

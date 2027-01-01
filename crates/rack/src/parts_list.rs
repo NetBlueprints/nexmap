@@ -20,6 +20,7 @@ use crate::{
 };
 
 mod cells;
+mod fitting;
 mod unused;
 
 /// The most of one line that is mounted, so a stray "1000x" cannot flood a rack.
@@ -57,6 +58,8 @@ pub struct Line {
     pub unused: Vec<String>,
     /// `None` when the line names nothing that mounts in a rack.
     pub gear: Option<&'static Gear>,
+    /// It is the nearest there is: the line asks for other ports, PoE or another size.
+    pub is_guess: bool,
     /// The particular model, when the line names one we have figures for.
     pub model: Option<&'static Model>,
     pub span: i32,
@@ -73,7 +76,8 @@ impl Line {
         let most = (self.asked > self.quantity)
             .then(|| format!("The list says {}, and {MAX_QUANTITY} is the most", self.asked));
         let unused = (!self.unused.is_empty()).then(|| format!("Not used: {}", self.unused.join(", ")));
-        let all: Vec<String> = most.into_iter().chain(unused).collect();
+        let guess = self.is_guess.then(|| "A guess: the nearest in the library".to_owned());
+        let all: Vec<String> = most.into_iter().chain(guess).chain(unused).collect();
         (!all.is_empty()).then(|| all.join(". "))
     }
 }
@@ -559,13 +563,20 @@ impl Read {
             None if extra => None,
             None => own.or_else(|| by_words(&lower)),
         };
+        let figures = if own.is_some() { format!("{rest} {}", self.figures) } else { rest.to_owned() };
+        let (found, fits) = match found {
+            Some(found) if model.is_none() && own.is_none() => {
+                let (found, fits) = fitting::sized(found, &lower);
+                (Some(found), fits)
+            }
+            other => (other, true),
+        };
         let stand_in = |rail: bool| Device {
             name: rest.to_owned(),
             mount: Some(if rail { nexmap_model::Mount::Rail } else { nexmap_model::Mount::Rack }),
             ..Device::new(DeviceType::Ups, 0., 0., Id::from(""))
         };
         let is_ups = found.is_some_and(|g| *g.device_type == DeviceType::Ups);
-        let figures = if own.is_some() { format!("{rest} {}", self.figures) } else { rest.to_owned() };
         let span = match (model, found) {
             (Some(model), _) => model.span,
             (None, Some(g)) if g.rail => g.span,
@@ -580,6 +591,7 @@ impl Read {
             asked,
             unused: Vec::new(),
             gear: found,
+            is_guess: !fits,
             model,
             span,
             label: match (model, found) {
@@ -587,7 +599,7 @@ impl Read {
                 _ => words.trim_end_matches([',', ' ']).to_owned(),
             },
             rating: found
-                .filter(|g| is_ups && g.rail && is_pdu(&stand_in(true)))
+                .filter(|g| is_ups && (g.rail || g.key.starts_with("pdu")) && is_pdu(&stand_in(g.rail)))
                 .and_then(|_| stated_rating(&figures)),
             output_watts: if is_ups && found.is_some_and(|g| !g.rail) && is_rack_ups(&stand_in(false)) {
                 watts()
@@ -757,7 +769,8 @@ pub fn mount(document: &mut Document, rack: &str, lines: &[Line], plan: &MountPl
             device.depth_mm = model.depth_mm;
             device.rated_watts = model.output_watts;
         }
-        if line.output_watts.is_some() {
+        // What a UPS of another size gives is not what this one does.
+        if line.output_watts.is_some() || line.is_guess {
             device.rated_watts = line.output_watts;
         }
         if let Some(rating) = line.rating {
@@ -831,7 +844,7 @@ mod tests {
     fn a_line_is_read_as_the_kind_of_gear_it_describes() {
         for (text, key) in [
             ("48-port switch", "sw-48"),
-            ("16 port PoE switch", "sw-16"),
+            ("16 port PoE switch", "sw-24-up"),
             ("52 port switch", "sw-48"),
             ("switch", "sw-24"),
             ("core switch 10G", "sw-core"),
@@ -870,7 +883,48 @@ mod tests {
             assert_eq!(one(text).gear.map(|g| g.key), Some(key), "{text}");
         }
         assert_eq!(one("shelf 3U").span, 3);
-        assert_eq!(one("PDU 2U").span, 6, "a rail strip keeps its own height");
+        assert_eq!((one("PDU 2U").gear.unwrap().key, one("PDU 2U").span), ("pdu-2u", 2));
+    }
+
+    #[test]
+    fn what_a_line_says_of_its_size_is_what_is_taken_or_it_is_a_guess() {
+        for (text, key, is_guess) in [
+            ("24-port PoE switch", "sw-24-up", false),
+            ("48 port switch, PoE+", "sw-48-up", false),
+            ("PoE switch", "sw-24-up", false),
+            ("16-port PoE switch", "sw-24-up", true),
+            ("24-port switch, non-PoE", "sw-24", false),
+            ("12-port switch", "sw-16", true),
+            ("52 port switch", "sw-48", true),
+            ("48-port switch", "sw-48", false),
+            ("core switch with PoE", "sw-core", true),
+            ("12-port patch panel", "patch-12", false),
+            ("2U patch panel 48 port", "patch-48-2u", false),
+            ("UPS 1000VA", "ups-1u", false),
+            ("UPS 1500VA", "ups-1u", true),
+            ("UPS 1,500 VA", "ups-1u", true),
+            ("UPS 2.2 kVA", "ups", true),
+            ("UPS 3 kVA", "ups", false),
+            ("UPS 3,000VA", "ups", false),
+            ("UPS 5kVA", "ups-3u", false),
+            ("UPS 6000VA 4U", "ups-3u", true),
+            ("UPS 10 kVA", "ups-6u", false),
+            ("UPS 9000W", "ups-6u", false),
+            ("3U UPS", "ups-3u", false),
+            ("4U server", "server-4u", false),
+            ("3U server", "server-2u", false),
+            ("6-port firewall", "firewall", false),
+            ("40-port firewall", "firewall", true),
+        ] {
+            let line = one(text);
+            assert_eq!((line.gear.unwrap().key, line.is_guess), (key, is_guess), "{text}");
+        }
+        assert_eq!(one("UPS 6000VA 4U").span, 4);
+        let mut document = document([rack("r1", 42)], [], []);
+        let lines = parse("UPS 1500VA").unwrap();
+        let plan = plan(&Space::new(document.racks.at(0).unwrap(), &[]), &lines);
+        mount(&mut document, "r1", &lines, &plan);
+        assert_eq!(document.devices.at(0).unwrap().rated_watts, None);
     }
 
     /// Many names end in a number, which is not how many there are.
@@ -1006,14 +1060,14 @@ mod tests {
         for (text, quantity, remark) in [
             ("patch panel, 24", 1, ""),
             ("patch panel: 24", 1, ""),
-            ("patch panel, 12", 1, "Not used: 12"),
+            ("patch panel, 12", 1, ""),
             ("1U server, 12", 12, ""),
             ("1U server: 12", 12, ""),
             ("PowerEdge R750, 24", 24, ""),
             ("24-port switch, 8", 8, ""),
             ("Cable manager: 16", 16, ""),
             ("NAS, 12", 1, "Not used: 12"),
-            ("switch, 48", 1, "Not used: 48"),
+            ("switch, 48", 1, ""),
             ("patch panel\t24", 24, ""),
             ("Server (2U)\t2\t3", 1, "Not used: 2, 3"),
             ("Server (2U)\t500", 1, "Not used: 500"),
@@ -1024,7 +1078,7 @@ mod tests {
             ("2 x Server (2U), spare", 2, "Not used: spare"),
             ("Core switch East", 1, "Not used: East"),
             ("UPS 3000VA", 1, ""),
-            ("UPS 1500VA", 1, "Not used: 1500VA"),
+            ("UPS 1500VA", 1, "A guess: the nearest in the library. Not used: 1500VA"),
             ("Patch panel (48)\t48\t2", 1, "Not used: 48, 2"),
             ("2 x PDU 32A 230V", 2, ""),
             ("19\" shelf, 2", 2, ""),

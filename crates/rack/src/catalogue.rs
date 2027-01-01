@@ -239,6 +239,11 @@ impl Gear {
         Self { ports: self.ports + count, uplinks: (count, prefix, first), ..self }
     }
 
+    /// How many of its ports, at the end, are uplinks.
+    pub(crate) const fn uplink_count(&self) -> usize {
+        self.uplinks.0
+    }
+
     const fn output(self, watts: f64) -> Self {
         Self { output_watts: Some(watts), ..self }
     }

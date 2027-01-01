@@ -698,7 +698,10 @@ impl RackDesigner {
                     let place = where_it_goes(unit.slot.as_ref());
                     let rest = if more > 0 { format!(" and {more} more") } else { String::new() };
                     let gone = if missed > 0 { format!(", {missed} without room") } else { String::new() };
-                    (if missed > 0 { Tone::Warning } else { Tone::Good }, format!("{place}{rest}{gone}"))
+                    (
+                        if missed > 0 || line.is_guess { Tone::Warning } else { Tone::Good },
+                        format!("{place}{rest}{gone}"),
+                    )
                 }
             };
             div()
