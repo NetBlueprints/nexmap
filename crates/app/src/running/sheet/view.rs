@@ -37,7 +37,7 @@ use crate::{
     },
     home::pieces::{dot, icon_button},
     motion::Mark,
-    settings,
+    notes, settings,
     theme::{MONO, Signal},
     ui::{Tone, eyebrow, figures},
 };
@@ -636,6 +636,7 @@ impl SheetView {
     pub fn ask_keys(&mut self, keys: &[Key], cx: &mut Context<Self>) {
         self.stops = self.made.facts.as_ref().and_then(|f| Stops::new(f, keys));
         if self.stops.is_some() {
+            notes::asked(cx);
             audio::play(Sound::Fail, cx);
         }
         cx.notify();

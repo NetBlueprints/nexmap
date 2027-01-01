@@ -1730,7 +1730,7 @@ impl Shell {
                 this.uncover(window, cx);
                 this.turn_to(Side::Services, window, cx);
                 if let Some(running) = this.running() {
-                    running.update(cx, |running, cx| running.show_added(made, cx));
+                    running.update(cx, |running, cx| running.show_added(made, false, cx));
                 }
             }),
         ];
@@ -2521,7 +2521,7 @@ pub(crate) fn transfers(window: &mut Window, cx: &mut Context<Shell>) -> Entity<
         TransferEvent::Services(made) => {
             this.turn_to(Side::Services, window, cx);
             if let Some(running) = this.running() {
-                running.update(cx, |running, cx| running.show_added(made, cx));
+                running.update(cx, |running, cx| running.show_added(made, true, cx));
             }
         }
         TransferEvent::Compose(text) => {

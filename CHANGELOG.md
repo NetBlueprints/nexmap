@@ -126,6 +126,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Cables that get another length are named** after the ports of a switch were put in order, also those whose length you
   typed.
 - **A second paste while the first is still open** says what to do. It did nothing and said nothing.
+- **An import is said once.** After a table of services two notes said the same, on top of the drawing. And what was just
+  imported or saved makes room as soon as you ask what stops, in Lifelines, on the diagram and in the racks.
 - **Choose the sheet** of a workbook, or a second table further down on it. A cell that spans several rows counts for each.
 
 ### And more

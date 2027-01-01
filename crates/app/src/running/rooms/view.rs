@@ -49,7 +49,7 @@ use crate::{
     editor::{Event, Session},
     home::pieces::{dot, icon_button, quiet},
     motion::{self, Mark, Motion},
-    settings,
+    notes, settings,
     ui::{Tone, eyebrow},
 };
 
@@ -319,6 +319,7 @@ impl Rooms {
 
     pub(super) fn happen(&mut self, mishap: Mishap, cx: &mut Context<Self>) {
         let clock = self.clock();
+        notes::asked(cx);
         self.untry();
         self.tale = Rc::new(Tale::happen(&self.net, mishap, clock, &self.tale));
         self.start();

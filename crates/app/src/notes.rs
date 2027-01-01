@@ -84,6 +84,17 @@ pub(crate) fn tell_more(
     window.push_notification(note.content(whole), cx);
 }
 
+/// How often something has been asked of the design, such as what stops without a device.
+#[derive(Default)]
+pub(crate) struct Asked(usize);
+
+impl Global for Asked {}
+
+/// Something is asked of the design. What was only good to know makes room for the answer.
+pub(crate) fn asked(cx: &mut App) {
+    cx.default_global::<Asked>().0 += 1;
+}
+
 /// Begins a new drawing of the main window.
 pub(crate) fn begin(files: bool, window: &mut Window, cx: &mut App) {
     let app = window.root::<component::Root>().flatten().is_some() && !window.notifications(cx).is_empty();

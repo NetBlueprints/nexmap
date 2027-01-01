@@ -37,6 +37,7 @@ use crate::{
     audio::{self, Sound},
     editor::{Event, Outcome, Session, sprites::Sprites},
     motion::Mark,
+    notes,
     ui::Tone,
 };
 
@@ -528,6 +529,8 @@ impl Plan {
         self.whole.clear();
         self.order_first = false;
         if self.ask.is_some() {
+            notes::asked(cx);
+            self.said = None;
             self.panel_scroll.set_offset(Point::default());
             self.picked = keys;
             self.settle();
@@ -538,6 +541,7 @@ impl Plan {
 
     /// What to start first after a power cut: all of the order, before the rest of the answer.
     pub(super) fn ask_order(&mut self, cx: &mut Context<Self>) {
+        notes::asked(cx);
         let ask = Ask::new(&self.design, &[Key::Mains]);
         if ask.is_none_or(|ask| ask.back(&self.design).is_empty()) {
             return self.say(
@@ -915,8 +919,8 @@ impl Plan {
         self.say_done(said, cx);
     }
 
-    /// Shows what was just taken in from elsewhere.
-    pub fn show_added(&mut self, made: &[Id], cx: &mut Context<Self>) {
+    /// Shows what was just taken in from elsewhere. An import has `told` of it already.
+    pub fn show_added(&mut self, made: &[Id], told: bool, cx: &mut Context<Self>) {
         self.refresh(cx);
         self.show_made(Some(made.to_vec()), "Added", cx);
         // The names that are still open are in the panel of the whole design.
@@ -927,6 +931,9 @@ impl Plan {
             self.panel_open = Some(true);
             let names = if open == 1 { "1 name is".to_owned() } else { format!("{open} names are") };
             self.say_done(format!("Added {} services. {names} still open.", made.len()), cx);
+        }
+        if told {
+            self.said = None;
         }
     }
 

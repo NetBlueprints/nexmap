@@ -38,7 +38,7 @@ use crate::{
     audio::{self, Sound},
     helps::{Proposed, Showing},
     motion::{self, Beat, Motion, Run},
-    settings, watch,
+    notes, settings, watch,
 };
 
 /// Pointer travel, in pixels, before a press becomes a drag.
@@ -1217,6 +1217,7 @@ impl Canvas {
         self.finish_editing(true, cx);
         self.renew_scene(cx);
         self.stress = Some(Stress::new(self.session.read(cx).document()));
+        notes::asked(cx);
         self.session.update(cx, |session, cx| session.select(HashSet::new(), false, cx));
         self.keep_fitted(cx);
         cx.emit(CanvasEvent::StressChanged);
@@ -1258,6 +1259,7 @@ impl Canvas {
             let fails = stress.toggle(id, &self.scene, motion, cx.background_executor().now());
             audio::play(if fails { Sound::Fail } else { Sound::Recover }, cx);
             self.cursor = Some(id.clone());
+            notes::asked(cx);
             cx.emit(CanvasEvent::StressChanged);
             cx.notify();
         }
