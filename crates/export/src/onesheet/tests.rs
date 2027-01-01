@@ -1056,3 +1056,35 @@ fn no_page_leaves_out_what_a_service_needs_without_a_word() {
     }
     println!("with all of it {}, and with less {}", seen[0], seen[1]);
 }
+
+/// Where a cable is in another port than its link says, the first page says at its foot that some are.
+#[test]
+fn a_sheet_says_when_links_and_cables_disagree() {
+    use nexmap_model::{Interface, PortRef, RackCable};
+    let mut document = nexmap_running::sizes::small_office();
+    let link = document.links.iter().next().unwrap().clone();
+    let at = |id: &nexmap_model::Id, n: usize| PortRef {
+        device_id: id.clone(),
+        iface_id: format!("{id}-more-{n}").into(),
+    };
+    for id in [&link.source_id, &link.target_id] {
+        document.devices.update(id.as_str(), |d| {
+            d.interfaces.extend(
+                (0..2).map(|n| Interface { id: at(id, n).iface_id, ..Interface::new(format!("X{n}")) }),
+            );
+        });
+    }
+    document.links.update(link.id.as_str(), |l| {
+        l.source_iface_id = Some(at(&link.source_id, 0).iface_id);
+        l.target_iface_id = Some(at(&link.target_id, 0).iface_id);
+    });
+    for (port, count) in [(0, 0), (1, 1)] {
+        let cable = RackCable::new(at(&link.source_id, port), at(&link.target_id, 0), "#000");
+        document.rack_cables.insert(RackCable { id: "c".into(), ..cable });
+        for paper in [Paper::A3, Paper::A4] {
+            let made = laid(&document, paper);
+            let told = written_on(&made).iter().filter(|t| t.contains("the cable in the racks.")).count();
+            assert_eq!(told, count, "{paper:?}");
+        }
+    }
+}

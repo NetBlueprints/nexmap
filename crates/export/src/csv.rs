@@ -1,10 +1,11 @@
 //! Lists for a spreadsheet.
 
 use nexmap_engine::{LengthUnit, fit::Module};
-use nexmap_model::{Document, Face, Id, guard_cell};
+use nexmap_model::{Document, Face, Id, PortRef, guard_cell};
 use nexmap_rack::{
     buying::{Buying, Line, Sort, There, buying},
     schedules::{self, Scope as RackScope},
+    trace::compare_with_diagram,
 };
 
 use crate::{
@@ -170,28 +171,53 @@ pub fn links(document: &Document, scope: &Scope) -> Export {
         "lacp",
         "circuit_id",
     ];
-    let rows = document
-        .links
-        .iter()
-        .filter(|l| covers(scope, &l.source_id) && covers(scope, &l.target_id))
-        .map(|l| {
-            let end = |id: &Id, iface: Option<&Id>, typed: &'_ Option<String>| {
-                let device = document.devices.get(id.as_str());
-                let port = iface.and_then(|i| device?.interface(i.as_str())).map(|i| i.name.clone());
-                let port = filled(port.as_deref()).map(str::to_owned).or(typed.clone()).unwrap_or_default();
-                (device.map_or("", |d| d.name.as_str()), port)
-            };
-            let (a, a_port) = end(&l.source_id, l.source_iface_id.as_ref(), &l.source_interface);
-            let (b, b_port) = end(&l.target_id, l.target_iface_id.as_ref(), &l.target_interface);
-            let mode = l.mode.as_ref().map_or("", |m| m.as_str());
-            [own(&l.name), a, &a_port, b, &b_port, own(&l.link_type), own(&l.bandwidth), own(&l.vlan)]
-                .into_iter()
-                .chain([own(&l.native_vlan), mode, own(&l.lacp), own(&l.circuit_id)])
-                .map(str::to_owned)
-                .collect::<Vec<String>>()
-        });
-    let rows: Vec<Vec<String>> = rows.collect();
+    let links =
+        || document.links.iter().filter(|l| covers(scope, &l.source_id) && covers(scope, &l.target_id));
+    let rows = links().map(|l| {
+        let end = |id: &Id, iface: Option<&Id>, typed: &'_ Option<String>| {
+            let device = document.devices.get(id.as_str());
+            let port = iface.and_then(|i| device?.interface(i.as_str())).map(|i| i.name.clone());
+            let port = filled(port.as_deref()).map(str::to_owned).or(typed.clone()).unwrap_or_default();
+            (device.map_or("", |d| d.name.as_str()), port)
+        };
+        let (a, a_port) = end(&l.source_id, l.source_iface_id.as_ref(), &l.source_interface);
+        let (b, b_port) = end(&l.target_id, l.target_iface_id.as_ref(), &l.target_interface);
+        let mode = l.mode.as_ref().map_or("", |m| m.as_str());
+        [own(&l.name), a, &a_port, b, &b_port, own(&l.link_type), own(&l.bandwidth), own(&l.vlan)]
+            .into_iter()
+            .chain([own(&l.native_vlan), mode, own(&l.lacp), own(&l.circuit_id)])
+            .map(str::to_owned)
+            .collect::<Vec<String>>()
+    });
+    let mut rows: Vec<Vec<String>> = rows.collect();
+    // A column more, but only where a cable says something else than its link.
+    let cables = other_cables(document);
+    let mut titles = titles.to_vec();
+    if links().any(|l| cables.contains_key(&l.id)) {
+        titles.push("cable_in_the_racks");
+        rows.iter_mut()
+            .zip(links())
+            .for_each(|(row, l)| row.push(cables.get(&l.id).cloned().unwrap_or_default()));
+    }
     file(document, "links", table(&titles, borrow(&rows)))
+}
+
+/// Where the cable of a link runs, for each link that says something else: "sw-1 Gi1/0/5 to ap-1 eth0".
+fn other_cables(document: &Document) -> std::collections::HashMap<Id, String> {
+    if document.links.is_empty() || document.rack_cables.is_empty() {
+        return Default::default();
+    }
+    let found = compare_with_diagram(document);
+    let end = |at: &PortRef| {
+        let device = document.devices.get(at.device_id.as_str());
+        let port = device.and_then(|d| d.interface(at.iface_id.as_str()));
+        let name = device.map_or("", |d| d.name.as_str());
+        format!("{name} {}", port.map_or("", |p| p.name.as_str())).trim().to_owned()
+    };
+    let moved = found.moved.iter().chain(&found.elsewhere);
+    let moved = moved.map(|(id, run)| (id.clone(), format!("{} to {}", end(&run.a), end(&run.b))));
+    let second = found.left_over.iter().map(|(id, _)| (id.clone(), "another link has its port".to_owned()));
+    moved.chain(second).collect()
 }
 
 /// Every port, by the name of its device, with its connector and the module in it.

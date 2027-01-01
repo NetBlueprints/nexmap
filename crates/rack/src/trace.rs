@@ -463,6 +463,16 @@ impl Comparison {
             && self.elsewhere.is_empty()
             && self.left_over.is_empty()
     }
+
+    /// "2 links name other ports or devices than the cables in the racks." For whoever reads a link
+    /// on paper, where no suggestion stands beside it.
+    pub fn unsettled_words(&self) -> Option<String> {
+        match self.moved.len() + self.elsewhere.len() + self.left_over.len() {
+            0 => None,
+            1 => Some("One link names another port or device than the cable in the racks.".into()),
+            n => Some(format!("{n} links name other ports or devices than the cables in the racks.")),
+        }
+    }
 }
 
 /// Pairs each link with one run. Links that name both ports go first and want
@@ -776,6 +786,12 @@ fn only_port(device: &Device) -> Option<Id> {
     });
     let first = all.next()?;
     all.next().is_none().then(|| first.id.clone())
+}
+
+/// What to say on paper where the links and the cables disagree. Nothing to compare costs nothing.
+pub fn unsettled_links(document: &Document) -> Option<String> {
+    let has_both = !document.links.is_empty() && !document.rack_cables.is_empty();
+    has_both.then(|| compare_with_diagram(document).unsettled_words())?
 }
 
 /// Compares the network diagram with the cabling.

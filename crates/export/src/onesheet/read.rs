@@ -259,6 +259,8 @@ pub struct Facts {
     pub bands: Vec<usize>,
     /// Not joined to anything that passes the network on.
     pub loose: Vec<usize>,
+    /// That links name other ports than their cables are in.
+    pub unsettled: Option<String>,
     /// Which network an address is in.
     index: Vec<(Cidr, usize)>,
     by_id: HashMap<Id, usize>,
@@ -678,6 +680,7 @@ impl Facts {
             feeds: Vec::new(),
             bands: Vec::new(),
             loose: Vec::new(),
+            unsettled: nexmap_rack::trace::unsettled_links(document),
             index,
             by_id,
         };

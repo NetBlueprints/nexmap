@@ -77,7 +77,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
   instead of drawing a second one.
 - **Cables that were moved in an earlier version are found.** Suggestions names the links on old ports and those to another
   device, and **Settle all** takes them along. Where a cable has two links by now, the list offers to remove one or to join
-  them, and does not say that all agree.
+  them, and does not say that all agree. Until that is done, the sheet, the documentation and the CSV of the links say so.
 - **The note of a port, such as "Till 1", goes with its cable**, and is in the list of cables, the install packet, on labels
   and in Find. A cable has a note of its own too.
 - **In a port you get that port and the cable in it**, also where the cable of the port above hangs across: for what it says,

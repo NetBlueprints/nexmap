@@ -2748,12 +2748,16 @@ pub fn lay(f: &Facts, paper: (f64, f64), o: &SheetOptions, tolls: &Tolls, logo: 
             if count > 1 {
                 page.text_end(w - MARGIN, y, &format!("Page {} of {count}", n + 1), 120., SMALL, None);
             }
-            if without.contains(&n) {
+            let unsettled = f.unsettled.as_deref().filter(|_| n == 0);
+            let left_out = without.contains(&n).then_some(LEFT_OUT);
+            let words: Vec<&str> = unsettled.into_iter().chain(left_out).collect();
+            if !words.is_empty() {
+                let words = words.join(" ");
                 let end = w - MARGIN - if count > 1 { 80. } else { 0. };
-                let wide = SMALL.width(LEFT_OUT);
+                let wide = SMALL.width(&words);
                 let is_beside = MARGIN + taken + 16. + wide <= end;
                 let (end, y) = if is_beside { (end, y) } else { (w - MARGIN, y + 9.) };
-                page.text_end(end, y, LEFT_OUT, wide + 2., SMALL, None);
+                page.text_end(end, y, &words, wide + 2., SMALL, None);
             }
             super::PageOf { marks: page.marks, spots: page.spots, scale, used: used * scale }
         })

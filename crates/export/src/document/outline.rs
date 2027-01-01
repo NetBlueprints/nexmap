@@ -28,7 +28,7 @@ use nexmap_rack::{
     mounting,
     power::{kilos, kilowatts},
     schedules::Scope,
-    trace::Wiring,
+    trace::{Wiring, unsettled_links},
 };
 use nexmap_running::{
     net::Planned,
@@ -203,8 +203,11 @@ pub fn outline(document: &Document, stamp: impl Into<Stamp>) -> Outline {
         sections.extend(running(document, (&design, &weights)));
         sections.extend(addresses(document));
         sections.extend(vlans(document));
-        sections.extend(connections(document));
-        sections.extend(port_maps(document));
+        let unsettled = unsettled_links(document);
+        sections.extend([connections(document), port_maps(document)].into_iter().flatten().map(|own| {
+            let more = unsettled.as_deref().filter(|_| !document.links.is_empty());
+            Section { intro: own.intro.clone() + &more.map(|w| format!(" {w}")).unwrap_or_default(), ..own }
+        }));
         sections.extend(racks(document));
         sections.extend(cable_power(document));
         sections.push(review(document, findings));
