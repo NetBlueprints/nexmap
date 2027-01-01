@@ -191,3 +191,16 @@ fn both_of_two_that_ran_together_are_found() {
         assert!(!holds(&left(text)), "{text:?} -> {:?}", left(text));
     }
 }
+
+#[test]
+#[ignore = "Some of the extra false alarms allowed by the new limit are passes that have nothing to hide"]
+fn the_end_of_a_word_can_still_mean_a_filter_or_a_bus_pass() {
+    for text in [
+        "Atticlow-pass: fitted",
+        "Atticby-pass: closed",
+        "Atticbus pass: robin",
+        "password: emptylow-pass: fitted",
+    ] {
+        assert_eq!(left(text), text);
+    }
+}

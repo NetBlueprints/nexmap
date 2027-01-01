@@ -316,7 +316,7 @@ impl RackDesigner {
         let (colour, by_kind, unit) = (self.cable_colour.clone(), self.new_colours(cx), self.unit);
         let one = |d: &mut Document, way: &Settle| -> Result<(), String> {
             let Settle::Patch { a, b, label } = way else {
-                return way.apply(d, &colour, unit).map_err(|e| e.to_string());
+                return nexmap_rack::schedules::settle_line(d, way, &colour, unit).map_err(|e| e.to_string());
             };
             let made = join_one(d, a, b, key, &colour, unit).map_err(|e| e.to_string())?;
             for id in &made.cables {

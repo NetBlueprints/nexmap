@@ -54,7 +54,7 @@ impl RackDesigner {
             let (sound, words) = match way {
                 Settle::Patch { .. } => (Sound::Connect, "Added the cable."),
                 Settle::Draw(_) => (Sound::Connect, "Drawn on the diagram."),
-                Settle::UsePorts { .. } => (Sound::Snap, "The link names the ports its cable is in."),
+                Settle::UsePorts { .. } => (Sound::Snap, "The link agrees with its cable."),
                 Settle::GoAlong { .. } => (Sound::Snap, "The link goes to the device its cable goes to."),
                 Settle::Join { .. } => (Sound::Snap, "One link is left, with what both of them said."),
                 Settle::RemoveLink(_) => (Sound::Disconnect, "Removed the link from the diagram."),
