@@ -145,10 +145,10 @@ jobs:
             //DBinary="$(cygpath -w "$PWD/target/release/nexmap.exe")" \
             //DOut="$(cygpath -w "$PWD/dist")" packaging/windows/nexmap.iss
       # For the Store's package, which has to hold the same program as the installer.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: runner.os == 'Windows'
         with: { name: program-Windows, path: target/release/nexmap.exe, if-no-files-found: error }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nexmap-${{ runner.os }}-${{ runner.arch }}
           path: dist/*
@@ -177,7 +177,7 @@ jobs:
           # A version that goes out needs the names from Partner Center.
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then release=--release; fi
           python packaging/windows/store/package.py make program/nexmap.exe "$version" store $release
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: store-Windows-X64, path: store/*, if-no-files-found: error }
 
   # Apart from the others, because it needs newer tools than they are built with.
@@ -217,7 +217,7 @@ jobs:
             echo "The sandbox must not allow the network" >&2
             exit 1
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nexmap-Flatpak-${{ matrix.arch }}
           path: out/*
@@ -270,7 +270,7 @@ jobs:
           rustup toolchain install 1.100 --profile minimal
           cargo +1.100 run --locked -q -p nexmap-update --example signing -- \
             describe dist "${GITHUB_REF_NAME#v}" "$(date -u +%F)" CHANGELOG.md
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: update-list, path: dist/update.json, if-no-files-found: error }
 
   # Has the key, so it stays this small. See `key`.
@@ -289,7 +289,7 @@ jobs:
       - name: Sign it
         env: { UPDATE_SIGNING_KEY: "${{ secrets.UPDATE_SIGNING_KEY }}" }
         run: packaging/release/sign.sh sign crates/update/src/lib.rs list/update.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: update-signature, path: list/update.json.sig, if-no-files-found: error }
 
   verify:
