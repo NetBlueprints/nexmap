@@ -4,7 +4,7 @@ use std::io::{Cursor, Write};
 
 use nexmap_engine::{LengthUnit, Severity, validate};
 use nexmap_model::{Document, Id};
-use nexmap_rack::schedules::Scope as RackScope;
+use nexmap_rack::{buying::There, schedules::Scope as RackScope};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use crate::{
@@ -40,6 +40,8 @@ pub struct PackageOptions {
     pub project: Option<Vec<u8>>,
     /// Say what things cost, in the list of parts and in the project's copy.
     pub buying: bool,
+    /// What the install packet takes as there already.
+    pub there: There,
 }
 
 impl Default for PackageOptions {
@@ -53,6 +55,7 @@ impl Default for PackageOptions {
             photos: Vec::new(),
             project: None,
             buying: false,
+            there: There::Nothing,
         }
     }
 }
@@ -213,9 +216,14 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
                 floors::pdf(drawn, &floors)
             }
             "rules.csv" => csv::rules(document),
-            "racks/install-packet.pdf" => {
-                racks::install_packet(document, all, options.paper, diagram.stamp(), options.unit)
-            }
+            "racks/install-packet.pdf" => racks::install_packet(
+                document,
+                all,
+                options.paper,
+                diagram.stamp(),
+                &options.there,
+                options.unit,
+            ),
             "racks/elevation.svg" => {
                 let racks = ElevationOptions {
                     names: diagram.labels,

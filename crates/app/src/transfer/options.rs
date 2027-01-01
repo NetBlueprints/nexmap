@@ -189,7 +189,7 @@ impl ExportWindow {
             out.push(field("Passwords", own, cx).into_any_element());
         }
         out.extend(self.buying_option(cx));
-        if kind == Kind::PartsList {
+        if matches!(kind, Kind::PartsList | Kind::InstallPacket | Kind::Package) {
             out.push(self.there_option(cx));
         }
         let page = kind == Kind::Pdf

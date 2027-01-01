@@ -62,7 +62,7 @@ A list of one rack or room says how many things of your project stand outside it
 
 - **Nothing**: everything is to order. It stays like this until you choose something else.
 - **What a version had**: choose one of the [versions](versions.md) that have a name, such as *As found*. NexMap offers the newest one.
-- **What is not planned**: every device but those whose **Status** is **Planned**. One without a status shows **Not set** and counts as in use, and the list says how many those are. A rack is there unless all that is in it is planned. A cable is there if both its ends are. **There already** in the details of a cable says otherwise.
+- **What is not planned**: every device but those whose **Status** is **Planned**. One without a status shows **Not set** and counts as there, and the list says how many those are. **Mark as planned** beside it puts them on the list to order. A rack is there unless all that is in it is planned. A cable is there if both its ends are. **There already** in the details of a cable says otherwise.
 
 The line beside it says how many pieces on how many lines count as there, and why. What is there in full comes last in the list, with **0** to order. If the version had a cable of the same sort in another place, it counts too, and NexMap says how many of those there are. Do you want new cables instead? Choose **Nothing**.
 
@@ -90,7 +90,7 @@ All of this is kept in the project, and undo works as anywhere. If you take some
 **Export** in the rack designer starts with the rack you are looking at, and holds only racks. **Take the whole design** goes to the [sheet](sheet.md), which has the network and the services as well.
 
 - **Rack drawing** has every rack from the front and the back, as PDF, PNG or SVG. Each [kind of cable](rack-cabling.md#kinds-of-cable) has its own form, and a key below the racks names those that are there, so a print in black and white says the same. Cables to other racks are not drawn. Each rack has a line below it that counts them and names those racks, and the cable list has them all.
-- **Install packet** has that, and then every cable, power cord and part. Each cable and cord has one box to tick. A length that is an estimate has **about** before it. Above the power strips it says how many of the devices behind the loads are only planned or out of use. The heading tells cables between gear in racks from those to things outside them. Racks in [rooms](rack-areas.md#print-it) come room by room, after a list of contents.
+- **Install packet** has that, and then every cable, power cord and part. The parts and cables go by the list of materials: what to bring, what of it is in stock, and what is there already. Choose [what is there](#what-is-there-already) in the list or in the export window. Each cable and cord has one box to tick. A length that is an estimate has **about** before it. Above the power strips it says how many of the devices behind the loads are only planned or out of use. The heading tells cables between gear in racks from those to things outside them. Racks in [rooms](rack-areas.md#print-it) come room by room, after a list of contents.
 - [Labels](rack-labels.md) go on the cables, devices and panels.
 
 [Export](export.md) explains the choices each has.

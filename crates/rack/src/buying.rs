@@ -402,6 +402,16 @@ impl Line {
         wanted.max(0.)
     }
 
+    /// What is not there yet, and has to be brought along, from a shelf or from a shop.
+    pub fn to_bring(&self) -> f64 {
+        if self.is_gone { 0. } else { (self.needed - self.there).max(0.) }
+    }
+
+    /// How much of that lies in stock.
+    pub fn from_stock(&self) -> f64 {
+        self.have.unwrap_or(0.).clamp(0., self.to_bring())
+    }
+
     pub fn is_by_length(&self) -> bool {
         self.key.sort == Sort::Wall
     }
@@ -473,6 +483,8 @@ pub struct Buying {
     pub elsewhere: usize,
     /// What counts as there and why: "12 lines, 41 pieces are there already, as in “As found”."
     pub there: Option<String>,
+    /// Devices that count as there only because nobody has said a status.
+    pub unsaid: Vec<Id>,
     /// Cables without a length that NexMap can estimate.
     pub to_estimate: usize,
     /// What is on no line, and has to be said beside the list.
@@ -498,7 +510,8 @@ pub fn buying(document: &Document, scope: Scope, there: &There, unit: LengthUnit
     let covers = |device: &Device| scope.has(document, device);
     let mut all = pieces(document, unit);
     find_there(&mut all, there, unit);
-    let unsaid = all.iter().filter(|p| p.device.is_some_and(|d| covers(d) && d.status.is_none())).count();
+    let unsaid = all.iter().filter_map(|p| p.device.filter(|d| covers(d) && d.status.is_none()));
+    let unsaid: Vec<Id> = unsaid.filter(|_| *there == There::Marked).map(|d| d.id.clone()).collect();
     let mut reused = 0;
     let mut out = Buying::default();
     let mut lines: BTreeMap<Key, Line> = BTreeMap::new();
@@ -567,7 +580,8 @@ pub fn buying(document: &Document, scope: Scope, there: &There, unit: LengthUnit
     let (there_already, rest): (Vec<_>, Vec<_>) =
         lines.into_values().partition(|l| l.pieces > 0 && l.pieces_there == l.pieces);
     out.lines = rest.into_iter().chain(there_already).chain(own).collect();
-    out.there = in_words(&out.lines, there, reused, unsaid);
+    out.there = in_words(&out.lines, there, reused, unsaid.len());
+    out.unsaid = unsaid;
     let fleet = Fleet::new(document);
     let lengths = Lengths::new(&fleet, unit);
     let on = |end: &PortRef| document.devices.get(end.device_id.as_str()).is_some_and(covers);
@@ -605,13 +619,25 @@ fn in_words(lines: &[Line], there: &There, reused: usize, unsaid: usize) -> Opti
         out +=
             &format!(" {reused} of them {is} of the same sort that the design no longer has where it was.");
     }
-    if matches!(there, There::Marked) && unsaid > 0 {
-        out += &match unsaid {
-            1 => " 1 device has no status set, and counts as in use.".to_owned(),
-            n => format!(" {n} devices have no status set, and count as in use."),
-        };
+    // What is new and has no status yet is what one would order, so that comes first.
+    Some(match unsaid {
+        0 => out,
+        1 => format!("1 thing without a status counts as there. {out}"),
+        n => format!("{n} things without a status count as there. {out}"),
+    })
+}
+
+/// Says of these that they are planned, where nobody has said a status. Returns of how many.
+pub fn mark_as_planned(document: &mut Document, devices: &[Id]) -> usize {
+    let mut count = 0;
+    for id in devices {
+        let is_open = document.devices.get(id.as_str()).is_some_and(|d| d.status.is_none());
+        if is_open {
+            document.devices.update(id.as_str(), |d| d.status = Some(Lifecycle::Planned));
+            count += 1;
+        }
     }
-    Some(out)
+    count
 }
 
 /// The column of a line that somebody types in.

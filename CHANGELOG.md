@@ -87,7 +87,10 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Racks and cabinets are in the list of materials and the install packet**, and the list says that their rails and screws
   are not counted.
 - **The list of materials says what is left to order.** Choose what is there already: nothing, what an earlier version had, or
-  what is not planned. The list says how much it takes as there, and why.
+  what is not planned. The list says how much it takes as there, and why. New gear without a status counts as there, so that
+  comes first now, with **Mark as planned** beside it. A version that you name while the list is open can be chosen at once.
+- **The install packet says what to bring** as the list of materials does: what is to bring, what of that is in stock, and what is
+  there already. Until now it had everything as to bring. Lines of your own, such as cage nuts, are in it too.
 - **The parts list in the export window is the list of materials**: all racks, with your stock and what is left to order,
   which is the first column of both now. Choose one rack, and the list says that it is only of that one.
 - **The foot of a printed floor plan says how many things are planned.**

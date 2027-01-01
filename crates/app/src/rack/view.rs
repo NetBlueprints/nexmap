@@ -47,6 +47,7 @@ use crate::{
     editor::{Event, Session, Viewport},
     helps::{Helps, HelpsEvent, Showing},
     motion::Motion,
+    store::{Changed, Store},
     ui::{Tone, mid_sentence},
     watch::{Note, Watcher},
 };
@@ -451,6 +452,18 @@ impl RackDesigner {
                 _ => {}
             }),
         ];
+        // A version that is named while the list is open can be counted with at once.
+        let events = Store::global(cx)
+            .map(|store| {
+                cx.subscribe(&store, |this, _, _: &Changed, cx| {
+                    if this.open_schedule() == Some(Schedule::Materials) {
+                        this.look_up_versions(cx);
+                    }
+                })
+            })
+            .into_iter()
+            .chain(events)
+            .collect::<Vec<_>>();
         let floor = Rc::new(Floor::new(session.read(cx).document()));
         let offer = cx.new(|cx| Offer::new(session.clone(), true, cx));
         let mut this = Self {

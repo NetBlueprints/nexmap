@@ -146,8 +146,16 @@ fn what_is_not_planned_is_there_also_without_a_status() {
     assert_eq!(line(&list, "yellow").to_order(), 1.);
     assert_eq!(
         list.there.unwrap(),
-        "5 pieces on 4 lines count as there already, as they are not planned. 2 devices have no status set, and count as in use."
+        "2 things without a status count as there. 5 pieces on 4 lines count as there already, as they are not planned."
     );
+    // The way out of that is one press.
+    let mut after = doc.clone();
+    assert_eq!(mark_as_planned(&mut after, &list.unsaid), 2);
+    let list = buying(&after, Scope::All, &There::Marked, M);
+    assert!(list.unsaid.is_empty() && line(&list, "C9200").to_order() == 1., "{:?}", list.there);
+    assert_eq!(after.devices.iter().filter(|d| d.status == Some(Lifecycle::Planned)).count(), 5);
+    // Counted another way, a status says nothing.
+    assert!(buying(&doc, Scope::All, &There::Nothing, M).unsaid.is_empty());
     doc.rack_cables.update("c1", |c| c.status = Some(Lifecycle::Planned));
     assert_eq!(line(&buying(&doc, Scope::All, &There::Marked, M), "1 m, blue").to_order(), 1.);
 }

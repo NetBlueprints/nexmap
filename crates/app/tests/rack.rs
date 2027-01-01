@@ -1854,7 +1854,15 @@ fn what_is_not_planned_is_not_to_order(cx: &mut TestAppContext) {
     assert!(line("server").contains(", 0, 1, 1, , , "), "{lines:?}");
     assert!(line("switch").contains(", 1, 1, 0, , , "), "{lines:?}");
     let said = view.read_with(cx, |v, _| v.list_says()).join(" ");
-    assert!(said.contains("3 pieces") && said.contains("no status"), "{said}");
+    assert!(said.contains("1 thing without a status counts as there. 3 pieces"), "{said}");
+    // One press says that it is still to come, and it is on the list to order.
+    cell(cx, "rack-buy-planned");
+    settle(cx);
+    let lines = materials(&view, cx);
+    let server = lines.iter().find(|l| l.to_lowercase().contains("server")).unwrap();
+    assert!(server.contains(", 1, 1, 0, , , "), "{lines:?}");
+    assert_eq!(view.read_with(cx, |v, _| v.notice_words()).as_deref(), Some("1 device is planned now."));
+    assert!(cx.debug_bounds("rack-buy-planned").is_none());
 }
 
 #[gpui_kit::test]
