@@ -56,7 +56,7 @@ If the picture is missing or cannot be read, the floor goes on without it, with 
 
 ## Give a floor to somebody
 
-Choose **Export** on a floor. The kind [Floor plan](export.md#floor-plan) is chosen already, and the file has the name of the floor, the day, a scale bar and a legend.
+Choose **Export** on a floor. The kind [Floor plan](export.md#floor-plan) is chosen already, and the file has the name of the floor, the day, a scale bar and a legend. The legend says how many there are of each kind, and how many of them are planned.
 
 | Choice | Values |
 | --- | --- |

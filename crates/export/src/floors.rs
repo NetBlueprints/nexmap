@@ -121,6 +121,19 @@ struct Kind {
     /// `None` for a rack.
     look: Option<Look>,
     count: usize,
+    /// How many of them are still to come.
+    planned: usize,
+}
+
+impl Kind {
+    /// "6", "6, planned" or "6, 2 planned"
+    fn how_many(&self) -> String {
+        match self.planned {
+            0 => self.count.to_string(),
+            n if n == self.count => format!("{n}, planned"),
+            n => format!("{}, {n} planned", self.count),
+        }
+    }
 }
 
 fn look(device: &Device) -> Look {
@@ -131,16 +144,24 @@ fn look(device: &Device) -> Look {
 /// Every kind of thing that stands on a floor, the most frequent first.
 fn kinds(document: &Document, sheet: &Sheet) -> Vec<Kind> {
     let mut all: BTreeMap<String, Kind> = BTreeMap::new();
+    let to_come = |d: &Device| d.status == Some(nexmap_model::Lifecycle::Planned);
     for spot in &sheet.spots {
-        let (label, look) = match spot.what.kind {
+        let (label, look, planned) = match spot.what.kind {
             SpotKind::Device => {
                 let Some(device) = document.devices.get(spot.what.id.as_str()) else { continue };
-                (names::short(placing::kind_of(device), 40), Some(look(device)))
+                (names::short(placing::kind_of(device), 40), Some(look(device)), to_come(device))
             }
-            SpotKind::Rack => ("Rack".to_owned(), None),
+            // A rack has no status of its own, so it goes by what is in it.
+            SpotKind::Rack => {
+                let mut gear = document.devices.iter().filter(|d| d.rack_id.as_ref() == Some(&spot.what.id));
+                let planned = gear.next().is_some_and(|first| to_come(first) && gear.all(to_come));
+                ("Rack".to_owned(), None, planned)
+            }
             SpotKind::Other(_) => continue,
         };
-        all.entry(label.clone()).or_insert(Kind { label, look, count: 0 }).count += 1;
+        let own = all.entry(label.clone()).or_insert(Kind { label, look, count: 0, planned: 0 });
+        own.count += 1;
+        own.planned += usize::from(planned);
     }
     let mut all: Vec<Kind> = all.into_values().collect();
     all.sort_by_key(|k| std::cmp::Reverse(k.count));
@@ -484,7 +505,7 @@ impl Pen<'_> {
                 Some(look) => self.model(look, x, y, 22.),
                 None => self.rack(pt(x + 11., y + 11.), (13., 20.), 0.),
             }
-            line(x, y, &kind.label, &kind.count.to_string()).into_iter().for_each(|t| self.text(t));
+            line(x, y, &kind.label, &kind.how_many()).into_iter().for_each(|t| self.text(t));
         }
         if small > 0 {
             let (x, y) = place(kinds.len());
@@ -1127,6 +1148,20 @@ mod tests {
         }
         let feet = picture(&doc, &FloorOptions { unit: LengthUnit::Feet, ..options }).unwrap().0;
         assert!(words(&feet).iter().any(|t| t.ends_with(" ft")));
+    }
+
+    #[test]
+    fn the_foot_says_what_is_planned() {
+        let mut doc = samples::office();
+        let all = |doc: &Document| words(&picture(doc, &FloorOptions::default()).unwrap().0);
+        for id in ["desk-1", "printer", "switch"] {
+            doc.devices.update(id, |d| d.status = Some(nexmap_model::Lifecycle::Planned));
+        }
+        let all = all(&doc);
+        // One of three, the only one, and one of two racks by what is in it.
+        for text in ["3, 1 planned", "1, planned", "2, 1 planned"] {
+            assert!(has(&all, text), "{text}: {all:?}");
+        }
     }
 
     /// A plan often says what scale it has, and that holds for its own paper only.
