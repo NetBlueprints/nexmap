@@ -116,7 +116,11 @@ impl Table {
         let alone = matches!(scope, Scope::Rack(_));
         let plain = Line::plain;
         let mut total = None;
-        let note = (kind == Schedule::Sources).then(|| power_not_in_use(document, scope)).flatten();
+        let note = match kind {
+            Schedule::Sources => power_not_in_use(document, scope),
+            Schedule::Areas | Schedule::Between => nexmap_plan::places::racks_elsewhere(document),
+            _ => None,
+        };
         let mut additions = Vec::new();
         let mut bought = None;
         let mut families = BTreeMap::new();

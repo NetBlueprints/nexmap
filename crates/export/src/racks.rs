@@ -1103,7 +1103,14 @@ fn contents(
     let count: usize = sections.iter().map(|(row, _)| row.racks.len()).sum();
     flow.section(
         "Where the racks are",
-        &format!("{} in {}.", names::plural(count, "rack"), names::plural(sections.len(), "room")),
+        &[
+            Some(format!("{} in {}.", names::plural(count, "rack"), names::plural(sections.len(), "room"))),
+            nexmap_plan::places::racks_elsewhere(fleet.document),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" "),
     );
     let mut page = before + 1;
     let rows: Vec<Vec<Cell>> = sections

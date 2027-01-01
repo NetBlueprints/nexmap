@@ -476,6 +476,10 @@ impl RackDesigner {
                         ),
                 )
             })
+            .when(!rows.is_empty(), |el| {
+                let line = div().text_xs().text_color(muted).debug_selector(|| "rooms-elsewhere".into());
+                el.children(places::racks_elsewhere(self.document()).map(|words| line.child(words)))
+            })
             .when(!drawn.is_empty(), |el| {
                 el.child(
                     div()

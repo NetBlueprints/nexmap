@@ -982,6 +982,7 @@ fn racks(document: &Document) -> Option<Section> {
         .collect();
     Some(Section {
         intro,
+        paragraphs: nexmap_plan::places::racks_elsewhere(document).into_iter().collect(),
         table: Table::new(&["Room", "In", "Racks", "Units in use", "Power", "Weight", "Cables out"], table),
         sections,
         ..Section::new("Racks")

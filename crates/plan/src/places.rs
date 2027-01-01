@@ -18,6 +18,8 @@ use crate::{
 
 /// Deeper than anything real. It keeps rows from running off the side.
 const DEEPEST: usize = 32;
+/// As many names as a sentence holds.
+const MOST_NAMED: usize = 5;
 
 /// A place in full, such as "HQ/Floor 1/Room 4", using short codes where set.
 pub fn path(doc: &Document, id: &Id) -> String {
@@ -67,12 +69,7 @@ impl Located {
                 .get(&rack.map_or((&SpotKind::Device, &device.id), |r| (&SpotKind::Rack, &r.id)))
                 .copied();
             let Some(place) = spot.and_then(|spot| stands(doc, spot, set, known)).or(set) else { continue };
-            // A place round it is only less exact, and so is where it stands if the other is not drawn.
-            let fits = |other: &Id| {
-                let is_in =
-                    |spot: &Spot| is_within(doc, other, place) && !is_drawn_below(doc, spot, place, other);
-                is_within(doc, place, other) || spot.is_some_and(is_in)
-            };
+            let fits = |other: &Id| fits(doc, spot, place, other);
             let words = device.location.as_deref().map(str::trim).filter(|w| !w.is_empty());
             let written = match (set, words) {
                 (Some(set), _) if fits(set) => None,
@@ -110,6 +107,56 @@ impl Located {
     pub fn say<'a>(&'a self, device: &'a Device) -> &'a str {
         let said = self.0.get(&device.id).and_then(|put| put.said.as_deref());
         said.unwrap_or_else(|| self.heading(device))
+    }
+}
+
+/// Whether another place says the same as the one where something is. A place round it is only less
+/// exact, and so is where it stands if the other is not drawn.
+fn fits(doc: &Document, spot: Option<&Spot>, place: &Id, other: &Id) -> bool {
+    let is_in = |spot: &Spot| is_within(doc, other, place) && !is_drawn_below(doc, spot, place, other);
+    is_within(doc, place, other) || spot.is_some_and(is_in)
+}
+
+/// Words for racks that stand in another place on a floor plan than the one they are set to. Lists of
+/// rooms and of the cables between them go by the one that is set, so they say this.
+pub fn racks_elsewhere(doc: &Document) -> Option<String> {
+    let known = |id: &Option<Id>| {
+        let id = &doc.locations.get(id.as_ref()?.as_str())?.id;
+        (!path(doc, id).trim().is_empty()).then_some(id)
+    };
+    let mut spots: HashMap<&Id, &Spot> = HashMap::new();
+    for spot in doc.spots.iter().filter(|s| s.what.kind == SpotKind::Rack) {
+        spots.entry(&spot.what.id).or_insert(spot);
+    }
+    let mut all: Vec<(&str, &Id, &Id)> = doc
+        .racks
+        .iter()
+        .filter_map(|rack| {
+            let (set, spot) = (known(&rack.location_id)?, *spots.get(&rack.id)?);
+            let place = stands(doc, spot, Some(set), known)?;
+            (!fits(doc, Some(spot), place, set)).then_some((rack.name.as_str(), set, place))
+        })
+        .collect();
+    all.sort_by(|a, b| natural_cmp(a.0, b.0));
+    match all.as_slice() {
+        [] => None,
+        [(name, set, place)] => Some(format!(
+            "{name} is listed in {}, which is set for it, but stands in {} on the floor plan.",
+            path(doc, set),
+            path(doc, place)
+        )),
+        many => {
+            let named: Vec<&str> = many.iter().map(|m| m.0).take(MOST_NAMED).collect();
+            let more = match many.len() - named.len() {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            Some(format!(
+                "{} racks are listed in the room that is set for them, but stand in another one on the floor plan: {}{more}.",
+                many.len(),
+                named.join(", ")
+            ))
+        }
     }
 }
 
@@ -678,6 +725,39 @@ mod tests {
         assert_eq!(Located::of(&doc).put(&"srv".into()), Some("HQ/A/1"));
         doc.devices.update("srv", |d| d.location = None);
         assert_eq!(said(&doc), "HQ/A/1");
+    }
+
+    #[test]
+    fn a_rack_that_stands_elsewhere_than_it_is_set_is_pointed_out() {
+        let mut doc = office();
+        let stand = |doc: &mut Document, id: &str, floor: &str| {
+            let plan = FloorPlan::new(Some(floor.into()), 90., 50.);
+            let what = SpotThing::rack(id.into());
+            doc.spots.insert(Spot::new(plan.id.clone(), what, Point { x: 9., y: 9. }));
+            doc.floor_plans.insert(plan);
+        };
+        assert_eq!(racks_elsewhere(&doc), None, "it is on no plan");
+        let mut right = doc.clone();
+        stand(&mut right, "r", "1");
+        assert_eq!(racks_elsewhere(&right), None);
+        // A place round the floor is only less exact.
+        right.racks.update("r", |r| r.location_id = Some("A".into()));
+        assert_eq!(racks_elsewhere(&right), None);
+        right.racks.update("r", |r| r.location_id = None);
+        assert_eq!(racks_elsewhere(&right), None, "no room is set");
+
+        stand(&mut doc, "r", "2");
+        let one = "RK1 is listed in HQ/A/1, which is set for it, but stands in HQ/A/2 on the floor plan.";
+        assert_eq!(racks_elsewhere(&doc).as_deref(), Some(one));
+        for n in 2..=7 {
+            let id = format!("r{n}");
+            let rack = Rack::new(format!("RK{n}"), 42);
+            doc.racks.insert(Rack { id: id.as_str().into(), location_id: Some("1".into()), ..rack });
+            stand(&mut doc, &id, "2");
+        }
+        let many = racks_elsewhere(&doc).unwrap();
+        assert!(many.starts_with("7 racks are listed in the room that is set"), "{many}");
+        assert!(many.ends_with(": RK1, RK2, RK3, RK4, RK5 and 2 more."), "{many}");
     }
 
     #[test]

@@ -43,6 +43,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Type your stock, spares and notes** right in the list, and add lines for what the design cannot know, such as cage nuts.
 - **It says how many cables have no length yet**, and **Estimate lengths** is right there.
 - **Cable in the wall** is one line for each kind, with the length of all runs together.
+- **The list of rooms says when a rack stands elsewhere** on the floor plan than in the room that is set for it. Racks and
+  **Cables out** still go by the set room.
 - **Number many cables at once** by a pattern such as `{panel}-{port}`. You see every label before it is written, and which
   would be there twice. Cables that have a label keep it, unless you tick them.
 - **Estimate many lengths anew** after a clean-up. Lengths that somebody typed are named and stay, unless you tick them.
