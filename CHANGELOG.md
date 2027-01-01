@@ -130,6 +130,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
 
 ### And more
 
+- **A trunk is no longer said to have no VLANs** when one of its ports names them, as after you paste what a switch prints.
 - **The project you had open is there again after an update**, on the same page. This works from the next update on, as it is
   the version you update from that has to remember it.
 - **A NexMap window that was left open during an update says that it is the old version**, and that it is best closed. This

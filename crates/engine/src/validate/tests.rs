@@ -221,6 +221,12 @@ fn links_are_checked_for_ends_vlans_and_ports() {
         find(&trunk, Code::TrunkWithoutVlans).message,
         "The link from a to c is a trunk but does not say which VLANs it carries."
     );
+    let mut told = base().link_with("s", "a", |l| {
+        (l.mode, l.source_iface_id) = (Some(LinkMode::Trunk), Some("Gi0/1".into()));
+    });
+    assert!(codes(&told).contains(&Code::TrunkWithoutVlans));
+    told.0.devices.update("s", |s| s.interfaces[0].tagged_vlans = vec![10, 50]);
+    assert_eq!(codes(&told), [], "its port says it");
     let access =
         base().link_with("a", "c", |l| (l.mode, l.vlan) = (Some(LinkMode::Access), Some("10,20".into())));
     assert_eq!(codes(&access), [Code::AccessWithSeveralVlans]);

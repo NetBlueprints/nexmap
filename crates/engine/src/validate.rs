@@ -490,7 +490,13 @@ fn check_links(document: &Document, devices: &Devices, issues: &mut Vec<Issue>) 
 
         let vlans =
             link.vlan.as_deref().unwrap_or_default().split(',').filter(|v| !v.trim().is_empty()).count();
-        if link.mode == Some(LinkMode::Trunk) && vlans == 0 {
+        // What a device was set to says it for its port, and a link need not say it again.
+        let port_says = ends.iter().any(|(device, port)| {
+            let port =
+                device.zip(port.as_ref()).and_then(|(device, port)| devices.port(device, port.as_str()));
+            port.is_some_and(|port| port.tagged_vlans.iter().any(|v| *v != 0))
+        });
+        if link.mode == Some(LinkMode::Trunk) && vlans == 0 && !port_says {
             let message =
                 format!("{} is a trunk but does not say which VLANs it carries.", describe(link, devices));
             issues.push(Issue::new(Code::TrunkWithoutVlans, message, [&link.id]));
