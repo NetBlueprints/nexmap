@@ -1368,3 +1368,106 @@ fn what_is_known_of_the_others_is_said_beside_it() {
         "Nobody notices, as far as is written down. Not said what one other uses."
     );
 }
+
+/// A rack with a strip and a switch whose ports are of this kind, and a phone on its second port.
+fn with_phone(kinds: [&str; 2]) -> Document {
+    let mut document = Document::new("Shop");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    document.racks.insert(Rack { id: "r".into(), ..Rack::new("Cabinet", 12) });
+    let port = |id: &str, name: &str, kind: &str| Interface {
+        id: id.into(),
+        kind: (!kind.is_empty()).then(|| kind.to_owned()),
+        ..Interface::new(name)
+    };
+    let mut add = |id: &str, kind: DeviceType, ru: Option<u32>, ports: Vec<Interface>| {
+        let own = Device::new(kind, 0., 0., layer.clone());
+        let rack_id = ru.map(|_| "r".into());
+        document.devices.insert(Device {
+            id: id.into(),
+            name: id.into(),
+            interfaces: ports,
+            rack_id,
+            ru: ru.map(|n| n as _),
+            ..own
+        });
+    };
+    let outlets = (1..=4).map(|n| port(&format!("o{n}"), &format!("C13-{n}"), "C13")).collect();
+    add("strip", DeviceType::Ups, Some(1), outlets);
+    let ports = kinds.iter().enumerate().map(|(n, k)| port(&format!("s{n}"), &format!("Gi{n}"), k));
+    add("switch", DeviceType::Switch, Some(5), ports.collect());
+    add("phone", DeviceType::IpPhone, None, vec![port("lan", "LAN", "")]);
+    document.devices.update("strip", |d| d.look = Some("strip".into()));
+    let at = |device: &str, port: &str| PortRef { device_id: device.into(), iface_id: port.into() };
+    document.rack_cables.insert(RackCable::new(at("switch", "s1"), at("phone", "lan"), "#3366cc"));
+    document
+}
+
+/// What the phone has its power from, as Lifelines draws it.
+fn feeds_of_phone(document: &Document) -> Vec<String> {
+    let net = nexmap_running::net::Net::new(document);
+    let phone = net.of(&"phone".into()).unwrap();
+    let leads = net.leads.iter().filter(|l| l.power && l.to == phone);
+    leads.map(|l| net.nodes[l.from].name.clone()).collect()
+}
+
+/// A wall socket is a way out for what is taken to live on its network cable, and one step. Where it
+/// is in one already, that is said, and never nothing.
+#[test]
+fn a_phone_can_be_put_in_a_wall_socket() {
+    use nexmap_running::plan::{cords, plug};
+    let mut document = with_phone(["", ""]);
+    let wall = |d: &Document| cords(d, &nexmap_running::net::Net::new(d), &"phone".into());
+    assert_eq!(feeds_of_phone(&document), ["switch"]);
+    plug(&mut document, &"phone".into(), None).unwrap();
+    assert_eq!(wall(&document), [None]);
+    assert!(nexmap_rack::poe::unfed(&document).is_empty(), "the racks know it too");
+    assert!(plug(&mut document, &"phone".into(), None).is_err());
+    // From a strip it goes to the wall as well, and not back on the cable.
+    plug(&mut document, &"phone".into(), Some(&"strip".into())).unwrap();
+    plug(&mut document, &"phone".into(), None).unwrap();
+    assert_eq!(wall(&document), [None]);
+}
+
+/// Where the racks say that the port gives no power, Lifelines does not say that it does.
+#[test]
+fn a_port_without_poe_gives_no_power_here_either() {
+    let mut document = with_phone(["RJ45 PoE", "RJ45"]);
+    document.devices.update("switch", |d| d.model = Some("CX 24G PoE".into()));
+    assert_eq!(nexmap_rack::poe::unfed(&document).len(), 1);
+    assert!(feeds_of_phone(&document).is_empty(), "{:?}", feeds_of_phone(&document));
+    let design = Design::new(&document);
+    let phone = at(&design, "phone");
+    assert!(design.is_dark(phone));
+    let words = design.off_words(phone).unwrap();
+    assert_eq!(words, "It has no power, because switch gives it none over the cable (PoE).");
+    // The port that gives it is another matter.
+    document.devices.update("switch", |d| d.interfaces[1].kind = Some("RJ45 PoE".into()));
+    assert_eq!(feeds_of_phone(&document), ["switch"]);
+}
+
+/// The outlets that the racks have given away are not free, drawn or not.
+#[test]
+fn an_outlet_with_a_rack_cord_in_it_is_taken() {
+    use nexmap_running::plan::{outlets, plug, plug_outlet};
+    let mut document = with_phone(["", ""]);
+    let has = |d: &Document| -> Vec<Option<Id>> {
+        outlets(d, &"strip".into()).into_iter().map(|(_, _, has)| has).collect()
+    };
+    let planned = has(&document);
+    assert_eq!(planned.iter().flatten().collect::<Vec<_>>(), [&Id::from("switch")], "{planned:?}");
+    let taken = outlets(&document, &"strip".into()).into_iter().find(|o| o.2.is_some()).unwrap();
+    plug(&mut document, &"phone".into(), Some(&"strip".into())).unwrap();
+    assert!(plug_outlet(&mut document, &"phone".into(), &taken.0).is_err());
+    let free = outlets(&document, &"strip".into()).into_iter().find(|o| o.2.is_none()).unwrap();
+    plug_outlet(&mut document, &"phone".into(), &free.0).unwrap();
+    let now = outlets(&document, &"strip".into()).into_iter().find(|o| o.0 == free.0).unwrap();
+    assert_eq!(now.2, Some("phone".into()));
+    // One that somebody has drawn.
+    document.devices.update("switch", |d| {
+        d.interfaces.push(Interface { id: "psu".into(), kind: Some("C14".into()), ..Interface::new("PSU") });
+    });
+    let last = PortRef { device_id: "strip".into(), iface_id: "o4".into() };
+    let psu = PortRef { device_id: "switch".into(), iface_id: "psu".into() };
+    document.rack_cables.insert(RackCable::new(last, psu, "#3366cc"));
+    assert_eq!(has(&document)[3], Some("switch".into()));
+}

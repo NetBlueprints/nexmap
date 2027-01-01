@@ -118,7 +118,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     save("rack.pdf", racks::elevation_pdf(&design, all, &front, Paper::A4))?;
     save(
         "install-packet.pdf",
-        racks::install_packet(&design, all, Paper::A4, "2026-03-14", LengthUnit::Metres),
+        racks::install_packet(&design, all, Paper::A4, "2026-03-14", &Default::default(), LengthUnit::Metres),
     )?;
 
     let floor = floors::FloorOptions { date: "2026-03-14".into(), ..Default::default() };
@@ -148,7 +148,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     save("areas.pdf", racks::elevation_pdf(&school, all, &metres, Paper::A4))?;
     save(
         "areas-packet.pdf",
-        racks::install_packet(&school, all, Paper::A4, "2026-03-14", LengthUnit::Metres),
+        racks::install_packet(&school, all, Paper::A4, "2026-03-14", &Default::default(), LengthUnit::Metres),
     )?;
     let one = nexmap_rack::schedules::Scope::Area(hall.as_ref().map(|id| id.as_str()));
     save("area.pdf", racks::elevation_pdf(&school, one, &metres, Paper::A4))?;

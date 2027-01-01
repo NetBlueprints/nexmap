@@ -382,12 +382,14 @@ pub fn part(document: &mut Document, owner: &Key, need: &Id, from: &Key) {
     });
 }
 
-/// The outlets of a strip or a UPS that are written down, with what is in each.
+/// The outlets of a strip or a UPS that are written down, with what is in each: as somebody has said
+/// it, by a cord that is drawn, or by one that the racks have put there.
 pub fn outlets(document: &Document, source: &Id) -> Vec<(Id, String, Option<Id>)> {
     let Some(own) = document.devices.get(source.as_str()) else { return Vec::new() };
+    let in_racks = crate::net::in_outlets(document, own);
     let taken = |port: &Id| {
         let in_it = document.plugs.iter().find(|p| p.outlet_id.as_ref() == Some(port));
-        in_it.map(|p| p.device_id.clone())
+        in_it.map(|p| p.device_id.clone()).or_else(|| in_racks.get(port).cloned())
     };
     let known = own.interfaces.iter().filter(|p| is_power_port(own, p) && is_outlet(own, p));
     known.map(|p| (p.id.clone(), p.name.clone(), taken(&p.id))).collect()
@@ -400,7 +402,11 @@ pub fn plug_outlet(document: &mut Document, device: &Id, outlet: &Id) -> Result<
         p.device_id == *device && into.is_some_and(|d| d.interface(outlet.as_str()).is_some())
     });
     let Some(id) = own.map(|p| p.id.clone()) else { return Err("It is not plugged in there any more.") };
-    if document.plugs.iter().any(|p| p.id != id && p.outlet_id.as_ref() == Some(outlet)) {
+    let into = document.plugs.get(id.as_str()).and_then(|p| p.into_id.clone());
+    let all = into.map_or_else(Vec::new, |into| outlets(document, &into));
+    let is_taken =
+        all.iter().any(|(port, _, has)| port == outlet && has.as_ref().is_some_and(|d| d != device));
+    if is_taken || document.plugs.iter().any(|p| p.id != id && p.outlet_id.as_ref() == Some(outlet)) {
         return Err("Something else is in that outlet.");
     }
     document.plugs.update(id.as_str(), |p| p.outlet_id = Some(outlet.clone()));
@@ -476,8 +482,13 @@ pub fn plug(document: &mut Document, device: &Id, into: Option<&Id>) -> Result<(
         return Err("It is plugged in there already.");
     }
     document.plugs.retain(|p| p.device_id != *device);
-    if into.is_some() || racked {
+    // What nobody has said anything of is in the wall already, but for what has its power from a
+    // switch, from a battery or from nowhere.
+    let is_in_wall = || into.is_none() && !racked && cords(document, &Net::new(document), device) == [None];
+    if !is_in_wall() {
         document.plugs.insert(Plug::new(device.clone(), into.cloned()));
+    } else if !is_written {
+        return Err("It is plugged in there already.");
     }
     Ok(())
 }

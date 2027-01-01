@@ -37,6 +37,7 @@ pub mod placement;
 pub mod poe;
 pub mod power;
 pub mod reconcile;
+pub mod replace;
 pub mod rooms;
 pub mod schedules;
 pub mod search;

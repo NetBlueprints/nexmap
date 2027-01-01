@@ -217,9 +217,25 @@ impl RackDesigner {
                 said.push(format!("The newest version with a name is “{}”.", newest.name));
                 let count =
                     cx.listener(move |this, _, _, cx| this.count_as_there(Pick::Version(newest.clone()), cx));
-                buttons.push(Button::new("rack-there-newest").label("Count what it had").on_click(count));
+                let button = Button::new("rack-there-newest").debug_selector(|| "rack-there-newest".into());
+                buttons.push(button.label("Count what it had").on_click(count));
             }
             _ => {}
+        }
+        // New gear has no status at first, and would be missing from what is to order.
+        if let Some(unsaid) = bought.map(|list| list.unsaid.clone()).filter(|all| !all.is_empty()) {
+            let count = unsaid.len();
+            let mark = cx.listener(move |this, _, _, cx| this.mark_as_planned(&unsaid, cx));
+            let button = Button::new("rack-buy-planned")
+                .debug_selector(|| "rack-buy-planned".into())
+                .label("Mark as planned")
+                .tooltip(match count {
+                    1 => "Sets its status to Planned, so that it is on the list to order".to_owned(),
+                    n => format!(
+                        "Sets the status of these {n} to Planned, so that they are on the list to order"
+                    ),
+                });
+            buttons.push(button.on_click(mark));
         }
         // A list to order from without lengths is of little use, and one press fills them in.
         if let Some(count) = lacking {
@@ -276,6 +292,19 @@ impl RackDesigner {
                     .tooltip("For what the design cannot know, such as screws and cable ties")
                     .on_click(cx.listener(|this, _, window, cx| this.add_bought_line(window, cx))),
             )
+    }
+
+    /// Says that gear without a status is still to come.
+    pub(crate) fn mark_as_planned(&mut self, devices: &[Id], cx: &mut Context<Self>) {
+        let mut count = 0;
+        self.edit("Mark as planned", cx, |d| count = buying::mark_as_planned(d, devices));
+        if count > 0 {
+            let words = match count {
+                1 => "1 device is planned now.".to_owned(),
+                n => format!("{n} devices are planned now."),
+            };
+            self.say_done(words, cx);
+        }
     }
 
     pub fn list_all_racks(&mut self, cx: &mut Context<Self>) {

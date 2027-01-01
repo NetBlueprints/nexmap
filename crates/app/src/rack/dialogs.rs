@@ -33,6 +33,7 @@ use super::{
     floor::{Faces, Floor},
     many::ManyForm,
     paint,
+    replace::ReplaceForm,
     room_list::{HomeForm, RoomList},
     rooms::{ChooseForm, DeleteForm, NameForm},
     stage::NOTICE,
@@ -65,6 +66,8 @@ pub enum Dialog {
     Rooms(RoomList),
     /// Lengths or labels for many cables.
     Many(ManyForm),
+    /// Other gear in the place of a device.
+    Replace(ReplaceForm),
 }
 
 /// The cables that a plan would add, and what goes in between where that takes something.
@@ -548,6 +551,16 @@ impl RackDesigner {
                     None,
                 )
             }
+            Dialog::Replace(form) => {
+                let tall = (f32::from(size.height) - 440.).clamp(120., 320.);
+                (
+                    "Replace",
+                    self.replace_words(form),
+                    680.,
+                    self.render_replace(form, tall, cx).into_any_element(),
+                    Some(Self::replace_action(form, cx).into_any_element()),
+                )
+            }
             Dialog::Many(form) => {
                 let (title, about) = Self::many_title(form);
                 let tall = (f32::from(size.height) - 480.).clamp(140., 420.);
@@ -563,7 +576,7 @@ impl RackDesigner {
                 let tall = (f32::from(size.height) - 380.).clamp(120., 300.);
                 (
                     "Connect ports",
-                    "Pick a port on each side. The next pair is then ready to connect.".to_owned(),
+                    "Pick a port on each side. The next pair is then ready to connect, as long as there is one.".to_owned(),
                     820.,
                     self.render_ports_dialog(dialog, tall, cx).into_any_element(),
                     Some(self.ports_actions(dialog, cx).into_any_element()),

@@ -456,7 +456,9 @@ impl Plan {
                     .or_else(|| self.change("Plug in", cx, |d| plan::plug(d, &id, into.as_ref())));
                 // One with outlets that are written down is asked about one of them, which nobody has to answer.
                 if let (Some(()), Some(into)) = (done, into)
-                    && !plan::outlets(self.document(cx), &into).is_empty()
+                    && plan::outlets(self.document(cx), &into)
+                        .iter()
+                        .any(|(_, _, has)| has.as_ref().is_none_or(|has| *has == id))
                 {
                     audio::play(Sound::Connect, cx);
                     return self.pick(Purpose::Outlet(id, into), window, cx);

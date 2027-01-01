@@ -4,11 +4,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use nexmap_art::Rgb;
 use nexmap_engine::{LengthUnit, fit::cable::Family, topology::display_name};
-use nexmap_model::{Block, CanvasObject, Device, Document, Id, ObjectContent, Point, PortRef, Rack, Rect};
+use nexmap_model::{
+    Block, CanvasObject, Device, Document, Id, Lifecycle, ObjectContent, Point, PortRef, Rack, Rect,
+};
 use nexmap_plan::nameless::Nameless;
 use nexmap_rack::{
     Fleet, Side, areas,
     budget::rack_budget,
+    buying::{Line, Sort, There, buying},
     cabling::CablePath,
     faceplate::{Detail, Faceplate, Light, Material},
     joining::{Colours, Mark},
@@ -656,8 +659,9 @@ fn wall(rack: &Rack, gap: f64, seen: bool, letters: f64) -> Vec<Item> {
             ));
         }
     }
-    let high = mounting::lift_said(rack).map_or("height not set".into(), millimetres);
-    let words = Text::new(x + 18., middle + letters * 0.36, letters, high).font(Font::Mono).colour(BODY);
+    let words = Text::new(x + 18., middle + letters * 0.36, letters, mounting::lift_words(rack))
+        .font(Font::Mono)
+        .colour(BODY);
     items.push(Item::Text(words));
     items
 }
@@ -1353,9 +1357,10 @@ pub fn install_packet(
     scope: Scope,
     paper: Paper,
     stamp: impl Into<Stamp>,
+    there: &There,
     unit: LengthUnit,
 ) -> Export {
-    let pages = packet_pages(document, scope, paper, &stamp.into(), unit);
+    let pages = packet_pages(document, scope, paper, &stamp.into(), there, unit);
     let title = format!("{} install packet", document.project.name);
     Export {
         file_name: names::file_name(&stem(document, scope, "install packet"), "pdf"),
@@ -1372,10 +1377,11 @@ pub fn install_packet_png(
     scope: Scope,
     paper: Paper,
     stamp: impl Into<Stamp>,
+    there: &There,
     unit: LengthUnit,
     dots: f64,
 ) -> Result<Export, ExportError> {
-    let pages = packet_pages(document, scope, paper, &stamp.into(), unit);
+    let pages = packet_pages(document, scope, paper, &stamp.into(), there, unit);
     let stem = stem(document, scope, "install packet");
     let mut parts = progress::stage(pages.len());
     let mut pictures = Vec::with_capacity(pages.len());
@@ -1432,6 +1438,7 @@ fn packet_pages(
     scope: Scope,
     paper: Paper,
     stamp: &Stamp,
+    there: &There,
     unit: LengthUnit,
 ) -> Vec<Drawing> {
     let (fleet, fronts) = (Fleet::new(document), Fronts::of(document));
@@ -1585,83 +1592,138 @@ fn packet_pages(
             ["Rack", "Source", "Feed", "Rating", "Load", "If the other fails", "Status"].map(Column::mono);
         flow.table(&columns, &rows);
     }
-    let materials = schedules::bill_of_materials(document, scope, unit);
-    let left_out = materials.left_out(scope);
-    let has_parts = !materials.rows.is_empty() || !materials.racks.is_empty();
-    if has_parts || !left_out.is_empty() {
-        let units = names::plural(materials.quantity, "unit");
-        let all = match materials.racks.iter().map(|(_, count)| count).sum::<usize>() {
-            0 => format!("{units} in all."),
-            n => format!(
-                "{units} in all, and {}, whose rails and screws are not counted.",
-                names::plural(n, "rack")
-            ),
-        };
-        let words: Vec<String> = std::iter::once(all).chain(left_out).collect();
-        flow.section("Parts", &words.join(" "));
+    bring_pages(&mut flow, document, scope, there, unit);
+    pages.append(&mut flow.pages);
+    sheet::number(&mut pages, stamp, &head, 0);
+    pages
+}
+
+/// Everything that is needed, from the list that the materials in the racks and the parts list have
+/// too: what to bring, how much of it lies in stock, and what is there already.
+fn bring_pages(flow: &mut Flow, document: &Document, scope: Scope, there: &There, unit: LengthUnit) {
+    let list = buying(document, scope, there, unit);
+    let lines: Vec<&Line> =
+        list.lines.iter().filter(|l| !l.is_gone && (l.needed > 0. || l.pieces > 0)).collect();
+    let of = |sorts: &[Sort]| -> Vec<&Line> {
+        lines.iter().filter(|l| sorts.contains(&l.key.sort)).copied().collect()
+    };
+    let gear = of(&[Sort::Gear, Sort::Rack, Sort::Own]);
+    let is_mixed = || {
+        let is_planned = |d: &&Device| d.status == Some(Lifecycle::Planned);
+        document.devices.iter().any(|d| is_planned(&d)) && !document.devices.iter().all(|d| is_planned(&d))
+    };
+    // Where some of it is only planned, the rest may well be there, and nobody has said so.
+    let not_said = (*there == There::Nothing && is_mixed()).then(|| {
+        "All of it counts as to bring. Say under “There already” in Materials or in Export what is there."
+            .to_owned()
+    });
+    let elsewhere = schedules::elsewhere_words(scope, list.elsewhere);
+    let about: Vec<String> = not_said
+        .into_iter()
+        .chain(list.there.clone())
+        .chain(elsewhere)
+        .chain(list.left_out.clone())
+        .collect();
+    if !gear.is_empty() || !list.left_out.is_empty() || list.elsewhere > 0 {
+        let mut about = about;
+        if !gear.is_empty() {
+            about.insert(0, brought(&gear));
+        }
+        if gear.iter().any(|l| l.key.sort == Sort::Rack) {
+            about.push("Rails and screws of a rack are not counted.".into());
+        }
+        flow.section("Parts", &about.join(" "));
     }
-    if has_parts {
-        let racks = materials.racks.iter().map(|(name, count)| {
-            [count.to_string(), name.clone(), "Rack".into(), String::new(), String::new()]
-                .map(Cell::from)
-                .into()
-        });
-        let rows: Vec<Vec<Cell>> = materials
-            .rows
+    let amounts = |lines: &[&Line]| -> (Vec<Column>, bool, bool) {
+        let has_stock = lines.iter().any(|l| l.from_stock() > 0.);
+        let has_there = lines.iter().any(|l| l.pieces_there > 0);
+        let mut columns = vec![Column::mono("To bring")];
+        columns.extend(has_stock.then(|| Column::mono("From stock")));
+        columns.extend(has_there.then(|| Column::mono("There already")));
+        (columns, has_stock, has_there)
+    };
+    let cells = |line: &Line, has_stock: bool, has_there: bool| -> Vec<Cell> {
+        // A run in the wall that nobody has measured is not in the sum, and no nothing either.
+        let text = |n: f64, pieces: usize| match line.is_by_length() && n == 0. && pieces > 0 {
+            true => "not known".to_owned(),
+            false => line.amount(n, unit),
+        };
+        let mut out: Vec<Cell> = vec![text(line.to_bring(), line.pieces - line.pieces_there).into()];
+        out.extend(has_stock.then(|| line.amount(line.from_stock(), unit).into()));
+        out.extend(has_there.then(|| text(line.there, line.pieces_there).into()));
+        out
+    };
+    if !gear.is_empty() {
+        let (mut columns, has_stock, has_there) = amounts(&gear);
+        let rows: Vec<Vec<Cell>> = gear
             .iter()
-            .map(|r| {
-                [
-                    r.quantity.to_string(),
-                    r.name(),
-                    r.kind.as_str().into(),
-                    if r.watts > 0. { format!("{} W", r.watts.round()) } else { String::new() },
-                    if r.weight_kg > 0. { kilos(r.weight_kg) } else { String::new() },
-                ]
-                .map(Cell::from)
-                .into()
+            .map(|l| {
+                let kind = if l.key.sort == Sort::Own { "Added by hand" } else { l.key.kind.as_str() };
+                let more = [
+                    l.name(unit),
+                    kind.to_owned(),
+                    if l.watts > 0. { format!("{} W", l.watts.round()) } else { String::new() },
+                    if l.weight_kg > 0. { kilos(l.weight_kg) } else { String::new() },
+                ];
+                cells(l, has_stock, has_there).into_iter().chain(more.map(Cell::from)).collect()
             })
-            .chain(racks)
             .collect();
-        let columns = [
-            Column::mono("Quantity"),
+        columns.extend([
             Column::text("Part"),
             Column::text("Type"),
             Column::mono("Power"),
             Column::mono("Weight"),
-        ];
+        ]);
         flow.table(&columns, &rows);
     }
-    if !materials.modules.is_empty() {
-        flow.section("Modules", "What goes into the ports before the cables do.");
-        let rows: Vec<Vec<Cell>> = materials
-            .modules
+    for (title, name, about, sorts) in [
+        ("Modules", "Module", "What goes into the ports before the cables do.", &[Sort::Module][..]),
+        ("Cables to bring", "Cable", "By kind and length.", &[Sort::Cable, Sort::Wall][..]),
+    ] {
+        let own = of(sorts);
+        if own.is_empty() {
+            continue;
+        }
+        flow.section(title, &format!("{} {about}", brought(&own)));
+        let (mut columns, has_stock, has_there) = amounts(&own);
+        let has_notes = own.iter().any(|l| !l.remark().is_empty());
+        columns.push(Column::text(name));
+        columns.extend(has_notes.then(|| Column::text("Note")));
+        let rows: Vec<Vec<Cell>> = own
             .iter()
-            .map(|(name, count)| vec![count.to_string().into(), name.clone().into()])
-            .collect();
-        flow.table(&[Column::mono("Quantity"), Column::text("Module")], &rows);
-    }
-    if !materials.cables.is_empty() {
-        let all = materials.cables.iter().map(|c| c.count).sum();
-        flow.section(
-            "Cables to bring",
-            &format!("{} in all, by kind and length.", names::plural(all, "cable")),
-        );
-        let rows: Vec<Vec<Cell>> = materials
-            .cables
-            .iter()
-            .map(|c| {
-                vec![
-                    c.count.to_string().into(),
-                    c.words().into(),
-                    c.length_words(unit).unwrap_or_else(|| "not known".into()).into(),
-                ]
+            .map(|l| {
+                let more = std::iter::once(l.name(unit)).chain(has_notes.then(|| l.remark()));
+                cells(l, has_stock, has_there).into_iter().chain(more.map(Cell::from)).collect()
             })
             .collect();
-        flow.table(&[Column::mono("Quantity"), Column::text("Cable"), Column::mono("Length")], &rows);
+        flow.table(&columns, &rows);
     }
-    pages.append(&mut flow.pages);
-    sheet::number(&mut pages, stamp, &head, 0);
-    pages
+}
+
+/// "3 to bring, 1 of them from stock. 8 are there already." Cable in the wall counts by its runs.
+fn brought(lines: &[&Line]) -> String {
+    let runs = |l: &Line, of: fn(&Line) -> f64, pieces: usize| match l.is_by_length() {
+        true => pieces as f64,
+        false => of(l),
+    };
+    let sum = |of: &dyn Fn(&Line) -> f64| lines.iter().map(|l| of(l)).sum::<f64>();
+    let bring = sum(&|l| runs(l, Line::to_bring, l.pieces - l.pieces_there));
+    let there = sum(&|l| runs(l, |l| l.there, l.pieces_there));
+    let stock = sum(&|l| runs(l, Line::from_stock, 0));
+    let mut out = match bring {
+        0. => "Nothing to bring".to_owned(),
+        n => format!("{n} to bring"),
+    };
+    if stock > 0. {
+        out += &format!(", {stock} of {} from stock", if bring == 1. { "it" } else { "them" });
+    }
+    out += ".";
+    match there {
+        0. => {}
+        1. => out += " 1 is there already.",
+        n => out += &format!(" {n} are there already."),
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1689,7 +1751,8 @@ mod tests {
         let rack = strip.rack_id.clone().unwrap();
         d.devices.insert(strip);
         let said = |d: &Document, scope| {
-            let pages = packet_pages(d, scope, Paper::A4, &"2026-01-02".into(), LengthUnit::Metres);
+            let pages =
+                packet_pages(d, scope, Paper::A4, &"2026-01-02".into(), &There::Nothing, LengthUnit::Metres);
             let all: Vec<&str> = pages.iter().flat_map(words).collect();
             let all = all.join(" ");
             assert!(all.contains("if the other feed fails."), "{all}");
@@ -1700,6 +1763,98 @@ mod tests {
         assert!(said(&d, Scope::All) && said(&d, Scope::Rack(rack.as_str())));
     }
 
+    /// The rows of the packet below "To bring", as its tables have them.
+    fn listed(d: &Document, scope: Scope, there: &There) -> Vec<(Vec<String>, String)> {
+        let pages = packet_pages(d, scope, Paper::A4, &"2026-12-31".into(), there, LengthUnit::Metres);
+        let mut out: Vec<(Vec<String>, String)> = Vec::new();
+        for page in &pages {
+            // By their lines: a title says how many numbers stand before the name.
+            let mut lines: BTreeMap<i64, Vec<(f64, String)>> = BTreeMap::new();
+            page.each_text(&mut |t| {
+                lines.entry((t.at.y * 10.).round() as i64).or_default().push((t.at.x, t.text.clone()));
+            });
+            let mut numbers = 0;
+            for (_, mut line) in lines {
+                line.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let words: Vec<String> = line.into_iter().map(|w| w.1).collect();
+                if words[0].eq_ignore_ascii_case("to bring") {
+                    let is_name =
+                        |w: &String| ["part", "module", "cable"].contains(&w.to_lowercase().as_str());
+                    numbers = words.iter().position(is_name).unwrap();
+                } else if numbers > 0 && words.len() > numbers && words[0].chars().all(|c| c.is_ascii_digit())
+                {
+                    out.push((words[..numbers].to_vec(), words[numbers].clone()));
+                } else {
+                    numbers = 0;
+                }
+            }
+        }
+        out
+    }
+
+    /// What to bring, what comes from stock and what is there already is in the packet what it is in the
+    /// materials, whatever somebody has marked, counted or typed.
+    #[test]
+    fn the_packet_goes_by_the_same_list_as_the_materials() {
+        let mut found = (0, 0, 0);
+        for seed in 1..60_u64 {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut roll = |n: u64| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state % n
+            };
+            let mut d = office();
+            let then = d.clone();
+            let ids: Vec<Id> = d.devices.iter().map(|d| d.id.clone()).collect();
+            for id in &ids {
+                let status =
+                    [None, Some(Lifecycle::Planned), Some(Lifecycle::Active)][roll(3) as usize].clone();
+                d.devices.update(id.as_str(), |d| d.status = status);
+            }
+            let cables: Vec<Id> = d.rack_cables.iter().map(|c| c.id.clone()).collect();
+            for id in cables.iter().filter(|_| roll(4) == 0) {
+                d.rack_cables.remove(id.as_str());
+            }
+            let there = match roll(3) {
+                0 => There::Nothing,
+                1 => There::Marked,
+                _ => There::Version { id: "v".into(), name: "As found".into(), design: then.into() },
+            };
+            let unit = LengthUnit::Metres;
+            for line in buying(&d, Scope::All, &there, unit).lines {
+                if roll(2) == 0 {
+                    let typed = roll(6).to_string();
+                    nexmap_rack::buying::write(&mut d, &line, nexmap_rack::buying::Typed::Have, &typed, unit);
+                }
+            }
+            for scope in [Scope::All, Scope::Rack("ra")] {
+                let list = buying(&d, scope, &there, unit);
+                let rows = listed(&d, scope, &there);
+                let lines: Vec<&Line> =
+                    list.lines.iter().filter(|l| !l.is_gone && !l.is_by_length()).collect();
+                assert!(rows.len() >= lines.len(), "{seed}: {} of {}", rows.len(), lines.len());
+                for line in lines {
+                    let of = |words: &[String]| words.iter().map(|w| w.parse::<f64>().unwrap()).sum::<f64>();
+                    let name = line.name(unit);
+                    let fits = |own: &&(Vec<String>, String)| {
+                        // A long name goes on below.
+                        name.starts_with(own.1.trim_end_matches('…'))
+                            && own.0[0] == line.to_bring().to_string()
+                            && of(&own.0) == line.to_bring() + line.from_stock() + line.there
+                    };
+                    assert!(rows.iter().any(|own| fits(&own)), "{seed} {name}: {line:?} {rows:?}");
+                    let (bring, stock, has) = (line.to_bring(), line.from_stock(), line.there);
+                    found.0 += usize::from(bring > 0.);
+                    found.1 += usize::from(stock > 0.);
+                    found.2 += usize::from(has > 0.);
+                }
+            }
+        }
+        assert!(found.0 > 50 && found.1 > 50 && found.2 > 50, "{found:?}");
+    }
+
     #[test]
     fn the_packet_and_the_parts_list_have_the_cabinet_too() {
         let mut d = Document::new("x");
@@ -1707,7 +1862,14 @@ mod tests {
         let bytes = crate::csv::bill_of_materials(&d, Scope::All, LengthUnit::Metres).bytes;
         let list = String::from_utf8(bytes).unwrap();
         assert!(list.contains("1,,12U floor cabinet,Rack,"), "{list}");
-        let pages = packet_pages(&d, Scope::All, Paper::A4, &"2026-12-31".into(), LengthUnit::Metres);
+        let pages = packet_pages(
+            &d,
+            Scope::All,
+            Paper::A4,
+            &"2026-12-31".into(),
+            &There::Nothing,
+            LengthUnit::Metres,
+        );
         assert!(pages.iter().any(|p| words(p).contains(&"12U floor cabinet")));
     }
 
@@ -1886,14 +2048,21 @@ mod tests {
         let cord = d.rack_cables.iter().last().unwrap().id.clone();
         d.rack_cables
             .update(cord.as_str(), |c| (c.label, c.length_ft) = (Some("PWR-7".into()), Some(3.28084)));
-        let pages = packet_pages(&d, Scope::Rack("r1"), Paper::A4, &Stamp::default(), LengthUnit::Metres);
+        let pages = packet_pages(
+            &d,
+            Scope::Rack("r1"),
+            Paper::A4,
+            &Stamp::default(),
+            &There::Nothing,
+            LengthUnit::Metres,
+        );
         let all: Vec<&str> = pages.iter().flat_map(words).collect();
         let said = all.join(" ");
         assert_eq!(all.iter().filter(|w| **w == "PWR-7").count(), 1, "{said}");
         for want in [
             "2 cables: 1 between gear in racks, 1 to things outside the racks. 1 more is below",
             "1 thing outside this rack is not in this list.",
-            "planned, not drawn yet",
+            "not drawn yet",
         ] {
             assert!(said.contains(want), "{want}: {said}");
         }
@@ -1913,7 +2082,11 @@ mod tests {
             d.devices.update(id, |x| (x.ru, x.ru_span) = (Some(ru), Some(span)));
         }
         assert!(!elevation_svg(&d, Scope::All, &ElevationOptions::default()).bytes.is_empty());
-        assert!(!install_packet(&d, Scope::Rack("gone"), Paper::A4, "", LengthUnit::Feet).bytes.is_empty());
+        assert!(
+            !install_packet(&d, Scope::Rack("gone"), Paper::A4, "", &There::Nothing, LengthUnit::Feet)
+                .bytes
+                .is_empty()
+        );
         assert!(
             !elevation_pdf(&Document::new("x"), Scope::All, &ElevationOptions::default(), Paper::A4)
                 .bytes
@@ -2077,7 +2250,8 @@ mod tests {
         }
         let first = &all_pages(&d, Scope::All)[0];
         assert_eq!(first.iter().filter(|w| *w == "not known").count(), 6);
-        let packet = packet_pages(&d, Scope::All, Paper::A4, &Stamp::from(""), LengthUnit::Feet);
+        let packet =
+            packet_pages(&d, Scope::All, Paper::A4, &Stamp::from(""), &There::Nothing, LengthUnit::Feet);
         assert!(
             packet.iter().any(|p| words(p).iter().any(|w| w.contains("Cabling and power"))
                 && words(p).contains(&"not known"))
@@ -2113,7 +2287,8 @@ mod tests {
     fn the_packet_marks_lengths_that_are_estimated() {
         let mut d = school();
         let packet = |d: &Document| {
-            let pages = packet_pages(d, Scope::All, Paper::A4, &Stamp::from(""), LengthUnit::Metres);
+            let pages =
+                packet_pages(d, Scope::All, Paper::A4, &Stamp::from(""), &There::Nothing, LengthUnit::Metres);
             pages.iter().flat_map(words).map(str::to_owned).collect::<Vec<_>>()
         };
         let about = |d: &Document| packet(d).iter().filter(|w| w.starts_with("about ")).count();

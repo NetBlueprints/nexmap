@@ -791,7 +791,8 @@ fn an_empty_floor_begins_where_a_plan_is_missing() {
     let plan = doc.floor_plans.get(first.as_str()).unwrap();
     assert_eq!(
         (plan.location_id.as_ref().map(Id::as_str), plans::size_of(plan)),
-        (Some("upper"), Some(plans::FIRST))
+        (Some("upper"), Some((20., 13.))),
+        "as large as the floor below it"
     );
     // Every floor has one now, so there is a new floor in the only building.
     let second = plans::begin(&mut doc, plans::FIRST).unwrap();
@@ -806,6 +807,10 @@ fn an_empty_floor_begins_where_a_plan_is_missing() {
     let mut blank = nexmap_model::Document::new("Blank");
     let only = plans::begin(&mut blank, plans::FIRST).unwrap();
     assert_eq!(plans::title(&blank, blank.floor_plans.get(only.as_str()).unwrap()), "Floor 1");
+    // The floor above is as large as the one below.
+    plans::set_size(&mut blank, &only, 24., 10.5).unwrap();
+    let above = plans::begin(&mut blank, plans::FIRST).unwrap();
+    assert_eq!(plans::size_of(blank.floor_plans.get(above.as_str()).unwrap()), Some((24., 10.5)));
 }
 
 fn sheet_of(doc: &Document) -> (f64, f64) {

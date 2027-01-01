@@ -707,7 +707,7 @@ fn undoing_gear_put_on_the_diagram_takes_its_note_along(cx: &mut TestAppContext)
     assert!(said(cx).is_some());
     bench.session(cx).update(cx, |session, cx| session.undo(cx));
     settle(cx);
-    assert_eq!(said(cx), None);
+    assert_eq!(said(cx).as_deref(), Some("Taken back: Put on the diagram."));
 }
 
 // ---------- standing alone ----------
@@ -1166,4 +1166,34 @@ fn a_long_note_in_the_racks_is_kept_to_its_end_and_the_cursor_stays(cx: &mut Tes
     let saved = in_the_file(&bench, cx);
     let notes = saved.devices.get(device.as_str()).unwrap().notes.clone().unwrap();
     assert_eq!(notes, format!("Mind the step. {long}"));
+}
+
+/// A version that is named while the list of materials is open can be chosen in it at once.
+#[gpui_kit::test]
+async fn a_version_just_named_is_offered_in_the_open_list(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |library| {
+        let mut room = rooms::ROOMS[0].document(Default::default());
+        // Lengths that are missing are spoken of first.
+        let all: Vec<Id> = room.rack_cables.iter().map(|c| c.id.clone()).collect();
+        for id in all {
+            room.rack_cables.update(id.as_str(), |c| c.length_ft = Some(3.));
+        }
+        id = add(library, room);
+    });
+    bench.go(&id, Then::Show, cx);
+    let racks = bench.racks(cx);
+    racks.update(cx, |v, cx| {
+        v.list_all_racks(cx);
+        v.show_schedule(Some(rack::Schedule::Materials), cx);
+    });
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert!(cx.debug_bounds("rack-there-newest").is_none());
+    let project = bench.shell.read_with(cx, |shell, _| shell.project().cloned()).unwrap();
+    let kept = project.update(cx, |p, cx| p.keep_version("As found".into(), cx));
+    kept.await.unwrap();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert!(cx.debug_bounds("rack-there-newest").is_some(), "the new version can be counted with");
 }

@@ -359,7 +359,15 @@ fn a_picture_that_moves_is_drawn_as_its_first_frame() {
 fn files_say_nothing_about_the_computer_they_were_made_on() {
     let d = testing::office();
     let files = package::handoff(&d, &PackageOptions { scale: 0.25, ..Default::default() }).unwrap().bytes;
-    let packet = racks::install_packet(&d, RackScope::All, Paper::A4, "2026-03-14", LengthUnit::Metres).bytes;
+    let packet = racks::install_packet(
+        &d,
+        RackScope::All,
+        Paper::A4,
+        "2026-03-14",
+        &Default::default(),
+        LengthUnit::Metres,
+    )
+    .bytes;
     let mut private = vec![env!("CARGO_MANIFEST_DIR").to_owned()];
     private.extend(
         ["HOME", "USER", "HOSTNAME"].iter().filter_map(|v| std::env::var(v).ok()).filter(|v| v.len() > 3),

@@ -1938,7 +1938,8 @@ fn a_rack_taken_to_another_room_says_which_lengths_went(cx: &mut TestAppContext)
         "Rack 2 is in Kitchen now. 1 cable now runs between rooms, so its length is not known."
     );
     bench.undo(cx);
-    assert!(length(cx).is_some() && bench.words(cx).is_empty(), "{}", bench.words(cx));
+    assert!(length(cx).is_some());
+    assert_eq!(bench.words(cx), "Taken back: Set room.");
 }
 
 /// A cabinet is chosen with what is in it. What goes for both says so, and nothing is passed over.

@@ -548,6 +548,14 @@ impl RackDesigner {
                 cx.stop_propagation();
                 cx.notify();
             }
+            Some(Dialog::Replace(_)) if matches!(key, "up" | "down") => {
+                self.step_replacement(key == "down", cx);
+                cx.stop_propagation();
+            }
+            Some(Dialog::Replace(_)) if key == "enter" && self.dialog_focus.is_focused(window) => {
+                self.confirm_replace(window, cx);
+                cx.stop_propagation();
+            }
             _ => {}
         }
     }

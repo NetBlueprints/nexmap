@@ -1113,11 +1113,19 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
         Kind::Documentation => document::html(design, &diagram),
         Kind::InstallPacket if choices.packet_png => {
             let dots = scale * PACKET_DOTS;
-            racks::install_packet_png(design, scope, choices.paper, choices.stamp(), choices.unit, dots)
-                .map_err(words)?
+            racks::install_packet_png(
+                design,
+                scope,
+                choices.paper,
+                choices.stamp(),
+                &choices.there,
+                choices.unit,
+                dots,
+            )
+            .map_err(words)?
         }
         Kind::InstallPacket => {
-            racks::install_packet(design, scope, choices.paper, choices.stamp(), choices.unit)
+            racks::install_packet(design, scope, choices.paper, choices.stamp(), &choices.there, choices.unit)
         }
         Kind::Inventory => named(csv::inventory(design, &choices.scope(design)), design, scope, "inventory"),
         Kind::Ports => named(csv::ports(design, &choices.scope(design)), design, scope, "ports"),
@@ -1182,6 +1190,7 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
                 configs: choices.configs,
                 unit: choices.unit,
                 buying: choices.buying,
+                there: choices.there.clone(),
                 photos: photos(design),
                 project,
             };
@@ -1695,7 +1704,7 @@ fn says(name: &str, design: &Document, choices: &Choices) -> String {
             "{}: drawing, install packet, cables, power and parts",
             count(design.racks.len(), "rack", "racks")
         ),
-        "validation-report" => "Every issue NexMap found".into(),
+        "validation-report" => "What the checks of the diagram found".into(),
         _ => String::new(),
     }
 }

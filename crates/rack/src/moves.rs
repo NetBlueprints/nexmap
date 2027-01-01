@@ -135,12 +135,13 @@ pub(crate) fn gives_power(device: &Device, port: &Interface) -> Option<bool> {
         Connector::Network { .. } | Connector::Unknown => return None,
         _ => return Some(false),
     }
-    if let Some(said) = device.model.as_deref().and_then(says) {
-        return Some(said);
+    // Where some ports of a switch say it, one that is only called RJ45 has none, whatever its model
+    // is called.
+    let mut others = device.interfaces.iter().filter_map(|p| says(p.kind.as_deref()?));
+    if !kind.is_empty() && others.any(|gives| gives) {
+        return Some(false);
     }
-    // Where some ports of a switch say it, one that is only called RJ45 has none.
-    let others = device.interfaces.iter().filter_map(|p| says(p.kind.as_deref()?));
-    (!kind.is_empty() && others.into_iter().any(|gives| gives)).then_some(false)
+    device.model.as_deref().and_then(says)
 }
 
 /// Whether a thing usually lives on the power of its network cable: by what it is, or where only a

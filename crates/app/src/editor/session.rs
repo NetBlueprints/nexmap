@@ -741,16 +741,21 @@ impl Session {
     pub fn undo(&mut self, cx: &mut Context<Self>) -> bool {
         self.finish_typing(cx);
         let drawn = self.drawn_selection();
-        let changed = self.editor.undo().is_some();
+        let label = self.editor.undo();
         self.leave_parked(&drawn, cx);
-        self.after_change(changed, cx)
+        let changed = self.after_change(label.is_some(), cx);
+        if let Some(label) = label {
+            self.say_step("Taken back", &label, cx);
+        }
+        changed
     }
 
     pub fn redo(&mut self, cx: &mut Context<Self>) -> bool {
         self.finish_typing(cx);
         let before = self.document().clone();
         let drawn = self.drawn_selection();
-        let changed = self.editor.redo().is_some();
+        let label = self.editor.redo();
+        let changed = label.is_some();
         // A refused field edit can still be redone, so it is checked again here.
         if changed && let Err(blocked) = rules::check_enforced(&before, self.document()) {
             let after = self.document().clone();
@@ -759,7 +764,16 @@ impl Session {
             return false;
         }
         self.leave_parked(&drawn, cx);
-        self.after_change(changed, cx)
+        let changed = self.after_change(changed, cx);
+        if let Some(label) = label {
+            self.say_step("Put back", &label, cx);
+        }
+        changed
+    }
+
+    /// "Taken back: Move cable." What changed may be out of view, or in another designer.
+    fn say_step(&self, what: &str, label: &str, cx: &mut Context<Self>) {
+        cx.emit(Event::Notice(Notice::remark(format!("{what}: {}.", label.trim_end_matches(['.', '…'])))));
     }
 
     /// The selected devices that are on the diagram.

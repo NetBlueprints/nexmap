@@ -69,6 +69,32 @@ fn without_hand_made(document: &Document, counts: &dyn Fn(&Id) -> bool) -> Optio
     Some(out)
 }
 
+/// What the cords in the racks have taken of the outlets of a strip or a UPS: the drawn ones, and
+/// where the racks have put the others. What somebody has plugged in by hand is not among them.
+pub(crate) fn in_outlets(document: &Document, source: &Device) -> HashMap<Id, Id> {
+    let whole = without_hand_made(document, &|_| true);
+    let whole = whole.as_ref().unwrap_or(document);
+    let mut out = HashMap::new();
+    for cable in document.rack_cables.iter() {
+        for (own, far) in [(&cable.a_end, &cable.b_end), (&cable.b_end, &cable.a_end)] {
+            if own.device_id == source.id {
+                out.insert(own.iface_id.clone(), far.device_id.clone());
+            }
+        }
+    }
+    let recorded = leads(whole);
+    let fleet = Fleet::new(whole);
+    for rack in fleet.racks().iter().filter(|r| source.rack_id.as_ref().is_none_or(|own| *own == r.id)) {
+        let power = RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &recorded);
+        for cord in power.cords.iter().chain(power.into_switches()) {
+            if let Some(plug) = cord.plug.as_ref().filter(|p| p.strip == source.id) {
+                out.entry(plug.port.clone()).or_insert_with(|| cord.device.clone());
+            }
+        }
+    }
+    out
+}
+
 impl Net {
     pub(super) fn lead(&mut self, lead: Lead) {
         if lead.from != lead.to {
@@ -283,13 +309,23 @@ impl Net {
                 is_switch(node) || matches!(d.device_type, Switch | Router | Firewall)
             })
         };
+        // Where the racks say that a port gives none, there is none.
+        let refused: HashSet<(usize, usize)> = nexmap_rack::poe::refused(document)
+            .iter()
+            .filter_map(|(device, on)| Some((self.of(on)?, self.of(device)?)))
+            .collect();
+        let mut without: Vec<(usize, usize)> = Vec::new();
         let mut over_cable: Vec<(usize, usize, Option<Id>)> = Vec::new();
         for wire in wires.iter().filter(|w| w.cable) {
             for (a, b) in [(wire.from, wire.to), (wire.to, wire.from)] {
                 // A run in the racks carries what the link says that it is.
                 let drawn = wire.id.as_ref().and_then(|id| self.drawn_as.get(id)).into_iter().flatten();
                 let says = wire.id.iter().chain(drawn).any(|id| said.contains(id));
-                let feeds = (takes(b) && is_switch(a)) || (says && gives(a) && !gives(b));
+                let is_refused = refused.contains(&(a, b)) && !says;
+                if is_refused && !fed.contains(&b) {
+                    without.push((a, b));
+                }
+                let feeds = !is_refused && ((takes(b) && is_switch(a)) || (says && gives(a) && !gives(b)));
                 // Two cables from two switches are two supplies, and any of them will do.
                 if feeds && !fed.contains(&b) && !over_cable.iter().any(|(x, y, _)| (*x, *y) == (a, b)) {
                     over_cable.push((a, b, wire.id.clone()));
@@ -299,6 +335,12 @@ impl Net {
         for (from, to, id) in over_cable {
             fed.insert(to);
             self.cord(from, to, id, None);
+        }
+        for (from, to) in without {
+            if fed.insert(to) {
+                self.dark.push(to);
+                self.no_power.insert(to, NoPower::NoPoe(from));
+            }
         }
         // Everything else is in a socket in the wall.
         for node in 1..self.nodes.len() {

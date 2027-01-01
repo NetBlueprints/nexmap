@@ -378,10 +378,16 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
             };
             let services = off(&|i, _| net.counts_as_service(i));
             // What would give it power may be there, and only not in use.
-            let is_full = |n: &usize| !matches!(net.no_power.get(n), Some(NoPower::Absent(_)));
-            let mut then = match dark.iter().all(is_full) {
-                true => format!("No outlet is left for {them} in the rack."),
-                false => format!("Nothing that is in use in the rack gives {them} any."),
+            let is_absent = |n: &usize| matches!(net.no_power.get(n), Some(NoPower::Absent(_)));
+            let has_no_poe = |n: &usize| matches!(net.no_power.get(n), Some(NoPower::NoPoe(_)));
+            let mut then = if dark.iter().all(has_no_poe) {
+                format!("The switch gives {them} none over the cable.")
+            } else if dark.iter().any(has_no_poe) {
+                format!("No outlet and no switch gives {them} any.")
+            } else if dark.iter().any(is_absent) {
+                format!("Nothing that is in use in the rack gives {them} any.")
+            } else {
+                format!("No outlet is left for {them} in the rack.")
             };
             match off(&|_, n| matches!(n.kind, Kind::Gear { .. } | Kind::Ups { .. } | Kind::Strip)) {
                 0 => {}
