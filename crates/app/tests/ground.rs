@@ -1940,3 +1940,33 @@ fn a_rack_taken_to_another_room_says_which_lengths_went(cx: &mut TestAppContext)
     bench.undo(cx);
     assert!(length(cx).is_some() && bench.words(cx).is_empty(), "{}", bench.words(cx));
 }
+
+/// A cabinet is chosen with what is in it. What goes for both says so, and nothing is passed over.
+#[gpui_kit::test]
+fn changing_all_takes_what_is_in_a_chosen_cabinet_along(cx: &mut TestAppContext) {
+    let mut design = samples::office();
+    design.devices.ids().cloned().collect::<Vec<Id>>().iter().for_each(|id| {
+        design.devices.update(id.as_str(), |d| d.status = None);
+    });
+    let racks: Vec<Id> = design.spots.iter().map(|s| s.what.id.clone()).collect();
+    let inside: Vec<Id> = design
+        .devices
+        .iter()
+        .filter(|d| d.rack_id.as_ref().is_some_and(|r| racks.contains(r)))
+        .map(|d| d.id.clone())
+        .collect();
+    assert!(!inside.is_empty());
+    let (bench, cx) = open(cx, design);
+    press(cx, "secondary-a");
+    assert!(bounds(cx, "change-inside").is_some());
+    cx.update(|window, cx| window.click("status", cx));
+    settle(cx);
+    press(cx, "down down enter");
+    let after = bench.document(cx);
+    let planned =
+        |id: &Id| after.devices.get(id.as_str()).unwrap().status == Some(nexmap_model::Lifecycle::Planned);
+    assert!(inside.iter().all(planned));
+    assert!(after.spots.iter().filter(|s| !racks.contains(&s.what.id)).all(|s| planned(&s.what.id)));
+    bench.undo(cx);
+    assert!(bench.document(cx).devices.iter().all(|d| d.status.is_none()), "one step");
+}

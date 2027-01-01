@@ -78,6 +78,8 @@ pub struct Inspector {
     sprites: Rc<RefCell<Sprites>>,
     /// It is beside the floors, which show where a thing stands themselves.
     pub on_floors: bool,
+    /// The racks and cabinets that are chosen on a floor together with devices.
+    pub cabinets: Vec<Id>,
     rules: Entity<RuleNotes>,
     folded: Vec<&'static str>,
     pub(super) all_ports: bool,
@@ -97,6 +99,12 @@ pub struct Inspector {
 
 /// The heading over what several devices can be given at once, beside a floor.
 const CHANGE_ALL: &str = "Change all";
+
+/// Always in the same order, or a field would be taken for a different one.
+fn sorted(mut ids: Vec<Id>) -> Vec<Id> {
+    ids.sort();
+    ids
+}
 
 pub fn tone_of(severity: Severity) -> Tone {
     match severity {
@@ -155,6 +163,7 @@ impl Inspector {
             rules,
             sprites: Rc::default(),
             on_floors: false,
+            cabinets: Vec::new(),
             // Closed at first, because most devices leave them empty.
             folded: vec!["Rack", "Asset"],
             all_ports: false,
@@ -1753,11 +1762,6 @@ impl Inspector {
     fn several(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let session = self.session.read(cx);
         let count = session.selection().len();
-        // Always in the same order, or a field would be taken for a different one.
-        let sorted = |mut ids: Vec<Id>| {
-            ids.sort();
-            ids
-        };
         let devices = sorted(session.selected_devices().map(|d| d.id.clone()).collect());
         let links = sorted(session.selected_links().map(|l| l.id.clone()).collect());
         let between = sorted(session.links_between_selected());
@@ -1778,7 +1782,11 @@ impl Inspector {
         if self.on_floors {
             // What is chosen and how it is laid out is said over it, for the floor.
             let mut out = vec![self.papers(&plural(devices.len(), "device").into(), false, cx)];
-            let shared = self.shared(&devices, window, cx);
+            let document = self.session.read(cx).document();
+            let is_in = |d: &&Device| d.rack_id.as_ref().is_some_and(|r| self.cabinets.contains(r));
+            let inside = document.devices.iter().filter(is_in).map(|d| d.id.clone());
+            let inside: Vec<Id> = inside.filter(|id| !devices.contains(id)).collect();
+            let shared = self.shared(&devices, &inside, window, cx);
             out.push(self.section(CHANGE_ALL, None, |_| shared, cx));
             return out;
         }
@@ -1825,7 +1833,7 @@ impl Inspector {
             out.push(self.section("Arrange", None, |_| arrange, cx));
         }
         if !devices.is_empty() {
-            let mut shared = self.shared(&devices, window, cx);
+            let mut shared = self.shared(&devices, &[], window, cx);
             shared.push(
                 row()
                     .child(self.size_choice(&devices, cx))
@@ -1846,8 +1854,16 @@ impl Inspector {
         out
     }
 
-    /// What several devices can be given at once, wherever they are drawn.
-    fn shared(&self, devices: &[Id], window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// What several devices can be given at once, wherever they are drawn. What is `inside` the
+    /// chosen cabinets goes along in status and owner, and stays what it is otherwise.
+    fn shared(
+        &self,
+        devices: &[Id],
+        inside: &[Id],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let all = sorted(devices.iter().chain(inside).cloned().collect());
         let mut out = vec![self.type_choice(devices, cx).into_any_element()];
         out.extend(self.look_choice(devices, window, cx));
         out.extend([
@@ -1856,14 +1872,28 @@ impl Inspector {
                 .child(self.field(Field::Model, devices, window, cx))
                 .into_any_element(),
             self.field(Field::Role, devices, window, cx),
-            self.status_choice(devices, cx).into_any_element(),
+            self.status_choice(&all, cx).into_any_element(),
             self.belongs_choice(devices, cx).into_any_element(),
             self.place_choice(devices, window, cx),
             row()
                 .child(self.field(Field::Place, devices, window, cx))
-                .child(self.field(Field::Owner, devices, window, cx))
+                .child(self.field(Field::Owner, &all, window, cx))
                 .into_any_element(),
         ]);
+        if !inside.is_empty() {
+            let what = if inside.len() == 1 { "the device" } else { "the devices" };
+            let racks = if self.cabinets.len() == 1 { "cabinet" } else { "cabinets" };
+            let words =
+                format!("Status and owner also go for {what} in the chosen {racks} ({}).", inside.len());
+            out.push(
+                div()
+                    .debug_selector(|| "change-inside".into())
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(words)
+                    .into_any_element(),
+            );
+        }
         out
     }
 

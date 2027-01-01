@@ -741,6 +741,10 @@ impl Floors {
             [one] => device(one).into_iter().collect(),
             many => many.iter().filter_map(device).collect(),
         };
+        let cabinets = self.picked.iter().filter_map(|id| self.spot(id));
+        let cabinets =
+            cabinets.filter(|s| s.what.kind == SpotKind::Rack).map(|s| s.what.id.clone()).collect();
+        self.inspector.update(cx, |inspector, _| inspector.cabinets = cabinets);
         self.session.update(cx, |session, cx| {
             session.finish_typing(cx);
             session.choose_only(next, cx);

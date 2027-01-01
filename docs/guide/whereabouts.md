@@ -114,7 +114,7 @@ With several chosen, the details at the right say how many there are and offer:
 
 - **Align** at the left, the centre, the right, the top, the middle or the bottom, and **Space evenly** across or down, which needs three or more. Racks go by their sides, everything else by its middle. The menu of a right click has the same.
 - **Turn left** and **Turn right**, for all of them.
-- **Change all**: the kind, the status, the room, the owner and more, for all the devices among them. What you leave alone stays as it is. If only one device is among racks, these are its own details.
+- **Change all**: the kind, the status, the room, the owner and more, for all the devices among them. What you leave alone stays as it is. If a rack or a cabinet is chosen too, the status and the owner also go for what is in it, and a line below says for how many. If only one device is among racks, these are its own details.
 - **Take them off the plan**.
 
 Each of these is one step, so one undo takes it back.
