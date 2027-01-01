@@ -41,7 +41,7 @@ type C-01
 key enter
 wait 1
 say Materials is the list of what to buy.
-look part:0.48,0.3 1.6
+look part:0.45,0.43 1.35
 click rack-schedule-Materials
 wait 1.8
 say Ctrl and E open Export. Labels makes one for each end.
