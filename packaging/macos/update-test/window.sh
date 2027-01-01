@@ -138,8 +138,16 @@ begin "A person with an unusual name"
 odd="$HOME/Zoë Müller & Søn (Łódź)"
 mkdir -p "$odd/Documents" "$odd/Library/Application Support"
 HOME="$odd" "$app/$inside" >"$work/odd" 2>&1 &
-wait_for_window; press Skip; sleep 3; shot 19-odd
-is "the library" "$(names "$odd/Documents/NexMap")" 'Home network.nexmap '
+wait_for_window; press Skip; sleep 3
+close_all
+# What was put in the library's folder has to be found at the next start and written down.
+mkdir -p "$odd/Documents/NexMap"; cp "$DIST/written/Harbour office.nexmap" "$odd/Documents/NexMap/"
+HOME="$odd" "$app/$inside" >>"$work/odd" 2>&1 &
+wait_for_window
+listed() { sqlite3 -readonly "$odd/Library/Application Support/nexmap/catalogue.sqlite" .dump | grep -q 'Harbour office'; }
+if wait_for 30 listed; then ok "its project is in the library"; else bad "its project is not in the library"; fi
+shot 19-odd
+is "its folder" "$(names "$odd/Documents/NexMap")" 'Harbour office.nexmap '
 cat "$work/odd"
 close_all
 
