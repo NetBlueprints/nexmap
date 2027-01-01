@@ -211,7 +211,6 @@ fn every_device_that_takes_others_with_it_is_on_page_one() {
 /// Four services on a machine that nobody has named yet, as a pasted table leaves them. Lifelines says of
 /// each device that it is not known whether they go on, so page one cannot say that nothing happens.
 #[test]
-#[ignore = "fails: \"No device of yours takes several others with it\" (outline.rs, calm)"]
 fn where_it_is_not_known_what_runs_on_a_device_page_one_says_so() {
     let mut doc = Document::new("Office");
     let layer = doc.layers.at(0).unwrap().id.clone();
@@ -238,4 +237,72 @@ fn where_it_is_not_known_what_runs_on_a_device_page_one_says_so() {
     for denied in ["No device of yours", "No single point", "Nothing takes"] {
         assert!(!summary.contains(denied) || summary.contains("not known"), "{summary}");
     }
+}
+
+/// A switch that feeds ports of a panel and wall sockets. With nothing behind them that is said, and with
+/// desks behind them the switch takes those with it.
+#[test]
+fn what_is_behind_open_ends_is_said_to_be_open() {
+    let mut doc = Document::new("Office");
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    let port = |id: String| Interface {
+        kind: Some("RJ45".into()),
+        ..Interface { id: id.as_str().into(), ..Interface::new(id) }
+    };
+    let mut add = |name: &str, kind: DeviceType, ports: Vec<Interface>| {
+        doc.devices.insert(Device {
+            id: name.into(),
+            name: name.into(),
+            interfaces: ports,
+            ..Device::new(kind, 0., 0., layer.clone())
+        });
+    };
+    add("Switch", DeviceType::Switch, (0..9).map(|i| port(format!("s{i}"))).collect());
+    let through = |(a, b): (String, String)| {
+        [
+            Interface { through_to: Some(b.as_str().into()), ..port(a.clone()) },
+            Interface { through_to: Some(a.as_str().into()), ..port(b) },
+        ]
+    };
+    add(
+        "Panel",
+        DeviceType::PatchPanel,
+        (0..9).flat_map(|i| through((format!("f{i}"), format!("b{i}")))).collect(),
+    );
+    for i in 0..3 {
+        add(&format!("Desk {i}"), DeviceType::EndUser, vec![port(format!("d{i}"))]);
+    }
+    let end =
+        |device: &str, port: String| PortRef { device_id: device.into(), iface_id: port.as_str().into() };
+    for i in 0..3 {
+        doc.rack_cables.insert(RackCable::new(
+            end("Switch", format!("s{i}")),
+            end("Panel", format!("f{i}")),
+            "#000",
+        ));
+    }
+    let read = |doc: &Document| {
+        let made = outline(doc, "2027-01-01");
+        let health = section(&made.sections, "Health and risks").unwrap();
+        (
+            section(&made.sections, "Summary").unwrap().paragraphs.join(" "),
+            health.figures[0].0.clone(),
+            health.bullets.join(" "),
+        )
+    };
+    let (summary, points, more) = read(&doc);
+    let open = "What is behind 3 ports of Panel is not written down.";
+    assert!(summary.contains(open) && summary.contains("as far as is written down"), "{summary}");
+    assert_eq!((points.as_str(), more.contains(open)), ("None known", true));
+
+    for i in 0..3 {
+        doc.rack_cables.insert(RackCable::new(
+            end("Panel", format!("b{i}")),
+            end(&format!("Desk {i}"), format!("d{i}")),
+            "#000",
+        ));
+    }
+    let (summary, points, more) = read(&doc);
+    assert!(summary.contains("1 single point of failure."), "{summary}");
+    assert!(points == "1" && !more.contains("not written down"), "{points} {more}");
 }

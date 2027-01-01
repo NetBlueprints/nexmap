@@ -1224,6 +1224,8 @@ pub struct Weights {
     /// By thing, those without which it stops.
     down: Vec<HashSet<usize>>,
     up: Vec<HashSet<usize>>,
+    /// Services of which it is not known whether they go on without one device or another, and why.
+    open: Open,
 }
 
 impl Weights {
@@ -1239,6 +1241,7 @@ impl Weights {
             all: Vec::with_capacity(count),
             down: vec![HashSet::new(); count],
             up: vec![HashSet::new(); count],
+            open: Vec::new(),
         };
         let is_none = |at: &usize| {
             let own = &design.things[*at];
@@ -1247,9 +1250,15 @@ impl Weights {
         let things: Vec<usize> = (0..count).filter(|at| !is_none(at)).collect();
         let found = ask_each(design, &things, stop, |at, ask| {
             let with: Vec<usize> = (0..count).filter(|i| *i != at && ask.end(*i).is_finite()).collect();
-            (with, Carries { thing: at, ..ask.carries(design) })
+            let is_service = |u: &(usize, Doubt)| design.things[u.0].is == Is::Service;
+            let (mut open, _) =
+                if design.things[at].key.device().is_some() { ask.open(design) } else { Default::default() };
+            open.retain(is_service);
+            (with, Carries { thing: at, ..ask.carries(design) }, open)
         })?;
-        for (at, (with, own)) in found {
+        let mut told = HashSet::new();
+        for (at, (with, own, open)) in found {
+            out.open.extend(open.into_iter().filter(|u| told.insert(u.0)));
             for i in &with {
                 out.down[*i].insert(at);
             }
@@ -1260,6 +1269,20 @@ impl Weights {
         }
         out.all.sort_by_key(|own| (own.rank(), own.thing));
         Some(out)
+    }
+
+    /// "Whether 4 services go on when a device fails is not known: nobody has said where DNS runs."
+    pub fn open_words(&self, design: &Design) -> Option<String> {
+        let what = match self.open.as_slice() {
+            [] => return None,
+            [one] => format!("{} goes on", design.things[one.0].name),
+            all => format!("{} services go on", all.len()),
+        };
+        let why = match unsaid(design, self.open.iter()).as_slice() {
+            [one] => lower_first(&one.words),
+            all => format!("{} things about that are not written down.", all.len()),
+        };
+        Some(format!("Whether {what} when a device fails is not known: {why}"))
     }
 
     /// What a thing stops without.

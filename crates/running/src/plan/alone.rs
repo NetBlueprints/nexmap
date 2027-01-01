@@ -8,7 +8,9 @@ use nexmap_engine::{
     health::{SINGLE_POINT_COST, SinglePoint, is_at_provider, is_outside},
     topology::display_name,
 };
-use nexmap_model::{Document, Id};
+use nexmap_model::{Device, Document, Id, Lifecycle};
+use nexmap_plan::text::plural;
+use nexmap_rack::trace::Wiring;
 
 use super::{Carries, Design, Key, Weights};
 
@@ -35,6 +37,11 @@ pub struct Alones {
     /// What takes others with it and is no device of one's own: the service or the provider that
     /// takes the most.
     pub beside: Option<String>,
+    /// What is not written down, a sentence each: services that may stop or not, and what is behind the
+    /// open ends of the cabling.
+    pub open: Vec<String>,
+    /// Services are among that.
+    is_service_open: bool,
     of: usize,
 }
 
@@ -96,6 +103,9 @@ impl Alones {
             .iter()
             .filter(|d| !is_outside(&d.device_type) && !is_at_provider(&d.device_type));
         out.of = ours.count() + document.services.len();
+        let services = weights.open_words(design);
+        out.is_service_open = services.is_some();
+        out.open.extend(services.into_iter().chain(behind(document)));
         out
     }
 
@@ -108,7 +118,12 @@ impl Alones {
 
     /// The score of the drawn network, less what it does not know: a device that takes others with it
     /// there costs by the same measure as one on the diagram. So there is never a full score beside one.
-    pub fn score(&self, drawn: u8) -> u8 {
+    /// `None` where it would be high and it is not known whether services go on.
+    pub fn score(&self, drawn: u8) -> Option<u8> {
+        Some(self.lowered(drawn)).filter(|score| *score < HIGH || !self.is_service_open)
+    }
+
+    fn lowered(&self, drawn: u8) -> u8 {
         let others = self.of.saturating_sub(1).max(1);
         let more = self.all.iter().fold(0usize, |sum, a| {
             let all = a.devices + a.services;
@@ -144,7 +159,9 @@ impl Alones {
 
     /// Puts this into what Health says of the drawn network.
     pub fn add_to(&self, document: &Document, health: &mut HealthReport) {
-        health.score = self.score(health.score);
+        health.not_known = self.score(health.score).is_none();
+        health.score = self.lowered(health.score);
+        health.open.clone_from(&self.open);
         let known: HashSet<Id> = health.single_points.iter().cloned().collect();
         health.single_points.extend(self.all.iter().map(|a| a.device.clone()).filter(|d| !known.contains(d)));
         health.granted.extend(self.words(document));
@@ -162,6 +179,35 @@ impl Alone {
         let all = [some(self.services, "service"), some(self.devices, "device")];
         all.into_iter().flatten().collect::<Vec<_>>().join(" and ")
     }
+}
+
+/// From here on a score says that a design is sound.
+const HIGH: u8 = 80;
+
+/// "What is behind 7 wall sockets is not written down."
+fn behind(document: &Document) -> Option<String> {
+    let is_used = |d: &Device| !matches!(d.status, Some(Lifecycle::Planned | Lifecycle::Decommissioned));
+    let mut sockets = 0;
+    let mut panels: Vec<(&Device, usize)> = Vec::new();
+    for end in Wiring::new(document).open_ends(is_used) {
+        let Some(device) = document.devices.get(end.device_id.as_str()) else { continue };
+        if device.device_type.is_wall_outlet() {
+            sockets += 1;
+        } else if let Some(own) = panels.iter_mut().find(|p| p.0.id == device.id) {
+            own.1 += 1;
+        } else {
+            panels.push((device, 1));
+        }
+    }
+    let ports = panels.iter().map(|p| p.1).sum();
+    let on = match panels.as_slice() {
+        [(one, _)] => display_name(one).to_owned(),
+        all => plural(all.len(), "patch panel"),
+    };
+    let sockets = (sockets > 0).then(|| plural(sockets, "wall socket"));
+    let ports = (ports > 0).then(|| format!("{} of {on}", plural(ports, "port")));
+    let all: Vec<String> = sockets.into_iter().chain(ports).collect();
+    (!all.is_empty()).then(|| format!("What is behind {} is not written down.", all.join(" and ")))
 }
 
 /// What a list of what stops the most has a line for: one thing alone is what anything takes with it.

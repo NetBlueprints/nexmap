@@ -1970,6 +1970,7 @@ impl Inspector {
         let soundness = (ready && !document.links.is_empty()).then_some(said);
         let score = match soundness {
             None => "None".to_owned(),
+            Some(_) if health.not_known => "Not known".to_owned(),
             Some(said) if said.early => "Not yet".to_owned(),
             Some(_) => health.score.to_string(),
         };

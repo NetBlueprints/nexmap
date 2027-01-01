@@ -31,6 +31,10 @@ pub struct HealthReport {
     pub scan_derived: bool,
     /// What the numbers take for granted, a sentence each: see [`taken_for_granted`].
     pub granted: Vec<String>,
+    /// What is not written down and could be taken along by a device, a sentence each.
+    pub open: Vec<String>,
+    /// So much of it that a high score would be too much to say.
+    pub not_known: bool,
 }
 
 /// What a single point of failure takes off the score when it cuts everything else off.
@@ -105,6 +109,8 @@ pub fn analyze_health(document: &Document) -> HealthReport {
         segments,
         scan_derived,
         granted: granted_in(devices, graph.all_edges()),
+        open: Vec::new(),
+        not_known: false,
     }
 }
 

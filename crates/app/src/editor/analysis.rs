@@ -70,6 +70,13 @@ impl Soundness {
                 ..say(Tone::Neutral, "Too early to say")
             };
         }
+        if health.not_known {
+            return Self {
+                says: Some("Something is not written down that a device may take with it."),
+                early: true,
+                ..say(Tone::Neutral, "Not known")
+            };
+        }
         match health.score {
             80.. => say(Tone::Good, "Sound"),
             _ if at_home => Self {
@@ -192,6 +199,8 @@ impl Analysis {
                 segments: 0,
                 scan_derived: false,
                 granted: Vec::new(),
+                open: Vec::new(),
+                not_known: false,
             }),
             soundness: Soundness::default(),
             no_power: Rc::default(),

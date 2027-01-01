@@ -281,15 +281,22 @@ fn calm(document: &Document, alones: &Alones) -> [String; 2] {
         ]
         .map(Into::into);
     }
-    if let Some(name) = &alones.beside {
+    let said = if let Some(name) = &alones.beside {
         let said = format!("No device of yours takes several others with it, but {} does.", short(name, 80));
-        return [said.clone(), said];
+        [said.clone(), said]
+    } else if alones.little {
+        ["No device takes more than one other with it when it fails."; 2].map(Into::into)
+    } else {
+        ["No single points of failure found.", "No one device takes others off the network when it fails."]
+            .map(Into::into)
+    };
+    if alones.open.is_empty() {
+        return said;
     }
-    if alones.little {
-        return ["Nothing takes more than one other with it when it fails."; 2].map(Into::into);
-    }
-    ["No single points of failure found.", "No one device takes others off the network when it fails."]
-        .map(Into::into)
+    // None is only what is known then.
+    let known = said.map(|s| format!("{}, as far as is written down.", s.trim_end_matches('.')));
+    let [first, second] = known;
+    [format!("{first} {}", alones.open.join(" ")), second]
 }
 
 fn summary(document: &Document, findings: &[nexmap_engine::Issue], alones: &Alones) -> Section {
@@ -355,13 +362,18 @@ fn health(document: &Document, alones: &Alones) -> Option<Section> {
     }
     let health = analyze_health(document);
     let mut section = Section::new("Health and risks");
-    section.figures = vec![(alones.all.len().to_string(), "Single points of failure".into())];
+    let points = match alones.all.len() {
+        0 if !alones.open.is_empty() => "None known".to_owned(),
+        n => n.to_string(),
+    };
+    section.figures = vec![(points, "Single points of failure".into())];
+    section.bullets.extend(alones.open.iter().cloned());
     // A diagram without a link has nothing to give a number to.
     if document.links.is_empty() {
         section.bullets.push("No links are drawn on the diagram, so the network has no score.".into());
     } else {
-        let score = alones.score(health.score);
-        section.figures.insert(0, (format!("{score} / 100"), "Topology score".into()));
+        let score = alones.score(health.score).map_or("Not known".into(), |score| format!("{score} / 100"));
+        section.figures.insert(0, (score, "Topology score".into()));
         section.figures.extend([
             (health.critical_links.len().to_string(), "Links with no backup".into()),
             (health.conflicting_links.len().to_string(), "Links that disagree".into()),

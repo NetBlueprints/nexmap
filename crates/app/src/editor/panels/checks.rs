@@ -411,13 +411,17 @@ impl Panel {
             // What Lifelines knows of services, power and cables is no less true without a link.
             let alone = health.single_points.len();
             if alone > 0 {
-                let words = health.granted.join(" ");
+                let words = [health.granted.as_slice(), &health.open].concat().join(" ");
                 let title = if alone == 1 {
                     "1 single point of failure, and no links to score".to_owned()
                 } else {
                     format!("{alone} single points of failure, and no links to score")
                 };
                 return nothing(Scene::NoLinks, title, words, ask, cx);
+            }
+            // What nobody has written down is no less open without a link.
+            if !health.open.is_empty() {
+                return nothing(Scene::NoLinks, "No links to score", health.open.join(" "), ask, cx);
             }
             return nothing(
                 Scene::NoLinks,
@@ -435,7 +439,12 @@ impl Panel {
             let on = u32::from(health.score) >= i * 20 - 10;
             div().w(px(5.)).h(px(6. + 4. * i as f32)).rounded(px(1.)).bg(if on { colour } else { border })
         }));
-        let fact = |name: &'static str, n: usize| {
+        // Where something is left open, none is only what is known.
+        let points = match health.single_points.len() {
+            0 if !health.open.is_empty() => "None known".to_owned(),
+            n => n.to_string(),
+        };
+        let fact = |name: &'static str, said: String| {
             div()
                 .flex()
                 .items_center()
@@ -443,7 +452,7 @@ impl Panel {
                 .text_xs()
                 .text_color(muted)
                 .child(name)
-                .child(div().font_family(MONO).text_color(cx.theme().foreground).child(n.to_string()))
+                .child(div().font_family(MONO).text_color(cx.theme().foreground).child(said))
         };
         let score = div()
             .flex()
@@ -472,9 +481,9 @@ impl Panel {
                     .child(div().text_sm().text_color(colour).child(word)),
             )
             .children(says.map(|says| div().text_xs().text_color(muted).child(says)))
-            .child(fact("Single points of failure", health.single_points.len()))
-            .child(fact("Links with no backup", health.critical_links.len()))
-            .child(fact("Separate pieces", health.segments));
+            .child(fact("Single points of failure", points))
+            .child(fact("Links with no backup", health.critical_links.len().to_string()))
+            .child(fact("Separate pieces", health.segments.to_string()));
 
         let index = self.tasks.as_ref().map(|tasks| tasks.read(cx).index().clone());
         let twins = nexmap_advice::Twins::new(&document);
@@ -563,7 +572,7 @@ impl Panel {
             )
             .child(div().flex_none().px_4().pb_2().text_xs().text_color(muted).child(SCORE_EXPLAINED))
             // What the numbers take for granted, once beside all of them.
-            .children(health.granted.iter().map(|words| {
+            .children(health.granted.iter().chain(&health.open).map(|words| {
                 div().flex_none().px_4().pb_2().text_xs().text_color(muted).child(words.clone())
             }))
             .child(
@@ -574,7 +583,7 @@ impl Panel {
                     .overflow_y_scroll()
                     .px_2()
                     .pb_2()
-                    .when(clear, |el| {
+                    .when(clear && !health.not_known, |el| {
                         el.child(div().px_2().flex().child(badge(Tone::Good, "Nothing lowers the score", cx)))
                     })
                     .children(risks)

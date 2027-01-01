@@ -321,6 +321,28 @@ impl<'a> Wiring<'a> {
         out
     }
 
+    /// The ports of wall outlets and panels where the run of a device ends with nothing behind it that
+    /// anybody has written down. Only devices that `counts` says are asked about.
+    pub fn open_ends(&self, counts: impl Fn(&Device) -> bool) -> Vec<PortRef> {
+        let mut out: Vec<PortRef> = Vec::new();
+        for device in self.document.devices.iter().filter(|d| !passes_through(&d.device_type) && counts(d)) {
+            for port in &device.interfaces {
+                let at = PortRef { device_id: device.id.clone(), iface_id: port.id.clone() };
+                if self.cables_on(&at).is_empty() {
+                    continue;
+                }
+                let trace = self.trace(&at);
+                let Some(last) = trace.hops.last().map(|h| &h.port) else { continue };
+                let is_open = matches!(trace.end, TraceEnd::Open | TraceEnd::NotWired);
+                let is_passed = self.port(last).is_some_and(|(d, _)| passes_through(&d.device_type));
+                if is_open && is_passed && !out.contains(last) {
+                    out.push(last.clone());
+                }
+            }
+        }
+        out
+    }
+
     /// Whether the run a cable is part of has a wall outlet in it.
     pub fn has_outlet(&self, cable: &RackCable) -> bool {
         [&cable.a_end, &cable.b_end]
