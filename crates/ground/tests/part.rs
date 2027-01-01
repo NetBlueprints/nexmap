@@ -22,14 +22,19 @@ fn cut(whole: &Partly) -> Option<Cut> {
     Some(Cut { picture, place: [at.x, at.y, at.width, at.height] })
 }
 
+/// Words of the page that others must not get. An id is 21 letters by chance and a design has dozens of
+/// them, so a word of three letters stands in one of them every few hundred times. These never do.
+const WORDS: [&str; 3] = ["5550100", "Quaysidemarket", "Adalbertina"];
+
 /// The office on a page that has words in its title block, cropped to the building.
 fn cropped() -> Document {
     let mut doc = drawn();
     let marked = page(&doc, "plan", "Ground floor").replace(
         "<rect width=\"2100\"",
-        "<title>Quay Street 12</title><desc id=\"tel-5550100\">x</desc><rect width=\"2100\"",
+        "<title>Quaysidemarket 12</title><desc id=\"tel-5550100\">x</desc><rect width=\"2100\"",
     );
-    let bytes = marked.replace("Scale 1:50", "Ada Example 5550100");
+    let bytes = marked.replace("Scale 1:50", "Adalbertina Example 5550100");
+    assert!(WORDS.iter().all(|word| bytes.contains(word)));
     // As it is brought in: words are drawn, and no longer written.
     let made = nexmap_picture::read(bytes.as_bytes()).unwrap();
     let made = picture::keep(&made.href, made.width, made.height).unwrap();
@@ -106,7 +111,7 @@ fn a_safe_copy_has_only_the_part_of_a_page_that_is_shown() {
     let (whole, left) = (letters(&doc), letters(&safe));
     assert!(left < whole - 20 && left > whole / 3, "{left} of {whole}");
     let file = to_json(&safe).unwrap();
-    for word in ["5550100", "Quay", "Ada"] {
+    for word in WORDS {
         assert!(!file.contains(word) && !picture_text(&safe).contains(word), "{word}");
     }
 }
