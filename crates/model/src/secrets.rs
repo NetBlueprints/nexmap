@@ -1036,7 +1036,8 @@ impl<'a> Reader<'a> {
                 // "Password: Robin" says who has it, and "password: sunflower" is one.
                 is_odd(bare)
                     || quoted
-                    || !more && bare.chars().next().is_some_and(|c| !c.is_uppercase())
+                    // "Password: safe, envelope 3" says where it is.
+                    || (!more || parted && bare.chars().count() >= 7) && bare.chars().next().is_some_and(|c| !c.is_uppercase())
                     || !more
                         && bare.chars().any(char::is_lowercase)
                         && bare.chars().skip(1).any(char::is_uppercase)

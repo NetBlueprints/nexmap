@@ -11,6 +11,51 @@ pub enum Name {
     Weak,
 }
 
+/// What one signs in to, for "NAS pass: x".
+const SIGNED_IN_TO: &[&str] = &[
+    "ap",
+    "camera",
+    "cam",
+    "cctv",
+    "console",
+    "controller",
+    "device",
+    "dvr",
+    "email",
+    "esxi",
+    "firewall",
+    "ftp",
+    "gateway",
+    "hypervisor",
+    "idrac",
+    "ilo",
+    "ipmi",
+    "laptop",
+    "login",
+    "mail",
+    "modem",
+    "nas",
+    "nvr",
+    "pc",
+    "portal",
+    "printer",
+    "proxy",
+    "router",
+    "server",
+    "sftp",
+    "smb",
+    "sql",
+    "ssh",
+    "switch",
+    "ui",
+    "ups",
+    "vm",
+    "vpn",
+    "web",
+    "webui",
+    "wlan",
+];
+
 pub const PASSWORD: &[&str] = &[
     "password",
     "passwd",
@@ -541,6 +586,10 @@ fn judge(name: &str) -> Option<Name> {
     if last == "pass" {
         let known =
             matches!(before, "" | "db" | "user" | "root" | "admin" | "wifi" | "fi" | "require" | "sudo");
+        // "Camera pass: x" opens something, and "Parking pass: 4417" is a card.
+        if !known && !setting && (SIGNED_IN_TO.contains(&before) || name.contains("://")) {
+            return Some(Name::Weak);
+        }
         return if setting {
             Some(Name::Setting)
         } else {
@@ -954,6 +1003,9 @@ pub fn is_harmless_value(value: &str) -> bool {
         "false",
         "null",
         "unknown",
+        "unbekannt",
+        "inconnu",
+        "desconocida",
         "required",
         "changed",
         "unchanged",

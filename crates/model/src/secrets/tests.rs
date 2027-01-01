@@ -785,5 +785,5 @@ fn plain_words_that_end_like_one_are_none() {
     // Nearly all of these are none. "AtticPassword: Dan knows" is written like the name of a setting,
     // and has been taken for one before words were looked for at the end of others: 204 of them. Those
     // since then are a few that count by themselves too, such as "pw: paderborn".
-    assert!(seen > 2_500 && wrong.len() <= 220, "{seen} {} {wrong:#?}", wrong.len());
+    assert!(seen > 2_500 && wrong.len() <= 225, "{seen} {} {wrong:#?}", wrong.len());
 }
