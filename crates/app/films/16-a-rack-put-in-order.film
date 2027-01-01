@@ -1,0 +1,134 @@
+title Put an old rack in order
+about Swap two cables, number them all, see what is left to order, and bring in the services.
+after 15-where-everything-stands
+off
+key ctrl-shift-d
+wait 1
+click part:0.7,0.3
+copy SW-1#show running-config / hostname SW-1 / vlan 10 /  name Staff / vlan 20 /  name Voice / interface range Gi1/0/1 - 6 /  switchport access vlan 10 / interface Gi1/0/7 /  description Front desk phone /  switchport access vlan 20 / interface Gi1/0/8 /  description Till 1 /  switchport access vlan 10 / interface range Gi1/0/9 - 12 /  switchport access vlan 20 / end
+key ctrl-i
+wait 1
+click import-paste
+wait 1
+click import-apply
+wait 1
+click "Close"
+key ctrl-shift-r
+wait 2
+click rack-offer-hide
+click device:Patch Panel
+key f2
+wait 0.3
+key ctrl-a
+type PP-01
+key enter
+click part:0.62,0.75
+zoom device:PP-01 + -95,0 by 150
+key w
+drag port:PP-01/3 to port:SW-1/Gi1/0/2
+drag port:PP-01/4 to port:SW-1/Gi1/0/6
+drag port:PP-01/5 to port:SW-1/Gi1/0/4
+drag port:PP-01/6 to port:SW-1/Gi1/0/5
+drag port:PP-01/7 to port:SW-1/Gi1/0/8
+drag port:PP-01/8 to port:SW-1/Gi1/0/7
+drag port:PP-01/9 to port:SW-1/Gi1/0/10
+drag port:PP-01/10 to port:SW-1/Gi1/0/12
+key escape
+key ctrl-0
+key ctrl-k
+wait 0.5
+type version history
+wait 0.5
+key enter
+wait 1
+click "Name for this version"
+type As found
+click history-save
+wait 1
+key escape
+click rack-run-close
+click "Search gear"
+type 16-port
+wait 0.3
+drag rack-gear-sw-16 to unit:8
+click "Search gear"
+key ctrl-a
+key backspace
+click device:Switch
+key f2
+wait 0.3
+key ctrl-a
+type SW-2
+key enter
+click part:0.62,0.75
+click rack-offer-hide
+key f
+wait 0.5
+key f
+zoom device:PP-01 + -95,0 by 100
+point part:0.62,0.86
+wait 2
+on
+wait 0.4
+say This rack grew over the years. Now it is put in order.
+look part:0.48,0.47 1.45
+wait 1
+poster
+say Drag the end of a cable to another port.
+drag port:SW-1/Gi1/0/8 to port:SW-1/Gi1/0/7
+say That port is in use, so NexMap asks. Swap the two.
+wait 1.4
+click rack-swap
+say The till is now in the network of the phones. NexMap asks about that too.
+wait 2
+say Take the VLANs along, and both work as before.
+click rack-take-along
+wait 1
+say Now give the cables their numbers, all at once.
+look all
+click rack-schedules
+wait 0.5
+click rack-many
+wait 0.6
+click "Number them…"
+say Choose a pattern: the panel, and its port.
+look part:0.5,0.52 1.25
+click "PP-01-01"
+wait 1
+say You see each label before it is written.
+wait 1.5
+click rack-write-many
+wait 1.2
+look all
+say The list of materials says what there is to buy.
+click rack-schedule-Materials
+wait 1
+say Most of it is there already. Count what it had when you came.
+click there-already
+wait 0.8
+click "What the version “As found” had"
+wait 1
+click "Show all racks"
+look part:0.45,0.4 1.35
+say What is left is what you order.
+point part:0.645,0.385
+wait 2.5
+look all
+say The client has a list of services too. Bring it in.
+copy Service,Runs on,Needs / Files,SRV-1, / Booking,SRV-1,Files / Printing,SRV-1,Files / Backup,SRV-1,Files
+key ctrl-i
+wait 0.8
+click import-paste
+wait 1
+say NexMap finds the columns by itself.
+wait 1.5
+click import-apply
+wait 1.5
+say Lifelines now knows what to start first after a power cut.
+key escape
+wait 0.5
+click plan-start-order
+point part:0.84,0.56
+look part:0.66,0.5 1.25
+wait 3
+check cables 12

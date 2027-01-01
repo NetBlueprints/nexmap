@@ -2,6 +2,8 @@
 
 Tidy a rack on the screen before anybody pulls a cable. NexMap keeps the note of the port with the cable, and asks when something would end up in another VLAN.
 
+[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-a-rack-put-in-order-dark.webp"><img src="images/film-a-rack-put-in-order-light.webp" alt="Film, no sound: two cables change places with their VLANs, all cables get numbers, and the list of materials says what is left to order"></picture>](https://nexmap.xyz/docs/desktop/rack-moves/#film-a-rack-put-in-order)
+
 ## Move one end
 
 1. Drag the end out of its port to another. Or click the cable, choose **Move** beside an end, and click the port.
