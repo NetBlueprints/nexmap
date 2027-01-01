@@ -24,6 +24,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
   something needs still comes before it, and where the two do not agree, NexMap tells you.
 - **Nothing is started again before what it needs**, also where services need each other, and whatever you wish to come
   first. What both of them need comes before either.
+- **A priority that does not fit the others is asked about**, such as "1" among High, Medium and Low. Whatever else of a table
+  cannot be read is named, in each column, and "Everything in it was read" stands only where it is so.
 - **Machines that are not in your design come along**, unless you untick them. A list of virtual machines from your
   hypervisor works too.
 - **The same table again doubles nothing.** Where it says something else than your design, you see both and decide.

@@ -59,7 +59,7 @@ You need not answer everything. A name that stays open comes in as it is written
 
 ### Priority
 
-Is 1 the most urgent or the least? NexMap shows the words of your table and asks once: press **1 comes first** or **3 comes first**. Words such as `high` and `low` need no question, and you can still turn them round.
+Is 1 the most urgent or the least? NexMap shows the words of your table and asks once: press **1 comes first** or **3 comes first**. Words such as `high` and `low` need no question, and you can still turn them round. A word that does not fit the others, such as `1` among `High` and `Low`, is asked about by itself. Until you answer, those services have no order, and the list of what was left out says so.
 
 From that, each service is started again **First**, **Soon after** or when **It can wait**. [What to bring back first](services.md#what-stops-if) follows it, but never puts anything before what it needs. If your table wants that, Lifelines says so. The word from your table stays beside it. Choose **No order, only the words** if yours means something else.
 

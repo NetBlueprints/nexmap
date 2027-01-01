@@ -450,7 +450,7 @@ fn a_priority_becomes_an_order_and_keeps_its_word() {
     // Words say it themselves, and can be told otherwise.
     let words = "Service,Runs on,Criticality\nDNS,a1,High\nMail,a1,low\nWiki,a1,as we like\n";
     let mut preview = read(words.as_bytes(), Some("a.csv"), &doc).unwrap();
-    assert!(open(&preview).is_empty());
+    assert_eq!(open(&preview), ["as we like"]);
     assert_eq!(orders(&preview), ["High first", "low later", "as we like -"]);
     answer(&mut preview, &doc, "High, low, as we like", Meant::LeaveOut);
     assert_eq!(orders(&preview), ["High -", "low -", "as we like -"]);
@@ -613,4 +613,66 @@ fn what_a_messy_table_says_is_what_comes_in() {
     ] {
         assert!(all.iter().any(|l| l == line), "{line} in {all:#?}");
     }
+}
+
+/// Everything the window says beside the lines and the questions.
+fn all_said(preview: &Preview) -> String {
+    preview.left_out.iter().chain(&preview.notes).cloned().collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn a_priority_that_is_not_like_the_others_is_asked_about() {
+    const LIST: &str =
+        "Service;Runs on;Priority\nDNS;pi;High\nDoors;pi;1\nMail;pi;Medium\nWiki;pi;Low\nCams;pi;1\n";
+    let doc = empty();
+    let order = |preview: &Preview, name: &str| {
+        let made = applied(preview, &doc);
+        made.services.iter().find(|s| s.name == name).unwrap().start_order.clone().map(|o| o.to_string())
+    };
+    let mut preview = read(LIST.as_bytes(), Some("services.csv"), &doc).unwrap();
+    assert_eq!(open(&preview), ["1"]);
+    let asked = preview.questions.iter().find(|q| q.asked == Asked::Step).unwrap();
+    assert_eq!((asked.place().as_str(), asked.offers.len()), ("rows 3 and 6", 3));
+    assert!(all_said(&preview).contains("\"1\" in Priority (rows 3 and 6)"), "{}", all_said(&preview));
+    assert_eq!((order(&preview, "DNS").as_deref(), order(&preview, "Doors")), (Some("first"), None));
+    answer(&mut preview, &doc, "1", Meant::First);
+    assert_eq!(order(&preview, "Cams").as_deref(), Some("first"));
+    assert_eq!(all_said(&preview), "");
+}
+
+/// A cell is in the design, asked about, or named as left out, whichever column it is in.
+#[test]
+fn no_cell_is_lost_without_a_word() {
+    let doc = empty();
+    let head = "Service;Runs on;Needs;Owner;Address;Ports;Status;Priority;Start again;Notes\n";
+    let first = "DNS;pi;;Mia Holm;192.0.2.3;53/udp;active;High;1;On the wall\n";
+    let more = "Wiki;pi;;Mia Holm;;;;Low;2;\n";
+    let words = |text: &str| {
+        let preview = read(text.as_bytes(), Some("services.csv"), &doc).unwrap();
+        let made = applied(&preview, &doc);
+        let asked = preview.questions.iter().filter(|q| q.answer.is_none()).map(|q| q.name.clone());
+        let asked = asked.collect::<Vec<_>>().join("\n");
+        format!("{}\n{asked}\n{}", all_said(&preview), nexmap_model::to_json(&made).unwrap())
+    };
+    for (row, all) in [
+        // An odd word in each column.
+        ("Odd;pi;;;;http, 90-80;;;;", vec!["http", "90-80"]),
+        ("Odd;pi;;;;;sideways;;;", vec!["sideways"]),
+        ("Odd;pi;;;;;;asap;;", vec!["asap"]),
+        ("Odd;pi;;;;;;;whenever;", vec!["whenever"]),
+        ("Odd;pi;Zebra;;;;;;;", vec!["Zebra"]),
+        // A second line about the same one, and one without a name.
+        (
+            "DNS;pi;;Jo Beck;192.0.2.9;5353/udp;planned;Low;2;Second note",
+            vec!["Jo Beck", "192.0.2.9", "5353", "planned", "Low", "\"2\"", "On the wall", "Second note"],
+        ),
+        (";attic;;Jo Beck;;;;;;a longer story", vec!["attic", "Jo Beck", "a longer story"]),
+    ] {
+        let text = words(&format!("{head}{first}{more}{row}\n{first}"));
+        for word in all {
+            assert!(text.contains(word), "{word} of {row}: {text}");
+        }
+    }
+    let long = "n".repeat(300);
+    assert!(words(&format!("{head}{first}{more}{long};pi;;;;;;;;")).contains("longer than there is room"));
 }

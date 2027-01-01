@@ -59,6 +59,10 @@ pub enum Meant {
     /// Of a scale such as "1, 2, 3", for the whole table: which end is started first.
     LowFirst,
     HighFirst,
+    /// Of one word among others that say their order.
+    First,
+    Soon,
+    Later,
 }
 
 /// What a question is about.
@@ -72,6 +76,8 @@ pub enum Asked {
     Together,
     /// Which end of the scale in "Priority" comes first.
     Scale,
+    /// When something comes, where its own word does not say it as the others do.
+    Step,
 }
 
 /// Something that a name could be.
@@ -334,6 +340,9 @@ impl Reader<'_, '_> {
             let Some(name) = name else {
                 // More lines of the service above, as beside a cell that spans several rows.
                 let more = [Field::Needs, Field::Notes, Field::Better].map(text);
+                let read = [Field::Name, Field::Needs, Field::Notes, Field::Better];
+                let rest = table.kind().fields().filter(|f| !read.contains(f) && !text(*f).is_empty());
+                let rest: Vec<String> = rest.map(|f| format!("\"{}\"", tidy(&text(f), 40))).collect();
                 let filled = row.iter().filter(|c| !c.trim().is_empty()).count();
                 match self.rows.last_mut() {
                     // "FINANCE" above the rows of a department.
@@ -346,6 +355,13 @@ impl Reader<'_, '_> {
                         if let Some(more) = more {
                             last.own.notes =
                                 Some(last.own.notes.take().map_or(more.clone(), |t| t + "\n" + &more));
+                        }
+                        if !rest.is_empty() {
+                            self.plan.left_out.add(format!(
+                                "Row {n} has no name, so it goes with {}. {} in it is left out.",
+                                last.own.name,
+                                rest.join(", ")
+                            ));
                         }
                     }
                     _ => self.plan.skip(format!("Row {n} has no name, so it was skipped.")),
@@ -386,9 +402,12 @@ impl Reader<'_, '_> {
             self.address(&mut own, &text(Field::Address));
             let (all, odd) = ports(&text(Field::ServicePorts));
             own.ports = all;
-            if let Some(odd) = odd {
-                self.plan.left_out.add(format!("Row {n}: \"{}\" is not a port.", tidy(&odd, 40)));
+            if !odd.is_empty() {
+                let is = if odd.len() == 1 { "is not a port" } else { "are not ports" };
+                let odd = tidy(&odd.join(" "), 80);
+                self.plan.left_out.add(format!("Row {n}: \"{odd}\" {is}, and left out."));
             }
+            self.say_cut(n, row);
             own.status = self.status(&text(Field::Status), n);
             own.notes = long(&text(Field::Notes));
             own.priority = short(&text(Field::Priority)).filter(|t| !words::is_nothing(t) && !is_open(t));
@@ -419,6 +438,24 @@ impl Reader<'_, '_> {
                 "\"{said}\" is not a kind of service NexMap knows ({}), so it is left blank.",
                 in_rows(&rows)
             ));
+        }
+    }
+
+    /// Says which cells hold more than there is room for.
+    fn say_cut(&mut self, n: usize, row: &[String]) {
+        for field in self.table.kind().fields() {
+            let cell = self.table.cell(row, field).unwrap_or_default();
+            let most = match field {
+                Field::Notes => limits::MAX_TEXT,
+                Field::Name | Field::Address | Field::Priority => limits::MAX_NAME,
+                _ => continue,
+            };
+            if cell.trim().len() > most {
+                self.plan.left_out.add(format!(
+                    "Row {n}: \"{}\" is longer than there is room for, so its end is left out.",
+                    field.label()
+                ));
+            }
         }
     }
 
@@ -840,22 +877,47 @@ impl Reader<'_, '_> {
             add_lines(&mut to.needs, &row.needs);
             add_lines(&mut to.better, &row.better);
             to.is_bare &= row.is_bare;
-            if to.owner.is_empty() {
-                to.owner = row.owner;
+            if key(&to.owner) != key(&row.owner) {
+                add_lines(&mut to.owner, &row.owner);
             }
             if to.own.runs_on.is_empty() {
                 to.own.runs_on = row.own.runs_on;
                 to.own.runs_on_named = to.own.runs_on_named.take().or(row.own.runs_on_named);
             }
+            if let Some(more) = row.own.notes.filter(|more| to.own.notes.as_ref() != Some(more)) {
+                add_lines(to.own.notes.get_or_insert_default(), &more);
+                to.own.notes = long(to.own.notes.as_deref().unwrap_or_default());
+            }
+            for port in row.own.ports {
+                if !to.own.ports.contains(&port) {
+                    to.own.ports.push(port);
+                }
+            }
+            // Of these a service has one, and the first row has it.
+            let status = |s: &Option<Lifecycle>| s.as_ref().map(|s| s.as_str().to_owned());
+            let order = |t: &String| Some(t.clone()).filter(|t| !t.is_empty());
+            for (what, now, then) in [
+                ("address", to.own.address.clone(), row.own.address.clone()),
+                ("status", status(&to.own.status), status(&row.own.status)),
+                ("priority", to.own.priority.clone(), row.own.priority.clone()),
+                ("order to start in", order(&to.order), order(&row.order)),
+            ] {
+                if let Some((now, then)) = now.zip(then).filter(|(a, b)| !same_text(a, b)) {
+                    self.plan.left_out.add(format!(
+                        "Row {}: the {what} \"{}\" of {} is left out, as row {} says \"{}\".",
+                        row.n,
+                        tidy(&then, 60),
+                        to.own.name,
+                        to.n,
+                        tidy(&now, 60)
+                    ));
+                }
+            }
             to.own.address = to.own.address.take().or(row.own.address);
-            to.own.notes = to.own.notes.take().or(row.own.notes);
             to.own.status = to.own.status.take().or(row.own.status);
             to.own.priority = to.own.priority.take().or(row.own.priority);
             if to.order.is_empty() {
                 to.order = row.order;
-            }
-            if to.own.ports.is_empty() {
-                to.own.ports = row.own.ports;
             }
         }
         for target in out.iter_mut().flat_map(|r| &mut r.own.runs_on) {
@@ -1127,12 +1189,17 @@ impl Reader<'_, '_> {
     /// Takes the order to start in from "Priority", or from a column that says just that.
     fn orders(&mut self) {
         let told = order::scale(self.rows.iter().map(|r| r.order.as_str()).filter(|t| !t.is_empty()));
-        for row in &mut self.rows {
-            // Of an order the first is the first.
-            row.own.start_order = told.order(&row.order, false);
-        }
         if told.ends().is_some() {
-            return;
+            // Of an order the first is the first.
+            return self.take_steps(&told, false, Field::StartOrder, |row| Some(&row.order));
+        }
+        let unread: Vec<usize> = self.rows.iter().filter(|r| !r.order.is_empty()).map(|r| r.n).collect();
+        if !unread.is_empty() {
+            self.plan.left_out.add(format!(
+                "What stands in \"{}\" in {} says no order to start in, so it is left out.",
+                Field::StartOrder.label(),
+                in_rows(&unread)
+            ));
         }
         let all = self.rows.iter().filter_map(|r| Some((r.n, r.own.priority.clone()?)));
         let all: Vec<(usize, String)> = all.collect();
@@ -1180,9 +1247,67 @@ impl Reader<'_, '_> {
             Some(Meant::HighFirst) => true,
             _ => return,
         };
+        self.take_steps(&scale, is_turned, Field::Priority, |row| row.own.priority.as_ref());
+    }
+
+    /// Gives each row its step. A word that does not say it as the others do is asked about.
+    fn take_steps(
+        &mut self,
+        scale: &Scale,
+        is_turned: bool,
+        field: Field,
+        text_of: impl Fn(&Row) -> Option<&String>,
+    ) {
+        let mut odd: Vec<(String, Vec<usize>)> = Vec::new();
         for row in &mut self.rows {
-            let text = row.own.priority.as_deref().unwrap_or_default();
-            row.own.start_order = scale.order(text, is_turned);
+            let Some(text) = text_of(row).filter(|t| !t.is_empty()).cloned() else { continue };
+            row.own.start_order = scale.order(&text, is_turned);
+            if row.own.start_order.is_some() {
+                continue;
+            }
+            match odd.iter_mut().find(|(own, _)| order::plain(own) == order::plain(&text)) {
+                Some((_, rows)) => rows.push(row.n),
+                None => odd.push((text, vec![row.n])),
+            }
+        }
+        for (text, rows) in odd {
+            let own = format!("step|{}", order::plain(&text));
+            let answer = self.table.services.answers.get(&own).cloned();
+            let order = match answer {
+                Some(Meant::First) => Some(StartOrder::First),
+                Some(Meant::Soon) => Some(StartOrder::Soon),
+                Some(Meant::Later) => Some(StartOrder::Later),
+                _ => None,
+            };
+            if answer.is_none() {
+                self.plan.left_out.add(format!(
+                    "\"{}\" in {} ({}) does not say when it is started, as the others there do. Until you say it, no order is set.",
+                    tidy(&text, 60),
+                    field.label(),
+                    in_rows(&rows)
+                ));
+            }
+            for row in self.rows.iter_mut().filter(|r| rows.contains(&r.n)) {
+                row.own.start_order.clone_from(&order);
+            }
+            if self.questions.len() >= limits::MAX_QUESTIONS {
+                continue;
+            }
+            let offer = |(meant, name): (Meant, &str)| Offer {
+                meant,
+                name: name.to_owned(),
+                about: "after a power cut".to_owned(),
+            };
+            let offers = [(Meant::First, "Comes first"), (Meant::Soon, "Soon"), (Meant::Later, "Can wait")];
+            self.questions.push(Question {
+                key: own,
+                asked: Asked::Step,
+                name: tidy(&text, 100),
+                rows,
+                near: offers.len(),
+                offers: offers.map(offer).into(),
+                answer,
+            });
         }
     }
 

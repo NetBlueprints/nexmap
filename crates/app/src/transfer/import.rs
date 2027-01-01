@@ -1248,7 +1248,7 @@ impl ImportWindow {
         if question.asked == Asked::Together {
             pick(Meant::Both, "Both are needed".into());
             pick(Meant::OneIsEnough, "One of them is enough".into());
-        } else if question.asked == Asked::Scale {
+        } else if matches!(question.asked, Asked::Scale | Asked::Step) {
             for offer in near {
                 pick(offer.meant.clone(), offered(offer));
             }
@@ -1298,7 +1298,7 @@ impl ImportWindow {
             ],
             (true, false) => {
                 let one = |o: &Offer| (o.meant.clone(), o.name.clone().into(), offered(o));
-                near.iter().take(2).map(one).collect()
+                near.iter().take(if question.asked == Asked::Step { 3 } else { 2 }).map(one).collect()
             }
         };
         let likely = likely.into_iter().map(|(meant, name, about)| {
@@ -1317,6 +1317,7 @@ impl ImportWindow {
         });
         let place = match question.asked {
             Asked::Scale => "Priority, after a power cut".to_owned(),
+            Asked::Step => format!("{}, after a power cut", question.place()),
             _ => question.place(),
         };
         let others = (!is_open || !is_two).then(|| {

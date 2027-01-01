@@ -709,8 +709,9 @@ pub(super) fn spots(cell: &str, is_known: &dyn Fn(&str) -> bool) -> Vec<Spot> {
 }
 
 /// "443, 8080/tcp", "53 (UDP)" and "443/tcp the website" as ports, with what could not be read.
-pub(super) fn ports(cell: &str) -> (Vec<ServicePort>, Option<String>) {
-    let (mut out, mut odd) = (Vec::<ServicePort>::new(), None);
+/// The ports in a cell, and the words that are none.
+pub(super) fn ports(cell: &str) -> (Vec<ServicePort>, Vec<String>) {
+    let (mut out, mut odd) = (Vec::<ServicePort>::new(), Vec::new());
     for piece in cell.split([',', ';', '\n', '+']) {
         let first = out.len();
         // "TCP 443"
@@ -725,7 +726,13 @@ pub(super) fn ports(cell: &str) -> (Vec<ServicePort>, Option<String>) {
             let from = from.parse::<u16>().ok().filter(|n| *n > 0 && out.len() < 100);
             if let Some(from) = from {
                 let kind = protocol(kind).or(ahead.clone()).unwrap_or(Protocol::Tcp);
-                let to = to.parse::<u16>().ok().filter(|to| *to > from);
+                let end = to.parse::<u16>().ok().filter(|to| *to > from);
+                // "90-80" says something else than 90.
+                if !to.is_empty() && end.is_none() && to.parse() != Ok(from) {
+                    odd.push(word.to_owned());
+                    continue;
+                }
+                let to = end;
                 out.push(ServicePort { to, ..ServicePort::new(from, kind) });
                 continue;
             }
@@ -737,7 +744,7 @@ pub(super) fn ports(cell: &str) -> (Vec<ServicePort>, Option<String>) {
                 }
                 (None, Some(kind)) => ahead = Some(kind),
                 (None, None) if lower.starts_with("port") => {}
-                (None, None) => odd = odd.or(Some(word.to_owned())),
+                (None, None) => odd.push(word.to_owned()),
             }
         }
     }
@@ -813,7 +820,8 @@ mod tests {
         let (all, odd) = ports("443, 8000-8010/tcp, 53 (UDP), https");
         let all: Vec<String> = all.iter().map(super::super::port_in_words).collect();
         assert_eq!(all, ["443/tcp", "8000-8010/tcp", "53/udp"]);
-        assert_eq!(odd.as_deref(), Some("https"));
+        assert_eq!(odd, ["https"]);
+        assert_eq!(ports("http, 90-80, 443-x, x").1, ["http", "90-80", "443-x", "x"]);
         assert_eq!(ports("tcp/22").0.len(), 1);
         let named = ports("443/tcp the website; 25").0;
         assert_eq!(ports("UDP port 161").0[0].protocol, Some(Protocol::Udp));
