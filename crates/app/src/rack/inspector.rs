@@ -1168,6 +1168,20 @@ impl RackDesigner {
                             .on_click(cx.listener(|this, _, window, cx| this.add_note(window, cx))),
                     )
                 })
+                .when(self.can_replace(id), |el| {
+                    let id = id.clone();
+                    el.child(
+                        Button::new("rack-replace")
+                            .debug_selector(|| "rack-replace".into())
+                            .outline()
+                            .small()
+                            .label("Replace\u{2026}")
+                            .tooltip("Other gear in its place, with its name, cables and notes")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_replace(&id, false, window, cx);
+                            })),
+                    )
+                })
                 .child(
                     Button::new("rack-delete-device")
                         .outline()

@@ -65,7 +65,10 @@ Move cables without surprises, order what is missing, and bring in the list of s
   size. Where the library has nothing that fits, you get the nearest, marked as a guess.
 - **Phones, access points and cameras on a switch without PoE are named**: when you connect them, in Suggestions, in the
   install packet and in the documentation. Where your design does not say whether the switch gives power, you read that it is
-  not known.
+  not known. What settles it is a press away: say that the switch gives PoE, say that they have a power supply of their own,
+  or take a PoE switch in its place.
+- **Replace gear**, such as a switch by a larger one. Its name, place, cables, links, VLANs and notes stay. You see what does
+  not fit before anything changes, and one Undo brings the old one back.
 - **The link on the diagram goes along with its cable**, so both name the same port. Where a cable was moved in an earlier
   version, NexMap no longer calls it missing and no longer draws it a second time: Suggestions names these links, and
   **Settle all** puts their ports right.

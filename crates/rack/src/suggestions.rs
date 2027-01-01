@@ -80,6 +80,10 @@ pub enum Fix {
         case: Case,
         cables: Vec<Id>,
     },
+    /// Say that this switch gives power on its ports.
+    GivesPower(Id),
+    /// Say that these have a power supply of their own.
+    OwnSupply(Vec<Id>),
 }
 
 impl Fix {
@@ -94,6 +98,9 @@ impl Fix {
             Self::RemoveCables(cables) => format!("Remove {} cables", cables.len()),
             Self::TakeAlong(cables) if cables.len() == 1 => "Take the VLAN along".into(),
             Self::TakeAlong(cables) => format!("Take all {} along", cables.len()),
+            Self::GivesPower(_) => "This switch gives PoE".into(),
+            Self::OwnSupply(all) if all.len() == 1 => "It has its own power supply".into(),
+            Self::OwnSupply(_) => "They have their own power supply".into(),
             Self::PutBetween { case, cables } => {
                 let (one, many) = match case {
                     Case::CageJack => ("Add the module", "modules"),
@@ -134,6 +141,8 @@ impl Fix {
             Self::RemoveCables(cables) => {
                 cables.iter().filter(|id| document.rack_cables.remove(id.as_str()).is_some()).count()
             }
+            Self::GivesPower(switch) => crate::poe::say_it_gives(document, switch),
+            Self::OwnSupply(devices) => crate::poe::say_own_supply(document, devices),
             Self::TakeAlong(cables) => {
                 let odd = moves::open(document).into_iter().filter(|odd| cables.contains(&odd.cable));
                 let ends: Vec<_> = odd.filter_map(|odd| Some((odd.cable, odd.plug?))).collect();
@@ -192,6 +201,8 @@ pub struct Suggestion {
     pub title: String,
     pub detail: String,
     pub fix: Option<Fix>,
+    /// Other ways to settle it, where it is for a person to say which is true.
+    pub ways: Vec<Fix>,
     /// Where to look.
     pub rack: Option<Id>,
     pub objects: Vec<Id>,
@@ -279,9 +290,21 @@ impl List {
         detail: String,
         to_do: String,
     ) -> &mut Suggestion {
-        let (fix, rack, objects) = (None, None, Vec::new());
+        let (fix, ways, rack, objects) = (None, Vec::new(), None, Vec::new());
         let at = self.0.len();
-        self.0.push(Suggestion { id, severity, topic, title, detail, fix, rack, objects, to_do, count: 1 });
+        self.0.push(Suggestion {
+            id,
+            severity,
+            topic,
+            title,
+            detail,
+            fix,
+            ways,
+            rack,
+            objects,
+            to_do,
+            count: 1,
+        });
         &mut self.0[at]
     }
 }
@@ -1037,6 +1060,12 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         (s.fix, s.objects) = (Some(Fix::TakeAlong(wanting.clone())), wanting);
     }
 
+    let (dark, findings): (Vec<&Finding>, Vec<&Finding>) =
+        findings.into_iter().partition(|f| f.code == checks::NO_POWER);
+    for finding in dark {
+        cable_power(list, fleet, finding, Warn);
+    }
+
     if let Some(first) = findings.first() {
         let title = format!("{} to review", plural(findings.len(), "cabling issue"));
         let s = list.add(
@@ -1184,31 +1213,8 @@ fn noted(list: &mut List, fleet: &Fleet, notes: &[&Finding]) {
         s.count = wanting.len();
         (s.fix, s.objects) = (Some(Fix::PutBetween { case, cables: wanting.clone() }), wanting);
     }
-    let open: Vec<&&Finding> = notes.iter().filter(|f| f.code == checks::POWER_OPEN).collect();
-    if let Some(first) = open.first() {
-        // The last of them is the switch.
-        let things = |f: &Finding| f.objects.len().saturating_sub(1);
-        let count: usize = open.iter().map(|f| things(f)).sum();
-        let more = match open.len() {
-            1 => String::new(),
-            n => format!(
-                " The same goes for what hangs on {}.",
-                if n == 2 { "another switch".to_owned() } else { format!("{} other switches", n - 1) }
-            ),
-        };
-        let s = list.add(
-            Severity::Info,
-            Topic::Cabling,
-            "cable-power".into(),
-            format!("{} may get no power over the network cable", plural(count, "device")),
-            format!("{}{more}", first.message),
-            format!(
-                "Find out whether {} {} power from the switch",
-                plural(count, "device"),
-                if count == 1 { "gets" } else { "get" }
-            ),
-        );
-        (s.count, s.objects) = (count, open.iter().flat_map(|f| f.objects.clone()).collect());
+    for finding in notes.iter().filter(|f| [checks::POWER_OPEN, checks::POWER_SHORT].contains(&f.code)) {
+        cable_power(list, fleet, finding, Severity::Info);
     }
     for (code, key, one, many, to_do) in [
         (
@@ -1246,6 +1252,35 @@ fn noted(list: &mut List, fleet: &Fleet, notes: &[&Finding]) {
         );
         (s.count, s.objects) = (found.len(), found.iter().flat_map(|f| f.objects.clone()).collect());
     }
+}
+
+/// What hangs on one switch and may get no power from it, with what a person can say to that.
+fn cable_power(list: &mut List, fleet: &Fleet, finding: &Finding, severity: Severity) {
+    // The last of them is the switch.
+    let Some((on, things)) = finding.objects.split_last() else { return };
+    let (count, is_none) = (things.len(), finding.code == checks::NO_POWER);
+    let get = if count == 1 { "gets" } else { "get" };
+    let (title, to_do) = match is_none {
+        true => (
+            format!("{} {get} no power over the network cable", plural(count, "device")),
+            format!("Give power to {} on {}", plural(count, "device"), short(fleet.name(on))),
+        ),
+        false => (
+            format!("{} may get no power over the network cable", plural(count, "device")),
+            format!(
+                "Find out whether {} {get} power from {}",
+                plural(count, "device"),
+                short(fleet.name(on))
+            ),
+        ),
+    };
+    let id = format!("cable-power-{on}");
+    let s = list.add(severity, Topic::Cabling, id, title, finding.message.clone(), to_do);
+    s.count = count;
+    s.objects = finding.objects.clone();
+    let is_open = finding.code == checks::POWER_OPEN && crate::poe::is_open(fleet.document, on);
+    s.fix = is_open.then(|| Fix::GivesPower(on.clone()));
+    s.ways = vec![Fix::OwnSupply(things.to_vec())];
 }
 
 fn in_focus(list: &mut List, fleet: &Fleet, reports: &[RackReport], focus: Focus) {

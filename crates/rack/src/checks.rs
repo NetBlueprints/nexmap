@@ -40,8 +40,10 @@ pub(crate) const VLANS: &str = "rack-vlan-mismatch";
 pub(crate) const NO_POWER: &str = "rack-no-poe";
 /// The same where nobody knows whether the port gives any, or enough.
 pub(crate) const POWER_OPEN: &str = "rack-poe-not-known";
+/// The same where the port gives less than is drawn.
+pub(crate) const POWER_SHORT: &str = "rack-poe-too-little";
 /// Notes: worth knowing, and no fault of the rack.
-pub(crate) const NOTES: [&str; 5] = [BETWEEN, AS_IS, TOO_LONG, CAUTION, POWER_OPEN];
+pub(crate) const NOTES: [&str; 6] = [BETWEEN, AS_IS, TOO_LONG, CAUTION, POWER_OPEN, POWER_SHORT];
 
 /// Checks the cabling. `circuits` are the complete runs, as
 /// [`Wiring::circuits`] gives them.
@@ -91,7 +93,11 @@ pub(crate) fn check_cabling(fleet: &Fleet, wiring: &Wiring, circuits: &[Circuit]
 
     let unfed = crate::poe::unfed(fleet.document);
     for group in crate::poe::groups(&unfed) {
-        let code = if group[0].why == crate::poe::Why::None { NO_POWER } else { POWER_OPEN };
+        let code = match group[0].why {
+            crate::poe::Why::None => NO_POWER,
+            crate::poe::Why::TooLittle => POWER_SHORT,
+            crate::poe::Why::NotKnown => POWER_OPEN,
+        };
         let on = group[0].on.clone();
         let objects = group.iter().map(|own| own.device.clone()).chain([on]).collect();
         found(code, crate::poe::words(fleet.document, &group), objects);

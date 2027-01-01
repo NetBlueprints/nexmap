@@ -117,6 +117,17 @@ Deleting a rack does not delete its gear. That waits under **Unplaced gear**, as
 
 The bin beside a device there deletes the device itself. If it is on the diagram too, NexMap first says so, with the number of its links, and asks. Leave a device in the list if it is only not meant for a rack.
 
+## Replace gear
+
+The switch is too small, or gives no PoE? Choose it, and press **Replace** at the end of its details. Take another from the list, and NexMap says what happens before anything changes:
+
+- The name, the place, the cables, the links, the VLANs, the notes and the status stay.
+- Ports of the same name stay the same ones. The others go to the next port that fits, and you see their new names.
+- What has no port that fits is named. Those cables are taken out. Links stay, and name no port there.
+- The make, model, serial and asset tag go, as they belong to the old one.
+
+Gear that is too tall for the place does not go in, and the list says why. One **Undo** brings the old one back.
+
 ## Describe gear
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/rackdevice-dark.webp"><img src="images/rackdevice-light.webp" alt="One switch is chosen in a rack. The details show its make, model, placement, power feeds and what happens if a feed fails"></picture>

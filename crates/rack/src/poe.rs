@@ -3,7 +3,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use nexmap_model::{Device, DeviceType, Document, Id, Lifecycle, PortRef};
+use nexmap_engine::fit::{Connector, connector};
+use nexmap_model::{Device, DeviceType, Document, Id, Interface, Lifecycle, Plug, PortRef};
 
 use crate::{
     moves::{gives_power, lives_on_the_cable},
@@ -107,7 +108,7 @@ pub fn unfed(document: &Document) -> Vec<Unfed> {
     best.into_values().filter(|(is_fed, _)| !is_fed).map(|(_, own)| own).collect()
 }
 
-fn port_at<'a>(document: &'a Document, at: &PortRef) -> Option<(&'a Device, &'a nexmap_model::Interface)> {
+fn port_at<'a>(document: &'a Document, at: &PortRef) -> Option<(&'a Device, &'a Interface)> {
     let device = document.devices.get(at.device_id.as_str())?;
     Some((device, device.interface(at.iface_id.as_str())?))
 }
@@ -161,10 +162,53 @@ pub fn words(document: &Document, all: &[&Unfed]) -> String {
             if all.len() == 1 { "its own" } else { "their own" }
         ),
         Why::NotKnown => format!(
-            "Not known: whether {who} {get} power from {on}, as nothing says that it gives {it} any (PoE). Say it in the Media of its ports, or give {it} a power supply of {}.",
+            "Not known: whether {who} {get} power from {on}, as nothing says that it gives {it} any (PoE). If it gives none, take a switch with PoE, or give {it} a power supply of {}.",
             if all.len() == 1 { "its own" } else { "their own" }
         ),
     }
+}
+
+/// Ports that somebody may say of that they give power: those for a plain plug that say nothing.
+fn open_ports(device: &Device) -> Vec<usize> {
+    let can = |port: &Interface| {
+        matches!(
+            connector(device, port),
+            Connector::Rj45 | Connector::Network { fast: false } | Connector::Unknown
+        ) && gives_power(device, port).is_none()
+    };
+    device.interfaces.iter().enumerate().filter(|(_, p)| can(p)).map(|(i, _)| i).collect()
+}
+
+/// Whether nothing says of this switch if it gives power.
+pub fn is_open(document: &Document, switch: &Id) -> bool {
+    document.devices.get(switch.as_str()).is_some_and(|d| !open_ports(d).is_empty())
+}
+
+/// Writes down that a switch gives power on its copper ports. Ports that say something already keep
+/// that. Returns how many it was said of.
+pub fn say_it_gives(document: &mut Document, switch: &Id) -> usize {
+    let Some(ports) = document.devices.get(switch.as_str()).map(open_ports) else { return 0 };
+    document.devices.update(switch.as_str(), |d| {
+        for at in &ports {
+            let kind = &mut d.interfaces[*at].kind;
+            let before = kind.as_deref().map(str::trim).filter(|k| !k.is_empty()).unwrap_or("RJ45");
+            *kind = Some(format!("{before} PoE"));
+        }
+    });
+    ports.len()
+}
+
+/// Writes down that these have a power supply of their own, in a socket of the wall.
+pub fn say_own_supply(document: &mut Document, devices: &[Id]) -> usize {
+    let new: Vec<&Id> = devices
+        .iter()
+        .filter(|id| document.devices.contains(id.as_str()))
+        .filter(|id| !document.plugs.iter().any(|p| p.device_id == **id))
+        .collect();
+    for id in &new {
+        document.plugs.insert(Plug::new((*id).clone(), None));
+    }
+    new.len()
 }
 
 /// Those that belong together: on the same switch, and for the same reason.
@@ -199,7 +243,7 @@ pub fn new_cables<'a>(before: &Document, after: &'a Document) -> HashSet<&'a Id>
 #[cfg(test)]
 mod tests {
     use DeviceType::*;
-    use nexmap_model::{Interface, Plug, RackCable};
+    use nexmap_model::RackCable;
 
     use super::*;
     use crate::{Focus, analyse, testing::*};
@@ -232,7 +276,7 @@ mod tests {
         assert_eq!(
             sentences(&d),
             [
-                "Not known: whether 2 phones and 1 access point get power from sw, as nothing says that it gives them any (PoE). Say it in the Media of its ports, or give them a power supply of their own."
+                "Not known: whether 2 phones and 1 access point get power from sw, as nothing says that it gives them any (PoE). If it gives none, take a switch with PoE, or give them a power supply of their own."
             ]
         );
         assert!(sentences(&office(&["RJ45 PoE"])).is_empty());
@@ -244,6 +288,41 @@ mod tests {
                 "1 phone and 1 access point get no power from sw: the ports give none (PoE). They need a port with PoE, an injector, or a power supply of their own."
             ]
         );
+    }
+
+    /// Every way out that is offered settles it, and says nothing that it should not.
+    #[test]
+    fn the_note_has_ways_out_that_settle_it() {
+        let mut d = office(&[""]);
+        d.devices.update("sw", |s| {
+            s.interfaces.push(Interface {
+                id: "up".into(),
+                kind: Some("SFP+".into()),
+                ..Interface::new("Te1")
+            });
+        });
+        let found = |d: &Document| {
+            let all = analyse(d, Focus::default()).suggestions;
+            all.into_iter().find(|s| s.id == "cable-power-sw")
+        };
+        let about = found(&d).expect("it is said");
+        assert_eq!(about.objects.last(), Some(&"sw".into()));
+        let labels: Vec<String> =
+            about.fix.iter().chain(&about.ways).map(crate::suggestions::Fix::label).collect();
+        assert_eq!(labels, ["This switch gives PoE", "They have their own power supply"]);
+        for way in about.fix.iter().chain(&about.ways) {
+            assert!(!way.is_safe());
+            let mut after = d.clone();
+            assert!(way.apply(&mut after, Default::default()) > 0);
+            assert!(unfed(&after).is_empty() && found(&after).is_none(), "{way:?}");
+            let up = after.devices.get("sw").unwrap().interface("up").unwrap();
+            assert_eq!(up.kind.as_deref(), Some("SFP+"));
+        }
+        // Where the ports say that they give none, nobody is asked to say that they do.
+        let about = found(&office(&["RJ45 PoE", "RJ45"])).expect("it is said");
+        let labels: Vec<String> =
+            about.fix.iter().chain(&about.ways).map(crate::suggestions::Fix::label).collect();
+        assert_eq!(labels, ["They have their own power supply"]);
     }
 
     #[test]

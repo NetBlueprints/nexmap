@@ -2133,3 +2133,63 @@ fn a_warranty_ends_on_a_day_there_is(cx: &mut TestAppContext) {
         assert_eq!(ends(cx).as_deref(), kept);
     }
 }
+
+/// A switch that says nothing of PoE, and phones on it. Every way out of the note is one press away,
+/// and another switch takes its place with all that hangs on it.
+#[gpui_kit::test]
+fn phones_without_power_have_ways_out(cx: &mut TestAppContext) {
+    let mut d = Document::new("Shop");
+    let rack = Rack { id: "r1".into(), ru_height: 12, ..Rack::new("Cabinet", 12) };
+    d.racks.insert(rack);
+    let layer = d.layers.at(0).unwrap().id.clone();
+    let made = nexmap_rack::catalogue::gear("sw-24").unwrap();
+    let mut switch = Device { id: "sw".into(), ..made.device("SW-1", layer.clone()) };
+    (switch.rack_id, switch.ru) = (Some("r1".into()), Some(5));
+    for (i, port) in switch.interfaces.iter().take(3).enumerate() {
+        let id = format!("p{i}");
+        let phone =
+            Device { id: id.as_str().into(), ..Device::new(DeviceType::IpPhone, 0., 200., layer.clone()) };
+        let phone = Device {
+            name: format!("Phone {i}"),
+            interfaces: vec![nexmap_model::Interface::new("LAN")],
+            ..phone
+        };
+        let a = PortRef { device_id: "sw".into(), iface_id: port.id.clone() };
+        let b = PortRef { device_id: id.as_str().into(), iface_id: phone.interfaces[0].id.clone() };
+        d.rack_cables.insert(nexmap_model::RackCable::new(a, b, "#3366cc"));
+        d.devices.insert(phone);
+    }
+    d.devices.insert(switch);
+    let (session, view, _, cx) = open(d.clone(), cx);
+    let now = |cx: &mut VisualTestContext| session.read_with(cx, |s, _| s.document().clone());
+    let back = |cx: &mut VisualTestContext| {
+        session.update(cx, |s, cx| s.undo(cx));
+        settle(cx);
+        assert_eq!(now(cx).devices, d.devices, "one step takes it back");
+    };
+    let press = |name: &'static str, cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| v.show_suggested(&[], cx));
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        settle(cx);
+        let at = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is not on screen")).center();
+        cx.simulate_click(at, Modifiers::default());
+        settle(cx);
+    };
+    view.update(cx, |v, cx| v.show_task(None, cx));
+    for way in ["rack-fix-This switch gives PoE", "rack-fix-They have their own power supply"] {
+        press(way, cx);
+        assert!(nexmap_rack::poe::unfed(&now(cx)).is_empty(), "{way}");
+        back(cx);
+    }
+    press("rack-replace-switch", cx);
+    let (label, words) = view.read_with(cx, |v, _| v.replacement()).expect("one is chosen");
+    assert_eq!(label, "24-port PoE switch, 4 uplinks");
+    assert!(words.starts_with("Everything that is connected"), "{words}");
+    assert_eq!(now(cx), d, "nothing has changed yet");
+    cx.update(|window, cx| window.click("rack-replace-go", cx));
+    settle(cx);
+    let after = now(cx);
+    assert!(nexmap_rack::poe::unfed(&after).is_empty());
+    assert_eq!((&after.devices.get("sw").unwrap().name, after.rack_cables.len()), (&"SW-1".to_owned(), 3));
+    back(cx);
+}

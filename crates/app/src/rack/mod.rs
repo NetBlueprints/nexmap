@@ -30,6 +30,7 @@ mod paint;
 mod palette;
 mod parts;
 mod picture;
+mod replace;
 mod room_list;
 mod rooms;
 mod schedules;

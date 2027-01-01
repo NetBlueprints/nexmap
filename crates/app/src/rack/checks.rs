@@ -11,7 +11,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_library::{Task, VersionReason};
-use nexmap_model::Id;
+use nexmap_model::{DeviceType, Id};
 use nexmap_rack::{
     RackReport,
     budget::{power_words, weight_words},
@@ -210,7 +210,7 @@ impl RackDesigner {
     fn suggestion(&self, i: usize, suggestion: &Suggestion, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = cx.theme();
         let (objects, rack) = (suggestion.objects.clone(), suggestion.rack.clone());
-        let fix = suggestion.fix.clone();
+        let ways: Vec<_> = suggestion.fix.iter().chain(&suggestion.ways).cloned().collect();
         let label: SharedString = suggestion.title.clone().into();
         let task = self.tasks.as_ref().filter(|_| suggestion.is_to_do()).and_then(|tasks| {
             let (session, about) = (self.session.clone(), suggestion.clone());
@@ -235,10 +235,16 @@ impl RackDesigner {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .children(fix.map(|fix| {
+                    .flex_wrap()
+                    .children(ways.into_iter().enumerate().map(|(n, fix)| {
                         let words = fix.label();
-                        Button::new(("rack-fix", i)).xsmall().outline().label(words.clone()).on_click(
-                            cx.listener(move |this, _, _, cx| {
+                        let id = ElementId::NamedInteger(format!("rack-fix-{n}").into(), i as u64);
+                        Button::new(id)
+                            .debug_selector(|| format!("rack-fix-{words}"))
+                            .xsmall()
+                            .outline()
+                            .label(words.clone())
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 let (mut count, unit) = (0, this.unit);
                                 let changed = this.edit(&words, cx, |d| count = fix.apply(d, unit));
@@ -248,12 +254,29 @@ impl RackDesigner {
                                 } else if count == 0 {
                                     this.refuse("There is nothing left to change here.", cx);
                                 }
-                            }),
-                        )
+                            }))
                     }))
+                    .children(self.replace_way(i, suggestion, cx))
                     .children(self.way_on(i, &suggestion.id, cx))
                     .children(task),
             )
+    }
+
+    /// For a switch that gives no power: another one in its place.
+    fn replace_way(&self, i: usize, about: &Suggestion, cx: &mut Context<Self>) -> Option<Button> {
+        let on = about.objects.last().filter(|_| about.id.starts_with("cable-power-"))?.clone();
+        let is_switch = self.floor.device(&on).is_some_and(|d| d.device_type == DeviceType::Switch);
+        (is_switch && self.can_replace(&on)).then(|| {
+            Button::new(("rack-replace-switch", i))
+                .debug_selector(|| "rack-replace-switch".into())
+                .xsmall()
+                .outline()
+                .label("Replace by a PoE switch\u{2026}")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.open_replace(&on, true, window, cx);
+                }))
+        })
     }
 
     /// A button for what has more to it than a fix.

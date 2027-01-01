@@ -58,11 +58,13 @@ The message or the card also warns you when
 
 If the design does not say, you read **Not known: whether it gives power (PoE)**. Look at the switch then.
 
-The same is said when you connect such a device with a new cable, and it stays in Suggestions, the install packet and the documentation until it is settled. Settle it in one of these ways:
+The same is said when you connect such a device with a new cable, and it stays in Suggestions, the install packet and the documentation until it is settled. In Suggestions each way to settle it is one press away:
 
-- Write it in the **Media** of the ports: `RJ45 PoE` if they give power, `RJ45 no PoE` if they do not.
-- Put a PoE injector between the two, or connect the device to a switch with PoE.
-- Give the device a power supply of its own: plug it into a wall socket or a strip.
+- **This switch gives PoE** writes it down for its copper ports. Ports that say something already keep it.
+- **They have their own power supply** plugs the devices into a wall socket. For a strip, choose it under **Plugged into** in Lifelines.
+- **Replace by a PoE switch** opens a list of switches, and the one that keeps the most is chosen. See [Replace gear](rack-designer.md#replace-gear).
+
+You can also put a PoE injector between the two. To say it of some ports only, write it in the **Media** of the port: `RJ45 PoE` if it gives power, `RJ45 no PoE` if it does not.
 
 If you type the watts of a device and the kind of PoE of its port, such as `RJ45 802.3af`, NexMap also tells you when it is too little.
 
