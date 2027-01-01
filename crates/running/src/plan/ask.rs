@@ -1,7 +1,7 @@
 //! "What stops if…?" for a plan, and how much each thing carries.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -913,10 +913,19 @@ impl Ask {
         if all.iter().any(|i| wish[*i] < NO_WISH) {
             all.iter().filter(|i| matches!(design.things[**i].is, Is::Machine(_))).for_each(|i| wish[*i] = 0);
         }
-        // What something needs has to be there before it, whatever is wished for that.
-        for i in self.by_depth(design, &all) {
-            for before in before(design, i) {
-                wish[before] = wish[before].min(wish[i]);
+        // What something needs has to be there before it, whatever is wished for that. The earliest wish
+        // goes first, all the way down and around, so that each is looked at only once.
+        let (mut is_back, mut is_done) = (vec![false; wish.len()], vec![false; wish.len()]);
+        all.iter().for_each(|i| is_back[*i] = true);
+        let mut early = all.clone();
+        early.sort_by_key(|i| wish[*i]);
+        for own in early {
+            let (own_wish, mut next) = (wish[own], vec![own]);
+            while let Some(at) = next.pop() {
+                wish[at] = wish[at].min(own_wish);
+                if is_back[at] && !std::mem::replace(&mut is_done[at], true) {
+                    next.extend(before(design, at));
+                }
             }
         }
         all.sort_by_key(|i| (wish[*i], !waited.contains(i), turn(*i), *i));
@@ -937,19 +946,17 @@ impl Ask {
             .collect()
     }
 
-    /// Those that wait for the most others first, so that a wish goes all the way down.
-    fn by_depth(&self, design: &Design, all: &[usize]) -> Vec<usize> {
-        let depth = design.net.depth_among(|n| self.has_stopped(design, n));
-        let mut out = all.to_vec();
-        let turn = |i: usize| design.node(i).and_then(|n| depth.get(n)).copied().unwrap_or(0);
-        out.sort_by_key(|i| std::cmp::Reverse(turn(*i)));
-        out
-    }
-
     /// "You said that Files can wait, but Shop is to come first and needs it. So Files is started
     /// before Shop." Where what somebody wished and what is needed say two things.
     pub fn wish_words(&self, design: &Design) -> Option<String> {
         let all = self.back(design);
+        let is_back: HashSet<usize> = all.iter().copied().collect();
+        let mut circle: HashMap<usize, usize> = HashMap::new();
+        for (n, own) in self.circles(design).into_iter().enumerate() {
+            circle.extend(own.into_iter().map(|i| (i, n)));
+        }
+        // Of two that need each other, none is before the other.
+        let goes_round = |a: usize, b: usize| circle.get(&a).is_some_and(|n| circle.get(&b) == Some(n));
         let has_wish = |i: &&usize| design.start_order(**i).is_some();
         let mut seen: HashSet<usize> = HashSet::new();
         let mut found: Vec<(usize, usize)> = Vec::new();
@@ -959,16 +966,19 @@ impl Ask {
         for own in early {
             let mut next = before(design, own);
             while let Some(at) = next.pop() {
-                if at == own || !seen.insert(at) {
+                // What goes on is there, whatever it needs.
+                if at == own || !is_back.contains(&at) || !seen.insert(at) {
                     continue;
                 }
-                if design.start_order(at).is_some() && wish_of(design, at) > wish_of(design, own) {
+                if design.start_order(at).is_some()
+                    && wish_of(design, at) > wish_of(design, own)
+                    && !goes_round(at, own)
+                {
                     found.push((at, own));
                 }
                 next.extend(before(design, at));
             }
         }
-        found.retain(|(at, _)| all.contains(at));
         let (at, own) = *found.first()?;
         let when = |i: usize| match design.start_order(i) {
             Some(StartOrder::First) => "is to come first",

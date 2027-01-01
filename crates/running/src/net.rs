@@ -565,15 +565,18 @@ impl Net {
     pub fn depth_among(&self, stopped: impl Fn(usize) -> bool) -> Vec<usize> {
         let n = self.nodes.len();
         let turns = self.turns();
-        // Those that need each other start together, so they do not wait for each other.
-        let mut circle = vec![usize::MAX; n];
-        for (i, own) in self.circles_among(&stopped).iter().enumerate() {
-            own.iter().for_each(|node| circle[*node] = i);
+        // Those that need each other start together: the first of them waits for what any of them needs,
+        // and stands for all.
+        let mut lead: Vec<usize> = (0..n).collect();
+        for own in self.circles_among(&stopped) {
+            own.iter().for_each(|node| lead[*node] = own[0]);
         }
-        let mut waits: Vec<Vec<usize>> = (0..n).map(|i| self.before(i)).collect();
-        for (own, all) in waits.iter_mut().enumerate() {
-            all.retain(|to| *to != own && (circle[own] == usize::MAX || circle[own] != circle[*to]));
-            all.retain(|to| !self.is_service(*to) || stopped(*to));
+        let mut waits: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for own in 0..n {
+            let all = self.before(own).into_iter().filter(|to| !self.is_service(*to) || stopped(*to));
+            waits[lead[own]].extend(all.map(|to| lead[to]).filter(|to| *to != lead[own]));
+        }
+        for all in &mut waits {
             all.sort_unstable();
             all.dedup();
         }
@@ -583,7 +586,7 @@ impl Net {
             all.iter().for_each(|to| opens[*to].push(own));
         }
         let mut next: BTreeSet<((u8, usize), usize)> =
-            (0..n).filter(|i| left[*i] == 0).map(|i| (turns[i], i)).collect();
+            (0..n).filter(|i| left[*i] == 0 && lead[*i] == *i).map(|i| (turns[i], i)).collect();
         let mut depth = vec![0usize; n];
         // Each turn begins behind all that came before its first.
         let mut begins: HashMap<(u8, usize), usize> = HashMap::new();
@@ -601,7 +604,7 @@ impl Net {
         }
         // What is left goes round in a way that nobody can start.
         (0..n).filter(|i| left[*i] > 0).for_each(|i| depth[i] = level);
-        depth
+        (0..n).map(|i| depth[lead[i]]).collect()
     }
 
     /// Where each node comes, as long as nothing it needs says otherwise.
