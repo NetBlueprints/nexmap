@@ -361,7 +361,7 @@ pub fn shots() -> Vec<Shot> {
         add(name, size, harbour, Plain, |t, w, cx| {
             open(Kind::PartsList, t, w, cx);
             let rack = harbour().racks.at(0).map(|r| r.id.clone());
-            choose(t, cx, |c| c.reach = rack.map_or(Reach::All, Reach::Rack));
+            choose(t, cx, |c| (c.reach, c.reach_as_open) = (rack.map_or(Reach::All, Reach::Rack), false));
         });
     }
     add("parts-marked", WIDE, harbour, Plain, |t, w, cx| {

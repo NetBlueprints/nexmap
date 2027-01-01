@@ -385,7 +385,8 @@ pub fn bill_of_materials(document: &Document, scope: RackScope, unit: LengthUnit
 
 /// The same for ordering, with what is there already, what is in stock and what is left to order.
 pub fn what_to_order(document: &Document, scope: RackScope, there: &There, unit: LengthUnit) -> Export {
-    parts_list(document, scope, &buying(document, scope, there, unit), unit, true)
+    // Stock is kept for all racks together, so one of them has nothing left to order by itself.
+    parts_list(document, scope, &buying(document, scope, there, unit), unit, scope == RackScope::All)
 }
 
 fn parts_list(
@@ -421,7 +422,7 @@ fn parts_list(
             what.length_ft().map(|feet| unit.number(feet)).unwrap_or_default(),
             what.colour.to_lowercase(),
             if line.is_by_length() { unit.short().to_owned() } else { String::new() },
-            typed(list.there.as_ref().map(|_| line.there)),
+            list.there.as_ref().map(|_| in_unit(line, line.there)).unwrap_or_default(),
             typed(line.have),
             typed(line.spare),
             typed(Some(line.to_order())),
@@ -441,7 +442,13 @@ fn parts_list(
     };
     // Whoever orders by the file sees no window beside it.
     let elsewhere = schedules::elsewhere_words(scope, list.elsewhere);
-    for words in elsewhere.iter().chain(&list.left_out) {
+    let only = (scope != RackScope::All).then(|| {
+        format!(
+            "{} only. What is left to order is in the list of all racks.",
+            suffix(document, scope, "").trim()
+        )
+    });
+    for words in only.iter().chain(&elsewhere).chain(&list.left_out) {
         let mut said = vec![String::new(), words.clone()];
         said.resize(titles.len(), String::new());
         rows.push(said);
@@ -462,8 +469,14 @@ fn parts_list(
         .map(|i| i >= PARTS.len() && titles[i] != length && rows.iter().all(|row| row[i].is_empty()))
         .collect();
     let kept = |cells: Vec<String>| cells.into_iter().zip(&empty).filter(|(_, e)| !**e).map(|(cell, _)| cell);
-    let rows: Vec<Vec<String>> = rows.into_iter().map(|row| kept(row).collect()).collect();
-    let titles: Vec<&str> = titles.into_iter().zip(&empty).filter(|(_, e)| !**e).map(|(t, _)| t).collect();
+    let mut rows: Vec<Vec<String>> = rows.into_iter().map(|row| kept(row).collect()).collect();
+    let mut titles: Vec<&str> =
+        titles.into_iter().zip(&empty).filter(|(_, e)| !**e).map(|(t, _)| t).collect();
+    // What the list is for comes first.
+    if let Some(at) = titles.iter().position(|t| *t == "to_order") {
+        titles[..=at].rotate_right(1);
+        rows.iter_mut().for_each(|row| row[..=at].rotate_right(1));
+    }
     let name = suffix(document, scope, "bill of materials");
     let mut made = file(document, &name, table(&titles, borrow(&rows)));
     made.notes = list.there.iter().filter(|_| to_order).chain(&list.left_out).cloned().collect();
@@ -612,7 +625,7 @@ mod tests {
             made.notes
         );
         let text_of = text(made);
-        let mut lines = text_of.lines();
+        let mut lines = text_of.trim_start_matches('\u{feff}').lines();
         let titles: Vec<&str> = lines.next().unwrap().split(',').collect();
         let cell_of = |start: &str, title: &str| {
             let line =

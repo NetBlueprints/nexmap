@@ -1610,7 +1610,9 @@ fn a_list_of_one_rack_says_what_stands_outside_it(cx: &mut TestAppContext) {
     for (kind, list) in [(Kind::PartsList, "bill of materials"), (Kind::Inventory, "inventory")] {
         let view = bench.choose(cx, kind);
         assert!(cx.debug_bounds("export-outside").is_none(), "{kind:?}: all of it is in");
-        view.update(cx, |v, cx| v.set(cx, |c| c.reach = Reach::Rack(rack.id.clone())));
+        view.update(cx, |v, cx| {
+            v.set(cx, |c| (c.reach, c.reach_as_open) = (Reach::Rack(rack.id.clone()), false))
+        });
         settle(cx);
         assert!(view.read_with(cx, |v, _| v.choices().outside(&design)) > 0);
         let name = view.read_with(cx, |v, _| v.file().map(|f| f.file_name.clone()));
@@ -2220,7 +2222,7 @@ fn what_a_version_had_is_there_already(cx: &mut TestAppContext) {
     button(cx, "rack-there-newest");
     let said = racks.read_with(cx, |v, _| v.list_says()).join(" ");
     assert!(said.contains("“As found”"), "{said}");
-    assert!(to_order(cx)[0].contains(", 1, 0, , , 1"), "{:?}", to_order(cx));
+    assert!(to_order(cx)[0].contains(", 1, 1, 0, , "), "{:?}", to_order(cx));
 
     // The export goes on from the same choice.
     button(cx, "rack-schedule-export");

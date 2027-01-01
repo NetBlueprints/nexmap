@@ -65,6 +65,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
   are not counted.
 - **The list of materials says what is left to order.** Choose what is there already: nothing, what an earlier version had, or
   what is not planned. The list says how much it takes as there, and why.
+- **The parts list in the export window is the list of materials**: all racks, with your stock and what is left to order,
+  which is the first column of both now. Choose one rack, and the list says that it is only of that one.
 - **A device without a status says so**: **Not set**, where it said "Active" before. It counts as in use everywhere, also in
   the list of materials.
 - **Type your stock, spares and notes** right in the list, and add lines for what the design cannot know, such as cage nuts.

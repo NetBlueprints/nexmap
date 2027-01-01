@@ -640,6 +640,7 @@ fn nothing_new(choices: Choices) {
         // Tested by itself below, as the design has to have some.
         hidden: _,
         reach: _,
+        reach_as_open: _,
         selection: _,
         cables: _,
         names: _,

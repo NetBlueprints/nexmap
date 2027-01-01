@@ -268,6 +268,7 @@ impl ExportWindow {
         } else if choices.kind == Kind::Labels && selected > 0 {
             choices.reach = Reach::Selection;
         }
+        choices.reach_as_open = true;
         let mut this = Self {
             project: project.clone(),
             design,

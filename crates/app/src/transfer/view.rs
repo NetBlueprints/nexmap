@@ -18,7 +18,7 @@ use nexmap_plan::redact::{Dropped, Unknown};
 use super::{
     bits::{fitted, icon_button, key, mono, nothing, quiet, scrolls, toggle},
     export::ExportWindow,
-    formats::{ConfigRow, Drawn, Ground, Kind, Shown, View, page_count},
+    formats::{ConfigRow, Drawn, Ground, Kind, Reach, Shown, View, page_count},
     save::count,
 };
 use crate::{
@@ -151,7 +151,31 @@ impl ExportWindow {
                 div().size_full().py_3().child(scrolls(list, &self.lines)).into_any_element()
             }
             View::Table { headings, rows, total } => {
-                self.render_table(headings, rows, total, cx).into_any_element()
+                let table = self.render_table(headings, rows, total, cx);
+                // Nobody can tell by the rows that they are only of one rack.
+                let only = match self.choices.covers() {
+                    _ if self.choices.kind != Kind::PartsList => None,
+                    Reach::Rack(id) => self.design.racks.get(id.as_str()).map(|r| r.name.clone()),
+                    Reach::Area(place) => Some(nexmap_rack::areas::name(&self.design, place.as_ref())),
+                    _ => None,
+                };
+                let title = only.map(|name| {
+                    div()
+                        .debug_selector(|| "export-only".into())
+                        .flex_none()
+                        .px_3()
+                        .pt_3()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("Parts of {name} only"))
+                });
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .children(title)
+                    .child(div().flex_1().min_h_0().child(table))
+                    .into_any_element()
             }
             View::Files(files) => render_files(files, cx).into_any_element(),
             View::Configs(rows) => self.render_configs(rows, window, cx).into_any_element(),

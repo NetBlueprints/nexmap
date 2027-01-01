@@ -85,11 +85,11 @@ pub(super) fn columns(
     let mut columns = vec![
         typed("Item", 3.6, Typed::Name),
         words("Kind", 1.1),
+        code("To order", 1.),
         typed("Needed", 0.8, Typed::Needed),
         code("There", 0.7),
         typed("In stock", 1., Typed::Have),
         typed("Spare", 0.7, Typed::Spare),
-        code("To order", 1.),
         typed("Note", 1.2, Typed::Note),
         code("Power", 0.8),
         code("Weight", 0.8),
@@ -105,11 +105,11 @@ pub(super) fn columns(
         vec![
             name,
             line.key.kind.clone(),
+            amount(Some(line.to_order())),
             amount(Some(line.needed)),
             amount(Some(line.there)),
             amount(line.have),
             amount(line.spare),
-            amount(Some(line.to_order())),
             line.note.clone(),
             above(line.watts, kilowatts),
             above(line.weight_kg, kilos),
@@ -583,4 +583,70 @@ pub(super) fn remover(at: usize, line: &Line, this: &WeakEntity<RackDesigner>) -
             let _ = this.update(cx, |this, cx| this.drop_bought(&purchase, cx));
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use nexmap_engine::LengthUnit;
+    use nexmap_model::{Document, Id, Lifecycle};
+    use nexmap_rack::{
+        buying::{self, There, Typed},
+        schedules::Scope,
+    };
+
+    use super::columns;
+
+    /// The panel and the file that the export window makes are one list, whatever the design is, what is
+    /// there and what somebody typed.
+    #[test]
+    fn the_panel_and_the_file_say_the_same() {
+        let unit = LengthUnit::Metres;
+        let mut seed = 7_u64;
+        let mut dice = |sides: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % sides
+        };
+        for round in 0..30 {
+            let mut design = nexmap_plan::templates::build("redundant-office").unwrap();
+            let ids: Vec<Id> = design.devices.ids().cloned().collect();
+            for id in ids {
+                match dice(5) {
+                    0 => drop(design.devices.remove(id.as_str())),
+                    1 => drop(design.devices.update(id.as_str(), |d| d.status = Some(Lifecycle::Planned))),
+                    2 => drop(design.devices.update(id.as_str(), |d| d.status = None)),
+                    _ => {}
+                }
+            }
+            let lines = buying::buying(&design, Scope::All, &There::Nothing, unit).lines;
+            for line in &lines {
+                for what in [Typed::Have, Typed::Spare] {
+                    if dice(3) == 0 {
+                        buying::write(&mut design, line, what, &dice(6).to_string(), unit);
+                    }
+                }
+            }
+            buying::add_line(&mut design, "Cage nuts");
+            let then = There::Version { id: "v".into(), name: "Then".into(), design: shrunk(&design).into() };
+            for there in [There::Nothing, There::Marked, then] {
+                let list = buying::buying(&design, Scope::All, &there, unit);
+                let (columns, rows, _) = columns(&list, unit, true);
+                let at = columns.iter().position(|c| c.name == "To order").unwrap();
+                let file = nexmap_export::csv::what_to_order(&design, Scope::All, &there, unit);
+                let text = String::from_utf8(file.bytes).unwrap();
+                let first = |line: &str| line.split(',').next().unwrap_or_default().to_owned();
+                let said: Vec<String> = text.lines().skip(1).take(rows.len()).map(first).collect();
+                let shown: Vec<String> =
+                    rows.iter().map(|r| r[at].trim_end_matches(" m").replace(',', "")).collect();
+                assert!(text.trim_start_matches('\u{feff}').starts_with("to_order,quantity,"), "{text}");
+                assert_eq!(said, shown, "{round} {there:?}");
+            }
+        }
+    }
+
+    fn shrunk(design: &Document) -> Document {
+        let mut then = design.clone();
+        let half: Vec<Id> = then.devices.ids().step_by(2).cloned().collect();
+        half.iter().for_each(|id| drop(then.devices.remove(id.as_str())));
+        then
+    }
 }

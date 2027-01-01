@@ -259,7 +259,9 @@ impl ExportWindow {
                             .outline()
                             .small()
                             .label("Include everything")
-                            .on_click(cx.listener(|this, _, _, cx| this.set(cx, |c| c.reach = Reach::All))),
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set(cx, |c| (c.reach, c.reach_as_open) = (Reach::All, false));
+                            })),
                     );
                 out.push(own.into_any_element());
             }
@@ -641,7 +643,7 @@ impl ExportWindow {
         }
         picks.extend(self.racks.iter().map(|(id, name)| (Reach::Rack(id.clone()), rack_named(name))));
         let choose = Self::pick(cx, |c, v| {
-            c.reach = v;
+            (c.reach, c.reach_as_open) = (v, false);
             c.label.page = 0;
         });
         field("Include", menu("reach", "Include", &now, picks, choose), cx).into_any_element()
@@ -1227,7 +1229,7 @@ impl ExportWindow {
             })
             .when(self.choices.covers() != Reach::All, |el| {
                 el.child(quiet(
-                    "Stock, spares and lines of your own are only in the list of the whole design.",
+                    "Stock, spares, lines of your own and what is left to order are only in the list of the whole design.",
                     cx,
                 ))
             });

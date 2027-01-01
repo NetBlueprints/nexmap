@@ -385,6 +385,8 @@ pub struct Choices {
     /// Whether lines that look like passwords stay in this one.
     pub keep_secrets: bool,
     pub reach: Reach,
+    /// It is what was open when the window was, and nobody has chosen it.
+    pub reach_as_open: bool,
     pub selection: HashSet<Id>,
     pub picture: Picture,
     pub rack_picture: RackPicture,
@@ -469,6 +471,7 @@ impl Default for Choices {
             kind: Kind::Diagram,
             keep_secrets: false,
             reach: Reach::All,
+            reach_as_open: false,
             selection: HashSet::new(),
             picture: Picture::Png,
             rack_picture: RackPicture::Pdf,
@@ -557,6 +560,9 @@ impl Choices {
     pub fn covers(&self) -> Reach {
         match (self.kind.reach(), &self.reach) {
             (Cut::Whole, _) | (Cut::Racks, Reach::Selection) => Reach::All,
+            // Stock and what is left to order are kept for the whole design, so a list of one rack
+            // is only for who asks for it.
+            _ if self.kind == Kind::PartsList && self.reach_as_open => Reach::All,
             (_, reach) => reach.clone(),
         }
     }

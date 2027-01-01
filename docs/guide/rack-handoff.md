@@ -49,6 +49,8 @@ A project from elsewhere may have prices for its gear. **Materials** adds them u
 - Rails, screws, cage nuts, jacks and boxes of cable are not in the list. [Add a line](#stock-spares-and-lines-of-your-own) for what you need of them.
 - A link on the diagram without a cable has no kind and no length. The list does not count it, and says how many there are.
 
+**Parts list** in the export window is the same list as **Materials** of all racks, with what is there, your stock and what is left to order. Choose one rack or room under **Include** if you want only its parts. That list says so at its top and in its file, and has no stock and nothing to order: those are kept for all racks together.
+
 A list of one rack or room says how many things of your project stand outside it, such as access points and outlets. **Include everything** in the export window takes them all, and a project without racks has a parts list too.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/materials-dark.webp"><img src="images/materials-light.webp" alt="The list of materials for three racks, with what is needed, what is there already, fields for stock, spares and notes, and what is left to order"></picture>
@@ -69,11 +71,11 @@ Choose **All racks**, and click a field in a line:
 
 | Column | What it holds |
 | --- | --- |
+| **To order** | Needed and spare, less what is there and in stock. It is never less than 0 |
 | **Needed** | What the design takes |
 | **There** | How much of that is there already |
 | **In stock** | What lies on your shelf |
 | **Spare** | How many you want to have over. It is empty until you type a number |
-| **To order** | Needed and spare, less what is there and in stock. It is never less than 0 |
 | **Note** | Such as the supplier, or who has it |
 
 <kbd>Enter</kbd> goes to the line below, <kbd>Tab</kbd> to the next field, and <kbd>Escape</kbd> leaves the field as it was.

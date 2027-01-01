@@ -1734,32 +1734,32 @@ fn stock_is_typed_in_its_line_and_comes_off_what_is_to_order(cx: &mut TestAppCon
     });
     settle(cx);
     let first = materials(&view, cx)[0].clone();
-    assert!(first.contains(", 1, , , 1, "), "{first}");
+    assert!(first.contains(", 1, 1, , , "), "{first}");
     // Two in stock, and one more than needed: nothing is left to order, and never less.
     cell(cx, "rack-in-stock-0");
     keys(cx, "2 tab 1 enter");
     let first = materials(&view, cx)[0].clone();
-    assert!(first.contains(", 1, 2, 1, 0, "), "{first}");
+    assert!(first.contains(", 0, 1, 2, 1, "), "{first}");
     // Enter went on to the line below, in the same column.
     keys(cx, "3 enter");
-    assert!(materials(&view, cx)[1].contains(", 1, , 3, 4, "), "{:?}", materials(&view, cx));
+    assert!(materials(&view, cx)[1].contains(", 4, 1, , 3, "), "{:?}", materials(&view, cx));
     // What is no number changes nothing, and says so.
     cell(cx, "rack-spare-0");
     keys(cx, "x enter");
-    assert!(materials(&view, cx)[0].contains(", 1, 2, 1, 0, "));
+    assert!(materials(&view, cx)[0].contains(", 0, 1, 2, 1, "));
     let said = view.read_with(cx, |v, _| v.notice_words()).unwrap();
     assert!(said.contains("whole number"), "{said}");
     // Escape leaves it as it was, and an empty cell takes the stock away again.
     cell(cx, "rack-in-stock-0");
     keys(cx, "9 escape");
-    assert!(materials(&view, cx)[0].contains(", 1, 2, 1, 0, "));
+    assert!(materials(&view, cx)[0].contains(", 0, 1, 2, 1, "));
     assert!(view.read_with(cx, |v, _| v.open_schedule()).is_some(), "the list stays open");
     cell(cx, "rack-in-stock-0");
     keys(cx, "backspace enter escape");
-    assert!(materials(&view, cx)[0].contains(", 1, , 1, 2, "), "{:?}", materials(&view, cx));
+    assert!(materials(&view, cx)[0].contains(", 2, 1, , 1, "), "{:?}", materials(&view, cx));
     session.update(cx, |s, cx| s.undo(cx));
     settle(cx);
-    assert!(materials(&view, cx)[0].contains(", 1, 2, 1, 0, "), "one step for each");
+    assert!(materials(&view, cx)[0].contains(", 0, 1, 2, 1, "), "one step for each");
 }
 
 /// In the window of the app, where Tab goes from one thing to the next by itself, and without a pause.
@@ -1791,13 +1791,13 @@ fn what_is_typed_straight_after_tab_is_in_the_next_cell(cx: &mut TestAppContext)
     cx.simulate_keystrokes("2 tab 3 tab a s k space shift-tab 4 enter");
     settle(cx);
     let first = materials(&view, cx)[0].clone();
-    assert!(first.contains(", 1, 2, 4, 3, ask"), "{first}");
+    assert!(first.contains(", 3, 1, 2, 4, ask"), "{first}");
     // And from the name of a line of one's own.
     cell(cx, "rack-add-line");
     cx.simulate_keystrokes("n u t s tab 5 0 tab 1 0 enter");
     settle(cx);
     let last = materials(&view, cx).last().cloned().unwrap();
-    assert!(last.starts_with("nuts, ") && last.contains(", 50, 10, , 40, "), "{last}");
+    assert!(last.starts_with("nuts, ") && last.contains(", 40, 50, 10, , "), "{last}");
 }
 
 #[gpui_kit::test]
@@ -1813,7 +1813,7 @@ fn a_line_of_ones_own_is_there_once_it_has_a_name(cx: &mut TestAppContext) {
     cell(cx, "rack-add-line");
     keys(cx, "n u t s enter 5 0 tab 4 0 enter");
     let last = materials(&view, cx).last().cloned().unwrap();
-    assert!(last.starts_with("nuts, ") && last.contains(", 50, 40, , 10, "), "{last}");
+    assert!(last.starts_with("nuts, ") && last.contains(", 10, 50, 40, , "), "{last}");
     let at = materials(&view, cx).len() - 1;
     cx.update(|window, cx| window.click(("rack-drop-line", at), cx));
     settle(cx);
@@ -1851,8 +1851,8 @@ fn what_is_not_planned_is_not_to_order(cx: &mut TestAppContext) {
     let line = |name: &str| {
         lines.iter().find(|l| l.to_lowercase().contains(name)).unwrap_or_else(|| panic!("{lines:?}"))
     };
-    assert!(line("server").contains(", 1, 1, , , 0, "), "{lines:?}");
-    assert!(line("switch").contains(", 1, 0, , , 1, "), "{lines:?}");
+    assert!(line("server").contains(", 0, 1, 1, , , "), "{lines:?}");
+    assert!(line("switch").contains(", 1, 1, 0, , , "), "{lines:?}");
     let said = view.read_with(cx, |v, _| v.list_says()).join(" ");
     assert!(said.contains("3 pieces") && said.contains("no status"), "{said}");
 }
