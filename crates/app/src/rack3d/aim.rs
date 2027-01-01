@@ -63,6 +63,7 @@ impl RackDesigner {
         let frame = self.frame();
         let shot = room.look_among(from, along, |i| self.sees(i), self.space.panels, Some(&frame));
         let (mut gear, mut port) = (None, None);
+        let held = self.held_ports();
         match shot.as_ref().map(|s| &s.hit) {
             Some(Met::Rack(index)) => gear = Some(Hit::Cabinet(*index)),
             Some(Met::Unit(unit)) => gear = Some(Hit::Device(room.units.get(*unit as usize)?.id.clone())),
@@ -81,7 +82,7 @@ impl RackDesigner {
                     .iter()
                     .filter(|p| p.rect.width * scale > 3.5)
                     .map(|p| (beside(p.rect, x, y), p))
-                    .filter(|(off, _)| *off < slack)
+                    .filter(|(off, p)| *off < Self::slack_of(&held, &device, &p.id, slack, scale))
                     .min_by(|a, b| a.0.total_cmp(&b.0).then(middle(a.1.rect).total_cmp(&middle(b.1.rect))))
                     .map(|(off, p)| Near {
                         what: PortRef { device_id: device.clone(), iface_id: p.id.clone() },
@@ -117,7 +118,8 @@ impl RackDesigner {
         let busy = self.trace.is_some() || self.cable.is_some() || self.placing.is_some();
         let palette = Palette::of(cx);
         let mut best: Option<Drawn> = None;
-        let mut plugs: Vec<(usize, usize)> = Vec::new();
+        // A plug is part of its port, so it is meant also where a cable hangs across it.
+        let mut plugged: Option<Drawn> = None;
         let (eye, along) = self.sight(at);
         for (cord, own) in room.cords.iter().enumerate() {
             // Most are nowhere near. One that is counts from a few pixels beside it on.
@@ -136,15 +138,17 @@ impl RackDesigner {
             let step = if lit { 3 } else { 1 + u8::from(!busy && shown == Shown::Full) };
             let colour = || code(colour_of(own, &self.mark(&own.id), &self.kinds, &palette));
             let thin = |half: f32| (half <= EDGED).then(|| (colour(), own.family));
-            let mut drawn = passes(own, frame, place, shows)
+            let drawn = passes(own, frame, place, shows)
                 .filter(|(.., far)| *far < wall + own.radius)
                 .map(|(off, half, far)| Drawn { off, half, step, far, thin: thin(half), cord, plug: None })
                 .collect::<Vec<_>>();
             for (end, line) in own.plugs.iter().enumerate().filter(|_| shown != Shown::Hidden) {
                 let Some(rack) = line.points.first().and_then(rack_at) else { continue };
                 if let Some((step, far)) = plug_at(line, rack, frame, place, wall) {
-                    plugs.push((cord, end));
-                    drawn.push(Drawn { off: 0., half: 0., step, far, thin: None, cord, plug: Some(end) });
+                    let one = Drawn { off: 0., half: 0., step, far, thin: None, cord, plug: Some(end) };
+                    if plugged.as_ref().is_none_or(|b| one.is_over(b)) {
+                        plugged = Some(one);
+                    }
                 }
             }
             for one in drawn {
@@ -153,10 +157,8 @@ impl RackDesigner {
                 }
             }
         }
-        let Drawn { off, half, cord, plug, .. } = best?;
+        let Drawn { off, half, cord, plug, .. } = plugged.or(best)?;
         let cable = room.cords.get(cord)?.id.clone();
-        // Where a cable comes out of its own plug that is meant as well.
-        let plug = plug.or_else(|| plugs.iter().find(|p| off == 0. && p.0 == cord).map(|p| p.1));
         let Some(end) = plug else { return Near::cable(cable, off.into(), half.into()) };
         if port.is_none() || !self.is_cabling() {
             let known = self.document().rack_cables.get(cable.as_str())?;
@@ -220,20 +222,20 @@ mod tests {
     use std::collections::HashSet;
 
     use gpui_kit::{TestAppContext, VisualTestContext, point, px};
-    use nexmap_model::{Id, PortRef};
-    use nexmap_rack::solid::{Camera, Cord, Frame, NEAR, Outlook, V3};
+    use nexmap_model::{Id, Point, PortRef};
+    use nexmap_rack::solid::{Camera, Cord, Frame, Hit as Met, NEAR, Outlook, V3};
 
     use super::EDGED;
     use crate::rack::{
         aim::{
             LEAST,
-            tests::{Seen, View, check, ends, open, settle},
+            tests::{Seen, View, all_mean_the_same, check, ends, full, open, open_with, settle, used},
         },
         floor::Hit,
     };
 
     /// The points of the picture: along the middle of each cable where no other thing is
-    /// nearer to the eye, and all over the ports.
+    /// nearer to the eye, and all over the ports. Where a cable hangs across a port, it is the port.
     fn in_room(view: &View, cx: &mut VisualTestContext) -> Vec<Seen> {
         view.read_with(cx, |view, _| {
             let (design, room) = (view.document(), &view.space.room);
@@ -251,6 +253,18 @@ mod tests {
                     Some(&frame),
                 );
                 shot.map_or(f32::INFINITY, |s| s.wall)
+            };
+            let port_at = |p: (f32, f32)| {
+                let along = frame.ray(p.0, p.1).unit();
+                let shot = room.look_along(frame.eye, along, None, view.space.panels, Some(&frame))?;
+                let Met::Face { face, x, y } = shot.hit else { return None };
+                let face = &room.faces[face as usize];
+                let at = Point { x: x.into(), y: y.into() };
+                let scale = f64::from(frame.scale_at(frame.look(frame.eye + along * shot.far).z));
+                let port =
+                    face.drawing.ports.iter().find(|p| p.rect.width * scale > 3.5 && p.rect.contains(at))?;
+                let device_id = room.units[face.unit as usize].id.clone();
+                Some(PortRef { device_id, iface_id: port.id.clone() })
             };
             let mut all = Vec::new();
             for cord in &room.cords {
@@ -270,7 +284,8 @@ mod tests {
                         });
                         if !covered && wall(p) > far + 3. {
                             let own = ends(design, &cord.id);
-                            all.push(Seen { at: place(p), what: Hit::Cable(cord.id.clone()), own });
+                            let what = port_at(p).map_or(Hit::Cable(cord.id.clone()), Hit::Port);
+                            all.push(Seen { at: place(p), what, own });
                         }
                     }
                 }
@@ -287,10 +302,7 @@ mod tests {
                     let mut at = spot.at;
                     (at.x, at.y) = (at.x + x * spot.seat.width, at.y + y * spot.seat.height);
                     let Some(p) = frame.project(at).filter(|p| inside(*p)) else { continue };
-                    let clear = room.cords.iter().all(|cord| {
-                        !is_on_plug(cord, &frame, p)
-                            && passes(&cord.points, cord.radius, &frame, p, LEAST as f32).next().is_none()
-                    });
+                    let clear = room.cords.iter().all(|cord| !is_on_plug(cord, &frame, p));
                     let far = (at - frame.eye).length();
                     if clear && spot.seat.width * scale > 6. && (wall(p) - far).abs() < 2. {
                         all.push(Seen { at: place(p), what: Hit::Port(port.clone()), own: Vec::new() });
@@ -327,6 +339,56 @@ mod tests {
             let wide = line.plug.as_ref().unwrap().wide * 1.5;
             passes(&line.points, wide, frame, p, 1.).next().is_some()
         })
+    }
+
+    /// In the round too, from straight ahead and from a side: the socket of a port in use, and its
+    /// plug, belong to the cable that is in it.
+    #[gpui_kit::test]
+    fn a_port_in_use_wins_over_the_cables_in_the_room(cx: &mut TestAppContext) {
+        let (view, cx) = open_with(full(), cx);
+        cx.update(|window, cx| {
+            use gpui_kit::Focusable as _;
+            view.focus_handle(cx).focus(window, cx)
+        });
+        cx.simulate_keystrokes("3");
+        settle(cx);
+        let ports = used(&view, cx);
+        let mut seen = 0;
+        for (side, (yaw, pitch)) in [
+            (1., Outlook::Front.angles()),
+            (1., (0.3, 0.2)),
+            (1., (-0.3, -0.1)),
+            (-1., Outlook::Rear.angles()),
+        ] {
+            for distance in [450., 900.] {
+                for (i, one) in ports.iter().enumerate().step_by(23) {
+                    let Some(at) = view.read_with(cx, |view, _| {
+                        let spot = view.space.room.port(view.document(), &one.0)?;
+                        (spot.out == side).then_some(spot.at)
+                    }) else {
+                        continue;
+                    };
+                    view.update(cx, |view, cx| {
+                        let mut eye = view.space.eye.borrow_mut();
+                        eye.now = Camera { target: at, yaw, pitch, distance };
+                        (eye.to, eye.fits, eye.from) = (eye.now, false, None);
+                        drop(eye);
+                        cx.notify();
+                    });
+                    settle(cx);
+                    let said = format!("from {yaw} {pitch}, {distance}");
+                    let Some(at) = view.read_with(cx, |view, _| view.port_in_room(&one.0)) else { continue };
+                    seen += 1;
+                    if i % 3 == 0 {
+                        all_mean_the_same(&view, one, (at, at + point(px(60.), px(0.))), &said, cx);
+                    } else {
+                        let hit = view.read_with(cx, |view, cx| view.under_window(at, cx));
+                        assert_eq!(hit, Some(Hit::Port(one.0.clone())), "{said}");
+                    }
+                }
+            }
+        }
+        assert!(seen > 30, "{seen}");
     }
 
     #[gpui_kit::test]

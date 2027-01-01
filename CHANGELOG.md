@@ -52,6 +52,10 @@ Move cables without surprises, order what is missing, and bring in the list of s
   design says so. If it does not, you read that it is not known.
 - **The note of a port, such as "Till 1", goes with its cable**, and is in the list of cables, the install packet, on labels
   and in Find. A cable has a note of its own too.
+- **In a port you get that port and the cable in it**, also where the cable of the port above hangs across: for what it says,
+  a click, the menu and a drag, in 3D too. Until now a drag from a lower port could do nothing at all. A right-click there
+  has the menu of the cable, and the way to its gear.
+- **The ends of a chosen cable are easier to take**, and a drag on the middle of a cable says where to take it.
 - **F2 renames the chosen device**, and labels the chosen cable.
 - **The list of materials says what is left to order.** Choose what is there already: nothing, what an earlier version had, or
   what you marked as there. The list says how much it takes as there, and why.
