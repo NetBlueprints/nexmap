@@ -337,3 +337,77 @@ fn what_an_older_version_left_is_settled_without_a_new_cable_or_link() {
     }
     assert!(settled > 300, "{settled}");
 }
+
+/// The history must include the ports, their notes and the links as well as the cable ends.
+/// Check each step on its own and then walk the whole history both ways.
+#[test]
+fn a_move_or_a_swap_with_its_links_is_one_step() {
+    let rounds = std::env::var("ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(100).max(10);
+    let (mut moves, mut swaps, mut across, mut links) = (0, 0, 0, 0);
+    for seed in 1..=rounds {
+        let mut dice = Dice::new(seed);
+        let mut doc = hall(&mut dice);
+        for id in ["one", "two"] {
+            doc.devices.update(id, |d| {
+                for p in &mut d.interfaces {
+                    p.vlan = Some(if dice.roll(2) == 0 { 10 } else { 20 });
+                    p.notes = (dice.roll(2) == 0).then(|| format!("At {}", p.name));
+                }
+            });
+        }
+        let mut history = vec![doc.clone()];
+        let mut editor = nexmap_model::Editor::new(doc);
+        for step in 0..12 {
+            let before = editor.document().clone();
+            let at = |dice: &mut Dice| port(if dice.roll(2) == 0 { "one" } else { "two" }, dice.roll(16));
+            let from = at(&mut dice);
+            let Some((id, plug)) = nexmap_rack::moves::in_port(&before, &from) else { continue };
+            let to = at(&mut dice);
+            let is_swap = nexmap_rack::moves::in_port(&before, &to).is_some();
+            let ends = if is_swap {
+                let Ok(ends) = swap(&before, id.as_str(), plug, &to) else { continue };
+                ends
+            } else {
+                vec![(id, plug, to.clone())]
+            };
+            let label = if is_swap { "Swap" } else { "Move" };
+            if !editor.edit(label, |d| {
+                if move_all(d, &ends, LengthUnit::default()).is_err() {
+                    return;
+                }
+                nexmap_rack::power::keep_feeds(&before, d);
+                nexmap_rack::trace::keep_backs(&before, d);
+                links += keep_links(&before, d);
+                let _ = nexmap_rack::areas::let_lengths_go(&before, d);
+                d.settle_names();
+            }) {
+                continue;
+            }
+            let after = editor.document().clone();
+            assert_ne!(before.rack_cables, after.rack_cables);
+            assert_eq!(editor.undo().as_deref(), Some(label));
+            assert_eq!(*editor.document(), before, "undo, seed {seed}, step {step}");
+            assert_eq!(editor.redo().as_deref(), Some(label));
+            assert_eq!(*editor.document(), after, "redo, seed {seed}, step {step}");
+            history.push(after);
+            if is_swap {
+                swaps += 1;
+            } else {
+                moves += 1;
+            }
+            across += usize::from(from.device_id != to.device_id);
+        }
+        for d in history.iter().rev().skip(1) {
+            assert!(editor.undo().is_some());
+            assert_eq!(editor.document(), d, "undo, seed {seed}");
+        }
+        assert!(editor.undo().is_none());
+        for d in history.iter().skip(1) {
+            assert!(editor.redo().is_some());
+            assert_eq!(editor.document(), d, "redo, seed {seed}");
+        }
+        assert!(editor.redo().is_none());
+    }
+    println!("{moves} moves, {swaps} swaps, {across} between switches, {links} links");
+    assert!(moves > 0 && swaps > 0 && across > 0 && links > 0);
+}
