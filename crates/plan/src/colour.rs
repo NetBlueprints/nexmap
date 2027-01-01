@@ -20,7 +20,10 @@ use nexmap_model::{
     Device, Document, Id, Lifecycle, Link, LinkMode, Location, PortRef, Rack, RackCable, Subnet,
 };
 
-use crate::text::{clip, natural_cmp};
+use crate::{
+    places::Located,
+    text::{clip, natural_cmp},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ColourBy {
@@ -616,9 +619,12 @@ fn by_place(doc: &Document, top: bool) -> Members {
         let chain = location_chain(doc, id?);
         (if top { chain.first() } else { chain.last() }).map(|l| of_node(l))
     };
+    // Where it stands on a floor plan goes before what was set for it, as everywhere.
+    let located = Located::of(doc);
     by_device(doc, |d| {
         let rack: Option<&Rack> = d.rack_id.as_ref().and_then(|id| doc.racks.get(id.as_str()));
-        of_id(d.location_id.as_ref())
+        of_id(located.at(&d.id))
+            .or_else(|| of_id(d.location_id.as_ref()))
             .or_else(|| of_id(rack?.location_id.as_ref()))
             .or_else(|| of_text(d.location.as_deref()))
             .or_else(|| of_text(rack?.site.as_deref()))
@@ -872,6 +878,16 @@ mod tests {
         assert_eq!(names(&place), ["Floor 1", "Floor 1", "HQ", "Annex", "-"]);
         let floor = place.groups.iter().find(|g| g.label == "Floor 1").unwrap();
         assert_eq!(floor.detail.as_deref(), Some("HQ/Floor 1"));
+    }
+
+    #[test]
+    fn what_stands_on_a_plan_has_the_colour_of_where_it_stands() {
+        let mut doc = located();
+        let plan = nexmap_model::FloorPlan::new(Some("hq".into()), 90., 50.);
+        let (of, at) = (plan.id.clone(), nexmap_model::Point { x: 9., y: 9. });
+        doc.floor_plans.insert(plan);
+        doc.spots.insert(nexmap_model::Spot::new(of, nexmap_model::SpotThing::device("d".into()), at));
+        assert_eq!(device(&view(&doc, ColourBy::Location), "d"), Some("HQ"));
     }
 
     #[test]

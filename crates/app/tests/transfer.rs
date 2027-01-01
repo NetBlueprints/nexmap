@@ -307,6 +307,17 @@ fn an_export_from_the_racks_says_that_it_is_only_them(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("export-racks-only").is_none());
 }
 
+/// It opened on a page that was not in the list, and no line of the list was marked.
+#[gpui_kit::test]
+fn an_export_from_empty_lifelines_opens_on_something_listed(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    bench.edit(cx, |d| d.services = Default::default());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    press(cx, "secondary-e");
+    assert_eq!(bench.exporting(cx).read_with(cx, |v, _| v.choices().kind), Kind::Diagram);
+}
+
 #[gpui_kit::test]
 fn a_name_without_its_ending_never_replaces_a_file_nobody_was_asked_about(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, office());

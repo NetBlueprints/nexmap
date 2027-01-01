@@ -102,6 +102,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **A power strip or a transfer switch can be added anywhere**, on the diagram and on a floor too: search for "strip", "PDU"
   or "transfer". Both have a picture of their own there, and not that of a UPS. A table with "Power strip" as the type is
   read as one, and a safe copy calls it so.
+- **Colours by site and location, and Tidy by site**, go by where a device stands on a floor plan, as the lists do.
+- **Export from Lifelines with nothing in it** opens on the diagram. It showed a page that was not in the list.
 - **The lists of links and power cords** no longer warn of passwords in notes, as they have none.
 - **Of two passwords in lines that ran together, the second is found more often too**, in exports and safe copies.
 - **Tab leaves the parts list, the design as text and the planner for networks**, as it leaves notes.

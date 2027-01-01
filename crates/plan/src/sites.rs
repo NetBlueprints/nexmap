@@ -16,6 +16,7 @@ pub use arrange::{Arranged, Plan, arrange, is_site_zone};
 
 use crate::{
     colour::{location_chain, location_path},
+    places::Located,
     text::natural_cmp,
 };
 
@@ -131,8 +132,8 @@ pub fn name_and_way(document: &Document, group: &Group) -> (String, String) {
 /// The name for what is in no place.
 pub const NO_PLACE: &str = "Without a place";
 
-/// Splits what is on the diagram. A device's own place counts first, then that of its
-/// rack, then what is written in words. One that stands higher up than the level asked
+/// Splits what is on the diagram. Where a device stands on a floor plan counts first, then its own
+/// place, that of its rack, and what is written in words. One that stands higher up than the level asked
 /// for, such as in a site when splitting by floor, is with that higher place.
 pub fn split(document: &Document, level: Level) -> Split {
     split_where(document, level, |d| !is_parked(d))
@@ -158,9 +159,10 @@ pub fn split_where(document: &Document, level: Level, takes_part: impl Fn(&Devic
     }
     let mut members: HashMap<String, Vec<Id>> = HashMap::new();
     let mut written: Vec<(String, String)> = Vec::new();
+    let located = Located::of(document);
     for d in document.devices.iter().filter(|d| takes_part(d)) {
         let rack = d.rack_id.as_ref().and_then(|id| document.racks.get(id.as_str()));
-        let place = d.location_id.as_ref().and_then(&mut of_place);
+        let place = located.at(&d.id).or(d.location_id.as_ref()).and_then(&mut of_place);
         let place = place.or_else(|| of_place(rack?.location_id.as_ref()?));
         let key = place.or_else(|| {
             let written_on = [d.location.as_deref(), rack.and_then(|r| r.site.as_deref())];

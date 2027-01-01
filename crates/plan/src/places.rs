@@ -39,6 +39,7 @@ pub struct Located(HashMap<Id, Put>);
 
 #[derive(Clone, Debug)]
 struct Put {
+    id: Id,
     place: String,
     /// The place, and what is written down where that is another one.
     said: Option<String>,
@@ -83,11 +84,16 @@ impl Located {
                 }
                 (None, None) => None,
             };
-            let place = paths[place].clone();
+            let (id, place) = (place.clone(), paths[place].clone());
             let said = written.map(|other| format!("{place}, written down for {other}"));
-            all.insert(device.id.clone(), Put { place, said });
+            all.insert(device.id.clone(), Put { id, place, said });
         }
         Self(all)
+    }
+
+    /// The place itself. Nothing if none is known, or if it has no name.
+    pub fn at(&self, device: &Id) -> Option<&Id> {
+        self.0.get(device).map(|put| &put.id)
     }
 
     /// The place alone, whatever words were typed. Nothing if none is known.

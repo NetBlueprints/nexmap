@@ -226,7 +226,8 @@ impl ExportWindow {
         let selected = design.devices.ids().filter(|id| start.selection.contains(*id)).count();
         let mut choices = Choices {
             // A design that is only racks has no diagram to begin with.
-            kind: start.kind.unwrap_or(match Shape::of(&design).only() {
+            // Nor has Lifelines a plan or a sheet while nothing is in it.
+            kind: start.kind.filter(|kind| kind.is_for(&design)).unwrap_or(match Shape::of(&design).only() {
                 Some(Side::Racks) => Kind::RackDrawing,
                 Some(Side::Services) => Kind::Plan,
                 Some(Side::Floors) => Kind::Floor,
