@@ -34,6 +34,7 @@ pub mod parts;
 pub mod parts_list;
 pub mod patching;
 pub mod placement;
+pub mod poe;
 pub mod power;
 pub mod reconcile;
 pub mod rooms;

@@ -50,6 +50,9 @@ Move cables without surprises, order what is missing, and bring in the list of s
   you leave open stays in Suggestions, where one button does it for all.
 - **A move warns you** when the new port gives no power to a phone, an access point or a camera, or is slower, if your
   design says so. If it does not, you read that it is not known.
+- **Phones, access points and cameras on a switch without PoE are named**: when you connect them, in Suggestions, in the
+  install packet and in the documentation. Where your design does not say whether the switch gives power, you read that it is
+  not known.
 - **The link on the diagram goes along with its cable**, so both name the same port. Where a cable was moved in an earlier
   version, NexMap no longer calls it missing and no longer draws it a second time: Suggestions names these links, and
   **Settle all** puts their ports right.

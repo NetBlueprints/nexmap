@@ -360,6 +360,9 @@ fn enter_in_the_find_box_walks_through_the_matches(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_phone_outside_the_racks_is_found_and_cabled(cx: &mut TestAppContext) {
     let mut document = design();
+    document.devices.update("sw", |sw| {
+        sw.interfaces.iter_mut().for_each(|p| p.kind = Some("RJ45 PoE".into()));
+    });
     let layer = document.layers.at(0).unwrap().id.clone();
     for (id, name) in [("ph1", "Phone room 1"), ("ph2", "Phone room 2")] {
         let phone = Device::new(DeviceType::IpPhone, 0., 0., layer.clone());

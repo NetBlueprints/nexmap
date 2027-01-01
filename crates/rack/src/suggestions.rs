@@ -1163,6 +1163,32 @@ fn noted(list: &mut List, fleet: &Fleet, notes: &[&Finding]) {
         s.count = wanting.len();
         (s.fix, s.objects) = (Some(Fix::PutBetween { case, cables: wanting.clone() }), wanting);
     }
+    let open: Vec<&&Finding> = notes.iter().filter(|f| f.code == checks::POWER_OPEN).collect();
+    if let Some(first) = open.first() {
+        // The last of them is the switch.
+        let things = |f: &Finding| f.objects.len().saturating_sub(1);
+        let count: usize = open.iter().map(|f| things(f)).sum();
+        let more = match open.len() {
+            1 => String::new(),
+            n => format!(
+                " The same goes for what hangs on {}.",
+                if n == 2 { "another switch".to_owned() } else { format!("{} other switches", n - 1) }
+            ),
+        };
+        let s = list.add(
+            Severity::Info,
+            Topic::Cabling,
+            "cable-power".into(),
+            format!("{} may get no power over the network cable", plural(count, "device")),
+            format!("{}{more}", first.message),
+            format!(
+                "Find out whether {} {} power from the switch",
+                plural(count, "device"),
+                if count == 1 { "gets" } else { "get" }
+            ),
+        );
+        (s.count, s.objects) = (count, open.iter().flat_map(|f| f.objects.clone()).collect());
+    }
     for (code, key, one, many, to_do) in [
         (
             TOO_LONG,

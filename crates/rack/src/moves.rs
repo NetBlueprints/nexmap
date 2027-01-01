@@ -107,13 +107,15 @@ fn is_set_up(device: &Device) -> bool {
 }
 
 /// Whether a port gives power over the cable, as far as the words with it say so.
-fn gives_power(device: &Device, port: &Interface) -> Option<bool> {
+pub(crate) fn gives_power(device: &Device, port: &Interface) -> Option<bool> {
     let says = |text: &str| {
         let text = text.to_lowercase();
         let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
         let at = words.iter().position(|w| *w == "poe");
         let at = at.or_else(|| words.windows(3).position(|w| w == ["power", "over", "ethernet"]))?;
-        Some(!at.checked_sub(1).is_some_and(|before| ["no", "non", "without"].contains(&words[before])))
+        let before = at.checked_sub(1).is_some_and(|at| ["no", "non", "without"].contains(&words[at]));
+        let after = || words[at..].iter().find(|w| !["poe", "power", "over", "ethernet"].contains(w));
+        Some(!before && !after().is_some_and(|w| ["no", "off", "none", "disabled"].contains(w)))
     };
     let kind = port.kind.as_deref().unwrap_or_default().trim();
     if let Some(said) = says(kind) {
@@ -134,7 +136,7 @@ fn gives_power(device: &Device, port: &Interface) -> Option<bool> {
 
 /// Whether a thing usually lives on the power of its network cable: by what it is, or where only a
 /// note tells, by the word people use for it.
-fn lives_on_the_cable(document: &Document, thing: Option<&Device>, note: Option<&str>) -> bool {
+pub(crate) fn lives_on_the_cable(document: &Document, thing: Option<&Device>, note: Option<&str>) -> bool {
     use DeviceType::*;
     let Some(device) = thing else {
         let words = ["ap", "wap", "cam", "camera", "cctv", "phone", "voip", "intercom"];

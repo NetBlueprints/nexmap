@@ -311,3 +311,30 @@ fn names_change_with_f2_and_find_knows_the_notes(cx: &mut TestAppContext) {
     let now = document(&session, cx);
     assert_eq!(now.rack_cables.get("till").unwrap().label.as_deref(), Some("P-06"));
 }
+
+#[gpui_kit::test]
+fn a_phone_on_a_switch_that_says_nothing_about_power_is_said_once(cx: &mut TestAppContext) {
+    let mut document = shop();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for id in ["p1", "p2"] {
+        document.devices.insert(Device {
+            id: id.into(),
+            name: id.into(),
+            interfaces: vec![Interface { id: format!("{id}-1").as_str().into(), ..Interface::new("1") }],
+            ..Device::new(DeviceType::IpPhone, 0., 0., layer.clone())
+        });
+    }
+    let session = cx.new(|_| Session::new(document));
+    let connect = |id: &str, n: usize, cx: &mut TestAppContext| {
+        session.update(cx, |s, cx| {
+            let cable = RackCable::new(port("sw", n), port(id, 1), "#059669");
+            assert!(s.edit("Connect", cx, |d| {
+                d.rack_cables.insert(cable);
+            }));
+            s.aside().unwrap_or_default()
+        })
+    };
+    let said = connect("p1", 4, cx);
+    assert!(said.starts_with("Not known: whether p1 gets power from sw"), "{said}");
+    assert_eq!(connect("p2", 5, cx), "");
+}

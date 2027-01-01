@@ -34,8 +34,12 @@ pub(crate) const CAUTION: &str = "rack-cable-caution";
 pub(crate) const OTHER_VLAN: &str = "rack-other-vlan";
 /// A cable between two ports of the same standing that are set to different VLANs.
 pub(crate) const VLANS: &str = "rack-vlan-mismatch";
+/// A phone, an access point or the like on a port that gives no power.
+pub(crate) const NO_POWER: &str = "rack-no-poe";
+/// The same where nobody knows whether the port gives any, or enough.
+pub(crate) const POWER_OPEN: &str = "rack-poe-not-known";
 /// Notes: worth knowing, and no fault of the rack.
-pub(crate) const NOTES: [&str; 4] = [BETWEEN, AS_IS, TOO_LONG, CAUTION];
+pub(crate) const NOTES: [&str; 5] = [BETWEEN, AS_IS, TOO_LONG, CAUTION, POWER_OPEN];
 
 /// Checks the cabling. `circuits` are the complete runs, as
 /// [`Wiring::circuits`] gives them.
@@ -81,6 +85,14 @@ pub(crate) fn check_cabling(fleet: &Fleet, wiring: &Wiring, circuits: &[Circuit]
             ),
             vec![a.clone(), b.clone()],
         );
+    }
+
+    let unfed = crate::poe::unfed(fleet.document);
+    for group in crate::poe::groups(&unfed) {
+        let code = if group[0].why == crate::poe::Why::None { NO_POWER } else { POWER_OPEN };
+        let on = group[0].on.clone();
+        let objects = group.iter().map(|own| own.device.clone()).chain([on]).collect();
+        found(code, crate::poe::words(fleet.document, &group), objects);
     }
 
     let mut shared = HashSet::new();
@@ -482,8 +494,12 @@ mod tests {
         );
         // A phone in a room is where it belongs, and two of them on one switch are no weak point.
         let phone = |id| with_ports(device(id, nexmap_model::DeviceType::IpPhone), 1);
+        let feeds = |mut d: Device| {
+            d.interfaces.iter_mut().for_each(|p| p.kind = Some("RJ45 PoE".into()));
+            d
+        };
         let cords = vec![cable("1", ("a", "a-0"), ("b", "b-0")), cable("2", ("a", "a-1"), ("c", "c-0"))];
-        assert_eq!(codes(vec![switch("a"), phone("b"), phone("c")], cords), Vec::<&str>::new());
+        assert_eq!(codes(vec![feeds(switch("a")), phone("b"), phone("c")], cords), Vec::<&str>::new());
         assert_eq!(
             codes(vec![switch("a")], vec![cable("1", ("a", "a-0"), ("b", "b-0"))]),
             ["rack-cable-dangling"]

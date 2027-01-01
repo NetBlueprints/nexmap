@@ -1482,6 +1482,11 @@ fn packet_pages(
         "Cables",
         &format!("{} Tick each one when both ends are in and labelled.", what_cables(&cables, plugged.len())),
     );
+    let here: HashSet<&Id> = cables.iter().map(|r| &r.cable).collect();
+    for words in nexmap_rack::poe::sentences(document, |id| here.contains(id)) {
+        flow.paragraph(&words, 9., Font::Sans, BODY, 0.);
+        flow.space(3.);
+    }
     if cables.is_empty() {
         missing(&mut flow, "No cables are recorded.");
     } else {

@@ -195,6 +195,7 @@ pub fn outline(document: &Document, stamp: impl Into<Stamp>) -> Outline {
         sections.extend(connections(document));
         sections.extend(port_maps(document));
         sections.extend(racks(document));
+        sections.extend(cable_power(document));
         sections.push(review(document, findings));
         sections.extend(declared(document));
     }
@@ -989,6 +990,12 @@ fn racks(document: &Document) -> Option<Section> {
     })
 }
 
+/// Phones, access points and the like that may stay without power.
+fn cable_power(document: &Document) -> Option<Section> {
+    let bullets = nexmap_rack::poe::sentences(document, |_| true);
+    (!bullets.is_empty()).then(|| Section { bullets, ..Section::new("Power over the network cable") })
+}
+
 fn review(document: &Document, mut findings: Vec<nexmap_engine::Issue>) -> Section {
     let mut section = Section::new("Validation findings");
     if findings.is_empty() {
@@ -1170,5 +1177,26 @@ mod tests {
         assert_eq!(ids.len(), ids.iter().collect::<HashSet<_>>().len());
         let empty = outline(&Document::new(""), "2026-03-14");
         assert_eq!((empty.title.as_str(), empty.sections.len()), ("Untitled project", 1));
+    }
+
+    #[test]
+    fn a_phone_that_may_stay_dark_is_in_the_document() {
+        use nexmap_model::{Interface, PortRef, RackCable};
+        let mut d = Document::new("x");
+        let layer = d.layers.at(0).unwrap().id.clone();
+        for (id, kind) in [("sw", DeviceType::Switch), ("p", DeviceType::IpPhone)] {
+            let port = Interface { id: id.into(), kind: Some("RJ45 no PoE".into()), ..Interface::new("1") };
+            d.devices.insert(Device {
+                id: id.into(),
+                name: id.into(),
+                interfaces: vec![port],
+                ..Device::new(kind, 0., 0., layer.clone())
+            });
+        }
+        let at = |id: &str| PortRef { device_id: id.into(), iface_id: id.into() };
+        d.rack_cables.insert(RackCable::new(at("sw"), at("p"), "#059669"));
+        let o = outline(&d, "2026-12-31");
+        let section = find(&o, "power-over-the-network-cable");
+        assert!(section.bullets[0].starts_with("p gets no power from sw"), "{:?}", section.bullets);
     }
 }

@@ -121,7 +121,7 @@ struct Typing {
 }
 
 /// What an edit did beside what it was for.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Beside {
     /// They run between rooms now, so their lengths went.
     lost: usize,
@@ -131,6 +131,8 @@ struct Beside {
     planned: usize,
     /// The first device in use, while all others are planned. Said once.
     in_use: bool,
+    /// What was connected gets no power over its new cable, or nobody knows whether it does.
+    power: Option<String>,
 }
 
 /// An open project: the document, its history, and what is selected.
@@ -147,6 +149,8 @@ pub struct Session {
     beside: (u64, Beside),
     said_planned: bool,
     said_in_use: bool,
+    /// Switches of which it was said that nobody knows whether they give power. Once is enough.
+    said_power: HashSet<Id>,
     /// VLANs that somebody gave another number, with the one before. What still says that one is
     /// asked about beside the VLAN, until it is answered.
     pub renumbered: HashMap<Id, (u16, u16)>,
@@ -181,6 +185,7 @@ impl Session {
             beside: (0, Beside::default()),
             said_planned: false,
             said_in_use: false,
+            said_power: HashSet::new(),
             renumbered: HashMap::new(),
             earlier: Vec::new(),
             focus: None,
@@ -432,21 +437,21 @@ impl Session {
     /// What the last edit did beside what it was for, whichever way it was made. Whoever says
     /// what was done says this too.
     pub fn aside(&self) -> Option<String> {
-        let (at, Beside { lost, optical, planned, in_use }) = self.beside;
-        if at != self.editor.revision() {
+        let (at, Beside { lost, optical, planned, in_use, power }) = &self.beside;
+        if *at != self.editor.revision() {
             return None;
         }
-        let lost = match lost {
+        let lost = match *lost {
             0 => None,
             1 => Some("1 cable now runs between rooms, so its length is not known.".to_owned()),
             n => Some(format!("{n} cables now run between rooms, so their lengths are not known.")),
         };
-        let optical = match optical {
+        let optical = match *optical {
             0 => None,
             1 => Some("1 cable is now an AOC, as it is too long for a DAC.".to_owned()),
             n => Some(format!("{n} cables are now AOCs, as they are too long for a DAC.")),
         };
-        let planned = match planned {
+        let planned = match *planned {
             0 => None,
             1 => Some("It is planned, as all else here is.".to_owned()),
             _ => Some("They are planned, as all else here is.".to_owned()),
@@ -454,7 +459,8 @@ impl Session {
         let in_use = in_use.then(|| {
             "This is the first device in use. Lifelines now answers for what is in use, and no longer for the finished job.".to_owned()
         });
-        let all: Vec<String> = lost.into_iter().chain(optical).chain(planned).chain(in_use).collect();
+        let all: Vec<String> =
+            lost.into_iter().chain(optical).chain(planned).chain(in_use).chain(power.clone()).collect();
         (!all.is_empty()).then(|| all.join(" "))
     }
 
@@ -522,6 +528,7 @@ impl Session {
                     beside.planned = 0;
                 }
                 beside.in_use = beside.in_use && !std::mem::replace(&mut self.said_in_use, true);
+                beside.power = self.power_words(&before);
                 self.beside = (self.editor.revision(), beside);
                 if self.after_change(changed, cx) { Outcome::Changed } else { Outcome::Same }
             }
@@ -530,6 +537,22 @@ impl Session {
                 Outcome::Refused
             }
         }
+    }
+
+    /// Said of what has just been cabled and lives on the power of that cable.
+    fn power_words(&mut self, before: &Document) -> Option<String> {
+        use nexmap_rack::poe::{self, Why};
+        let document = self.editor.document();
+        let new = poe::new_cables(before, document);
+        if new.is_empty() {
+            return None;
+        }
+        let mut all = poe::unfed(document);
+        all.retain(|own| own.cables.iter().any(|c| new.contains(c)));
+        all.retain(|own| own.why != Why::NotKnown || !self.said_power.contains(&own.on));
+        let words: Vec<String> = poe::groups(&all).iter().map(|g| poe::words(document, g)).collect();
+        self.said_power.extend(all.into_iter().filter(|own| own.why == Why::NotKnown).map(|own| own.on));
+        (!words.is_empty()).then(|| words.join(" "))
     }
 
     /// Like [`Self::edit`], for a change too large to lose the design before it: the
