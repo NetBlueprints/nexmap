@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use nexmap_model::{Document, Id};
 
-use crate::colour::parse_vlan_list;
+use crate::colour::{MOST_OF_A_LIST, parse_vlan_list, with_plain_ranges};
 
 /// What says a VLAN by its number.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -13,9 +13,28 @@ pub struct StillOn {
     pub ports: usize,
     pub networks: usize,
     pub subnets: usize,
+    /// Links with the number in a text that can't be read for certain.
+    pub unclear: usize,
 }
 
 impl StillOn {
+    /// Whether anything can go along at a press.
+    pub fn can_go_along(&self) -> bool {
+        *self != Self { unclear: self.unclear, ..Self::default() }
+    }
+
+    /// "1 link has 20 in a list that NexMap can't read for certain. Change it by hand."
+    pub fn unclear_words(&self, number: u16) -> Option<String> {
+        let (who, it) = match self.unclear {
+            0 => return None,
+            1 => ("1 link has".to_owned(), "it"),
+            n => (format!("{n} links have"), "them"),
+        };
+        Some(format!(
+            "{who} {number} in a list of VLANs that can't be read for certain. Change {it} by hand."
+        ))
+    }
+
     /// "3 links and 2 ports still use 20", or nothing if nothing does.
     pub fn words(&self, number: u16) -> Option<String> {
         let all = [
@@ -37,10 +56,13 @@ impl StillOn {
 }
 
 pub fn still_on(document: &Document, number: u16) -> StillOn {
-    let has = |text: &Option<String>| text.as_deref().is_some_and(|t| names(t, number));
+    let texts = |l: &nexmap_model::Link| [l.vlan.clone(), l.native_vlan.clone()].into_iter().flatten();
+    let is_odd = |l: &nexmap_model::Link| texts(l).any(|t| is_unclear(&t, number));
+    let has = |l: &nexmap_model::Link| texts(l).any(|t| names(&t, number)) && !is_odd(l);
     let devices = || document.devices.iter();
     StillOn {
-        links: document.links.iter().filter(|l| has(&l.vlan) || has(&l.native_vlan)).count(),
+        links: document.links.iter().filter(|l| has(l)).count(),
+        unclear: document.links.iter().filter(|l| is_odd(l)).count(),
         ports: devices()
             .flat_map(|d| &d.interfaces)
             .filter(|p| p.vlan == Some(number) || p.tagged_vlans.contains(&number))
@@ -50,14 +72,44 @@ pub fn still_on(document: &Document, number: u16) -> StillOn {
     }
 }
 
-/// Gives all of them the new number.
+/// What is asked about a VLAN that had the number `was` and has `now`, and whether all can go along at a
+/// press.
+pub fn question(document: &Document, vlan: &Id, was: u16, now: u16) -> Option<(String, bool)> {
+    let others = |number: u16| -> Vec<&str> {
+        let all = document.vlans.iter().filter(|v| v.id != *vlan && v.vlan_id == i64::from(number));
+        all.map(|v| v.name.as_str()).collect()
+    };
+    let found = still_on(document, was);
+    let can_go = found.can_go_along();
+    let mut words = match (found.words(was), others(was).first()) {
+        // Nobody can tell which of the two they meant.
+        (Some(still), Some(other)) => format!("{still}, which is the number of {other} too."),
+        (Some(still), None) => format!("{still}."),
+        (None, _) => String::new(),
+    };
+    let is_free = can_go && others(was).is_empty();
+    if is_free && !others(now).is_empty() {
+        let who = others(now).join(" and ");
+        words += &format!(" {who} has the number {now} already: if they go along, the two become one VLAN.");
+    }
+    if let Some(unclear) = found.unclear_words(was) {
+        words = format!("{words} {unclear}");
+    }
+    let words = words.trim().to_owned();
+    (!words.is_empty()).then_some((words, is_free))
+}
+
+/// Gives all of them the new number. A list that can't be read for certain stays as it is, and is still
+/// counted afterwards.
 pub fn take_along(document: &mut Document, from: u16, to: u16) {
     let links: Vec<Id> = document.links.ids().cloned().collect();
     for id in links {
         document.links.update(id.as_str(), |link| {
             for text in [&mut link.vlan, &mut link.native_vlan].into_iter().flatten() {
-                if names(text, from) {
-                    *text = renumbered(text, from, to);
+                if names(text, from)
+                    && let Some(next) = renumbered(text, from, to)
+                {
+                    *text = next;
                 }
             }
         });
@@ -99,32 +151,62 @@ fn names(text: &str, number: u16) -> bool {
     parse_vlan_list(text, &BTreeSet::new()).contains(&number)
 }
 
+/// Whether a text has this number in it somewhere, and nobody can say for certain what it means by it:
+/// "22-20", or "10+20".
+fn is_unclear(text: &str, number: u16) -> bool {
+    if names(text, number) {
+        // Any number that is not in it yet.
+        let free = (1..=4094).rev().find(|n| !names(text, *n)).unwrap_or(number);
+        return renumbered(text, number, free).is_none();
+    }
+    let text = with_plain_ranges(text);
+    let digits = |t: &str| t.split(|c: char| !c.is_ascii_digit()).any(|d| d.parse() == Ok(number));
+    let is_wide = |part: &str| {
+        part.split_once('-').is_some_and(|(a, b)| {
+            let ends = a.parse::<u16>().ok().zip(b.parse::<u16>().ok());
+            ends.is_some_and(|(a, b)| a < b)
+        })
+    };
+    text.split(is_between).any(|part| digits(part) && !is_wide(part))
+}
+
+/// What stands between two parts of a list.
+fn is_between(c: char) -> bool {
+    matches!(c, ',' | ';' | '/') || c.is_whitespace()
+}
+
+fn is_word(part: &str) -> bool {
+    matches!(part, "vlan" | "vlans")
+}
+
 /// "10, 20-22" as "10, 21-22, 30". Parts that have nothing to do with it stay as they were written.
-fn renumbered(text: &str, from: u16, to: u16) -> String {
-    let is_end = |c: char| matches!(c, ',' | ';' | '/') || c.is_whitespace();
+/// `None` where it can't be written without a doubt.
+fn renumbered(text: &str, from: u16, to: u16) -> Option<String> {
+    if text.chars().count() > MOST_OF_A_LIST {
+        return None;
+    }
+    let read = |text: &str| parse_vlan_list(text, &BTreeSet::new());
+    let wanted: BTreeSet<u16> = read(text).into_iter().map(|v| if v == from { to } else { v }).collect();
+    let joined = with_plain_ranges(text);
+    let parts: Vec<&str> = joined.split(is_between).filter(|p| !p.is_empty()).collect();
+    let has_words = parts.iter().any(|p| !is_word(p) && read(p).is_empty());
     // Mostly it stands there by itself, and then nothing round it changes.
-    if !names(text, to) {
-        let swap = |part: &str| match part.trim_end_matches(is_end) {
-            one if one.parse() == Ok(from) => part.replacen(one, &to.to_string(), 1),
-            _ => part.to_owned(),
-        };
-        let plain: String = text.split_inclusive(is_end).map(swap).collect();
-        if !names(&plain, from) {
-            return plain;
+    if !names(text, to) || has_words {
+        let plain = swapped(text, from, to);
+        if read(&plain) == wanted && !is_end_of_range(text, from) {
+            return Some(plain);
         }
     }
+    if has_words {
+        return None;
+    }
     let mut out: Vec<String> = Vec::new();
-    // A range may be written with spaces round its dash.
-    let joined = text.replace('–', "-").replace(" -", "-").replace("- ", "-");
-    for part in joined.split(is_end) {
-        if part.is_empty() {
-            continue;
-        }
+    for part in parts.into_iter().filter(|p| !is_word(p)) {
         if !names(part, from) {
             out.push(part.to_owned());
             continue;
         }
-        let all = parse_vlan_list(part, &BTreeSet::new());
+        let all = read(part);
         let run = |rest: Vec<u16>| match rest.as_slice() {
             [] => None,
             [one] => Some(one.to_string()),
@@ -142,7 +224,30 @@ fn renumbered(text: &str, from: u16, to: u16) -> String {
     let mut seen = BTreeSet::new();
     // It may have been there already.
     out.retain(|part| *part != to.to_string() || seen.insert(part.clone()));
-    out.join(", ")
+    Some(out.join(", ")).filter(|next| read(next) == wanted)
+}
+
+/// The text with each number that is just `from` written as `to`.
+fn swapped(text: &str, from: u16, to: u16) -> String {
+    let (mut out, mut digits) = (String::new(), String::new());
+    for c in text.chars().map(Some).chain([None]) {
+        if let Some(c) = c.filter(char::is_ascii_digit) {
+            digits.push(c);
+            continue;
+        }
+        out += &if digits.parse() == Ok(from) { to.to_string() } else { std::mem::take(&mut digits) };
+        digits.clear();
+        out.extend(c);
+    }
+    out
+}
+
+/// Whether `from` is where a range begins or ends. Changing it there would change all between.
+fn is_end_of_range(text: &str, from: u16) -> bool {
+    let joined = with_plain_ranges(text);
+    let parts = joined.split(is_between).map(|p| p.trim_start_matches("vlans").trim_start_matches("vlan"));
+    let mut ends = parts.filter_map(|p| p.split_once('-'));
+    ends.any(|(a, b)| a.parse() == Ok(from) || b.parse() == Ok(from))
 }
 
 #[cfg(test)]
@@ -163,11 +268,24 @@ mod tests {
             ("18 - 20", "18-19, 30"),
             ("20, 30", "30"),
             ("20-20", "30"),
+            ("20 - 22", "21-22, 30"),
+            ("20 – 22", "21-22, 30"),
+            ("20 to 22", "21-22, 30"),
+            ("18 to 20; 40", "18-19, 30, 40"),
+            ("18 - 19, 20", "18 - 19, 30"),
+            ("VLANs 10 and 20", "VLANs 10 and 30"),
+            ("20 voice, 30 data", "30 voice, 30 data"),
+            ("1-4094; 20", "1-4094; 30"),
         ] {
-            assert_eq!(renumbered(text, 20, 30), wanted, "{text}");
+            assert_eq!(renumbered(text, 20, 30).as_deref(), Some(wanted), "{text}");
+            assert!(!is_unclear(text, 20), "{text}");
         }
-        for text in ["1-4094", "120, 200", "", "twenty"] {
-            assert!(!names(text, 20), "{text}");
+        for text in ["all from 20 - 22", "voice 18-20", "22-20", "10+20", "x20"] {
+            assert!(is_unclear(text, 20), "{text}");
+        }
+        assert_eq!(renumbered("voice 18-20", 20, 30), None);
+        for text in ["1-4094", "20-4000", "120, 200", "", "twenty"] {
+            assert!(!names(text, 20) && !is_unclear(text, 20), "{text}");
         }
     }
 
@@ -187,7 +305,7 @@ mod tests {
         });
         doc.subnets.insert(Subnet { vlan_id: Some(20), ..Subnet::new("10.0.20.0/24") });
         let still = still_on(&doc, 20);
-        assert_eq!(still, StillOn { links: 1, ports: 2, networks: 1, subnets: 1 });
+        assert_eq!(still, StillOn { links: 1, ports: 2, networks: 1, subnets: 1, unclear: 0 });
         assert_eq!(
             still.words(20).as_deref(),
             Some("1 link, 2 ports, 1 Wi-Fi network and 1 subnet still use 20")
@@ -195,7 +313,7 @@ mod tests {
         take_along(&mut doc, 20, 30);
         assert_eq!(still_on(&doc, 20), StillOn::default());
         assert_eq!(still_on(&doc, 20).words(20), None);
-        assert_eq!(still_on(&doc, 30), StillOn { links: 1, ports: 2, networks: 1, subnets: 1 });
+        assert_eq!(still_on(&doc, 30), StillOn { links: 1, ports: 2, networks: 1, subnets: 1, unclear: 0 });
         let link = doc.links.get(links[0].as_str()).unwrap();
         assert_eq!((link.vlan.as_deref(), link.native_vlan.as_deref()), (Some("10, 30"), Some("30")));
         assert_eq!(doc.links.get(links[1].as_str()).unwrap().vlan.as_deref(), Some("1-4094"));
@@ -206,6 +324,12 @@ mod tests {
     #[test]
     fn one_thing_uses_and_two_use() {
         let one = StillOn { ports: 1, ..Default::default() };
+        let odd = StillOn { unclear: 1, ..Default::default() };
+        assert!(one.can_go_along() && !odd.can_go_along() && odd.words(7).is_none());
+        assert_eq!(
+            odd.unclear_words(7).as_deref(),
+            Some("1 link has 7 in a list of VLANs that can't be read for certain. Change it by hand.")
+        );
         assert_eq!(one.words(7).as_deref(), Some("1 port still uses 7"));
     }
 }

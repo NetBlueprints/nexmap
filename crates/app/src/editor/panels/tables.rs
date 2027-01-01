@@ -21,7 +21,7 @@ use nexmap_plan::{
     address,
     colour::parse_vlan_list,
     places,
-    vlan_moves::{still_on, take_along},
+    vlan_moves::{question, take_along},
 };
 use nexmap_rack::{
     Fleet,
@@ -957,19 +957,15 @@ impl Panel {
     /// Below a VLAN that got another number: what still says the old one, and whether it is to go
     /// along. Nothing waits for the answer.
     fn left_behind(&self, document: &Document, vlan: &Vlan, now: u16, cx: &mut Context<Self>) -> Option<Div> {
-        let was = *self.session.read(cx).renumbered.get(&vlan.id)?;
-        if was == now {
-            return None;
-        }
-        let still = still_on(document, was).words(was)?;
-        let other = document.vlans.iter().find(|v| v.id != vlan.id && v.vlan_id == i64::from(was));
-        let words = match other {
-            // Nobody can tell which of the two they meant.
-            Some(other) => format!("{still}, which is the number of {} too.", other.name),
-            None => format!("{still}."),
-        };
+        // Only as long as it has the number that it got then: an undo takes the question along.
+        let (was, _) = *self
+            .session
+            .read(cx)
+            .renumbered
+            .get(&vlan.id)
+            .filter(|(was, then)| *then == now && *was != now)?;
+        let (words, is_free) = question(document, &vlan.id, was, now)?;
         let id = vlan.id.clone();
-        let is_free = other.is_none();
         Some(
             div()
                 .debug_selector(|| "vlan-left-behind".into())

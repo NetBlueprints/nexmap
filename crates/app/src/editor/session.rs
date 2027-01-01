@@ -149,7 +149,7 @@ pub struct Session {
     said_in_use: bool,
     /// VLANs that somebody gave another number, with the one before. What still says that one is
     /// asked about beside the VLAN, until it is answered.
-    pub renumbered: HashMap<Id, u16>,
+    pub renumbered: HashMap<Id, (u16, u16)>,
     /// The design as it was before each large change, until the project keeps it.
     earlier: Vec<(VersionReason, Document)>,
     /// The place that is shown by itself. How one looks at a design is not part of it.

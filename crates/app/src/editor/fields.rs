@@ -895,11 +895,20 @@ impl FieldInput {
                         for (id, was) in self.ids.iter().zip(before) {
                             if let Some(was) = nexmap_engine::port_vlan::parse_vlan(&was) {
                                 // Of two changes in a row it is the first that the rest still says.
-                                let first = session.renumbered.get(id).copied().filter(|first| {
-                                    nexmap_plan::vlan_moves::still_on(session.document(), *first)
-                                        != Default::default()
+                                let Some(now) = session.document().vlans.get(id.as_str()).map(|v| v.vlan_id)
+                                else {
+                                    continue;
+                                };
+                                let Some(now) = u16::try_from(now).ok().filter(|now| *now != was) else {
+                                    continue;
+                                };
+                                let first = session.renumbered.get(id).filter(|(first, then)| {
+                                    *then == was
+                                        && nexmap_plan::vlan_moves::still_on(session.document(), *first)
+                                            != Default::default()
                                 });
-                                session.renumbered.insert(id.clone(), first.unwrap_or(was));
+                                let first = first.map_or(was, |(first, _)| *first);
+                                session.renumbered.insert(id.clone(), (first, now));
                             }
                         }
                     });

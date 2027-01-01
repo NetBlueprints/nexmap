@@ -547,6 +547,57 @@ fn what_says_the_old_number_of_a_vlan_is_asked_about(cx: &mut TestAppContext) {
     assert!(asks(cx) && cx.debug_bounds("vlan-along").is_none());
 }
 
+/// An undo takes the question along, so that the next change asks about what it left behind. And where
+/// another VLAN has the new number, that is said before the two become one.
+#[gpui_kit::test]
+fn an_old_question_about_a_vlan_hides_no_new_one(cx: &mut TestAppContext) {
+    let mut document = noted();
+    document.vlans.insert(Vlan::new(20, "Office"));
+    document.vlans.insert(Vlan::new(10, "Staff"));
+    document.devices.update("sw", |d| {
+        let port = |i: u16| Interface { vlan: Some(10 * i), ..Interface::new(format!("Gi0/{i}")) };
+        d.interfaces = vec![port(1), port(2), port(2)];
+    });
+    let (bench, session, cx) = bench(document, cx);
+    cx.update(|window, _| window.activate_window());
+    bench.update(cx, |b, cx| b.open_tab(Tab::Vlans, cx));
+    settle(cx);
+    let number = |cx: &mut VisualTestContext, text: &str| {
+        let spot = cx.debug_bounds("vlan-number-Office").unwrap();
+        cx.simulate_click(point(spot.right() - px(30.), spot.center().y), Modifiers::default());
+        press(cx, "secondary-a");
+        cx.simulate_input(text);
+        next_field(cx);
+    };
+    let record = |cx: &mut VisualTestContext| {
+        session.read_with(cx, |s, _| {
+            let own = s.document().vlans.iter().find(|v| v.name == "Office").unwrap();
+            (own.vlan_id, s.renumbered.get(&own.id).copied())
+        })
+    };
+    number(cx, "10");
+    assert_eq!(record(cx), (10, Some((20, 10))));
+    let words = session.read_with(cx, |s, _| {
+        let own = s.document().vlans.iter().find(|v| v.name == "Office").unwrap().id.clone();
+        nexmap_plan::vlan_moves::question(s.document(), &own, 20, 10)
+    });
+    let wanted =
+        "2 ports still use 20. Staff has the number 10 already: if they go along, the two become one VLAN.";
+    assert_eq!(words, Some((wanted.to_owned(), true)));
+    number(cx, "30");
+    assert_eq!(record(cx), (30, Some((20, 30))), "the first number is the one that is still used");
+    let leave = at(cx, "vlan-leave");
+    click(cx, leave);
+    for _ in 0..2 {
+        session.update(cx, |s, cx| s.undo(cx));
+        settle(cx);
+        assert!(cx.debug_bounds("vlan-left-behind").is_none());
+    }
+    number(cx, "120");
+    assert_eq!(record(cx), (120, Some((20, 120))));
+    assert!(cx.debug_bounds("vlan-along").is_some());
+}
+
 /// What is typed would go to one of them, which may be out of sight.
 #[gpui_kit::test]
 fn f2_with_several_chosen_names_none_of_them(cx: &mut TestAppContext) {

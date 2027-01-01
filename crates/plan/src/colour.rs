@@ -472,17 +472,43 @@ fn is_vlan(v: i64) -> bool {
     (1..=4094).contains(&v)
 }
 
+/// More of a list of VLANs is not read.
+pub(crate) const MOST_OF_A_LIST: usize = 500;
+
+/// "10 – 12", "10 to 12" and "10..12" as "10-12", in lower case. All else stays as it is.
+pub(crate) fn with_plain_ranges(text: &str) -> String {
+    const WORDS: [&str; 8] = ["to", "through", "thru", "until", "bis", "t/m", "..", "..."];
+    let text = text.trim().to_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut left = text.as_str();
+    while let Some(c) = left.chars().next() {
+        let gap = left.len() - left.trim_start_matches(|c: char| !c.is_ascii_digit()).len();
+        let between = &left[..gap];
+        let word = between.trim();
+        let is_dash = matches!(word, "-" | "–" | "—" | "−" | "‐" | "‑");
+        let after_number = out.ends_with(|c: char| c.is_ascii_digit());
+        if after_number && gap < left.len() && (is_dash || WORDS.contains(&word)) {
+            out.push('-');
+            left = &left[gap..];
+            continue;
+        }
+        out.push(if matches!(c, '–' | '—' | '−' | '‐' | '‑') { '-' } else { c });
+        left = &left[c.len_utf8()..];
+    }
+    // A dash that leads nowhere stays with its number, as nobody knows what it stands for.
+    while let Some(gap) = out.find(" -").or_else(|| out.find("- ").map(|i| i + 1)) {
+        out.remove(gap);
+    }
+    out
+}
+
 /// VLAN numbers in free text such as "10, 20, 30-32". A wide range such as
 /// "1-4094" is a policy, not a list, so it counts only VLANs in `known`.
 pub fn parse_vlan_list(text: &str, known: &BTreeSet<u16>) -> BTreeSet<u16> {
     const WIDE: u16 = 16;
     let mut out = BTreeSet::new();
-    let text: String = text.chars().take(500).map(|c| if c == '–' { '-' } else { c }).collect();
-    let mut joined = text.trim().to_lowercase();
-    while let Some(gap) = joined.find(" -").or_else(|| joined.find("- ").map(|i| i + 1)) {
-        joined.remove(gap);
-    }
-    for part in joined.split(|c: char| matches!(c, ',' | ';' | '/') || c.is_whitespace()) {
+    let text: String = text.chars().take(MOST_OF_A_LIST).collect();
+    for part in with_plain_ranges(&text).split(|c: char| matches!(c, ',' | ';' | '/') || c.is_whitespace()) {
         let part = part.strip_prefix("vlans").or_else(|| part.strip_prefix("vlan")).unwrap_or(part);
         let (from, to) = part.split_once('-').unwrap_or((part, part));
         let number = |t: &str| {
@@ -746,6 +772,22 @@ mod tests {
         };
         assert_eq!(read("10, 20,30-32", &[]), [10, 20, 30, 31, 32]);
         assert_eq!(read("VLAN20 5 – 6", &[]), [5, 6, 20]);
+        for text in [
+            "5-7",
+            "5 - 7",
+            "5- 7",
+            "5 -7",
+            "5–7",
+            "5 — 7",
+            "5 to 7",
+            "5 bis 7",
+            "5..7",
+            "VLAN 5 TO 7",
+            "5 through 7",
+        ] {
+            assert_eq!(read(text, &[]), [5, 6, 7], "{text}");
+        }
+        assert_eq!(read("5 -, 7", &[]), [7], "nobody knows where that leads");
         assert_eq!(read("all, 0, 4095, 30-20, x9, 10-, +5", &[]), [0; 0]);
         assert_eq!(read("1-4094", &[]), [0; 0]);
         assert_eq!(read("1-4094", &[10, 200]), [10, 200]);
