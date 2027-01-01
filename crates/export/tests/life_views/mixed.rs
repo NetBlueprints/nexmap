@@ -311,9 +311,14 @@ pub fn broken_rules(drawn: &Plan) -> Found {
 }
 
 /// What the Sheet says of a feed is what it says where nobody has planned anything. Only where all cords
-/// follow from the rack, as a cord into something planned is no cord into nothing.
+/// follow from the rack, as a cord into something planned is no cord into nothing. The same goes for an
+/// access point that has its power from a planned switch.
 fn feeds(p: &Plan, facts: &Facts, out: &mut Found) {
-    if !p.plugs.is_empty() || !p.devs.iter().any(|d| d.status == Status::Planned) {
+    let is_planned = |d: usize| p.devs[d].status == Status::Planned;
+    let from_planned =
+        |d: usize| p.devs[d].rack.is_none() && sources(p, d).into_iter().flatten().any(is_planned);
+    let any = |is: &dyn Fn(usize) -> bool| (0..p.devs.len()).any(is);
+    if !p.plugs.is_empty() || !any(&is_planned) || any(&from_planned) {
         return;
     }
     let mut q = p.clone();

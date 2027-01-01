@@ -557,16 +557,23 @@ impl Net {
     /// machines, the services and the people, and none of them before what it needs. Those with
     /// the same number come back together.
     pub fn depth(&self) -> Vec<usize> {
+        self.depth_among(|_| true)
+    }
+
+    /// The same where only some have stopped. A service that goes on is there already, so nothing waits
+    /// for it, and a circle that leads through it is none.
+    pub fn depth_among(&self, stopped: impl Fn(usize) -> bool) -> Vec<usize> {
         let n = self.nodes.len();
         let turns = self.turns();
         // Those that need each other start together, so they do not wait for each other.
         let mut circle = vec![usize::MAX; n];
-        for (i, own) in self.circles().iter().enumerate() {
+        for (i, own) in self.circles_among(&stopped).iter().enumerate() {
             own.iter().for_each(|node| circle[*node] = i);
         }
         let mut waits: Vec<Vec<usize>> = (0..n).map(|i| self.before(i)).collect();
         for (own, all) in waits.iter_mut().enumerate() {
             all.retain(|to| *to != own && (circle[own] == usize::MAX || circle[own] != circle[*to]));
+            all.retain(|to| !self.is_service(*to) || stopped(*to));
             all.sort_unstable();
             all.dedup();
         }

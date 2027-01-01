@@ -471,6 +471,38 @@ fn nothing_comes_back_before_what_it_needs() {
     assert!(words.starts_with("sign-in and database need each other"), "{words}");
 }
 
+/// Shop, orders and bus lead back to each other, but the bus goes on with its clock. So the two that
+/// stopped are no circle, and the orders come first, whatever is wished.
+#[test]
+fn a_circle_through_what_goes_on_is_none() {
+    use nexmap_model::{Need, Service, StartOrder};
+    let mut document = Document::new("Shop");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for name in ["one", "two"] {
+        let own = Device::new(DeviceType::Server, 0., 0., layer.clone());
+        document.devices.insert(Device { id: name.into(), name: name.into(), ..own });
+    }
+    let mut add = |name: &str, on: &str, any_of: &[&str], wish: Option<StartOrder>| {
+        let any_of: Vec<Target> = any_of.iter().map(|n| Target::service((*n).into())).collect();
+        document.services.insert(Service {
+            id: name.into(),
+            needs: if any_of.is_empty() { Vec::new() } else { vec![Need::new(any_of)] },
+            runs_on: vec![Target::device(on.into())],
+            start_order: wish,
+            ..Service::new(name)
+        });
+    };
+    add("shop", "one", &["orders"], Some(StartOrder::First));
+    add("orders", "one", &["bus"], Some(StartOrder::Later));
+    add("bus", "two", &["shop", "clock"], None);
+    add("clock", "two", &[], None);
+    let design = Design::new(&document);
+    let ask = Ask::new(&design, &[key(&design, "one")]).unwrap();
+    let names: Vec<&str> = ask.back(&design).into_iter().map(|i| design.things[i].name.as_ref()).collect();
+    assert_eq!(names, ["one", "orders", "shop"]);
+    assert!(ask.circle_words(&design).is_none());
+}
+
 /// A wish changes the order, and never puts anything before what it needs.
 #[test]
 fn a_wished_order_gives_way_to_what_is_needed() {

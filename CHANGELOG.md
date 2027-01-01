@@ -22,6 +22,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
   later.
 - **Say what comes first after a power cut.** The priorities of your table say it for each service, or you choose it. What
   something needs still comes before it, and where the two do not agree, NexMap tells you.
+- **Nothing is started again before what it needs**, also where services lead back to each other through one that never
+  stopped.
 - **Machines that are not in your design come along**, unless you untick them. A list of virtual machines from your
   hypervisor works too.
 - **The same table again doubles nothing.** Where it says something else than your design, you see both and decide.

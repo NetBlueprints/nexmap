@@ -903,7 +903,7 @@ impl Ask {
     /// Gear and services to start again: nothing before what it needs, then as somebody wished it,
     /// and what others wait for before the rest. Whoever shows an order takes it from here.
     pub fn back(&self, design: &Design) -> Vec<usize> {
-        let depth = design.net.depth();
+        let depth = design.net.depth_among(|n| self.has_stopped(design, n));
         let turn = |i: usize| design.node(i).and_then(|n| depth.get(n)).copied().unwrap_or(0);
         let mut all = self.gone(design);
         let waited = self.waited_for(design, &all);
@@ -923,6 +923,10 @@ impl Ask {
         all
     }
 
+    fn has_stopped(&self, design: &Design, node: usize) -> bool {
+        design.thing_of(node).is_some_and(|i| self.end_in_use(design, i).is_finite())
+    }
+
     /// What has stopped and has to be started again.
     fn gone(&self, design: &Design) -> Vec<usize> {
         (0..design.things.len())
@@ -935,7 +939,7 @@ impl Ask {
 
     /// Those that wait for the most others first, so that a wish goes all the way down.
     fn by_depth(&self, design: &Design, all: &[usize]) -> Vec<usize> {
-        let depth = design.net.depth();
+        let depth = design.net.depth_among(|n| self.has_stopped(design, n));
         let mut out = all.to_vec();
         let turn = |i: usize| design.node(i).and_then(|n| depth.get(n)).copied().unwrap_or(0);
         out.sort_by_key(|i| std::cmp::Reverse(turn(*i)));
@@ -1008,8 +1012,7 @@ impl Ask {
 
     /// Services among what has stopped that need each other, so that none can be the first.
     pub fn circles(&self, design: &Design) -> Vec<Vec<usize>> {
-        let stopped = |n: usize| design.thing_of(n).is_some_and(|i| self.end_in_use(design, i).is_finite());
-        let all = design.net.circles_among(stopped).into_iter();
+        let all = design.net.circles_among(|n| self.has_stopped(design, n)).into_iter();
         all.map(|own| own.into_iter().filter_map(|n| design.thing_of(n)).collect::<Vec<usize>>())
             .filter(|own| own.len() > 1)
             .collect()
