@@ -1028,6 +1028,20 @@ impl Ask {
             .collect()
     }
 
+    /// "Not in this order, as it is not known whether it stops: Shop." The services that somebody
+    /// starting all of it again would miss, each by its name.
+    pub fn left_words(&self, design: &Design) -> Option<String> {
+        let back: HashSet<usize> = self.back(design).into_iter().collect();
+        let (stop, _) = self.open(design);
+        let left = stop.iter().map(|(i, _)| *i);
+        let left = left.filter(|i| design.things[*i].is == Is::Service && !back.contains(i));
+        let mut names: Vec<String> = left.map(|i| design.things[i].name.to_string()).collect();
+        names.dedup();
+        let they = if names.len() == 1 { "it stops" } else { "they stop" };
+        let all = listed(&names, usize::MAX);
+        (!names.is_empty()).then(|| format!("Not in this order, as it is not known whether {they}: {all}."))
+    }
+
     /// "Films and Names need each other. Start them together, and look whether both are there."
     pub fn circle_words(&self, design: &Design) -> Option<String> {
         let all = self.circles(design);

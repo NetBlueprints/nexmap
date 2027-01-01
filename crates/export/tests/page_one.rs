@@ -335,3 +335,46 @@ fn planned_gear_counts_for_a_switch_and_for_its_power_alike() {
     assert_eq!((of("Switch").as_str(), of("Ups").as_str()), ("3", "4"), "{rows:?}");
     assert!(health.bullets.iter().any(|b| b.starts_with("2 planned devices count here as well.")));
 }
+
+/// Whoever starts a site again with the printed order in hand has to see what is not in it.
+#[test]
+fn the_order_after_a_power_cut_names_the_services_that_it_leaves_out() {
+    let mut doc = Document::new("Site");
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    doc.devices.insert(Device {
+        id: "srv".into(),
+        name: "SRV-01".into(),
+        ..Device::new(DeviceType::Server, 0., 0., layer)
+    });
+    let on = |id: &str, name: &str| Service {
+        id: id.into(),
+        runs_on: vec![Target::device("srv".into())],
+        ..Service::new(name)
+    };
+    doc.services.insert(on("dns", "Names"));
+    let words = |doc: &Document| {
+        let all = outline(doc, "2027-01-01");
+        section(&all.sections, "After a power cut").unwrap().intro.clone()
+    };
+    let intro = words(&doc);
+    assert!(!intro.contains("Not in this order"), "{intro}");
+    doc.services.insert(Service {
+        id: "shop".into(),
+        runs_on_named: Some("vm-7".into()),
+        ..Service::new("Shop")
+    });
+    doc.services.insert(Service {
+        id: "till".into(),
+        needs: vec![Need::new(vec![Target::service("shop".into())])],
+        ..on("till", "Till")
+    });
+    let intro = words(&doc);
+    assert!(intro.contains("Not in this order, as it is not known whether it stops: Shop."), "{intro}");
+    doc.services.insert(Service {
+        id: "wiki".into(),
+        name: "Wiki".into(),
+        ..doc.services.get("shop").unwrap().clone()
+    });
+    let intro = words(&doc);
+    assert!(intro.contains("as it is not known whether they stop: Shop and Wiki."), "{intro}");
+}

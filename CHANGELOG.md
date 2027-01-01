@@ -26,6 +26,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
   something needs still comes before it, and where the two do not agree, NexMap tells you.
 - **Nothing is started again before what it needs**, also where services need each other, where they lead back to each
   other through one that never stopped, and whatever you wish to come first. What both of them need comes before either.
+- **The order after a power cut names what it leaves out**: the services without a place, and others of which it is not known
+  whether they stop, in the documentation as well.
 - **A priority that does not fit the others is asked about**, such as "1" among High, Medium and Low. Whatever else of a table
   cannot be read is named, in each column, and "Everything in it was read" stands only where it is so.
 - **What to start first after a power cut is one press away**, from Lifelines and the command palette: the whole order, before

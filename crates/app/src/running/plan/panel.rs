@@ -2564,7 +2564,10 @@ impl Plan {
             .collect();
 
         let about: Vec<String> =
-            [ask.wish_words(&design), ask.circle_words(&design)].into_iter().flatten().collect();
+            [ask.wish_words(&design), ask.circle_words(&design), ask.left_words(&design)]
+                .into_iter()
+                .flatten()
+                .collect();
         let back = ask.back(&design);
         let shown = self.first_of("back", back.len(), 6);
         let more = back.len() - shown;

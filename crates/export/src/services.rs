@@ -1006,8 +1006,10 @@ pub(crate) fn after_a_power_cut(document: &Document) -> (Vec<Vec<String>>, Optio
         let on = if on == at { String::new() } else { design.things[on].name.to_string() };
         vec![(n + 1).to_string(), design.things[at].name.to_string(), on]
     };
-    let about: Vec<String> =
-        [ask.wish_words(&design), ask.circle_words(&design)].into_iter().flatten().collect();
+    let about: Vec<String> = [ask.wish_words(&design), ask.circle_words(&design), ask.left_words(&design)]
+        .into_iter()
+        .flatten()
+        .collect();
     let rows = ask.back(&design).into_iter().enumerate().map(row).collect();
     (rows, (!about.is_empty()).then(|| about.join(" ")))
 }

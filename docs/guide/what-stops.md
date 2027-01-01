@@ -16,7 +16,7 @@ Choose something and then **What stops without it?**, or run **What stops if…?
 - **Who notices** says for each person or team what they miss. NexMap can only tell it of those who have something under what they use, or a device they sit at. Where nobody has, it says **Not said who uses this**, and never that nobody notices.
 - **Who looks after it** names those who look after the services that stop. Whether they use them as well is not taken from that.
 - **What would help** has one piece of advice.
-- **Bring back in this order** is for afterwards. What others wait for comes first, and nothing before what it needs, whether or not the way between them is drawn. Among the rest, **After a power cut** in the details of a service says which comes first. **Show more** opens the whole order. If services need each other all round, it says so. The [sheet](sheet.md) and the interactive page take their order from here.
+- **Bring back in this order** is for afterwards. What others wait for comes first, and nothing before what it needs, whether or not the way between them is drawn. Among the rest, **After a power cut** in the details of a service says which comes first. **Show more** opens the whole order. If services need each other all round, it says so, and it names the services that are not in the order, as it is not known whether they stop. The [sheet](sheet.md) and the interactive page take their order from here.
 
 ### What to start first after a power cut
 

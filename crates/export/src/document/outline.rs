@@ -572,7 +572,7 @@ fn running(document: &Document, weighed: (&Design, &Weights)) -> Option<Section>
         });
     }
     let (back, about) = services::after_a_power_cut(document);
-    if back.len() > 1 {
+    if back.len() > 1 || back.len() == 1 && about.is_some() {
         let mut intro =
             "Start these in this order. What others wait for comes first, and nothing before what it needs."
                 .to_owned();
