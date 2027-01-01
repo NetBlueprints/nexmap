@@ -314,10 +314,17 @@ pub fn keep_links(before: &Document, after: &mut Document) -> usize {
     count + follow(before, after, &was, is_moved)
 }
 
-/// Whether a link has waited for a device that its own cable goes to, and this is another cable.
+/// A link waiting for another device keeps its own cable. A planned link must leave a run
+/// that belonged to another link free for that link to follow, even through a panel.
 fn is_for_another(was: &Comparison, link: &Id, run: &Circuit) -> bool {
-    let own = was.elsewhere.iter().find(|(id, _)| id == link);
-    own.is_some_and(|(_, old)| !old.cables.iter().any(|c| run.cables.contains(c)))
+    let shares_cable = |old: &Circuit| old.cables.iter().any(|c| run.cables.contains(c));
+    if let Some((_, old)) = was.elsewhere.iter().find(|(id, _)| id == link) {
+        return !shares_cable(old);
+    }
+    // Two cabled links may trade cables in a swap between the same devices.
+    let paired = was.cabled.iter().chain(&was.moved);
+    !paired.clone().any(|(id, _)| id == link)
+        && paired.chain(&was.elsewhere).any(|(_, old)| shares_cable(old))
 }
 
 /// The links whose cable goes to another device now.
