@@ -944,8 +944,8 @@ impl<'a> Reader<'a> {
         {
             let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''));
             let closed = quote.is_none_or(|q| closes(&value[1..], q).is_some());
-            let rest = if closed { &[][..] } else { rest_words };
-            if !self.is_value(value, rest, (name, head), setting, !rest_words.is_empty()) {
+            let own = inside.trim_start_matches(['>', ' ']);
+            if !self.is_value(own, rest_words, (name, head), setting, !rest_words.is_empty()) {
                 return None;
             }
             if value.ends_with('\\') && rest_words.is_empty() {
@@ -1013,8 +1013,13 @@ impl<'a> Reader<'a> {
         if !bare.chars().any(|c| c.is_ascii_alphanumeric()) && bare.chars().any(names::is_other_script) {
             return false;
         }
-        let parted = first.ends_with([',', ';'])
-            || rest.first().is_some_and(|w| w.text.starts_with(['(', '#', '-', '|', '/', '·']));
+        // "password: tulip, VLAN 20": what follows is no more about it.
+        let comma = first.ends_with([',', ';']);
+        let is_ended = bare.chars().count() > 3
+            && is_fact(rest)
+            && (comma || !rest.first().is_some_and(|w| w.text.contains([':', '='])));
+        let parted =
+            comma || rest.first().is_some_and(|w| w.text.starts_with(['(', '#', '-', '|', '/', '·']));
         // "password: zebrafinchUplink: Gi1/0/48" has lost a line break after it.
         if name != Name::Weak && names::before_label(first).is_some_and(|v| !is_harmless_value(v)) {
             return true;
@@ -1037,7 +1042,9 @@ impl<'a> Reader<'a> {
                 is_odd(bare)
                     || quoted
                     // "Password: safe, envelope 3" says where it is.
-                    || (!more || parted && bare.chars().count() >= 7) && bare.chars().next().is_some_and(|c| !c.is_uppercase())
+                    || (!more || is_ended || parted && bare.chars().count() >= 7)
+                        && bare.chars().next().is_some_and(|c| !c.is_uppercase())
+                    || is_ended && comma
                     || !more
                         && bare.chars().any(char::is_lowercase)
                         && bare.chars().skip(1).any(char::is_uppercase)
@@ -1045,7 +1052,13 @@ impl<'a> Reader<'a> {
                         && !names::is_keeper(bare)
                     || !more && bare.len() >= 3 && bare.chars().all(|c| c.is_ascii_digit())
             }
-            Name::Weak => is_odd(bare),
+            // "user: admin, pass: tulip"
+            Name::Weak => {
+                // In "compass: north" it is the end of another word.
+                let at = first_name.as_ptr() as usize - self.text.as_ptr() as usize;
+                let is_word = || !self.text[..at].ends_with(char::is_alphanumeric);
+                is_odd(bare) || first_name == "pass" && !more && names::is_lone(bare) && is_word()
+            }
         }
     }
 
@@ -1057,7 +1070,8 @@ impl<'a> Reader<'a> {
         // "RSA token 300123456" is a thing that somebody has.
         let is_thing = || {
             let kind = name_of(&format!("{before} {lower}"));
-            kind == Some(Name::Weak) && name_of(&lower) != kind
+            // "Mountain pass 1200 m"
+            kind == Some(Name::Weak) && name_of(&lower) != kind || lower == "pass" && kind.is_none()
         };
         let first = names::KEYWORDS.contains(&lower.as_str()) && !is_thing()
             || lower == "key" && (config || indented && i == 0 || names::is_key_kind(&before))

@@ -149,11 +149,11 @@ fn print_by_side() {
     println!("AFTER {by:?}");
 }
 
-/// Two are held although they need not be: "pass" and "clave" with a value.
+/// One is held although it need not be: "clave" with a value.
 #[test]
 fn ordinary_notes_stay() {
     let held: Vec<_> = notes().into_iter().filter(|n| !secrets(n, Care::Strict).is_empty()).collect();
-    assert_eq!(held, ["Mountain pass 1200 m", "Clave: conserje"]);
+    assert_eq!(held, ["Clave: conserje"]);
     assert!(notes().iter().all(|n| secrets(n, Care::Plain).is_empty()));
 }
 

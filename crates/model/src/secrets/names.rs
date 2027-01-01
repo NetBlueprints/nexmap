@@ -11,49 +11,28 @@ pub enum Name {
     Weak,
 }
 
-/// What one signs in to, for "NAS pass: x".
-const SIGNED_IN_TO: &[&str] = &[
-    "ap",
-    "camera",
-    "cam",
-    "cctv",
-    "console",
-    "controller",
-    "device",
-    "dvr",
-    "email",
-    "esxi",
-    "firewall",
-    "ftp",
-    "gateway",
-    "hypervisor",
-    "idrac",
-    "ilo",
-    "ipmi",
-    "laptop",
-    "login",
-    "mail",
-    "modem",
-    "nas",
-    "nvr",
-    "pc",
-    "portal",
-    "printer",
-    "proxy",
-    "router",
-    "server",
-    "sftp",
-    "smb",
-    "sql",
-    "ssh",
-    "switch",
-    "ui",
-    "ups",
-    "vm",
-    "vpn",
-    "web",
-    "webui",
-    "wlan",
+/// The words before "pass" that make it one to carry or to walk over, a part of a test or the way
+/// through a filter. With any other, such as "Guest pass" or "Router-pass", one signs in.
+const PASSES: &[&str] = &[
+    "first", "second", "third", "fourth", "fifth", "last", "next", "final", "single", "test", "tests",
+    "parking", "boarding", "bus", "train", "rail", "tram", "ferry", "ski", "lift", "day", "week", "season",
+    "museum", "travel", "toll", "mountain", "hill", "by", "band", "low", "high", "all", "cable", "pipe",
+    "paint", "cleaning", "welding",
+];
+/// A word for a code that opens something, when it is said of what.
+const CODES: &[&str] =
+    &["code", "pin", "pincode", "código", "codigo", "codice", "kod", "kód", "koodi", "geheimzahl", "код"];
+/// The words before "code", or glued to it, and before "pin" that make it one that nobody hides.
+const OPEN_CODES: &[&str] = &[
+    "zip", "post", "postal", "area", "country", "city", "dial", "dialling", "dialing", "error", "fault",
+    "exit", "return", "status", "reason", "event", "blink", "beep", "led", "colour", "color", "bar", "qr",
+    "matrix", "source", "byte", "op", "machine", "boot", "product", "article", "part", "item", "order",
+    "model", "vendor", "type", "serial", "date", "batch", "cable", "wire", "location", "site", "room",
+    "building", "airport", "function", "option", "class", "sku", "short", "de", "en", "uni", "trans", "geo",
+    "vs", "time", "fehler", "stör", "quell", "farb", "strich", "länder", "produkt", "artikel", "bestell",
+    "orts", "postale", "hinge", "dowel", "shear", "locking", "xlr", "rj45", "molex", "atx", "power",
+    "signal", "data", "clock", "ground", "clip", "gpio", "header", "jumper", "relay", "sensor", "button",
+    "input", "output", "tx", "rx", "sda", "scl",
 ];
 
 pub const PASSWORD: &[&str] = &[
@@ -438,9 +417,12 @@ pub fn may_announce(name: &str) -> bool {
                 | b"cre"
                 | b"has"
                 | b"hes"
+                | b"geh"
                 | b"kat"
                 | b"ken"
                 | b"key"
+                | b"kod"
+                | b"koo"
                 | b"loz"
                 | b"luk"
                 | b"mdp"
@@ -546,7 +528,7 @@ fn judge(name: &str) -> Option<Name> {
     }
     if PASSWORD.contains(&last)
         || last.len() > 8
-            && (last.ends_with("password") || last.ends_with("passwd") || last.ends_with("passwort"))
+            && ["password", "passwd", "passwort", "kennwort", "wachtwoord"].iter().any(|w| last.ends_with(w))
     {
         let vague = matches!(
             last,
@@ -576,25 +558,30 @@ fn judge(name: &str) -> Option<Name> {
     if JOINED.contains(&last) || setting && last == "key" && before == "account" {
         return Some(Name::Setting);
     }
-    if last == "pass"
-        && setting
-        && !name.contains('_')
-        && !matches!(before, "db" | "user" | "root" | "admin" | "auth" | "smtp")
-    {
-        return None;
-    }
     if last == "pass" {
-        let known =
-            matches!(before, "" | "db" | "user" | "root" | "admin" | "wifi" | "fi" | "require" | "sudo");
-        // "Camera pass: x" opens something, and "Parking pass: 4417" is a card.
-        if !known && !setting && (SIGNED_IN_TO.contains(&before) || name.contains("://")) {
-            return Some(Name::Weak);
-        }
-        return if setting {
-            Some(Name::Setting)
-        } else {
-            known.then_some(Name::Weak).map(|n| if before.is_empty() { n } else { Name::Strong })
+        let known = matches!(before, "db" | "user" | "root" | "admin" | "auth" | "smtp");
+        return match before {
+            "" => Some(Name::Weak),
+            _ if PASSES.iter().any(|p| {
+                before.trim_start_matches(|c: char| c.is_ascii_digit()) == *p
+                    || p.len() > 4 && before.ends_with(p)
+            }) || name.split_whitespace().next_back().is_some_and(is_keeper) =>
+            {
+                None
+            }
+            _ if setting && (known || upper) => Some(Name::Setting),
+            _ => Some(Name::Strong),
         };
+    }
+    // "Door code: 4711", "Türcode: 4711" and "PIN: 4711". A "Code: 4711" may be any.
+    let of = if CODES.contains(&last) { Some(before) } else { last.strip_suffix("code") };
+    if let Some(of) = of {
+        // "LobbyPIN" is a word that another ran into, and is parted elsewhere.
+        let is_open = setting && !name.contains(['-', '_', '.'])
+            || of.is_empty() && last != "pin"
+            || OPEN_CODES.contains(&of)
+            || of.chars().any(|c| c.is_ascii_digit()) && last == "pin";
+        return (!is_open).then_some(Name::Weak);
     }
     if matches!(last, "key" | "keys") && last == "key" {
         if upper {
@@ -620,7 +607,7 @@ fn judge(name: &str) -> Option<Name> {
     if last == "community" {
         return (before == "snmp" || all.len() == 1).then_some(Name::Weak);
     }
-    if matches!(last, "wpa" | "wpa2" | "wpa3" | "wep" | "luks" | "snmp" | "pin") && all.len() == 1 {
+    if matches!(last, "wpa" | "wpa2" | "wpa3" | "wep" | "luks" | "snmp") && all.len() == 1 {
         return Some(Name::Weak);
     }
     // "Passwort Fritzbox" and "password router upstairs"
@@ -761,6 +748,7 @@ pub fn is_odd(word: &str) -> bool {
         "8-psk",
         "wlan",
         "x509",
+        "gpio",
         "radius",
     ];
     if known.iter().any(|k| lower.starts_with(k)) {
@@ -1031,6 +1019,7 @@ pub fn is_harmless_value(value: &str) -> bool {
         "optional",
         "same",
         "not",
+        "done",
     ];
     bare.is_empty()
         || bare.chars().all(|c| matches!(c, '*' | '•' | '…' | '.' | 'x' | 'X' | '?' | '-' | '_'))

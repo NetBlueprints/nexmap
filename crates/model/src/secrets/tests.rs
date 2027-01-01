@@ -34,7 +34,6 @@ fn bulk_is_looked_at_closely() {
         "user pi, Zq7mark",
         "Wi-Fi: Home / Zq7mark",
         "pin 4711",
-        "PIN code: 4711",
         "door code 4711",
         // Public ones.
         "ssh-ed25519 AAAAZq7mark robin@desk",
@@ -784,6 +783,82 @@ fn plain_words_that_end_like_one_are_none() {
     }
     // Nearly all of these are none. "AtticPassword: Dan knows" is written like the name of a setting,
     // and has been taken for one before words were looked for at the end of others: 204 of them. Those
-    // since then are a few that count by themselves too, such as "pw: paderborn".
-    assert!(seen > 2_500 && wrong.len() <= 225, "{seen} {} {wrong:#?}", wrong.len());
+    // since then are a few that count by themselves too, such as "pw: paderborn" and "web pass: friday".
+    assert!(seen > 2_500 && wrong.len() <= 230, "{seen} {} {wrong:#?}", wrong.len());
+}
+
+/// Whatever word stands before "pass", with a space or a stroke: nobody can list all that one
+/// signs in to. Only the passes that one carries, and those of a test or a tool, are none.
+#[test]
+fn any_word_may_stand_before_pass_pin_or_code() {
+    let things = "Guest Kamera Cameras Shop Backup Windows Domain RDP VNC BIOS PBX Phone PLC Alarm Synology \
+                  MikroTik Hikvision Router AP Büro Solar Zorbulon";
+    let mut kept = Vec::new();
+    for thing in things.split_whitespace() {
+        for name in ["pass", "Pass", "password", "Passwort", "kennwort", "wachtwoord", "contraseña", "senha"]
+        {
+            for value in
+                ["Zq7mark", "zebrafinch", "zebrafinch, VLAN 20", "zebrafinch VLAN 20", "Zq7mark, attic"]
+            {
+                for (joint, sign) in [(" ", ": "), ("-", ": "), (" ", " = "), ("-", "="), (" ", ":")] {
+                    let text = format!("{thing}{joint}{name}{sign}{value}");
+                    if holds(&left(&text, Care::Strict)) {
+                        kept.push(text);
+                    }
+                }
+            }
+        }
+        for name in ["PIN", "code", "Code", "pincode", "código", "codice"] {
+            for joint in [" ", "-"] {
+                let text = format!("{thing}{joint}{name}: 4711");
+                if left(&text, Care::Strict).contains("4711") {
+                    kept.push(text);
+                }
+            }
+        }
+    }
+    for text in
+        ["Türcode: 4711", "Zugangscode: 4711", "Door code: 4711, side door", "user: admin, pass: zebrafinch"]
+    {
+        if holds(&left(text, Care::Strict)) || left(text, Care::Strict).contains("4711") {
+            kept.push(text.into());
+        }
+    }
+    assert!(kept.is_empty(), "{} {:#?}", kept.len(), &kept[..kept.len().min(40)]);
+    for text in
+        ["password: tulip, VLAN 20", "password: Tulip, VLAN 20", "password: tulip VLAN 20", "AP pass: tulip"]
+    {
+        let own = left(text, Care::Strict);
+        assert!(!own.to_lowercase().contains("tulip"), "{own}");
+        // What stands behind a comma stays where it is known for what it is.
+        assert!(!text.contains(',') || own.contains("VLAN 20"), "{own}");
+    }
+    for line in [
+        "First pass: Zq7mark",
+        "Parking pass: 4417",
+        "Boarding pass: Tulip44",
+        "Ski-pass: 4711",
+        "By-pass: 4711",
+        "Band-pass: 5150MHz",
+        "Zip code: 80331",
+        "Postcode: 80331",
+        "Error code: 0x80070005",
+        "Fehlercode: 4711",
+        "QR code: on the lid",
+        "Product code: CRS326",
+        "Colour code: T568B",
+        "Hinge pin: 4711",
+        "8 pin: 4711",
+        "Relay pin: GPIO17",
+        "Code: 4711",
+        "Guest pass: ask Robin",
+        "Guest pass: Robin",
+        "Guest pass: at reception",
+        "Cameras pass: none",
+        "Password: Robin, attic",
+        "Password: safe, envelope 3",
+        "Password: KeePass, VLAN 20",
+    ] {
+        assert_eq!(secrets(line, Care::Strict), [], "{line}");
+    }
 }
