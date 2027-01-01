@@ -1397,10 +1397,7 @@ impl RackDesigner {
                     ),
             );
         }
-        let cables =
-            if readout.cables == 1 { "1 cable".into() } else { format!("{} cables", readout.cables) };
-        let length =
-            if readout.feet > 0. { format!(" · {}", self.unit.text(readout.feet)) } else { String::new() };
+        let sum = readout.sum(self.unit);
         let tone = if readout.complete { Tone::Good } else { Tone::Warning };
         Some(
             div()
@@ -1423,7 +1420,7 @@ impl RackDesigner {
                         .text_xs()
                         .text_color(theme.muted_foreground)
                         .child(div().size(px(6.)).flex_none().rounded_full().bg(tone.colour(cx)))
-                        .child(div().flex_none().font_family(MONO).child(format!("{cables}{length}")))
+                        .child(div().flex_none().font_family(MONO).child(sum))
                         .child(div().min_w_0().child(readout.end.clone())),
                 ),
         )

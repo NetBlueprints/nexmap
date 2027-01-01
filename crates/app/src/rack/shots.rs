@@ -267,7 +267,7 @@ pub fn shots() -> Vec<Shot> {
         this.pointer = at.map(|p| this.window_point(p)).unwrap_or_default();
         this.aim_at(at, cx);
     });
-    add("trace", 1440., 900., site, |this, _, cx| {
+    add("trace", 1440., 900., through_a_panel, |this, _, cx| {
         this.show_single(true, cx);
         let cable = this.document().rack_cables.iter().find(|c| c.label.as_deref() == Some("P-009"));
         if let Some(cable) = cable.map(|c| c.id.clone()) {
@@ -962,6 +962,33 @@ fn join(document: &mut Document, a: (&str, usize), b: (&str, usize), colour: &st
 }
 
 /// A server room of three racks, with an owner for everything.
+/// The same with a phone in another room behind the panel that the first switch is patched to.
+fn through_a_panel() -> Document {
+    let mut document = site();
+    let layer = document.layers.at(0).map(|l| l.id.clone()).unwrap_or_default();
+    let mut phone = Device::new(DeviceType::IpPhone, 0., 0., layer);
+    phone.name = "Reception phone".into();
+    phone.interfaces = vec![nexmap_model::Interface::new("LAN")];
+    let to = PortRef { device_id: phone.id.clone(), iface_id: phone.interfaces[0].id.clone() };
+    document.devices.insert(phone);
+    let cable = document.rack_cables.iter().find(|c| c.label.as_deref() == Some("P-009")).cloned();
+    let ends = cable.iter().flat_map(|c| [&c.a_end, &c.b_end]);
+    let is_panel = |end: &&PortRef| {
+        document.devices.get(end.device_id.as_str()).is_some_and(|d| d.name.starts_with("patch"))
+    };
+    let Some(front) = ends.clone().find(is_panel).cloned() else { return document };
+    document.devices.update(front.device_id.as_str(), |d| {
+        nexmap_rack::trace::wire_panel(d);
+    });
+    let panel = document.devices.get(front.device_id.as_str());
+    let back = panel.and_then(|d| d.interface(front.iface_id.as_str())?.through_to.clone());
+    if let Some(iface_id) = back {
+        let back = PortRef { device_id: front.device_id, iface_id };
+        let _ = connect(&mut document, back, to, "#2563eb", LengthUnit::Metres);
+    }
+    document
+}
+
 pub fn site() -> Document {
     let mut document = Document::new("Harbour House");
     for (key, name) in [("ent-core-42u", "Core"), ("ent-compute-42u", "Compute"), ("ent-edge-42u", "Edge")] {

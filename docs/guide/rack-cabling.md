@@ -147,9 +147,9 @@ Click it. The details have its **Label**, **Kind**, **Length**, **Note** and **C
 
 ## Follow a run
 
-Click a port that is in use. The whole run lights up, from one device to the other, through every panel. A line below says each step, how many cables there are and how long they are together.
+Click a port that is in use. The whole run lights up, from one device to the other, through every panel. A line below says each step, how many cables there are and how long they are together, and how many have no length yet.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/trace-dark.webp"><img src="images/trace-light.webp" alt="A run lit up from a switch through a patch panel, with each step in words"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/trace-dark.webp"><img src="images/trace-light.webp" alt="A run lit up from a phone through a patch panel to a switch, with each step in words"></picture>
 
 In the diagram's inspector, **Where it leads** on a port says the same.
 

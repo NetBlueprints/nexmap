@@ -236,8 +236,22 @@ pub(super) struct Readout {
     pub steps: Vec<(SharedString, SharedString)>,
     pub cables: usize,
     pub feet: f64,
+    /// Cables whose length nobody has said. Without a word of them the sum would pass for all of it.
+    pub unmeasured: usize,
     pub complete: bool,
     pub end: SharedString,
+}
+
+impl Readout {
+    /// How many cables there are, and how long they are together.
+    pub fn sum(&self, unit: LengthUnit) -> String {
+        let cables = if self.cables == 1 { "1 cable".into() } else { format!("{} cables", self.cables) };
+        match self.unmeasured {
+            0 => format!("{cables} · {}", unit.text(self.feet)),
+            n if n == self.cables => format!("{cables} · length not known"),
+            n => format!("{cables} · {} and {n} not known", unit.text(self.feet)),
+        }
+    }
 }
 
 /// The rack designer. It shares its [`Session`] with the network editor.
@@ -1602,16 +1616,17 @@ impl RackDesigner {
         if self.trace.as_ref().is_some_and(|(t, ..)| t.cables == traced.cables) {
             return;
         }
-        let feet = traced
+        let known: Vec<f64> = traced
             .cables
             .iter()
             .filter_map(|c| document.rack_cables.get(c.as_str())?.length_ft)
             .filter(|l| l.is_finite())
-            .sum();
+            .collect();
         let readout = Readout {
             steps: hops.iter().map(|h| self.port_name(&h.port)).collect(),
             cables: traced.cables.len(),
-            feet,
+            feet: known.iter().sum(),
+            unmeasured: traced.cables.len() - known.len(),
             complete: bad.is_none(),
             end: bad.unwrap_or(TraceEnd::Reached).explain().into(),
         };
@@ -1826,4 +1841,19 @@ fn move_together(
         place(document, id.as_str(), rack.as_str(), &slot).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LengthUnit, Readout};
+
+    #[test]
+    fn a_length_that_nobody_said_is_not_left_out_in_silence() {
+        let said = |cables, feet, unmeasured| {
+            Readout { cables, feet, unmeasured, ..Readout::default() }.sum(LengthUnit::Feet)
+        };
+        assert_eq!(said(1, 5., 0), "1 cable · 5 ft");
+        assert_eq!(said(3, 5., 1), "3 cables · 5 ft and 1 not known");
+        assert_eq!(said(2, 0., 2), "2 cables · length not known");
+    }
 }
