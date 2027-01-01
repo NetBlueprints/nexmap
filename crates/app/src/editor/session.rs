@@ -505,6 +505,7 @@ impl Session {
             // A cord that is pulled leaves its supply on the feed it was on.
             nexmap_rack::power::keep_feeds(&was, document);
             nexmap_rack::trace::keep_backs(&was, document);
+            nexmap_rack::reconcile::keep_links(&was, document);
             beside.lost = nexmap_rack::areas::let_lengths_go(&was, document);
             beside.optical = nexmap_rack::joining::turned_optical(&was, document);
             // Names that are known by now, in whatever way it came. That alone is no change.
@@ -648,6 +649,7 @@ impl Session {
         let edit = |document: &mut Document| {
             edit(document);
             nexmap_rack::trace::keep_backs(&was, document);
+            nexmap_rack::reconcile::keep_links(&was, document);
         };
         let changed = self.editor.edit_merged(label, MergeKey::Gesture(self.gesture), edit);
         self.after_change(changed, cx)

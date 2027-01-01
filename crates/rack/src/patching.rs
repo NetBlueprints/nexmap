@@ -16,6 +16,7 @@ use crate::{
     Fleet,
     cabling::{DEFAULT_COLOUR, Lengths, is_service},
     gear::{is_power_port, plural},
+    trace::compare_with_diagram,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -107,8 +108,14 @@ pub fn plan_patches(document: &Document, unit: LengthUnit) -> PatchPlan {
         highest = highest.max(number.unwrap_or(0));
     }
 
+    let moved: HashSet<Id> = compare_with_diagram(document).moved.into_iter().map(|(link, _)| link).collect();
     let mut wants = Vec::new();
     for link in document.links.iter().filter(|l| l.source_id != l.target_id) {
+        // It has its cable, in other ports.
+        if moved.contains(&link.id) {
+            plan.already_patched += 1;
+            continue;
+        }
         let racked = |id: &Id| fleet.device(id).filter(|d| fleet.is_mounted(d));
         let (Some(a), Some(b)) = (racked(&link.source_id), racked(&link.target_id)) else {
             plan.not_racked += 1;
@@ -382,10 +389,10 @@ mod tests {
     }
 
     #[test]
-    fn a_cable_on_other_ports_does_not_serve_a_link_that_names_its_own() {
+    fn a_link_whose_cable_is_in_other_ports_gets_no_second_one() {
         let link = named(link("1", "a", "b"), Some("a-1"), Some("b-1"));
         let plan = pair(vec![link], vec![cable("c", ("a", "a-0"), ("b", "b-0"))]);
-        assert_eq!((plan.already_patched, ports(&plan)), (0, vec!["a-1 b-1 P-001".into()]));
+        assert_eq!((plan.already_patched, ports(&plan)), (1, vec![]), "its ports are settled instead");
     }
 
     #[test]

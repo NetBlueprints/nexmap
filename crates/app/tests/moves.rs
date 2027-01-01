@@ -175,6 +175,49 @@ fn a_port_in_use_offers_to_swap_the_two(cx: &mut TestAppContext) {
     assert_eq!(vlan(&now, 1), (Some(10), Some("Till 1")));
 }
 
+/// The line on the diagram names the port that the cable is in, after a swap, an undo and a redo.
+#[gpui_kit::test]
+fn the_link_on_the_diagram_goes_along(cx: &mut TestAppContext) {
+    let (session, view, cx) = open(cx);
+    session.update(cx, |session, cx| {
+        session.edit("Draw", cx, |doc| {
+            let layer = doc.layers.at(0).unwrap().id.clone();
+            for (i, id) in ["till", "phone", "camera"].into_iter().enumerate() {
+                let end = |n: usize| (Some(port("sw", n).iface_id), Some(n.to_string()));
+                let own = nexmap_model::Link::new("pp".into(), "sw".into(), layer.clone());
+                let (target_iface_id, target_interface) = end(i + 1);
+                let source_iface_id = Some(port("pp", i + 1).iface_id);
+                doc.links.insert(nexmap_model::Link {
+                    id: id.into(),
+                    source_iface_id,
+                    target_iface_id,
+                    target_interface,
+                    ..own
+                });
+            }
+        });
+    });
+    let linked = |document: &Document| {
+        ["till", "phone", "camera"]
+            .map(|id| document.links.get(id).unwrap().target_interface.clone().unwrap())
+    };
+    drag(&view, 1, 2, cx);
+    press(cx, "rack-swap");
+    let now = document(&session, cx);
+    assert_eq!(
+        (ends(&now), linked(&now)),
+        (["2", "1", "3"].map(String::from), ["2", "1", "3"].map(String::from))
+    );
+    keys(cx, "escape secondary-z");
+    let now = document(&session, cx);
+    assert_eq!(
+        (ends(&now), linked(&now)),
+        (["1", "2", "3"].map(String::from), ["1", "2", "3"].map(String::from))
+    );
+    keys(cx, "secondary-shift-z");
+    assert_eq!(linked(&document(&session, cx)), ["2", "1", "3"]);
+}
+
 #[gpui_kit::test]
 fn the_other_cable_goes_to_a_free_port_with_those_of_its_vlan_on_top(cx: &mut TestAppContext) {
     let (session, view, cx) = open(cx);

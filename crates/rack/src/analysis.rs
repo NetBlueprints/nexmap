@@ -104,7 +104,7 @@ impl<'a> CableCounts<'a> {
                 counts.unmeasured += usize::from(is_missing);
             }
         }
-        let cabled = comparison.cabled.iter().map(|(id, _)| (id, false));
+        let cabled = comparison.cabled.iter().chain(&comparison.moved).map(|(id, _)| (id, false));
         for (id, without) in cabled.chain(comparison.not_cabled.iter().map(|(id, _)| (id, true))) {
             let Some(link) = fleet.document.links.get(id.as_str()) else { continue };
             let racks: HashSet<&Id> =

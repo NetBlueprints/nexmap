@@ -34,6 +34,8 @@ pub enum Severity {
 
 /// The suggestion about links of the diagram that no cable follows.
 pub const UNCABLED: &str = "links-not-cabled";
+/// The one about links that name other ports than the ones their cable is in.
+pub const OTHER_PORTS: &str = "links-on-other-ports";
 /// The one about cables that reach no device at one of their ends.
 pub const LOOSE: &str = "loose-cables";
 
@@ -1056,6 +1058,31 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         let s = list.add(Warn, Cabling, UNCABLED.into(), title, detail, to_do);
         s.count = count;
         s.objects = link.map(|l| vec![l.source_id.clone(), l.target_id.clone()]).unwrap_or_default();
+    }
+    if let Some((_, run)) = comparison.moved.first() {
+        let port = |at: &nexmap_model::PortRef| {
+            let port = fleet.device(&at.device_id).and_then(|d| d.interface(at.iface_id.as_str()));
+            format!("{} {}", fleet.name(&at.device_id), port.map_or("", |p| &p.name))
+        };
+        let count = comparison.moved.len();
+        let (title, to_do) = match count {
+            1 => (
+                "1 link is drawn on other ports than its cable".to_owned(),
+                "Settle the ports of 1 link".into(),
+            ),
+            n => (
+                format!("{n} links are drawn on other ports than their cables"),
+                format!("Settle the ports of {n} links"),
+            ),
+        };
+        let detail = format!(
+            "The cable from {} to {} has moved, and the diagram still names the old ports. \"Settle all\" in the list puts that right.",
+            port(&run.a),
+            port(&run.b)
+        );
+        let s = list.add(Warn, Cabling, OTHER_PORTS.into(), title, detail, to_do);
+        s.count = count;
+        s.objects = comparison.moved.iter().flat_map(|(_, run)| run.cables.clone()).collect();
     }
     if let Some(run) = comparison.not_drawn.first() {
         let title = format!("{} missing from the diagram", plural(comparison.not_drawn.len(), "cable run"));

@@ -380,6 +380,8 @@ pub enum Missing {
 pub struct Comparison {
     /// Links with the run that carries them.
     pub cabled: Vec<(Id, Circuit)>,
+    /// Links drawn on other ports than the cable between the same two devices is in, with its run.
+    pub moved: Vec<(Id, Circuit)>,
     pub not_cabled: Vec<(Id, Missing)>,
     /// Runs the diagram does not show.
     pub not_drawn: Vec<Circuit>,
@@ -396,7 +398,7 @@ pub struct Comparison {
 
 impl Comparison {
     pub fn matches(&self) -> bool {
-        self.not_cabled.is_empty() && self.not_drawn.is_empty()
+        self.moved.is_empty() && self.not_cabled.is_empty() && self.not_drawn.is_empty()
     }
 }
 
@@ -499,7 +501,49 @@ pub(crate) fn compare(fleet: &Fleet, circuits: Vec<Circuit>) -> Comparison {
             (if circuit.carries.is_network() { &mut out.not_drawn } else { &mut out.power }).push(circuit);
         }
     }
+    out.find_moved(document);
     out
+}
+
+impl Comparison {
+    /// A link without a cable and a run without a link, between the same two devices, are one line that
+    /// says two things about its ports. Those that have one port in common go first.
+    fn find_moved(&mut self, document: &Document) {
+        if self.not_cabled.is_empty() || self.not_drawn.is_empty() {
+            return;
+        }
+        let pair = |a: &Id, b: &Id| if a <= b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) };
+        let mut waiting: HashMap<(Id, Id), Vec<usize>> = HashMap::new();
+        for (i, run) in self.not_drawn.iter().enumerate() {
+            waiting.entry(pair(&run.a.device_id, &run.b.device_id)).or_default().push(i);
+        }
+        let mut found: HashMap<Id, usize> = HashMap::new();
+        for wants_shared in [true, false] {
+            for (id, _) in &self.not_cabled {
+                let Some(link) = document.links.get(id.as_str()).filter(|_| !found.contains_key(id)) else {
+                    continue;
+                };
+                let Some(runs) = waiting.get_mut(&pair(&link.source_id, &link.target_id)) else { continue };
+                let is_end = |at: &PortRef| {
+                    let is = |device: &Id, port: &Option<Id>| {
+                        *device == at.device_id && port.as_ref() == Some(&at.iface_id)
+                    };
+                    is(&link.source_id, &link.source_iface_id) || is(&link.target_id, &link.target_iface_id)
+                };
+                let shares = |i: &usize| is_end(&self.not_drawn[*i].a) || is_end(&self.not_drawn[*i].b);
+                if let Some(at) = runs.iter().position(|i| !wants_shared || shares(i)) {
+                    found.insert(id.clone(), runs.remove(at));
+                }
+            }
+        }
+        let taken: HashSet<usize> = found.values().copied().collect();
+        for (id, _) in &self.not_cabled {
+            self.moved.extend(found.get(id).map(|i| (id.clone(), self.not_drawn[*i].clone())));
+        }
+        self.not_cabled.retain(|(id, _)| !found.contains_key(id));
+        let mut i = 0;
+        self.not_drawn.retain(|_| (!taken.contains(&i), i += 1).0);
+    }
 }
 
 /// Compares the network diagram with the cabling.
@@ -882,8 +926,7 @@ mod tests {
         assert!(compared(links, two.clone()).matches());
         let wrong =
             compared(vec![named(link("n", "sw", "srv"), Some("sw-0"), Some("srv-0"))], two[1..].to_vec());
-        assert_eq!(wrong.not_cabled, [("n".into(), Missing::Incomplete)]);
-        assert_eq!(wrong.not_drawn.len(), 1);
+        assert_eq!((wrong.moved.len(), wrong.not_cabled.len(), wrong.not_drawn.len()), (1, 0, 0));
         assert!(
             compared(vec![named(link("h", "sw", "srv"), Some("sw-0"), None)], two[..1].to_vec()).matches()
         );
@@ -899,7 +942,7 @@ mod tests {
         }
         let other = named(link("l", "sw", "off"), Some("sw-1"), Some("off-0"));
         let c = compared(vec![other], cables.clone());
-        assert_eq!((c.not_cabled.len(), c.not_drawn.len(), c.not_racked), (1, 1, 0));
+        assert_eq!((c.moved.len(), c.not_cabled.len(), c.not_drawn.len(), c.not_racked), (1, 0, 0, 0));
         // One cable says nothing about a second line to it.
         let c = compared(vec![link("l", "sw", "off"), link("m", "sw", "off")], cables);
         assert!(c.matches());

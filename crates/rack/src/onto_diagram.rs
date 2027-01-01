@@ -79,7 +79,8 @@ fn plan_from(
         |id: &Id| document.devices.get(id.as_str()).filter(|d| index.contains_key(&d.id) || !is_parked(d));
 
     let (mut links, mut between) = (Vec::new(), Vec::new());
-    for run in compare_with_diagram(document).not_drawn {
+    let found = compare_with_diagram(document);
+    for run in found.not_drawn {
         let (Some(a), Some(b)) = (on_diagram(&run.a.device_id), on_diagram(&run.b.device_id)) else {
             continue;
         };
@@ -101,7 +102,17 @@ fn plan_from(
     }
 
     // A panel that is on the diagram too: the cables that lead no further than there.
+    let pair = |a: &Id, b: &Id| if a <= b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) };
+    let on_other_ports: HashSet<(Id, Id)> = found
+        .not_cabled
+        .iter()
+        .filter_map(|(id, _)| document.links.get(id.as_str()))
+        .map(|l| pair(&l.source_id, &l.target_id))
+        .collect();
     for (from, to) in to_panels(document, &on_diagram) {
+        if on_other_ports.contains(&pair(&from.0.id, &to.0.id)) {
+            continue;
+        }
         let new = index.contains_key(&from.0.id) || index.contains_key(&to.0.id);
         (if new { &mut links } else { &mut between }).push(Link {
             source_iface_id: Some(from.1.id.clone()),

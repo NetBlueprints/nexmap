@@ -597,7 +597,7 @@ pub fn strip_cords_words(strips: usize) -> Option<String> {
 /// Links that somebody drew, that stand for a cable, and that have none.
 fn uncabled(document: &Document, covered: impl Fn(&Device) -> bool) -> usize {
     let found = compare_with_diagram(document);
-    let cabled: HashSet<&Id> = found.cabled.iter().map(|(link, _)| link).collect();
+    let cabled: HashSet<&Id> = found.cabled.iter().chain(&found.moved).map(|(link, _)| link).collect();
     let is_wireless = |link: &Link| {
         let said = link.link_type.as_deref().unwrap_or_default().to_lowercase();
         ["wi-fi", "wifi", "wireless", "wlan", "802.11"].iter().any(|w| said.contains(w))

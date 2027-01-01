@@ -6,7 +6,8 @@ Tidy a rack on the screen before anybody pulls a cable. NexMap keeps the note of
 
 1. Drag the end out of its port to another. Or click the cable, choose **Move** beside an end, and click the port.
 2. The note of the old port, such as "Till 1", goes to the new port. If that has a note of its own, both stay where they are, and the message offers to bring yours.
-3. <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes the move back, with the note.
+3. The link on the diagram goes along, and names the new port. A link without a port stays without one.
+4. <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes the move back, with the note and the link.
 
 NexMap estimates the length again. If you typed the length yourself, it stays, and you are told to check it.
 
