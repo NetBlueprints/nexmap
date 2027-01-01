@@ -629,6 +629,7 @@ fn check_connections(document: &Document, issues: &mut Vec<Issue>) {
         .filter(|end| !linked.contains(&end.device_id) && network(end))
         .map(|end| &end.device_id)
         .collect();
+    let mut undrawn: Vec<&Device> = Vec::new();
     // Parked devices are not on the diagram yet, and the diagram offers to add them.
     for device in document.devices.iter().filter(|d| !linked.contains(&d.id) && !is_parked(d)) {
         let name = display_name(device);
@@ -637,13 +638,23 @@ fn check_connections(document: &Document, issues: &mut Vec<Issue>) {
             continue;
         }
         if cabled.contains(&device.id) {
-            let message = format!(
-                "{name} is cabled in the rack but has no link on the diagram. Draw the link, or say that it is only in the rack."
-            );
-            issues.push(Issue::new(Code::CabledNotDrawn, message, [&device.id]));
+            undrawn.push(device);
         } else {
             issues.push(Issue::new(Code::DisconnectedDevice, format!("{name} has no links."), [&device.id]));
         }
+    }
+    // One press draws them all, so they are one finding.
+    if let [first, rest @ ..] = undrawn.as_slice() {
+        let name = display_name(first);
+        let (who, them) = match rest {
+            [] => (format!("{name} has a cable, but no link"), "it"),
+            [other] => (format!("{name} and {} have a cable, but no link", display_name(other)), "both"),
+            _ => (format!("{name} and {} more devices have a cable, but no link", rest.len()), "them all"),
+        };
+        let message = format!(
+            "{who} on the diagram. “Add rack gear to the diagram” draws {them}. Where no link belongs there, set Belongs to the rack."
+        );
+        issues.push(Issue::new(Code::CabledNotDrawn, message, undrawn.iter().map(|d| &d.id)));
     }
 }
 

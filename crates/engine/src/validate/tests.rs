@@ -319,11 +319,21 @@ fn unlinked_devices_are_told_apart() {
             (Code::DisconnectedDevice, "lonely has no links."),
             (
                 Code::CabledNotDrawn,
-                "tor is cabled in the rack but has no link on the diagram. Draw the link, or say that it is only in the rack."
+                "tor has a cable, but no link on the diagram. “Add rack gear to the diagram” draws it. Where no link belongs there, set Belongs to the rack."
             ),
         ]
     );
     assert_eq!(codes(&Design::switches(&["only"])), []);
+
+    // Many are one finding, as one press settles them.
+    let many = ["p1", "p2", "p3"]
+        .iter()
+        .fold(Design::switches(&["a", "b", "p1", "p2", "p3"]).link("a", "b"), |d, p| {
+            d.cable((p, "x"), ("a", "y"))
+        });
+    let all = find(&many, Code::CabledNotDrawn);
+    assert_eq!(names(&all.objects), ["p1", "p2", "p3"]);
+    assert!(all.message.starts_with("p1 and 2 more devices have a cable, but no link on the diagram."));
 }
 
 /// Id, type, lowest unit, units, face and depth.

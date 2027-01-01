@@ -686,7 +686,8 @@ fn what_is_made_of_parts_belongs_where_it_did_and_goes_on_the_diagram_as_it_is_c
     document.links.retain(|_| false);
     let missing = |d: &Document| {
         let issues = nexmap_engine::validate(d);
-        issues.iter().filter(|i| i.code == nexmap_engine::Code::CabledNotDrawn).count()
+        let own = issues.iter().filter(|i| i.code == nexmap_engine::Code::CabledNotDrawn);
+        own.map(|i| i.objects.len()).sum::<usize>()
     };
     assert_eq!(missing(&document), 4);
     document

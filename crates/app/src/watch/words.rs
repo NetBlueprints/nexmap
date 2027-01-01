@@ -94,6 +94,7 @@ pub fn to_do(document: &Document, issue: &Issue) -> String {
         }
         Code::DuplicateName => format!("Give each device called {} its own name", one()),
         Code::DisconnectedDevice => format!("Connect {}", one()),
+        Code::CabledNotDrawn if issue.objects.len() > 1 => to_do_all(issue.code, issue.objects.len()),
         Code::CabledNotDrawn => format!("Draw the link of {}", one()),
         Code::FoldersElsewhere => "Add the machine that folders are on".into(),
         Code::MissingPort => format!("Choose another port for {}", line()),

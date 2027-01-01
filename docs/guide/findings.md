@@ -130,7 +130,7 @@ NexMap does not let you make such a cable. One can come from an older file or an
 
 ### Cabled in the rack, not drawn
 
-*SW-1 is cabled in the rack but has no link on the diagram. Draw the link, or say that it is only in the rack.* Note. You say that under [Belongs](devices.md#network-rack-or-both). For all of them at once, see [Compare the diagram with the cabling](rack-checks.md#compare-the-diagram-with-the-cabling).
+*Phone 1 and 7 more devices have a cable, but no link on the diagram.* Note. **Add rack gear to the diagram** draws them all. If one is only meant to be in the rack, set that under [Belongs](devices.md#network-rack-or-both). To look at each, see [Compare the diagram with the cabling](rack-checks.md#compare-the-diagram-with-the-cabling).
 
 ## Places
 

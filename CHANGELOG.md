@@ -130,6 +130,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
 
 ### And more
 
+- **Devices that have a cable and no link on the diagram are one finding**, with what draws them all, and no longer one each.
 - **A safe copy leaves out a few passwords more** that NexMap did not see in notes before.
 - **A trunk is no longer said to have no VLANs** when one of its ports names them, as after you paste what a switch prints.
 - **The project you had open is there again after an update**, on the same page. This works from the next update on, as it is
