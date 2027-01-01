@@ -203,7 +203,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Give a VLAN another number**, and NexMap says what still uses the old one: "3 links and 2 ports still use 20". **Take
   them along** changes links, ports, Wi-Fi networks and subnets in one step. **Leave them** keeps them as they are. Until
   now they stayed behind without a word. Ranges keep the VLANs they had, however they are written, and a text that can't be
-  read for certain is left alone and named.
+  read for certain is left alone and named. The number of a port, a rack, a speed or a circuit beside it stays.
 - **A range of VLANs on a link may be written as people do**: "20-22", "20 - 22", "20 to 22".
 - **Gear you add to a design that is all planned is planned too**, and NexMap says so once. Until now it counted as in use,
   and Lifelines answered for that one thing alone. What you read from your devices stays in use, as it is there.
