@@ -49,6 +49,10 @@ pub(super) fn words(name: &str, beside: &[String], line: &Line) -> Vec<String> {
         if HEIGHT.captures(text).is_some_and(|c| c[1].parse() == Ok(line.span)) {
             take(&HEIGHT);
         }
+        // "10000 VA" and "10.0kVA" say the same as "10 kVA".
+        if fitting::kva(text).is_some_and(|own| fitting::kva(&line.label) == Some(own)) {
+            take(&fitting::VA);
+        }
         if line.rating.is_some() {
             [&*THREE_PHASE, &*AMPS, &*VOLTS].into_iter().for_each(&mut take);
         }

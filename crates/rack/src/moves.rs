@@ -117,10 +117,14 @@ pub(crate) fn gives_power(device: &Device, port: &Interface) -> Option<bool> {
         let is_standard = |w: &[&str]| w[0] == "802" && ["3af", "3at", "3bt"].contains(&w[1]);
         let at = at.or_else(|| words.windows(2).position(is_standard))?;
         let before = at.checked_sub(1).is_some_and(|at| ["no", "non", "without"].contains(&words[at]));
-        let mut after = words[at..].iter().skip_while(|w| ["poe", "power", "over", "ethernet"].contains(w));
+        const NAMES: [&str; 8] = ["poe", "power", "over", "ethernet", "802", "3af", "3at", "3bt"];
+        let mut after = words[at..].iter().skip_while(|w| NAMES.contains(w));
         let is_off = match (after.next(), after.next()) {
-            // "PoE+ / no LLDP" denies something else.
-            (Some(&"no"), next) => next.is_none_or(|w| ["poe", "power", "longer"].contains(w)),
+            // "PoE+ / no LLDP" and "PoE+, no 802.1X" deny something else, "PoE: no, 1 Gbps" does not.
+            (Some(&"no"), next) => next.is_none_or(|w| {
+                ["poe", "power", "longer"].contains(w)
+                    || *w != "802" && w.starts_with(|c: char| c.is_ascii_digit())
+            }),
             (Some(w), _) => ["off", "none", "disabled"].contains(w),
             _ => false,
         };

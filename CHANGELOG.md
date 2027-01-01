@@ -76,6 +76,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
   design says so. If it does not, you read that it is not known.
 - **A pasted list of gear is taken at its word**: "24-port PoE switch" is the one with PoE, and "UPS 5 kVA" the one of that
   size. Where the library has nothing that fits, you get the nearest, marked as a guess.
+  "3 kVA UPS" and "12 disk NAS" are one each.
 - **Phones, access points and cameras on a switch without PoE are named**: when you connect them, in Suggestions, in the
   install packet and in the documentation. Where your design does not say whether the switch gives power, you read that it is
   not known. What settles it is a press away: say that the switch gives PoE, say that they have a power supply of their own,
@@ -96,6 +97,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
   has the menu of the cable, and the way to its gear.
 - **The ends of a chosen cable are easier to take**, and a drag on the middle of a cable says where to take it.
 - **The power of a port is read as people write it**, also as 802.3af, at or bt, and "no LLDP" beside "PoE+" denies nothing.
+  "802.3at off" gives none.
 - **"12 bay NAS" in a pasted list is one NAS**, and the size of a UPS that was taken is no longer listed as not used.
 - **Labels and the amounts to order are no longer cut off** in the lists between the two panels. What matters less gives way.
 - **F2 renames the chosen device**, and labels the chosen cable.

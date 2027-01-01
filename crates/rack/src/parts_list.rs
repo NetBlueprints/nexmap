@@ -133,10 +133,17 @@ fn split_quantity(line: &str) -> (usize, &str) {
         }
     }
     if let Some(found) = BARE.captures(line) {
-        // "24 port switch" and "10 GbE switch" describe the item instead.
-        const UNITS: [&str; 11] = ["bay", "bays", "port", "ports", "u", "ru", "g", "gb", "gbe", "gige", "tb"];
+        // "24 port switch", "10 GbE switch" and "3 kVA UPS" describe the item instead.
+        const UNITS: [&str; 15] = [
+            "bay", "bays", "port", "ports", "u", "ru", "g", "gb", "gbe", "gige", "tb", "va", "kva", "w", "kw",
+        ];
+        // And so does "12 disk NAS", where "3 disk shelves" are three.
+        const PARTS: [&str; 7] = ["disk", "disks", "drive", "drives", "outlet", "outlets", "way"];
+        const WHOLE: [&str; 6] = ["nas", "san", "server", "nvr", "recorder", "pdu"];
         let word = found.get(2).map_or("", |m| m.as_str());
-        if !UNITS.iter().any(|u| u.eq_ignore_ascii_case(word)) {
+        let next = found.get(3).and_then(|m| m.as_str().split_whitespace().next()).unwrap_or_default();
+        let is = |all: &[&str], word: &str| all.iter().any(|w| w.eq_ignore_ascii_case(word));
+        if !is(&UNITS, word) && !(is(&PARTS, word) && is(&WHOLE, next)) {
             let start = found.get(2).map_or(0, |m| m.start());
             return (number(found.get(1)), &line[start..]);
         }
@@ -595,6 +602,8 @@ impl Read {
             model,
             span,
             label: match (model, found) {
+                // The height of the line is the one it gets.
+                (None, Some(g)) if !g.rail => g.label.replace(&format!("{}U", g.span), &format!("{span}U")),
                 (None, Some(g)) => g.label.to_owned(),
                 _ => words.trim_end_matches([',', ' ']).to_owned(),
             },
