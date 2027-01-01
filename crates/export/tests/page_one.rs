@@ -511,17 +511,20 @@ fn only_switches_with_an_unplaced_service_agree_everywhere() {
         Some("As far as is known, no single device takes more than one other with it.")
     );
     let stops = Stops::new(&facts, &[Key::Device("East".into())]).unwrap().words(&facts).1;
-    assert!(stops.contains("One service has no place, so nothing can be said about it."), "{stops}");
+    assert!(
+        stops.contains("Whether Files goes on is not known: nobody has said where Files runs."),
+        "{stops}"
+    );
     let design = Design::new(&doc);
     let ask = Ask::new(&design, &[Key::Device("East".into())]).unwrap();
     assert_eq!(
         ask.open_answer(&design),
-        Some((1, "One service has no place, so nothing can be said about it.".into()))
+        Some((1, "Whether Files goes on is not known: nobody has said where Files runs.".into()))
     );
 }
 
 #[test]
-fn a_design_with_a_server_keeps_an_open_service_when_only_a_switch_fails_and_is_calm_once_placed() {
+fn a_design_with_a_server_keeps_an_open_service_when_only_a_switch_fails_and_is_certain_once_placed() {
     let mut doc = Document::new("Office");
     let layer = doc.layers.at(0).unwrap().id.clone();
     for (id, kind) in
@@ -541,7 +544,7 @@ fn a_design_with_a_server_keeps_an_open_service_when_only_a_switch_fails_and_is_
     let ask = Ask::new(&design, &[Key::Device("East".into())]).unwrap();
     assert_eq!(
         ask.open_answer(&design),
-        Some((1, "One service has no place, so nothing can be said about it.".into()))
+        Some((1, "Whether Files goes on is not known: nobody has said where Files runs.".into()))
     );
     let all = outline(&doc, "2027-01-01").sections;
     let health = section(&all, "Health and risks").unwrap();
@@ -566,14 +569,12 @@ fn a_design_with_a_server_keeps_an_open_service_when_only_a_switch_fails_and_is_
     let summary = section(&all, "Summary").unwrap().paragraphs.join(" ");
     let health = section(&all, "Health and risks").unwrap();
     assert!(!summary.contains("not known") && !summary.contains("as far as is written down"), "{summary}");
-    assert_eq!(health.figures[0].0, "100 / 100");
-    assert_eq!(health.figures[1].0, "0");
+    // The UPS takes the server and the service on it along, and that is certain.
+    assert!(health.figures[0].0.ends_with("/ 100") && health.figures[0].0 != "100 / 100");
+    assert_ne!(health.figures[1].0, "0");
+    assert!(summary.contains("If Backup stops, 1 service stops with it."), "{summary}");
     assert!(!section(&all, "After a power cut").unwrap().intro.contains("Not in this order"));
-    let facts = Facts::read(&doc);
-    assert_eq!(
-        Tolls::new(&facts).alone_words().as_deref(),
-        Some("No single device takes more than one other with it.")
-    );
+    assert_eq!(Tolls::new(&Facts::read(&doc)).alone_words(), None);
 }
 
 #[test]
@@ -612,49 +613,33 @@ fn everything_planned_with_an_unplaced_service_and_ups_says_both_everywhere() {
     );
     assert_eq!(
         tolls.alone_words().as_deref(),
-        Some("As far as is known, no single device takes anything else with it.")
+        Some("As far as is known, no single device takes more than one other with it.")
     );
 }
 
 #[test]
-fn deleting_a_services_machine_opens_every_output() {
-    let mut doc = Document::new("Office");
+fn a_service_goes_with_its_only_machine_and_leaves_nothing_open() {
+    let mut doc = just_switches();
     let layer = doc.layers.at(0).unwrap().id.clone();
-    for (id, kind) in
-        [("East", DeviceType::Switch), ("West", DeviceType::Switch), ("SRV-01", DeviceType::Server)]
-    {
-        doc.devices.insert(Device {
-            id: id.into(),
-            name: id.into(),
-            ..Device::new(kind, 0., 0., layer.clone())
-        });
+    doc.devices.insert(Device {
+        id: "SRV-01".into(),
+        name: "SRV-01".into(),
+        ..Device::new(DeviceType::Server, 0., 0., layer.clone())
+    });
+    for id in ["East", "West"] {
+        doc.links.insert(Link::new(id.into(), "SRV-01".into(), layer.clone()));
     }
-    doc.links.insert(Link::new("East".into(), "West".into(), layer.clone()));
-    doc.links.insert(Link::new("East".into(), "SRV-01".into(), layer.clone()));
-    doc.links.insert(Link::new("West".into(), "SRV-01".into(), layer));
-    doc.services.insert(Service { runs_on: vec![Target::device("SRV-01".into())], ..Service::new("Files") });
-
-    let before = outline(&doc, "2027-01-01").sections;
-    assert_eq!(section(&before, "Health and risks").unwrap().figures[0].0, "100 / 100");
-    assert!(!section(&before, "Summary").unwrap().paragraphs.join(" ").contains("not known"));
+    doc.services.insert(Service { runs_on: vec![Target::device("SRV-01".into())], ..Service::new("Mail") });
+    let words = |doc: &Document| {
+        let all = outline(doc, "2027-01-01").sections;
+        section(&all, "Summary").unwrap().paragraphs.join(" ")
+    };
+    assert!(words(&doc).contains("Files") && !words(&doc).contains("Mail"), "{}", words(&doc));
 
     doc.remove_devices(&HashSet::from(["SRV-01".into()]));
-
-    let after = outline(&doc, "2027-01-01").sections;
-    let summary = section(&after, "Summary").unwrap().paragraphs.join(" ");
-    let health = section(&after, "Health and risks").unwrap();
-    assert!(summary.contains("Whether Files goes on when a device fails is not known"), "{summary}");
-    assert_eq!(health.figures[0].0, "Not known");
-    assert_eq!(health.figures[1].0, "None known");
-    assert!(section(&after, "After a power cut").unwrap().intro.contains("whether it stops: Files."));
-    let facts = Facts::read(&doc);
-    let tolls = Tolls::new(&facts);
-    assert_eq!(
-        tolls.alone_words().as_deref(),
-        Some("As far as is known, no single device takes more than one other with it.")
-    );
-    let stops = Stops::new(&facts, &[Key::Device("East".into())]).unwrap().words(&facts).1;
-    assert!(stops.contains("One service has no place, so nothing can be said about it."), "{stops}");
+    // Files never had a machine, so it is as open as before.
+    assert_eq!(doc.services.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Files"]);
+    assert!(words(&doc).contains("Files") && !words(&doc).contains("Mail"), "{}", words(&doc));
 }
 
 #[test]
