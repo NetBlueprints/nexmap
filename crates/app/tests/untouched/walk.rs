@@ -271,6 +271,9 @@ impl<'a> Walk<'a> {
         }
         println!("{:?} {at}: {here} fields of {} stops", self.what, seen.len());
         let rest = self.compare(cx);
+        if let Some(last) = self.bad.last() {
+            println!("so far {}, last: {last}", self.bad.len());
+        }
         if !rest.is_empty() {
             self.bad.push(format!("{at}, at the end: {:?}", rest.iter().map(short).collect::<Vec<_>>()));
             self.put_back(cx);
@@ -316,6 +319,11 @@ fn what() -> Do {
         Ok("empty") => Do::Empty,
         _ => Do::Look,
     }
+}
+
+/// Each so-and-so-many of the devices and links.
+fn step(all: usize) -> usize {
+    std::env::var("STEP").map_or(all, |s| s.parse().unwrap())
 }
 
 fn from() -> usize {
@@ -386,7 +394,8 @@ fn every_field_of_what_runs(cx: &mut TestAppContext) {
 fn every_field_of_the_diagram(cx: &mut TestAppContext) {
     let (bench, was, cx) = with_design(cx, design(from()), Side::Diagram);
     let mut walk = Walk::new(&bench, &was, what(), cx);
-    let some = was.devices.ids().step_by(4).chain(was.links.ids().step_by(3)).chain(was.objects.ids());
+    let some =
+        was.devices.ids().step_by(step(4)).chain(was.links.ids().step_by(step(3))).chain(was.objects.ids());
     let all: Vec<Vec<Id>> = std::iter::once(Vec::new())
         .chain(some.cloned().map(|id| vec![id]))
         .chain(std::iter::once(was.devices.ids().take(3).cloned().collect()))
@@ -410,7 +419,7 @@ fn every_field_of_the_racks(cx: &mut TestAppContext) {
     let racks = bench.shell.read_with(cx, |s, _| s.racks()).unwrap();
     let mut walk = Walk::new(&bench, &was, what(), cx);
     walk.round("as it opens", cx);
-    for id in ids(was.devices.iter().filter(|d| d.rack_id.is_some()).step_by(2).map(|d| d.id.clone())) {
+    for id in ids(was.devices.iter().filter(|d| d.rack_id.is_some()).step_by(step(2)).map(|d| d.id.clone())) {
         racks.update(cx, |r, cx| r.reveal(&id, cx));
         settle(cx);
         walk.session.update(cx, |s, cx| s.choose_only([id.clone()].into(), cx));
