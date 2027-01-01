@@ -584,6 +584,31 @@ fn all_of_a_room_stands_off_its_walls_with_room_for_every_name() {
     }
 }
 
+/// Words on paper are about 0.6 of those on a screen. With many things in a room that much is kept
+/// for every name, and the rows go on to the bottom.
+#[test]
+fn many_things_in_a_room_keep_their_names_apart_on_paper() {
+    let mut doc = office();
+    let (plan, room) = (Id::from("plan"), Id::from("meeting"));
+    for n in 0..10 {
+        let device = Device::new(DeviceType::EndUser, 0., 0., doc.layers.at(0).unwrap().id.clone());
+        let id = Id::from(format!("new-{n}"));
+        doc.devices.insert(Device { id, name: format!("PC {n}"), location_id: Some(room.clone()), ..device });
+    }
+    let bounds = doc.room_outlines.get("outline-meeting").unwrap().bounds().unwrap();
+    let body = placing::Body { side: bounds.height / 9., name: (bounds.width / 3.4, bounds.height / 11.) };
+    let filled = placing::put_all(&mut doc, &plan, &room, &|_| body).unwrap();
+    assert_eq!((filled.spots.len(), filled.left), (14, 0));
+    let all: Vec<Point> = filled.spots.iter().map(|id| doc.spots.get(id.as_str()).unwrap().at()).collect();
+    let (wide, high) = (body.name.0 * 0.6, body.side + body.name.1 * 0.6);
+    for (i, a) in all.iter().enumerate() {
+        let apart = |b: &Point| (a.x - b.x).abs() >= wide * 0.99 || (a.y - b.y).abs() >= high * 0.99;
+        assert!(all[..i].iter().all(apart), "{all:?}");
+    }
+    let lowest = all.iter().map(|p| p.y).fold(f64::MIN, f64::max);
+    assert!(lowest > bounds.y + bounds.height * 0.6, "{all:?} in {bounds:?}");
+}
+
 #[test]
 fn things_move_together_and_stop_at_the_edge() {
     let mut doc = office();

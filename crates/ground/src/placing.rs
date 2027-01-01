@@ -373,10 +373,9 @@ impl Body {
         }
     }
 
-    /// The same with less room across for its name, or with none for it, where there is not enough.
-    fn with(self, name: Option<f64>) -> Self {
-        let (wide, high) = self.name;
-        Self { name: name.map_or((0., 0.), |part| (wide * part, high)), ..self }
+    /// The same with so much of the room that its name takes, across and down.
+    fn with(self, (across, down): (f64, f64)) -> Self {
+        Self { name: (self.name.0 * across, self.name.1 * down), ..self }
     }
 
     /// How far it reaches to each side, up and down from where it stands.
@@ -443,20 +442,31 @@ pub fn put_all(
     // Where there is room enough, the top is left to the name of the room.
     let largest = sized.iter().map(|(_, body)| body.side).fold(0., f64::max);
     let line = sized.iter().map(|(_, body)| body.name.1).fold(0., f64::max);
-    let top = (largest * 0.9).max(line * 1.8);
-    // As much air as there is room for. The last try is no grid any more: a quarter of a thing
-    // at a time, which finds the gaps between what is there.
-    let airs = [2., 1., 0.6, 0.3, 0.1, 0., -0.75];
-    // Under the name of the room, with their own names, and off the walls, if that can be. With half
-    // the room across, names beside each other can still go under one thing and over the next.
-    let ways =
-        [(top, Some(1.), 0.3), (top, Some(0.5), 0.3), (0., Some(0.5), 0.3), (0., None, 0.3), (0., None, 0.)];
-    'found: for (top, name, off_wall) in ways {
+    let top = |down: f64| (largest * 0.9).max(line * 1.8 * down);
+    // As much air as there is room for, and first of all across, where names run into each other. So
+    // there are no more beside each other than it takes.
+    let airs = [2., 1., 0.6, 0.3, 0.1, 0.];
+    let grid = airs.iter().flat_map(|across| airs.iter().map(move |down| (*across, *down)));
+    let grid: Vec<(f64, f64)> = grid.collect();
+    // No grid any more: a quarter of a thing at a time, which finds the gaps between what is there.
+    let gaps = [&grid[..], &[(-0.75, -0.75)]].concat();
+    // Under the name of the room, with their own names, and off the walls, if that can be. On paper
+    // words are smaller than on a screen. With less room across, those beside each other can still go
+    // under one thing and over the next.
+    let (small, tight) = ((0.6, 0.6), (0.45, 0.6));
+    let ways = [
+        (top(1.), (1., 1.), 0.3, &grid),
+        (top(0.6), small, 0.2, &grid),
+        (top(0.6), tight, 0.2, &grid),
+        (0., tight, 0.2, &grid),
+        (0., (0., 0.), 0.3, &gaps),
+        (0., (0., 0.), 0., &gaps),
+    ];
+    'found: for (top, name, off_wall, airs) in ways {
         let things: Vec<Body> = sized.iter().map(|(_, body)| body.with(name)).collect();
         let taken: Vec<Rect> = there.iter().map(|(at, body)| body.with(name).at(*at)).collect();
-        // Without a grid names would lie anywhere.
-        for air in airs.into_iter().filter(|air| *air >= 0. || name.is_none()) {
-            let tried = rows(&outlines, taken.clone(), &things, Gaps { top, air, off_wall });
+        for air in airs {
+            let tried = rows(&outlines, taken.clone(), &things, Gaps { top, air: *air, off_wall });
             let count = tried.iter().flatten().count();
             if most.is_none_or(|m| count > m) {
                 (best, most) = (tried, Some(count));
@@ -490,7 +500,8 @@ const MOST_PLACES: f64 = 40_000.;
 #[derive(Clone, Copy)]
 struct Gaps {
     top: f64,
-    air: f64,
+    /// Across and down.
+    air: (f64, f64),
     off_wall: f64,
 }
 
@@ -525,8 +536,8 @@ fn rows(
             if waiting.peek().is_none() || wide > across || high > along {
                 continue;
             }
-            let step = |long: f64| if air < 0. { side * (1. + air) } else { long + side * air };
-            let mut step = (step(wide), step(high));
+            let step = |long: f64, air: f64| if air < 0. { side * (1. + air) } else { long + side * air };
+            let mut step = (step(wide, air.0), step(high, air.1));
             let many = (across / step.0) * (along / step.1);
             if many > MOST_PLACES {
                 let more = (many / MOST_PLACES).sqrt();
