@@ -844,6 +844,10 @@ impl Design {
             NoPower::NoStrip(feed) => {
                 format!(", because no power strip in {their} rack is on feed {feed}")
             }
+            NoPower::NoPoe(switch) => {
+                let name = self.net.nodes[*switch].name.trim();
+                format!(", because {name} gives {them} none over the cable (PoE)")
+            }
             NoPower::Absent(strips) => {
                 let name = |n: &usize| self.net.nodes[*n].name.trim();
                 let is_planned = |n: &usize| self.net.status[*n] == Status::Planned;

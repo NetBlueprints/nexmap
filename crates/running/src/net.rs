@@ -22,6 +22,8 @@ mod reach;
 mod read;
 mod solve;
 
+pub(crate) use read::in_outlets;
+
 pub(crate) use reach::Fallen;
 pub use reach::Granted;
 use solve::Calm;
@@ -195,6 +197,8 @@ pub(crate) enum NoPower {
     Full(Option<Feed>),
     /// No strip that is in use gives this feed.
     NoStrip(Feed),
+    /// It lives on the power of its network cable, and this, where that goes, gives none.
+    NoPoe(usize),
 }
 
 impl Planned {

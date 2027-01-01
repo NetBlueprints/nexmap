@@ -1656,9 +1656,17 @@ impl Plan {
                 .filter_map(|l| net.nodes.get(l.from)?.device.as_ref())
                 .map(|d| name_of(Some(d)))
                 .collect();
+            // As in the racks: where nothing says that the switch gives power, it is not known.
+            let is_open = !over.is_empty()
+                && nexmap_rack::poe::unfed(document)
+                    .iter()
+                    .any(|own| own.device == *id && own.why == nexmap_rack::poe::Why::NotKnown);
+            let is_dark = self.design.is_dark(thing);
             let value: SharedString = match (cords.first(), over.is_empty()) {
                 (Some(only), _) => only.clone(),
+                (None, false) if is_open => format!("{}, if it gives PoE", over.join(", ")).into(),
                 (None, false) => over.join(", ").into(),
+                (None, true) if is_dark => "Nothing that gives power".into(),
                 (None, true) => "Its own battery".into(),
             };
             // Which outlet is asked in the same place, once it is known of what.

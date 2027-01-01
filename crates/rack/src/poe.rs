@@ -45,11 +45,10 @@ fn watts_of(kind: &str) -> Option<f64> {
     }
 }
 
-/// Everything that is cabled to a switch and may get no power from it. A thing with a cord of its own,
-/// or with one line that feeds it, is fine.
-pub fn unfed(document: &Document) -> Vec<Unfed> {
-    let mut best: BTreeMap<usize, (bool, Unfed)> = BTreeMap::new();
-    let index = |id: &Id| document.devices.iter().position(|d| d.id == *id);
+/// Each line from something that lives on the power of its cable to what could give it, and what
+/// speaks against that.
+fn lines(document: &Document) -> Vec<(Option<Why>, Unfed)> {
+    let mut out = Vec::new();
     let has_cord =
         |device: &Device| device.rack_id.is_some() || document.plugs.iter().any(|p| p.device_id == device.id);
     let is_fed_by_link =
@@ -89,20 +88,42 @@ pub fn unfed(document: &Document) -> Vec<Unfed> {
                 Some(false) => Some(Why::None),
                 None => Some(Why::NotKnown),
             };
-            let Some(at) = index(&device.id) else { continue };
             let found = Unfed {
                 device: device.id.clone(),
                 on: giver.id.clone(),
                 cables: run.cables.clone(),
                 why: why.unwrap_or(Why::None),
             };
-            let entry = best.entry(at).or_insert_with(|| (why.is_none(), found.clone()));
-            // One line that feeds it is enough, and what is not known may be one.
-            if why.is_none() {
-                entry.0 = true;
-            } else if !entry.0 && found.why > entry.1.why {
-                entry.1 = found;
-            }
+            out.push((why, found));
+        }
+    }
+    out
+}
+
+/// What is cabled to something that gives it no power, each with that.
+pub fn refused(document: &Document) -> HashSet<(Id, Id)> {
+    let lines = lines(document);
+    let pair = |own: &Unfed| (own.device.clone(), own.on.clone());
+    let of = |is: fn(Option<Why>) -> bool| -> HashSet<(Id, Id)> {
+        lines.iter().filter(|(why, _)| is(*why)).map(|(_, own)| pair(own)).collect()
+    };
+    let may = of(|why| why != Some(Why::None));
+    of(|why| why == Some(Why::None)).difference(&may).cloned().collect()
+}
+
+/// Everything that is cabled to a switch and may get no power from it. A thing with a cord of its own,
+/// or with one line that feeds it, is fine.
+pub fn unfed(document: &Document) -> Vec<Unfed> {
+    let mut best: BTreeMap<usize, (bool, Unfed)> = BTreeMap::new();
+    let index = |id: &Id| document.devices.iter().position(|d| d.id == *id);
+    for (why, found) in lines(document) {
+        let Some(at) = index(&found.device) else { continue };
+        let entry = best.entry(at).or_insert_with(|| (why.is_none(), found.clone()));
+        // One line that feeds it is enough, and what is not known may be one.
+        if why.is_none() {
+            entry.0 = true;
+        } else if !entry.0 && found.why > entry.1.why {
+            entry.1 = found;
         }
     }
     best.into_values().filter(|(is_fed, _)| !is_fed).map(|(_, own)| own).collect()
@@ -323,6 +344,20 @@ mod tests {
         let labels: Vec<String> =
             about.fix.iter().chain(&about.ways).map(crate::suggestions::Fix::label).collect();
         assert_eq!(labels, ["They have their own power supply"]);
+    }
+
+    /// A switch with PoE in its name and only some ports that give it: the plain ones give none.
+    #[test]
+    fn the_plain_ports_of_a_poe_model_give_none() {
+        let mut d = office(&["RJ45 PoE", "RJ45"]);
+        d.devices.update("sw", |s| s.model = Some("CX 24G PoE".into()));
+        assert_eq!(unfed(&d).len(), 2);
+        assert_eq!(refused(&d).len(), 2);
+        // With nothing but the name to go by, it is the name that counts.
+        let mut d = office(&["RJ45"]);
+        d.devices.update("sw", |s| s.model = Some("CX 24G PoE".into()));
+        assert!(unfed(&d).is_empty() && refused(&d).is_empty());
+        assert!(refused(&office(&[""])).is_empty(), "what is not known is not refused");
     }
 
     #[test]

@@ -30,6 +30,10 @@ Move cables without surprises, order what is missing, and bring in the list of s
   cannot be read is named, in each column, and "Everything in it was read" stands only where it is so.
 - **What to start first after a power cut is one press away**, from Lifelines and the command palette: the whole order, before
   the rest of the answer.
+- **A phone, an access point or a camera on a port without PoE has no power in Lifelines either**, and it says why. Until now
+  it stood there as plugged into the switch. Where nothing says whether the switch gives PoE, it says "if it gives PoE".
+- **Wall sockets** under **Plugged into** works for what has its power from a switch. Until now nothing happened.
+- **Which outlet?** offers only outlets that are free: those with a cord of the racks in them are left out.
 - **"Not said who uses this"** stands where nobody has written down who uses a service. Until now it said that nobody
   notices, with a green dot beside everybody who only looks after something. Who looks after what stops is now named as that.
   The client document says "Not said" there too, also in a design without any people, and not 0.
