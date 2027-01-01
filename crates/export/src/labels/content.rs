@@ -230,12 +230,15 @@ fn cables(index: &Index, scope: &LabelScope, f: Fields, near_only: bool) -> Vec<
         runs.push(if b && !a { (c, &c.b_end, &c.a_end) } else { (c, &c.a_end, &c.b_end) });
     }
     runs.sort_by_key(|(_, near, _)| (index.rank.get(&near.device_id).copied(), index.port(near).0));
+    // A sticker goes on a cable that somebody has in their hand. Where all have the colours that NexMap
+    // gives them, nobody has said how those look.
+    let is_coloured =
+        index.document.rack_cables.iter().any(|c| !nexmap_rack::joining::has_usual_colour(index.document, c));
     let mut out = Vec::new();
     for (c, near, far) in runs {
         let hue = colour::or(Some(&c.color), [0x6b, 0x72, 0x80]);
         let mut facts = Vec::new();
-        // A sticker goes on a cable that somebody has in their hand, which may look otherwise.
-        if f.colour && !nexmap_rack::joining::has_usual_colour(index.document, c) {
+        if f.colour && is_coloured {
             facts.push(colour::name(hue).to_owned());
         }
         let known = nexmap_rack::joining::facts(index.document, c).filter(|_| f.kind);
@@ -429,11 +432,25 @@ mod tests {
         let own: Vec<Vec<String>> = all.iter().map(text).filter(|t| t[0] == "X-1").collect();
         assert_eq!(
             own[0],
-            ["X-1", "B-SW  Gi0/1", "To SW01  Gi1/0/2", "Cat 6  3.05 m", "Rack B  U5", "To Rack A  U10-U11"]
+            [
+                "X-1",
+                "B-SW  Gi0/1",
+                "To SW01  Gi1/0/2",
+                "Blue  Cat 6  3.05 m",
+                "Rack B  U5",
+                "To Rack A  U10-U11"
+            ]
         );
         assert_eq!(
             own[1],
-            ["X-1", "SW01  Gi1/0/2", "To B-SW  Gi0/1", "Cat 6  3.05 m", "Rack A  U10-U11", "To Rack B  U5"]
+            [
+                "X-1",
+                "SW01  Gi1/0/2",
+                "To B-SW  Gi0/1",
+                "Blue  Cat 6  3.05 m",
+                "Rack A  U10-U11",
+                "To Rack B  U5"
+            ]
         );
     }
 
@@ -446,9 +463,11 @@ mod tests {
             let own = all.iter().map(text).find(|t| t[0] == "X-1").unwrap();
             own[3].clone()
         };
-        assert_eq!(facts(&d), "Cat 6  3.05 m", "the usual colour of its kind");
-        d.rack_cables.update("c1", |c| (c.estimated_ft, c.color) = (c.length_ft, "#dc2626".into()));
-        assert_eq!(facts(&d), "Red  Cat 6  about 3.05 m, estimated");
+        assert_eq!(facts(&d), "Blue  Cat 6  3.05 m", "others have a colour of their own, so this is meant");
+        for id in ["c1", "c2", "c3"] {
+            d.rack_cables.update(id, |c| (c.estimated_ft, c.color) = (c.length_ft, "#2563eb".into()));
+        }
+        assert_eq!(facts(&d), "Cat 6  about 3.05 m, estimated");
     }
 
     #[test]
