@@ -304,7 +304,6 @@ fn what_is_left_to_order_is_what_came() {
 }
 
 #[test]
-#[ignore = "\"1,000\" is taken as 1: read_amount in buying.rs"]
 fn a_thousand_typed_with_a_comma_is_a_thousand_or_nothing() {
     let mut d = random(&mut Dice::new(7));
     let line = |d: &Document| buying(d, Scope::All, &There::Nothing, M).lines.remove(0);

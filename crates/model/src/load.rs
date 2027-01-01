@@ -827,17 +827,19 @@ const PLUG: &[(&str, Rule)] = &[
     ("supplyId", Reference),
     ("name", Text),
 ];
+/// More pieces or feet than anybody buys of one thing.
+const MOST_BOUGHT: f64 = 10_000_000.;
 const PURCHASE: &[(&str, Rule)] = &[
     ("kind", Text),
     ("vendor", Text),
     ("model", Text),
     ("lengthFt", ANY),
     ("color", Text),
-    ("have", Number(0., f64::MAX)),
-    ("spare", Number(0., f64::MAX)),
+    ("have", Number(0., MOST_BOUGHT)),
+    ("spare", Number(0., MOST_BOUGHT)),
     ("note", Text),
     ("own", Flag),
-    ("quantity", Number(0., f64::MAX)),
+    ("quantity", Number(0., MOST_BOUGHT)),
     ("name", Text),
 ];
 const FLOOR_PLAN: &[(&str, Rule)] = &[

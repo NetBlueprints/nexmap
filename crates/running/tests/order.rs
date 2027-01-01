@@ -219,3 +219,33 @@ fn a_large_circle_has_an_order_too() {
     assert_eq!(names[1], format!("s{}", 2 * count - 1), "the end of the chain comes first");
     assert_eq!(names[count], format!("s{count}"), "and the circle after all of it");
 }
+
+#[test]
+fn the_typed_list_leaves_open_names_and_wishes() {
+    let mut d = Document::new("Shop");
+    let layer = d.layers.at(0).unwrap().id.clone();
+    let own = Device::new(DeviceType::Server, 0., 0., layer);
+    d.devices.insert(Device { id: "srv".into(), name: "srv".into(), ..own });
+    let on = || vec![Target::device("srv".into())];
+    d.services.insert(Service { id: "db".into(), runs_on: on(), ..Service::new("database") });
+    let open = Need { named: Some("the old box".into()), ..Need::new([]) };
+    d.services.insert(Service {
+        id: "wiki".into(),
+        runs_on_named: Some("vm-7".into()),
+        needs: vec![open, Need::new([Target::service("db".into())])],
+        priority: Some("gold".into()),
+        start_order: Some(StartOrder::Soon),
+        ..Service::new("wiki")
+    });
+    let list = nexmap_running::typed::write(&d);
+    for text in
+        [list.clone(), format!("{list}\nwiki > mail\n"), "wiki > database\n".into(), "srv: wiki\n".into()]
+    {
+        let mut after = d.clone();
+        nexmap_running::typed::enter(&mut after, &text);
+        let (was, is) = (d.services.get("wiki").unwrap(), after.services.get("wiki").unwrap());
+        assert!(is.needs.contains(&was.needs[0]), "{text}\n{is:?}");
+        assert_eq!((&is.priority, &is.start_order), (&was.priority, &was.start_order), "{text}");
+        assert!(is.runs_on_named == was.runs_on_named || !is.runs_on.is_empty(), "{text}\n{is:?}");
+    }
+}
