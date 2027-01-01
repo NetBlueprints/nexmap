@@ -290,6 +290,40 @@ fn an_outside_change_is_never_overwritten_unasked() {
     assert_eq!(fs::read(project.path()).unwrap(), b"my shopping list");
 }
 
+/// An update leaves windows of the old version open, and they know nothing of what the new one adds.
+#[test]
+fn a_window_of_an_older_version_never_overwrites_what_a_newer_one_saved() {
+    let place = Place::new();
+    let mut library = place.open();
+    let Opened { mut project, mut document, .. } = create(&mut library, "Office");
+    document.project.name = "Mine".into();
+    let newer = |least: u32| {
+        let mut file: serde_json::Value = serde_json::from_slice(&fs::read(project.path()).unwrap()).unwrap();
+        file["schemaVersion"] = (nexmap_model::SCHEMA_VERSION + 1).into();
+        file["minReader"] = least.into();
+        file["project"]["name"] = "Theirs".into();
+        file["project"]["laterOn"] = "only the new one knows".into();
+        file.to_string().into_bytes()
+    };
+    // One that the old version cannot read stays, whatever is asked for.
+    let (closed, open) = (newer(nexmap_model::SCHEMA_VERSION + 1), newer(1));
+    fs::write(project.path(), &closed).unwrap();
+    for asked in [OnConflict::Stop, OnConflict::Replace] {
+        let refused = library.save(&mut project, &document, asked);
+        assert!(matches!(refused, Err(Error::Conflict { .. })), "{refused:?}");
+        assert_eq!(fs::read(project.path()).unwrap(), closed);
+    }
+    // One that it can read is replaced only if somebody says so, and is kept with all that is in it.
+    fs::write(project.path(), &open).unwrap();
+    assert!(matches!(library.save(&mut project, &document, OnConflict::Stop), Err(Error::Conflict { .. })));
+    assert_eq!(fs::read(project.path()).unwrap(), open);
+    let _ = library.save(&mut project, &document, OnConflict::Replace).unwrap();
+    let kept = &library.versions(project.id()).unwrap()[0];
+    assert_eq!(kept.reason, VersionReason::BeforeOverwrite);
+    let theirs = library.load_version(project.id(), &kept.id).unwrap();
+    assert!(nexmap_model::to_json(&theirs).unwrap().contains("only the new one knows"));
+}
+
 #[test]
 fn a_deleted_file_is_not_quietly_made_again() {
     let place = Place::new();

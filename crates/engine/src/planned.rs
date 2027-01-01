@@ -19,6 +19,16 @@ pub fn is_all_planned(document: &Document) -> bool {
     }) && is_any
 }
 
+/// Whether something that was there is now the first in use, while the rest is still planned. What
+/// is known then is no longer about the finished job.
+pub fn is_first_in_use(before: &Document, after: &Document) -> bool {
+    let used = |d: &Device| !matches!(d.status, Some(Lifecycle::Planned | Lifecycle::Decommissioned));
+    let was_there = |d: &Device| before.devices.contains(d.id.as_str());
+    after.devices.iter().any(|d| counts(d) && used(d) && was_there(d))
+        && after.devices.iter().any(|d| counts(d) && d.status == Some(Lifecycle::Planned))
+        && is_all_planned(before)
+}
+
 /// What is added to such a design is planned too, unless it says otherwise. As the only one in use
 /// it would make every answer about the rest another one. Returns how many that were.
 pub fn stay_planned(before: &Document, after: &mut Document) -> usize {
@@ -60,11 +70,18 @@ mod tests {
         let site =
             with(&with(&empty, "sw", DeviceType::Switch, planned.clone()), "isp", DeviceType::Isp, None);
         let mut next = with(&site, "ap", DeviceType::AccessPoint, None);
-        assert_eq!((stay_planned(&site, &mut next), status(&next, "ap")), (1, planned));
+        assert_eq!((stay_planned(&site, &mut next), status(&next, "ap")), (1, planned.clone()));
         // What says what it is stays so, and so does all that was there.
         let mut next = with(&site, "ap", DeviceType::AccessPoint, Some(Lifecycle::Active));
         assert_eq!((stay_planned(&site, &mut next), status(&next, "ap")), (0, Some(Lifecycle::Active)));
         assert_eq!(status(&next, "isp"), None);
+
+        let used = with(&site, "sw", DeviceType::Switch, Some(Lifecycle::Active));
+        assert!(!is_first_in_use(&site, &used), "nothing else is planned");
+        let larger = with(&site, "ap", DeviceType::AccessPoint, planned.clone());
+        let used = with(&larger, "sw", DeviceType::Switch, Some(Lifecycle::Active));
+        assert!(is_first_in_use(&larger, &used) && !is_first_in_use(&used, &used));
+        assert!(!is_first_in_use(&site, &with(&site, "ap", DeviceType::AccessPoint, None)), "it is new");
 
         let mixed = with(&site, "pc", DeviceType::EndUser, None);
         let mut next = with(&mixed, "ap", DeviceType::AccessPoint, None);

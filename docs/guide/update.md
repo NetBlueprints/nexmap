@@ -18,7 +18,7 @@ When there is a new version, a few words appear in the title bar. Click them.
 
 1. Read what is new.
 2. Choose **Download**. You can go on working. **Stop** keeps what there is, for next time.
-3. Choose **Install and reopen**. NexMap keeps all your work first. Then it closes, and opens again as the new version.
+3. Choose **Install and reopen**. NexMap keeps all your work first. Then it closes, and opens again as the new version, with the project you had open. A protected one asks for its password.
 
 NexMap checks every download against a signature before it uses it. If something is wrong with the file, nothing is installed.
 
@@ -39,6 +39,10 @@ What gets your permission can do one thing only: put a newer version in place th
 - **Another program is installing software.** NexMap waits for it. After a minute it says so, and you can try again when the other one is done. On Fedora it goes on waiting, and installs then.
 - **You updated NexMap in another way while it was open.** Choose **Install and reopen**, and it opens the version that is there now. An older version never takes the place of a newer one.
 - **You typed the command yourself.** Close NexMap and open it again to have the new version.
+
+### If another NexMap window is still open
+
+Only the one in which you chose **Install and reopen** closes. Any other goes on as the old version and says so when you come back to it. Save your work there, close it and open NexMap again. Until then it writes over nothing that the new version has saved: it says that the file has changed, and you choose.
 
 ### From the Microsoft Store
 

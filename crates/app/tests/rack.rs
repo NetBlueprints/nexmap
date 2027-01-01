@@ -1710,6 +1710,16 @@ fn gear_added_to_a_planned_design_is_planned_and_that_is_said_once(cx: &mut Test
             assert_eq!(s.aside().as_deref(), said);
         });
     }
+    // The first one in use changes what Lifelines answers for, which is said once as well.
+    for is_said in [true, false] {
+        session.update(cx, |s, cx| {
+            s.edit("Status", cx, |d| {
+                d.devices.update(all[0].as_str(), |d| d.status = Some(nexmap_model::Lifecycle::Active));
+            });
+            assert_eq!(s.aside().is_some_and(|said| said.contains("first device in use")), is_said);
+            s.undo(cx);
+        });
+    }
 }
 
 #[gpui_kit::test]

@@ -26,6 +26,7 @@ use nexmap_update::{
     install::{Outcome, Restart},
     starts,
 };
+pub(crate) use notice::to_reopen;
 use serde_json::{Value, json};
 #[cfg(feature = "frames")]
 pub use shots::shots;
@@ -390,13 +391,38 @@ impl Updates {
         cx.notify();
     }
 
+    /// Whether a newer version has run since this one was opened, which is then the old one. Each is
+    /// told of once.
+    pub(crate) fn outrun(&self, cx: &mut Context<Self>) -> Task<Option<Version>> {
+        let Some(store) = Store::global(cx).filter(|_| self.begun) else { return Task::ready(None) };
+        let kept = store.read(cx).read(cx, |library| library.setting(KEPT));
+        cx.spawn(async move |this, cx| {
+            let kept = kept.await.ok().flatten()?;
+            let ran = Version::parse(kept["ran"].as_str()?).ok()?;
+            this.update(cx, |this, _| {
+                let is_new = ran > this.version && this.ran.as_ref().is_none_or(|known| ran > *known);
+                is_new.then(|| this.ran.insert(ran).clone())
+            })
+            .ok()?
+        })
+    }
+
     fn keep(&self, cx: &mut Context<Self>) {
         let Some(store) = Store::global(cx).filter(|_| self.begun) else { return };
         let known = self.known.as_ref().map(Version::to_string);
         let bad = self.bad.as_ref().map(Version::to_string);
-        let ran = self.ran.as_ref().unwrap_or(&self.version).max(&self.version).to_string();
-        let value = json!({ "ran": ran, "looked": self.looked, "known": known, "bad": bad });
-        store.read(cx).read(cx, move |library| library.set_setting(KEPT, &value)).detach();
+        let (version, looked) = (self.version.clone(), self.looked);
+        store
+            .read(cx)
+            .read(cx, move |library| {
+                // A newer one may be open beside this one.
+                let kept = library.setting(KEPT)?.unwrap_or_default();
+                let ran = kept["ran"].as_str().and_then(|text| Version::parse(text).ok());
+                let ran = ran.map_or(version.clone(), |ran| ran.max(version)).to_string();
+                let value = json!({ "ran": ran, "looked": looked, "known": known, "bad": bad });
+                library.set_setting(KEPT, &value)
+            })
+            .detach();
     }
 
     /// This version works, so the one before it can go.

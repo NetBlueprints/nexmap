@@ -241,7 +241,7 @@ impl Shell {
                 Some(_) => origin::not_told(library, &report).unwrap_or_default(),
                 None => Vec::new(),
             };
-            Ok((stored, left_out, made, kept))
+            Ok((stored, left_out, made, kept, updates::to_reopen(library)))
         });
         cx.observe_window_appearance(window, |_, _, cx| settings::system_changed(cx)).detach();
         cx.observe_window_activation(window, |this, window, cx| {
@@ -249,13 +249,14 @@ impl Shell {
                 this.look_again(cx);
                 settings::system_revisited(cx);
                 settings::revisited(cx);
+                this.tell_outrun(window, cx);
             }
         })
         .detach();
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
             let _ = this.update_in(cx, |this, window, cx| match found {
-                Ok((stored, left_out, made, [logo, exports])) if stored.1.is_some() => {
+                Ok((stored, left_out, made, [logo, exports], open)) if stored.1.is_some() => {
                     this.ready = true;
                     start::adopt(made.as_ref(), cx);
                     logo::adopt(logo.as_ref(), cx);
@@ -267,6 +268,10 @@ impl Shell {
                     }
                     if let Some((title, words)) = origin::left_out(&left_out) {
                         notes::tell_until_read(Notification::info(words).title(title), window, cx);
+                    }
+                    // Somebody who opened a file wants that one.
+                    if let Some(id) = open.filter(|_| this.waiting.is_empty()) {
+                        this.open_project(id, Then::Show, window, cx);
                     }
                     updates::opened(true, cx);
                     if let Some(store) = Store::global(cx).filter(|store| store.read(cx).rebuilt) {

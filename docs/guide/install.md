@@ -68,7 +68,7 @@ The app is then in your menu, `.nexmap` files open with it, and `nexmap` works i
 
 ## AppImage
 
-An AppImage is one file that needs no installing. Keep it in a folder you may change, so that NexMap can replace it with a newer one.
+An AppImage is one file that needs no installing. Keep it in a folder you may change, so that NexMap can replace it with a newer one. An updated file keeps its old name, so the number in the name may no longer be the version: **Help**, **About** has that.
 
 ```sh
 chmod +x nexmap-0.9.0-linux-x86_64.AppImage

@@ -4,19 +4,25 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _,
         button::{Button, ButtonVariants as _},
+        notification::Notification,
     },
     prelude::FluentBuilder as _,
     *,
 };
 use nexmap_art::Icon;
+use nexmap_library::Library;
+use nexmap_model::Id;
 use nexmap_update::DOWNLOADS;
+use serde_json::{Value, json};
 
 use super::{Notice, UpdatesEvent, UpdatesView, WhatsNew, WhatsNewEvent, existing, of};
 use crate::{
     help::HelpPage,
+    home::clock::Clock,
     home::pieces::{KitScale, dot, framed, icon_button, quiet},
     keys::CheckForUpdates,
     motion::{self, Beat, MotionExt as _},
+    notes,
     project::Project,
     report::{Facts, Report},
     shell::{Shell, warn},
@@ -24,6 +30,21 @@ use crate::{
     theme::{SANS, Signal},
     ui::Tone,
 };
+
+/// What to open at the next start, and since when.
+const REOPEN: &str = "reopen";
+/// An installer that took longer than this was given up, and nobody expects the project any more.
+const EXPECTED: i64 = 60 * 60 * 1000;
+
+struct Outrun;
+
+/// The project that was open when a new version was installed a moment ago. It is asked for once.
+pub(crate) fn to_reopen(library: &mut Library) -> Option<Id> {
+    let kept = library.setting(REOPEN).ok()??;
+    library.set_setting(REOPEN, &Value::Null).ok()?;
+    let since = Clock::read().now - kept["at"].as_i64()?;
+    (0..EXPECTED).contains(&since).then(|| kept["project"].as_str().map(Id::from))?
+}
 
 impl Shell {
     /// Shows where things stand with new versions, and looks for one.
@@ -47,7 +68,9 @@ impl Shell {
     pub(crate) fn tell_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let updates = of(cx);
         let news = matches!(updates.read(cx).notice(), Some(Notice::News));
-        if !news || !self.is_home() || self.is_covered() || self.is_busy(window, cx) {
+        // What is being opened would cover it.
+        if !news || self.opening.is_some() || !self.is_home() || self.is_covered() || self.is_busy(window, cx)
+        {
             return;
         }
         let view = cx.new(WhatsNew::new);
@@ -109,8 +132,35 @@ impl Shell {
             };
             if done.await {
                 // Anything changed in the meantime is kept by this in the usual way.
-                let _ = this.update_in(cx, |this, window, cx| this.close(window, cx));
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.have_reopened(cx);
+                    this.close(window, cx);
+                });
             }
+        })
+        .detach();
+    }
+
+    /// The next NexMap to start opens the project that is on screen now.
+    fn have_reopened(&self, cx: &App) {
+        let (Some(store), Some(project)) = (Store::global(cx), self.project()) else { return };
+        let value = json!({ "project": project.read(cx).id(), "at": Clock::read().now });
+        store.read(cx).read(cx, move |library| library.set_setting(REOPEN, &value)).detach();
+    }
+
+    /// Says that a newer NexMap has run since this one was opened. It goes on working, and what the
+    /// newer one saved is never written over, but it stays the old one until it is closed.
+    pub(crate) fn tell_outrun(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(updates) = existing(cx) else { return };
+        let newer = updates.update(cx, |updates, cx| updates.outrun(cx));
+        cx.spawn_in(window, async move |_, cx| {
+            let Some(newer) = newer.await else { return };
+            let _ = cx.update(|window, cx| {
+                let version = updates.read(cx).version();
+                let words = format!("NexMap {newer} has been opened on this computer since. Save your work, close this window and open NexMap again.");
+                let note = Notification::warning(words).title(format!("This window is still NexMap {version}"));
+                notes::tell_until_read(note.id::<Outrun>(), window, cx);
+            });
         })
         .detach();
     }

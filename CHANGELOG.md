@@ -92,6 +92,13 @@ Move cables without surprises, order what is missing, and bring in the list of s
 
 ### And more
 
+- **The project you had open is there again after an update**, on the same page. This works from the next update on, as it is
+  the version you update from that has to remember it.
+- **A NexMap window that was left open during an update says that it is the old version**, and that it is best closed. This
+  too begins with the next update. Such a window, also one of 0.8.0, never writes over what a newer one has saved unless you
+  say so, and then the other design is kept in the history.
+- **NexMap tells you when the first device of a new site is in use**, as Lifelines then answers for that, and no longer for
+  the finished job.
 - **Give a VLAN another number**, and NexMap says what still uses the old one: "3 links and 2 ports still use 20". **Take
   them along** changes links, ports, Wi-Fi networks and subnets in one step. **Leave them** keeps them as they are. Until
   now they stayed behind without a word.

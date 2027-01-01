@@ -16,14 +16,16 @@ use std::{
 };
 
 use gpui_kit::{
-    AppContext as _, Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, component::Root,
-    px, size, test::TestWindowExt as _,
+    AppContext as _, Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext,
+    component::{Root, WindowExt as _},
+    px, size,
+    test::TestWindowExt as _,
 };
 use nexmap_app::{
     editor, home, keys, rack,
     report::{Form, Report},
     settings::{self, Updates as Choice},
-    shell::{self, Shell},
+    shell::{self, Shell, Side},
     store::Store,
     updates::{self, Updates},
 };
@@ -357,6 +359,35 @@ fn one_from_the_store_leaves_new_versions_to_it(cx: &mut TestAppContext) {
     assert!(cx.opened_url().unwrap().starts_with("ms-windows-store://"));
 }
 
+/// An installer replaces the files, and a window that is open stays what it was.
+#[gpui_kit::test]
+fn a_window_from_before_the_update_says_that_it_is_the_old_one(cx: &mut TestAppContext) {
+    let (server, folder) = (Server::new(), tempfile::tempdir().unwrap());
+    let (bench, cx) = open(cx, folder.path(), false, Some(server.client()), archive());
+    let ran = |ran: &str, cx: &mut VisualTestContext| {
+        let kept = json!({ "ran": ran });
+        bench.store.read_with(cx, |store, _| store.now(|l| l.set_setting("updates", &kept))).unwrap();
+    };
+    let told = |cx: &mut VisualTestContext| {
+        cx.deactivate_window();
+        cx.update(|window, _| window.activate_window());
+        settle(cx);
+        cx.update(|window, cx| window.notifications(cx).len())
+    };
+    assert_eq!(told(cx), 0);
+    ran("1.1.0", cx);
+    assert_eq!(told(cx), 1);
+    wait(cx, Duration::from_secs(1));
+    button(cx, "note-read");
+    wait(cx, Duration::from_secs(1));
+    assert_eq!(told(cx), 0, "once is enough");
+    // It does not make itself the newest again either.
+    bench.updates.update(cx, |updates, cx| updates.look(cx));
+    settle(cx);
+    let kept = bench.store.read_with(cx, |store, _| store.now(|l| l.setting("updates"))).unwrap().unwrap();
+    assert!(kept["looked"].is_i64() && kept["ran"] == "1.1.0", "{kept}");
+}
+
 #[cfg(unix)]
 mod installing {
     use std::{fs, os::unix::fs::PermissionsExt as _, path::PathBuf};
@@ -422,6 +453,71 @@ mod installing {
             })
         });
         assert_eq!(draft.unwrap().unwrap().project.description, "Not saved yet");
+    }
+
+    /// Whoever installs in the middle of something goes on where they were.
+    #[gpui_kit::test]
+    fn the_project_that_was_open_comes_back_with_the_new_version_once(cx: &mut TestAppContext) {
+        let (server, folder) = (Server::new(), tempfile::tempdir().unwrap());
+        {
+            let install = Install::AppImage(image(folder.path()));
+            let (bench, cx) = open(cx, folder.path(), false, Some(server.client()), install);
+            cx.update(|window, cx| {
+                bench.shell.update(cx, |shell, cx| shell.create(Document::new("Harbour"), window, cx));
+            });
+            settle(cx);
+            bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Racks, window, cx));
+            settle(cx);
+            fetch(&bench, cx);
+            cx.update(|window, cx| window.click("updates-install", cx));
+            for _ in 0..4 {
+                cx.executor().advance_clock(Duration::from_secs(1));
+                cx.run_until_parked();
+            }
+            assert!(cx.windows().is_empty(), "it closes to open the new version");
+            drop(bench);
+            TestAppContext::update(cx, |_| {});
+            cx.run_until_parked();
+        }
+        for is_open in [true, false] {
+            let mut again = TestAppContext::single();
+            let (bench, cx) = open_as_it_is(&mut again, folder.path(), None, archive());
+            settle(cx);
+            let showing = bench.shell.read_with(cx, |shell, cx| {
+                let project = shell.project()?;
+                Some((project.read(cx).session.read(cx).document().project.name.clone(), shell.showing()))
+            });
+            assert_eq!(showing, is_open.then(|| ("Harbour".to_owned(), Some(Side::Racks))));
+        }
+    }
+
+    /// Gone in the meantime, or asked for long ago.
+    #[gpui_kit::test]
+    fn what_cannot_be_opened_again_leads_to_the_library(_: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64;
+        let places = Places { data: folder.path().join("data"), library: folder.path().join("designs") };
+        let id = {
+            let (mut library, _) = Library::open(places.clone()).unwrap();
+            library.set_setting("profile", &json!({ "look": "dark", "name": "Robin" })).unwrap();
+            library
+                .create_project(Document::new("Harbour"), &NewProject::default())
+                .unwrap()
+                .project
+                .id()
+                .clone()
+        };
+        for (id, at, is_said) in [(id.as_str(), now - DAY.as_millis() as i64, false), ("gone", now, true)] {
+            {
+                let (mut library, _) = Library::open(places.clone()).unwrap();
+                library.set_setting("reopen", &json!({ "project": id, "at": at })).unwrap();
+            }
+            let mut again = TestAppContext::single();
+            let (bench, cx) = open_as_it_is(&mut again, folder.path(), None, archive());
+            settle(cx);
+            assert!(bench.shell.read_with(cx, |shell, _| shell.is_home()));
+            assert_eq!(cx.update(|window, cx| window.notifications(cx).len()), usize::from(is_said));
+        }
     }
 
     /// It lay over the button that installs, and took the press for it.

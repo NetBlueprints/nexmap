@@ -129,6 +129,8 @@ struct Beside {
     optical: usize,
     /// Gear that is planned, as all else is. Said once, and not with each that is added.
     planned: usize,
+    /// The first device in use, while all others are planned. Said once.
+    in_use: bool,
 }
 
 /// An open project: the document, its history, and what is selected.
@@ -144,6 +146,7 @@ pub struct Session {
     /// What the last edit did to cables, and which revision that made.
     beside: (u64, Beside),
     said_planned: bool,
+    said_in_use: bool,
     /// VLANs that somebody gave another number, with the one before. What still says that one is
     /// asked about beside the VLAN, until it is answered.
     pub renumbered: HashMap<Id, u16>,
@@ -177,6 +180,7 @@ impl Session {
             refused: None,
             beside: (0, Beside::default()),
             said_planned: false,
+            said_in_use: false,
             renumbered: HashMap::new(),
             earlier: Vec::new(),
             focus: None,
@@ -428,7 +432,7 @@ impl Session {
     /// What the last edit did beside what it was for, whichever way it was made. Whoever says
     /// what was done says this too.
     pub fn aside(&self) -> Option<String> {
-        let (at, Beside { lost, optical, planned }) = self.beside;
+        let (at, Beside { lost, optical, planned, in_use }) = self.beside;
         if at != self.editor.revision() {
             return None;
         }
@@ -447,7 +451,10 @@ impl Session {
             1 => Some("It is planned, as all else here is.".to_owned()),
             _ => Some("They are planned, as all else here is.".to_owned()),
         };
-        let all: Vec<String> = lost.into_iter().chain(optical).chain(planned).collect();
+        let in_use = in_use.then(|| {
+            "This is the first device in use. Lifelines now answers for what is in use, and no longer for the finished job.".to_owned()
+        });
+        let all: Vec<String> = lost.into_iter().chain(optical).chain(planned).chain(in_use).collect();
         (!all.is_empty()).then(|| all.join(" "))
     }
 
@@ -494,6 +501,7 @@ impl Session {
             if adds {
                 beside.planned = nexmap_engine::planned::stay_planned(&was, document);
             }
+            beside.in_use = nexmap_engine::planned::is_first_in_use(&was, document);
             // A cord that is pulled leaves its supply on the feed it was on.
             nexmap_rack::power::keep_feeds(&was, document);
             nexmap_rack::trace::keep_backs(&was, document);
@@ -512,6 +520,7 @@ impl Session {
                 if beside.planned > 0 && std::mem::replace(&mut self.said_planned, true) {
                     beside.planned = 0;
                 }
+                beside.in_use = beside.in_use && !std::mem::replace(&mut self.said_in_use, true);
                 self.beside = (self.editor.revision(), beside);
                 if self.after_change(changed, cx) { Outcome::Changed } else { Outcome::Same }
             }
