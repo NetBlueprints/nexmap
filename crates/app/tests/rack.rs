@@ -1759,6 +1759,44 @@ fn stock_is_typed_in_its_line_and_comes_off_what_is_to_order(cx: &mut TestAppCon
     assert!(materials(&view, cx)[0].contains(", 1, 2, 1, 0, "), "one step for each");
 }
 
+/// In the window of the app, where Tab goes from one thing to the next by itself, and without a pause.
+#[gpui_kit::test]
+fn what_is_typed_straight_after_tab_is_in_the_next_cell(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        nexmap_app::rack::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let session = cx.new(|_| Session::new(design()));
+    let shared = session.clone();
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let inside = slot.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| RackDesigner::new(shared, window, cx));
+        *inside.borrow_mut() = Some(view.clone());
+        gpui_kit::component::Root::new(view, window, cx)
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    let view: View = slot.borrow().clone().unwrap();
+    view.update(cx, |v, cx| {
+        v.list_all_racks(cx);
+        v.show_schedule(Some(Schedule::Materials), cx);
+    });
+    settle(cx);
+    cell(cx, "rack-in-stock-0");
+    cx.simulate_keystrokes("2 tab 3 tab a s k space shift-tab 4 enter");
+    settle(cx);
+    let first = materials(&view, cx)[0].clone();
+    assert!(first.contains(", 1, 2, 4, 3, ask"), "{first}");
+    // And from the name of a line of one's own.
+    cell(cx, "rack-add-line");
+    cx.simulate_keystrokes("n u t s tab 5 0 tab 1 0 enter");
+    settle(cx);
+    let last = materials(&view, cx).last().cloned().unwrap();
+    assert!(last.starts_with("nuts, ") && last.contains(", 50, 10, , 40, "), "{last}");
+}
+
 #[gpui_kit::test]
 fn a_line_of_ones_own_is_there_once_it_has_a_name(cx: &mut TestAppContext) {
     let (session, view, _, cx) = open(design(), cx);

@@ -5,7 +5,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _,
         button::Button,
-        input::{Input, InputEvent, InputState},
+        input::{IndentInline, Input, InputEvent, InputState, OutdentInline},
         tooltip::Tooltip,
     },
     prelude::FluentBuilder as _,
@@ -391,9 +391,17 @@ impl RackDesigner {
             }
             return;
         }
-        let Some((at, line)) = self.bought_line(&typing.place).map(|(at, line)| (at, line.clone())) else {
-            return;
+        // Whoever types on may be faster than the list, which is made anew in the background.
+        let is_late = matches!(typing.place, Place::Own(_)) && self.bought_line(&typing.place).is_none();
+        let now = is_late.then(|| {
+            let session = self.session.read(cx);
+            buying::buying(session.document(), Scope::All, &session.there, self.unit)
+        });
+        let find = |list: &Buying| {
+            let mut all = list.lines.iter().enumerate();
+            all.find(|(_, line)| Place::of(line) == typing.place).map(|(at, line)| (at, line.clone()))
         };
+        let Some((at, line)) = now.as_ref().or(self.bought()).and_then(find) else { return };
         if typing.shown.typed(&typing.input, cx).is_some() {
             let (unit, mut is_read) = (self.unit, true);
             let label = match typing.what {
@@ -406,6 +414,11 @@ impl RackDesigner {
             self.edit(label, cx, |d| is_read = buying::write(d, &line, typing.what, &text, unit));
             if !is_read {
                 let words = match typing.what {
+                    _ if buying::is_unclear(&text) => {
+                        format!(
+                            "\"{text}\" can be read in two ways. Type it without the comma or the point. Nothing has changed."
+                        )
+                    }
                     Typed::Name => "A line needs a name. The old one is kept.".to_owned(),
                     _ if line.is_by_length() => {
                         format!("Type a length in {}, such as 100. Nothing has changed.", self.unit.short())
@@ -427,7 +440,8 @@ impl RackDesigner {
             }
         };
         let to = to.and_then(|(at, what)| {
-            let line = self.bought()?.lines.get(at).filter(|line| what.is_for(line))?;
+            let list = now.as_ref().or(self.bought())?;
+            let line = list.lines.get(at).filter(|line| what.is_for(line))?;
             Some((Place::of(line), what, self.text_of(line, what)))
         });
         match to {
@@ -541,18 +555,18 @@ impl RackDesigner {
 
 /// The field where something is typed in a line. Tab goes on to the next cell.
 fn field(input: &Entity<InputState>, name: &'static str, this: &WeakEntity<RackDesigner>, cx: &App) -> Div {
-    let this = this.clone();
+    // The window has Tab for itself, so a key that is only heard here would come too late.
+    let (on, back) = (this.clone(), this.clone());
     div()
         .w_full()
         .bg(cx.theme().background)
-        .capture_key_down(move |event: &KeyDownEvent, window, cx| {
-            if event.keystroke.key != "tab" {
-                return;
-            }
-            let back = event.keystroke.modifiers.shift;
+        .capture_action(move |_: &IndentInline, window, cx| {
             cx.stop_propagation();
-            window.prevent_default();
-            let _ = this.update(cx, |this, cx| this.keep_bought(Next::Beside(back), window, cx));
+            let _ = on.update(cx, |this, cx| this.keep_bought(Next::Beside(false), window, cx));
+        })
+        .capture_action(move |_: &OutdentInline, window, cx| {
+            cx.stop_propagation();
+            let _ = back.update(cx, |this, cx| this.keep_bought(Next::Beside(true), window, cx));
         })
         .child(Input::new(input).xsmall().aria_label(name))
 }
