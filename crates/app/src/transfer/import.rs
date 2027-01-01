@@ -843,7 +843,7 @@ impl ImportWindow {
             ("All of it", "show running-config"),
         ];
         let reads: [(&str, &str); 6] = [
-            ("Spreadsheet", "Excel .xlsx, CSV or TSV: devices, links, ports, cables"),
+            ("Spreadsheet", "Excel .xlsx, CSV or TSV: devices, links, ports, cables, services"),
             ("Drawing", "Visio .vsdx, draw.io, GraphML"),
             ("Scan or export", "Nmap XML, NetBox JSON, topology JSON"),
             ("Picture", "PNG, JPG, WebP, GIF or SVG, to draw over"),

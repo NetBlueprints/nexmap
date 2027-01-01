@@ -198,7 +198,9 @@ pub enum ConnectError {
     SamePort,
     #[error("That port is no longer there.")]
     NoPort,
-    #[error("{device} port {port} already has a cable. Remove it first, or pick another port.")]
+    #[error(
+        "{device} port {port} already has a cable. Move that one to another port first, or pick another port."
+    )]
     Taken { cable: Id, device: String, port: String },
     /// Both sides of a port of a panel are in use. It says what is in each.
     #[error(
@@ -1031,7 +1033,7 @@ mod tests {
         let taken = connect(&mut doc, at("b", "b-1"), at("a", "a-0"), "#000", Feet).unwrap_err();
         assert_eq!(
             taken.to_string(),
-            "a port a-0 already has a cable. Remove it first, or pick another port."
+            "a port a-0 already has a cable. Move that one to another port first, or pick another port."
         );
         doc.devices.update("a", |d| d.interfaces.clear());
         assert_eq!((remove_dangling(&mut doc), doc.rack_cables.len()), (1, 0));
