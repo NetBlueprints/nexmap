@@ -72,7 +72,7 @@ The words in the second column stand for the type in [NexText](nextext.md); any 
 | --- | --- | --- |
 | Rack | `rack` | Closed cabinet `cabinet`; Open, two posts `two-post`; Open, four posts `four-post`; Wall cabinet `wall` |
 | Patch panel | `patch-panel` `patchpanel` `patch` | 24-port copper `copper-24`; 48-port copper `copper-48`; Fibre, 24 LC `fibre`; Angled `angled`; Fibre wall box `wall-box`; Punch-down block `punch-down` |
-| UPS | `ups` | Tower `tower`; Rack, 2U `rack`; Desk block `block`; Floor cabinet `cabinet` |
+| UPS | `ups` | Tower `tower`; Rack, 2U `rack`; Desk block `block`; Floor cabinet `cabinet`; Power strip `strip`; Transfer switch `transfer` |
 
 ## Carrier and radio
 

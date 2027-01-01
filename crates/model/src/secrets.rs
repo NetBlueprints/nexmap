@@ -158,11 +158,11 @@ pub fn look_like(count: usize) -> String {
     }
 }
 
-/// "2 lines left out: they look like passwords."
+/// "Left out of 2 lines: what looks like a password." The rest of a line stays.
 pub fn left_out(count: usize) -> String {
     match count {
-        1 => "1 line left out: it looks like a password.".into(),
-        n => format!("{n} lines left out: they look like passwords."),
+        1 => "Left out of 1 line: what looks like a password.".into(),
+        n => format!("Left out of {n} lines: what looks like a password."),
     }
 }
 

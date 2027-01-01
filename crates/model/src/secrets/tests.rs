@@ -400,13 +400,15 @@ fn the_time_grows_with_the_length_and_no_faster() {
             assert!(holds, "{part:?} {care:?}: {short:?}, then {long:?}");
         }
     }
-    // Without optimising it is some thirty times slower than what people get.
+    // Against its own time for less, as a limit in seconds says more about the computer. It is 25
+    // times as long; what grows with the square would take 625 times as long.
     std::thread::scope(|all| {
         for parts in odd.chunks(odd.len().div_ceil(4)) {
             all.spawn(move || {
                 for part in parts {
+                    let short = time_of(part, 200_000, Care::Strict);
                     let long = time_of(part, 5_000_000, Care::Strict);
-                    assert!(long < Duration::from_secs(90), "{part:?} took {long:?}");
+                    assert!(long < short * 100, "{part:?}: {short:?}, then {long:?}");
                 }
             });
         }

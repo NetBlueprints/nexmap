@@ -229,7 +229,7 @@ as wifi, till and cctv. **Device**, in the first group, suits anything that has 
             let words: Vec<String> =
                 nextext::type_words(&kind).split(' ').map(|w| format!("`{w}`")).collect();
             let looks: Vec<String> =
-                kind.looks().iter().map(|look| format!("{} `{}`", look.label, look.key)).collect();
+                kind.loose_looks().map(|look| format!("{} `{}`", look.label, look.key)).collect();
             let looks = if looks.is_empty() { "One look".to_owned() } else { looks.join("; ") };
             let _ = writeln!(out, "| {name} | {} | {} |", words.join(" "), cell(&looks));
         }

@@ -711,7 +711,9 @@ pub(crate) fn copy(
     let mut unknown: BTreeMap<String, Unknown> = BTreeMap::new();
     for d in doc.devices.iter() {
         let device_type = known(&d.device_type, DeviceType::ALL).unwrap_or(DeviceType::Generic);
-        let name = names.next(type_label(&device_type));
+        // A power strip is no UPS, whatever the file keeps it as.
+        let look = d.drawn_look().and_then(|key| device_type.look(key)).filter(|l| l.is_no_ups());
+        let name = names.next(look.map_or(type_label(&device_type), |l| l.label));
         new_names.insert(d.id.clone(), name.clone());
         // Parts are named within their device only.
         let parts: HashMap<&Id, Id> = d.parts.iter().map(|p| (&p.id, Id::new())).collect();

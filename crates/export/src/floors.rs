@@ -125,7 +125,7 @@ struct Kind {
 
 fn look(device: &Device) -> Look {
     let art = Art::from_slug(device.device_type.as_str()).unwrap_or(Art::Generic);
-    Look::named(art, device.look.as_deref())
+    Look::named(art, device.drawn_look())
 }
 
 /// Every kind of thing that stands on a floor, the most frequent first.

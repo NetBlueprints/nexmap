@@ -14,6 +14,7 @@ use nexmap_app::{
     home,
     present::Step,
     rack,
+    settings::{self, CableLengths as Lengths},
     shell::{self, Shell, Side, Then},
     store::Store,
     transfer::{self, Kind},
@@ -665,6 +666,19 @@ fn without_a_scale_nothing_has_a_length(cx: &mut TestAppContext) {
     assert_eq!(floors.read_with(cx, |f, _| f.tool()), Tool::Select);
     let lengths = floors.read_with(cx, |f, _| f.laid().rooms.iter().any(|n| !n.after.is_empty()));
     assert!(!lengths, "a room says how large it is");
+}
+
+#[gpui_kit::test]
+fn rooms_say_how_large_they_are_in_the_unit_of_now(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, samples::office());
+    let floors = bench.floors(cx);
+    for (unit, word) in [(Lengths::Feet, "sq ft"), (Lengths::Metres, "m²"), (Lengths::Feet, "sq ft")] {
+        cx.update(|_, cx| settings::change(cx, |s| s.cable_lengths = unit));
+        settle(cx);
+        let said: Vec<String> =
+            floors.read_with(cx, |f, _| f.laid().rooms.iter().map(|n| n.after.clone()).collect());
+        assert!(said.iter().any(|s| s.ends_with(word)), "{word}: {said:?}");
+    }
 }
 
 #[gpui_kit::test]

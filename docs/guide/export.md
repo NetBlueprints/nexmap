@@ -92,7 +92,7 @@ The preview shows each page. Turn them with the arrows below it, or with <kbd>Le
 
 Names in Latin and Cyrillic letters are text in the file, so they can be searched and copied. Greek, Arabic, Hebrew, Chinese, Japanese, Korean and other scripts are drawn as shapes, and so are names with emoji in them. They look right, but most readers cannot find or copy them. That goes for every PDF that NexMap makes.
 
-**Rack-only gear** says whether gear that belongs only in a rack is drawn. The lists of the documentation and the handoff package have it either way. Hiding it on the screen makes no difference to a file.
+**Draw gear that is only in a rack** does not change lists. The documentation and the handoff package have such gear either way. Hiding it on the screen makes no difference to a file.
 
 #### A page for each site
 

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use gpui_kit::{component::ActiveTheme as _, *};
 use nexmap_art::{Look, Seen};
+use nexmap_engine::LengthUnit;
 use nexmap_ground::{
     lay::{self, Drawn, Front, Laid, Words},
     plans,
@@ -35,6 +36,8 @@ pub struct Kept {
     scale: Option<f64>,
     /// Whether it was known by then what is printed on the picture.
     inked: bool,
+    /// Rooms say how large they are in it.
+    unit: LengthUnit,
     index: HashMap<Id, usize>,
     wide: HashMap<Words, HashMap<String, f64>>,
 }
@@ -188,9 +191,12 @@ impl Floors {
         let kept = &mut *self.kept.borrow_mut();
         let large = self.large();
         let ink = self.ink(cx);
-        if kept.scale == Some(self.eye.scale) && kept.large == large && kept.inked == ink.is_some() {
+        let unit = Self::unit(cx);
+        let same = kept.scale == Some(self.eye.scale) && kept.large == large && kept.unit == unit;
+        if same && kept.inked == ink.is_some() {
             return;
         }
+        kept.unit = unit;
         (kept.scale, kept.large, kept.inked) = (Some(self.eye.scale), large, ink.is_some());
         let Some(sheet) = self.sheet() else {
             (kept.laid, kept.index) = (Laid::default(), HashMap::new());
@@ -302,7 +308,7 @@ impl Floors {
         }
         let Some(metres) = plan.metres_per_unit.filter(|m| *m > 0.) else { return false };
         let metre = pen.scale / metres;
-        let feet = Self::unit(pen.cx) == nexmap_engine::LengthUnit::Feet;
+        let feet = Self::unit(pen.cx) == LengthUnit::Feet;
         let steps =
             if feet { [1., 5., 10., 50., 100.].map(|n| n * 0.3048) } else { [1., 5., 10., 50., 100.] };
         let Some(step) = steps.into_iter().find(|n| n * metre >= if feet { 30. } else { 16. }) else {
@@ -785,7 +791,7 @@ impl Floors {
         const STEPS: [f64; 13] = [0.1, 0.2, 0.5, 1., 2., 5., 10., 20., 50., 100., 200., 500., 1000.];
         let long = |n: f64| n * metres * pen.scale;
         // Whole feet for whoever reads feet.
-        let feet = Self::unit(pen.cx) == nexmap_engine::LengthUnit::Feet;
+        let feet = Self::unit(pen.cx) == LengthUnit::Feet;
         let mut steps = STEPS.into_iter().map(|n| if feet { n * 0.3048 } else { n });
         let Some(step) = steps.find(|n| long(*n) >= 56. && (!feet || *n > 0.3)) else { return };
         let from = point(bounds.left() + px(18.), bounds.bottom() - px(20.));

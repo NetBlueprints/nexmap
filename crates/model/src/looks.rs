@@ -4,7 +4,7 @@
 //! key in [`Device::look`], or nothing for the usual one, so files from before
 //! looks need no change and versions from before looks keep the field unread.
 
-use crate::{Device, DeviceType};
+use crate::{Device, DeviceType, Mount};
 
 /// One form a type of device comes in, such as a dome among the cameras.
 #[derive(Debug, PartialEq, Eq)]
@@ -620,7 +620,7 @@ impl DeviceType {
     }
 
     /// Looks that only mean something on the front of a rack. The network diagram
-    /// draws these as the type's usual one.
+    /// draws most of these as the type's usual one.
     pub fn rack_looks(&self) -> &'static [Look] {
         match self {
             Self::Generic => {
@@ -667,6 +667,12 @@ impl DeviceType {
         }
     }
 
+    /// The looks to choose from away from a rack too. A power strip and a transfer switch are found
+    /// there as well.
+    pub fn loose_looks(&self) -> impl Iterator<Item = &'static Look> {
+        self.looks().iter().chain(self.rack_looks().iter().filter(|l| l.is_no_ups()))
+    }
+
     /// The look with this key, if this version knows it.
     pub fn look(&self, key: &str) -> Option<&'static Look> {
         self.looks().iter().chain(self.rack_looks()).find(|look| look.key == key)
@@ -683,7 +689,20 @@ impl DeviceType {
     }
 }
 
+impl Look {
+    /// A power strip or a transfer switch, which files keep as a UPS.
+    pub fn is_no_ups(&self) -> bool {
+        matches!(self.key, "strip" | "transfer")
+    }
+}
+
 impl Device {
+    /// The word for the look it is drawn in. A UPS on a rail of a rack is a power strip.
+    pub fn drawn_look(&self) -> Option<&str> {
+        let is_strip = self.device_type == DeviceType::Ups && self.mount == Some(Mount::Rail);
+        self.look.as_deref().or(is_strip.then_some("strip"))
+    }
+
     /// Its look, when it is one that this version knows and not the usual one.
     pub fn known_look(&self) -> Option<&'static Look> {
         self.device_type.look(self.look_word()?)

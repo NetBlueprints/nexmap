@@ -115,6 +115,12 @@ static LOOKS: LazyLock<HashMap<String, (DeviceType, &'static Look)>> = LazyLock:
                 }
             }
         }
+        // These have names of their own.
+        for look in kind.loose_looks().filter(|l| l.is_no_ups()) {
+            for word in look.also.split(' ').chain([look.label]) {
+                looks.insert(type_key(word), (kind.clone(), look));
+            }
+        }
     }
     looks
 });
@@ -169,6 +175,15 @@ mod tests {
         }
         assert_eq!(named_type("frobnicator"), None);
         assert_eq!(named_type(""), None);
+    }
+
+    #[test]
+    fn a_power_strip_is_read_as_one() {
+        let named = |text: &str| named_look(text).map(|(kind, look)| (kind, look.map(|l| l.key)));
+        for (text, look) in [("Power strip", "strip"), ("PDU", "strip"), ("transfer switch", "transfer")] {
+            assert_eq!(named(text), Some((DeviceType::Ups, Some(look))), "{text}");
+        }
+        assert_eq!(named("UPS"), Some((DeviceType::Ups, None)));
     }
 
     #[test]

@@ -208,7 +208,7 @@ pub fn art(kind: &DeviceType) -> Art {
 /// How a device is drawn: its type, in the look it has. One from a newer version is
 /// drawn as usual.
 pub fn look(device: &Device) -> Look {
-    Look::named(art(&device.device_type), device.look.as_deref())
+    Look::named(art(&device.device_type), device.drawn_look())
 }
 
 /// What a device is in a few words: `Camera`, or `Camera, dome` when it does not look
@@ -223,6 +223,10 @@ pub fn described(device: &Device) -> String {
 
 /// `Camera, dome`. Names that are all capitals or figures keep them.
 fn titled(kind: &str, look: &nexmap_model::Look) -> String {
+    // These two are no kind of UPS.
+    if look.is_no_ups() {
+        return look.label.to_owned();
+    }
     let word = look.label.split(' ').next().unwrap_or_default();
     let plain = word.len() > 1 && word.chars().skip(1).all(|c| !c.is_uppercase() && !c.is_ascii_digit());
     let mut label = look.label.to_owned();
@@ -314,6 +318,10 @@ impl Kind {
     /// Makes its look the one to start from next time.
     pub fn remember(&self, cx: &mut App) {
         let Some(look) = self.look else { return };
+        // Whoever adds a UPS after a power strip means a UPS.
+        if self.device_type.look(look).is_some_and(nexmap_model::Look::is_no_ups) {
+            return;
+        }
         let kind = self.device_type.as_str().to_owned();
         if settings::with(cx, |s| s.looks.get(&kind).map(String::as_str) != Some(look)) {
             settings::change(cx, |s| drop(s.looks.insert(kind, look.to_owned())));
@@ -368,7 +376,7 @@ pub fn device_types() -> impl Iterator<Item = (DeviceType, Icon, &'static str, &
 /// Every look of every type that has a choice of them, in the same way.
 pub fn device_looks() -> impl Iterator<Item = (Kind, Icon, String, String)> {
     GROUPS.iter().flat_map(|(_, kinds)| kinds.iter()).flat_map(|kind| {
-        kind.looks().iter().map(move |look| {
+        kind.loose_looks().map(move |look| {
             let name = art(kind).label();
             let words = format!("{} {} {name} {}", look.label, look.also, also(kind)).to_lowercase();
             let this = Kind { device_type: kind.clone(), look: Some(look.key) };
@@ -591,7 +599,7 @@ impl Library {
         let square =
             self.square(kind.as_str().to_owned().into(), shown, name.into(), (38., 11.), window, cx).w_full();
         let tile = div().relative().child(square);
-        let looks = kind.looks().len();
+        let looks = kind.loose_looks().count();
         if looks < 2 {
             return tile;
         }
@@ -637,14 +645,13 @@ impl Library {
 
     /// The looks of one type, set into the palette under the row it is in.
     fn looks(&self, kind: &DeviceType, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let last = Kind::from(kind.clone()).as_last_time(cx).drawn();
+        let last = Kind::from(kind.clone()).as_last_time(cx).look.or(kind.looks().first().map(|l| l.key));
         let squares: Vec<AnyElement> = kind
-            .looks()
-            .iter()
+            .loose_looks()
             .enumerate()
             .map(|(i, look)| {
                 let this = Kind { device_type: kind.clone(), look: Some(look.key) };
-                let chosen = this.drawn() == last;
+                let chosen = this.look == last;
                 let id = format!("{}-{}", kind.as_str(), look.key);
                 let line = cx.theme().border;
                 self.square(id.into(), this, look.label.into(), (36., 10.5), window, cx)
@@ -1075,6 +1082,18 @@ mod tests {
         assert_eq!(best("phone"), Some(DeviceType::IpPhone));
         assert_eq!(best("switch"), Some(DeviceType::Switch));
         assert_eq!(best("ntp"), Some(DeviceType::TimeServer));
+    }
+
+    /// Files keep it as a UPS, but nobody looks for one of those.
+    #[test]
+    fn a_power_strip_is_found_by_its_name() {
+        let all = choices();
+        for (typed, key) in [("strip", "ups/strip"), ("pdu", "ups/strip"), ("transfer", "ups/transfer")] {
+            let found = super::super::picker::found(&all, typed);
+            assert_eq!(all[found[0]].key.as_ref(), key, "{typed}");
+        }
+        assert_eq!(Kind::from_key("ups/strip").label(), "Power strip");
+        assert_eq!(Kind::from_key("ups/rack").label(), "UPS, rack, 2U");
     }
 
     #[test]

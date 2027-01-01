@@ -64,6 +64,12 @@ impl Look {
     /// The look a file names. A word this version does not know is drawn as usual.
     pub fn named(device: Device, slug: Option<&str>) -> Look {
         let Some(slug) = slug else { return device.into() };
+        // Files keep these two as a UPS. They are drawn as what comes closest, and not as a battery.
+        let slug = match (device, slug) {
+            (Device::Ups, "strip") => "block",
+            (Device::Ups, "transfer") => "rack",
+            _ => slug,
+        };
         Self::of(device).find(|look| look.slug() == slug).unwrap_or(device.into())
     }
 

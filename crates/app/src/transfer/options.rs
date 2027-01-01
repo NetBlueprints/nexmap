@@ -517,8 +517,7 @@ impl ExportWindow {
     fn rack_gear(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let count = rack_only(&self.design).count();
         (count > 0).then(|| {
-            let on = if self.has_lists() { " on the drawing" } else { "" };
-            let name = format!("{}{on} ({count})", rack_gear_name(&self.design));
+            let name = format!("Draw {} ({count})", rack_gear_name(&self.design));
             let choose = Self::pick(cx, |c, v| c.rack_gear = v);
             toggle("rack-gear", name, self.choices.rack_gear, cx, choose).into_any_element()
         })
@@ -1530,7 +1529,7 @@ impl ExportWindow {
 
 /// Nobody without a rack knows what is only in one.
 fn rack_gear_name(design: &Document) -> &'static str {
-    if design.racks.is_empty() { "Gear made for racks" } else { "Rack-only gear" }
+    if design.racks.is_empty() { "gear made for racks" } else { "gear that is only in a rack" }
 }
 
 /// What a floor has from the last time it went out. `gone` is how many devices and racks are left out.
@@ -1588,9 +1587,9 @@ mod tests {
     #[test]
     fn a_project_without_racks_has_no_rack_only_gear() {
         let mut design = Document::new("Office");
-        assert_eq!(rack_gear_name(&design), "Gear made for racks");
+        assert_eq!(rack_gear_name(&design), "gear made for racks");
         design.racks.insert(nexmap_model::Rack::new("R1", 42));
-        assert_eq!(rack_gear_name(&design), "Rack-only gear");
+        assert_eq!(rack_gear_name(&design), "gear that is only in a rack");
     }
 
     #[test]

@@ -650,15 +650,16 @@ impl Inspector {
             return None;
         }
         // A part made for a rack keeps the look it has there until another is chosen.
-        let looks = kind.looks();
+        let looks: Vec<&nexmap_model::Look> = kind.loose_looks().collect();
         if looks.is_empty() {
             return None;
         }
-        let now = |key: &str| devices.iter().all(|d| d.look_word().unwrap_or(looks[0].key) == key);
+        let usual = looks[0].key;
+        let now = |key: &str| devices.iter().all(|d| d.look_word().unwrap_or(usual) == key);
         let theme = cx.theme();
         let (line, hover, ring, spark) = (theme.border, theme.accent, theme.ring, Signal::of(cx).spark);
         let tiles: Vec<AnyElement> = looks
-            .iter()
+            .into_iter()
             .map(|look| {
                 let on = now(look.key);
                 let drawn = nexmap_art::Look::named(art(kind), Some(look.key));

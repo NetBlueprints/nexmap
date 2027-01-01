@@ -67,7 +67,7 @@ To give every site room of its own in the drawing, use [Tidy by site](arranging.
 
 Power strips and panels on the diagram can be in the way when you look at the network. Turn off **Show rack-only gear** in the **More** menu, or run **Show or hide rack-only gear**. A note at the bottom right says how many are hidden, and **Show** brings them back.
 
-This only changes what you see. Nothing is deleted, and exports still have all of it. To leave it out of a file, turn off **Rack-only gear** in the [export window](export.md#pdf). Which gear that is, you say under [Belongs](devices.md#network-rack-or-both).
+This only changes what you see. Nothing is deleted, and exports still have all of it. To leave it out of a file, turn off **Draw gear that is only in a rack** in the [export window](export.md#pdf). Which gear that is, you say under [Belongs](devices.md#network-rack-or-both).
 
 ## Keep a view
 

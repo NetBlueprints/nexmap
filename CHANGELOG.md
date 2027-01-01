@@ -65,6 +65,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
   a small screen and on paper.
 - **Names keep off what is printed on the plan**, such as room numbers, while there is room beside it. In exported floors too.
 - **A wall that leans is noticed as you set the scale**, and one button straightens the floor.
+- **Rooms say how large they are in the new unit at once** when you change from feet to metres or back.
 - **Drawing a room says what to click next**, also after the first corner.
 - **It is another floor** is called **This plan shows another floor** now.
 
@@ -92,6 +93,9 @@ Move cables without surprises, order what is missing, and bring in the list of s
   rooms**, and the list of cables names the room of the phone. Until now only cables from rack to rack did.
 - **A safe copy says when the last one had the floor plans** and this one does not, and what a floor without rooms shows.
 - **The interactive page finds ports in its drawing too**, and not only on its sheet.
+- **A power strip or a transfer switch can be added anywhere**, on the diagram and on a floor too: search for "strip", "PDU"
+  or "transfer". Both have a picture of their own there, and not that of a UPS. A table with "Power strip" as the type is
+  read as one, and a safe copy calls it so.
 - **Of two passwords in lines that ran together, the second is found more often too**, in exports and safe copies.
 - **Tab leaves the parts list, the design as text and the planner for networks**, as it leaves notes.
 - **Esc gives a field in Racks its old value back.** Until now it kept what was typed. A note of several lines stays as

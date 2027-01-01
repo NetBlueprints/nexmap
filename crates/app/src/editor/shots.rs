@@ -869,7 +869,7 @@ fn looks() -> Document {
     let mut document = Document::new("Looks");
     let layer = document.layers.at(0).map(|l| l.id.clone()).unwrap_or_default();
     let kinds = DeviceType::ALL.iter().flat_map(|kind| {
-        let keys: Vec<&str> = kind.looks().iter().map(|l| l.key).collect();
+        let keys: Vec<&str> = kind.loose_looks().map(|l| l.key).collect();
         let keys = if keys.is_empty() { vec![""] } else { keys };
         keys.into_iter().map(move |key| (kind.clone(), key))
     });
