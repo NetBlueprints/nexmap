@@ -6,7 +6,7 @@ In [Whereabouts](whereabouts.md), a floor can have its plan under it: the drawin
 
 1. Choose **Add a floor plan**, or drop the file on the drawing. NexMap takes PDF, PNG, JPG, WebP, GIF and SVG. If you have a DWG or another drawing file, save it as a PDF in the program it was drawn with.
 2. If a PDF has several pages, choose the one with the floor. The others are there later: choose **Add another page of the same file**, or the plus above the list. A page that is under a floor already names that floor.
-3. Say how large it is. Click the two ends of something whose length you know, such as a wall, and type how long it is. Something long is more exact than a door. An end that is not quite right can be dragged, with **+** to come closer first.
+3. Say how large it is. Click the two ends of something whose length you know, such as a wall, and type how long it is. Something long is more exact than a door. Drag an end to adjust it. Use **+** to come closer. If the wall on the plan leans a little, NexMap says by how much and offers **Straighten**.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/whereaboutsscale-dark.webp"><img src="images/whereaboutsscale-light.webp" alt="Setting the scale: a line between the two ends of a wall on a floor plan, and a field for how long it is"></picture>
 

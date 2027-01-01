@@ -16,7 +16,7 @@ Choose something and then **What stops without it?**, or run **What stops if…?
 - **Who notices** says for each person or team what they miss. NexMap can only tell it of those who have something under what they use, or a device they sit at. Where nobody has, it says **Not said who uses this**, and never that nobody notices.
 - **Who looks after it** names those who look after the services that stop. Whether they use them as well is not taken from that.
 - **What would help** has one piece of advice.
-- **Bring back in this order** is for afterwards. What others wait for comes first, and nothing before what it needs, whether or not the way between them is drawn. Among the rest, **After a power cut** in the details of a service says which comes first. **Show more** opens the whole order. If services need each other all round, it says so, and it names the services that are not in the order, as it is not known whether they stop. The [sheet](sheet.md) and the interactive page take their order from here.
+- **Bring back in this order** is for afterwards. What others wait for comes first, and nothing before what it needs, whether or not the way between them is drawn. Among the rest, **After a power cut** in the details of a service says which comes first. **Show more** opens the whole order. It says if services need each other in a circle. It names those left out because it is not known whether they stop, including services without a machine. The [sheet](sheet.md) and the interactive page take their order from here.
 
 ### What to start first after a power cut
 
@@ -48,7 +48,7 @@ Only if none of this happens does it say **Nothing else stops**.
 > [!TIP]
 > NexMap takes it that a link whose type is **VPN** still works when the internet line of one site fails, and says so. A VPN needs the internet line at both ends, so check the site whose line failed.
 
-The number beside a device in **What carries the most** and on the sheet counts as [Health](health-and-tests.md) does: where a network has a way out, such as an internet line, a cloud, a router or a firewall, it counts every device that no longer reaches one, and if the design has no way out at all, every device outside the largest group that is left, or all of them if that group is less than half. It looks at the cables in the racks as well, and Health only at the diagram. So if your racks have cables that the diagram does not show, the two numbers can differ, and Health then adds *as drawn on the diagram*.
+The count in **What carries the most** and on the sheet works like [Health](health-and-tests.md). If the network has a way out, such as an internet line, a cloud, a router or a firewall, it counts devices that can no longer reach any way out. Otherwise it counts devices outside the largest group left, or all of them if that group is less than half. It looks at the cables in the racks as well, and Health only at the diagram. So if your racks have cables that the diagram does not show, the two numbers can differ, and Health then adds *as drawn on the diagram*.
 
 People notice as soon as the first thing they use is gone, whether it stops or is out of reach.
 
@@ -64,10 +64,10 @@ NexMap says that something stops only if that is certain. If the answer hangs on
 - a service has no machine,
 - it is not known what a device draws, and a UPS or a power strip could be overloaded by it. NexMap names the devices whose watts are missing.
 
-A button beside each leads to the place where you fill it in. What a device draws is under **Watts it draws** when you choose it. If only the size of a battery or what hangs on it is missing, NexMap still says what stops, and that nobody knows when.
+A button beside each leads to the place where you fill it in. What a device draws is under **Watts it draws** when you choose it. If only the battery size or its load is missing, NexMap still says what stops and that the time is not known.
 
 ## What is only planned
 
 What is planned keeps nothing going: a spare that you have not bought yet cannot step in. It is not told as affected either. NexMap says how many planned devices are not counted, and how many planned services would stop too. None of them is drawn as stopped, or stands in the order to bring things back. [Health](health-and-tests.md) counts them, and says so beside its numbers.
 
-A design for a new site is planned as a whole. As long as no device of yours is in use, NexMap answers for the finished job, and says so: *No device here is in use yet. This is how it will be once all that is planned is built.* The provider and its line are not devices of yours. What you add to such a design by hand is planned too. What you import is not, unless the file says so. Set the first device to **Active**, and the rule above holds. NexMap tells you so when you do. The [sheet](sheet.md), Rooms and everything you print go by the same rule.
+A design for a new site is planned as a whole. As long as no device of yours is in use, NexMap answers for the finished job, and says so: *No device here is in use yet. This is how it will be once all that is planned is built.* The provider and its line are not devices of yours. What you add to such a design by hand is planned too. What you import is not, unless the file says so. Once a device is in use, the planned gear is left out. **Not set**, **Active** and **Under maintenance** all count as in use. NexMap tells you when you set the first device in use and others are still planned. The [sheet](sheet.md), Rooms and everything you print go by the same rule.

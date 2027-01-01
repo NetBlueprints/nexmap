@@ -2199,3 +2199,19 @@ pub(super) fn supply_facts(
     };
     Some(div().flex().flex_col().gap_2().children(rows).child(div().text_xs().child(spare)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Field, label_of};
+
+    #[test]
+    fn the_guide_names_the_port_field_on_both_screens() {
+        let moves = include_str!("../../../../docs/guide/rack-moves.md");
+        let diagram = format!("**{}**", crate::editor::fields::Field::PortMedia("port".into()).label());
+        let racks = format!("**{}**", label_of(Field::Connector));
+        assert!(
+            moves.lines().any(|line| line.contains(&racks) && line.contains(&diagram)),
+            "Name {racks} in Racks and {diagram} on the diagram together in rack-moves.md."
+        );
+    }
+}

@@ -53,18 +53,18 @@ NexMap knows the VLANs from the [ports of a device](devices.md#ports), or from [
 
 The message or the card also warns you when
 
-- a phone, an access point or a camera gets its power from the port, and the new port gives none. For this, the **Media** of the ports has to say it, such as `RJ45 PoE`, or the model of the switch. A new PoE switch from the gear library says it already.
+- a phone, an access point or a camera gets its power from the port, and the new port gives none. NexMap goes by the port or the switch model. A new PoE switch from the gear library says it already.
 - the new port is slower than the old one.
 
 If the design does not say, you read **Not known: whether it gives power (PoE)**. Look at the switch then.
 
-The same is said when you connect such a device with a new cable, and it stays in Suggestions, the install packet and the documentation until it is settled. In Suggestions each way to settle it is one press away:
+The same is said when you connect such a device with a new cable, and it stays in Suggestions, the install packet and the documentation until it is settled. Open **Suggestions** at the top right to settle it.
 
 - **This switch gives PoE** writes it down for its copper ports. Ports that say something already keep it.
 - **They have their own power supply** plugs the devices into a wall socket. For a strip, choose it under **Plugged into** in Lifelines.
 - **Replace by a PoE switch** opens a list of switches, and the one that keeps the most is chosen. See [Replace gear](rack-designer.md#replace-gear).
 
-You can also put a PoE injector between the two. To say it of some ports only, write it in the **Media** of the port: `RJ45 PoE` if it gives power, `RJ45 no PoE` if it does not.
+You can also put a PoE injector between the two. For one port, use **Connector** in **Ports and parts** (<kbd>E</kbd>), or **Media** under **Ports** on the diagram. Write `RJ45 PoE` if it gives power or `RJ45 no PoE` if it does not.
 
 If you type the watts of a device and the kind of PoE of its port, such as `RJ45 802.3af`, NexMap also tells you when it is too little.
 

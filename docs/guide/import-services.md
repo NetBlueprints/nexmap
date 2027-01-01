@@ -46,7 +46,7 @@ A cell that spans several rows counts for each of them. If your table leaves **R
 
 `DNS, DC01; mail` are three needs, and so are three lines in one cell, with or without dashes. `DNS or DC02` is one need that either can meet. `(optional)` behind a name makes it something the service works better with, as in a column **Better with**. `two of DC01, DC02, DC03` is one need that takes two of them, and goes on to the end of the line or the next semicolon. `Internet` is the internet. A dash, `none` and `n/a` are nothing, and `?` and `TBD` are named as not known yet.
 
-A stroke, as in `DC01/DC02`, can mean both or either. NexMap asks once for the whole table.
+A stroke, as in `DC01/DC02`, can mean both or either. Choose **Both are needed** or **One is enough** once for the whole table.
 
 ## What NexMap asks
 
@@ -61,7 +61,7 @@ You need not answer everything. A name that stays open comes in as it is written
 
 Is 1 the most urgent or the least? NexMap shows the words of your table and asks once: press **1 comes first** or **3 comes first**. Words such as `high` and `low` need no question, and you can still turn them round. A word that does not fit the others, such as `1` among `High` and `Low`, is asked about by itself. Until you answer, those services have no order, and the list of what was left out says so.
 
-From that, each service is started again **First**, **Soon after** or when **It can wait**. [What to bring back first](services.md#what-stops-if) follows it, but never puts anything before what it needs. If your table wants that, Lifelines says so. The word from your table stays beside it. Choose **No order, only the words** if yours means something else.
+From that, each service is started again **First, with all that it needs**, **Soon after** or when **It can wait**. [What to bring back first](services.md#what-stops-if) follows it, but never puts anything before what it needs. If your table wants that, Lifelines says so. The word from your table stays beside it. Choose **No order, only the words** if yours means something else.
 
 ## Machines and people
 
@@ -80,6 +80,8 @@ vm-web,host-b,10.20.0.32,poweredOn
 ```
 
 ## The same table again
+
+NexMap uses the priorities and start order already in your design to tell which end of the numbers comes first. When **After a power cut** comes from **Priority** and both change, they are offered together.
 
 Import it as often as you like: nothing comes twice. What your design does not know yet is added. Where it says something else, the line shows what was and what the table says now. It is ticked only if nothing of yours is replaced, so go through **Conflicts** and tick what the table knows better.
 

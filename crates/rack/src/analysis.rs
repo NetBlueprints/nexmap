@@ -180,8 +180,30 @@ mod tests {
         assert!(analysis.suggestions.iter().any(|s| s.title.contains("no cabling")));
         let cabling = |r: &str| analysis.rack(r).unwrap().health.parts.last().unwrap().clone();
         assert_eq!((cabling("r1").percent(), cabling("r2").percent()), (0, 0));
-        assert_eq!(cabling("r1").note, "1 link has no cabling.");
+        assert_eq!(cabling("r1").note, "1 link on this rack has no cabling.");
         assert_eq!(cabling("r3").percent(), 100);
+    }
+
+    #[test]
+    fn health_names_cabling_on_one_rack_and_suggestions_name_the_design() {
+        let mut doc = document(
+            [rack("r1", 42), rack("r2", 42)],
+            [
+                racked("a", Switch, 1, 1),
+                racked("b", Switch, 2, 1),
+                Device { rack_id: Some("r2".into()), ..racked("c", Switch, 1, 1) },
+                Device { rack_id: Some("r2".into()), ..racked("d", Switch, 2, 1) },
+            ],
+            [],
+        );
+        doc.links.insert(link("ab", "a", "b"));
+        doc.links.insert(link("cd", "c", "d"));
+
+        let analysis = analyse(&doc, Focus { rack: Some("r1"), device: None });
+        let cabling = analysis.rack("r1").unwrap().health.parts.last().unwrap();
+        assert_eq!(cabling.note, "1 link on this rack has no cabling.");
+        let suggestion = analysis.suggestions.iter().find(|s| s.id == crate::suggestions::UNCABLED);
+        assert_eq!(suggestion.map(|s| s.title.as_str()), Some("2 links across the design have no cabling"));
     }
 
     /// Holds one document to the promise that the score, the suggestions and the test of a

@@ -1094,11 +1094,12 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
             format!("{} to {}: ", fleet.name(&l.source_id), fleet.name(&l.target_id))
         });
         let count = comparison.not_cabled.len();
-        let title = format!(
-            "{} no cabling",
-            if count == 1 { "1 link has".into() } else { format!("{count} links have") }
-        );
-        let detail = format!("{ends}the diagram joins them but no cable does. Patch it, or remove the link.");
+        let title = match count {
+            1 => "1 link across the design has no cabling".into(),
+            n => format!("{n} links across the design have no cabling"),
+        };
+        let detail =
+            format!("{ends}the diagram joins them but no run of cables does. Patch it, or remove the link.");
         // The devices at its ends, since the racks show no links.
         let link = fleet.document.links.get(link.as_str());
         let to_do = match link.filter(|_| count == 1) {

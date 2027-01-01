@@ -120,7 +120,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **It says how many cables have no length yet**, and **Estimate lengths** is right there.
 - **Cable in the wall** is one line for each kind, with the length of all runs together.
 - **The list of rooms says when a rack stands elsewhere** on the floor plan than in the room that is set for it. Racks and
-  **Cables out** still go by the set room.
+  **To other rooms** still go by the set room.
 - **A run that is lit up says when a length in it is not known.** Until now the sum left that cable out without a word.
 - **Number many cables at once** by a pattern such as `{panel}-{port}`. You see every label before it is written, and which
   would be there twice. Cables that have a label keep it, unless you tick them.
@@ -209,7 +209,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **A phone that you connect to a patch panel is not on the network yet**, and NexMap says which panel port to join to the
   switch next. A panel port with a patch in front says that its back is free for the phone. That gear got its usual ports is
   said once for each kind.
-- **A cable to a phone in another room counts as one that leaves the room**, in **Cables out** and in the list **Between
+- **A cable to a phone in another room counts as one that leaves the room**, under **To other rooms** and in the list **Between
   rooms**, and the list of cables names the room of the phone. Until now only cables from rack to rack did.
 - **A safe copy says when the last one had the floor plans** and this one does not, and what a floor without rooms shows.
 - **The interactive page finds ports in its drawing too**, and not only on its sheet.

@@ -1051,6 +1051,16 @@ impl RackDesigner {
         }
     }
 
+    fn take_out_button(id: &'static str, cx: &Context<Self>) -> Button {
+        const CAPTION: &str = "Take out";
+        Button::new(id)
+            .debug_selector(|| CAPTION.into())
+            .outline()
+            .small()
+            .label(CAPTION)
+            .on_click(cx.listener(|this, _, _, cx| this.unmount_selection(cx)))
+    }
+
     fn render_device(&mut self, id: &Id, cx: &mut Context<Self>) -> Div {
         let Some(device) = self.floor.device(id).cloned() else { return div() };
         let slot = Slot::of(&device);
@@ -1108,15 +1118,7 @@ impl RackDesigner {
                 .gap_2()
                 .px_4()
                 .py_3()
-                .when(mounted, |el| {
-                    el.child(
-                        Button::new("rack-unmount")
-                            .outline()
-                            .small()
-                            .label("Unmount")
-                            .on_click(cx.listener(|this, _, _, cx| this.unmount_selection(cx))),
-                    )
-                })
+                .when(mounted, |el| el.child(Self::take_out_button("rack-unmount", cx)))
                 .when(on_diagram, |el| {
                     el.child(
                         Button::new("rack-show-diagram").outline().small().label("Show on diagram").on_click(
@@ -1912,13 +1914,7 @@ impl RackDesigner {
                             .label("Duplicate")
                             .on_click(cx.listener(|this, _, _, cx| this.duplicate(cx))),
                     )
-                    .child(
-                        Button::new("rack-unmount-several")
-                            .outline()
-                            .small()
-                            .label("Unmount")
-                            .on_click(cx.listener(|this, _, _, cx| this.unmount_selection(cx))),
-                    )
+                    .child(Self::take_out_button("rack-unmount-several", cx))
                     .child(
                         Button::new("rack-delete-several")
                             .outline()

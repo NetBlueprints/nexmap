@@ -18,15 +18,15 @@ Choose a rack and look at **Health**. It is a number from 0 to 100, made of thre
 
 Redundancy goes by the same test as [If a feed fails](rack-power.md#see-what-a-feed-failure-does), so by what is in use. **No risks** means that nothing in the rack goes dark, whichever feed fails. Gear that has no power even now weighs more than anything a failure could do. A rack with some never counts as good. A device with two cords of which one finds no outlet counts as being on the other feed alone. Gear for which you have not said a feed counts as being on feed A. Choose **A and B** if it has two cords. Panels, shelves and other gear without a cord do not count.
 
-A rack without a power strip has no score, unless it has a UPS with outlets that [carries a feed](rack-power.md#ups-units), or every cord in it is drawn to an outlet. It says **Not weighed yet: no power strip is in use in this rack**, whether you have not planned its power yet or took the last strip out. **Add PDU on feed A** among the suggestions puts one in. Until then nobody can say what goes dark there when a feed fails, and **What helps most?** and the test of a feed say so.
+A rack has no score without a power strip, unless a UPS with outlets [carries a feed](rack-power.md#ups-units), or every cord in it is drawn to an outlet. It says **Not weighed yet: no power strip is in use in this rack**, whether you have not planned its power yet or took the last strip out. **Add PDU on feed A** among the suggestions puts one in. Until then nobody can say what goes dark there when a feed fails, and **What helps most?** and the test of a feed say so.
 
-Until you draw power cords, NexMap counts each as plugged into the nearest free outlet of its feed. Once you draw one, it goes where you drew it. When you pull it, it still counts on that feed, and the line under the parts says how many are not drawn. Where one feed has no cord yet and the other has, a line of its own says so. So a cord, an outlet or a strip taken away makes no rack look better. The score rises only where that solves something: an overloaded strip is gone, a faulty cable is out, or gear without an outlet gets the one that is free now.
+A drawn cord counts where you drew it. Pull it, and the supply still counts on that feed. For an undrawn cord, NexMap looks for a nearby free outlet on its feed. The line under the parts says how many cords are undrawn, and says when only one feed has a cord drawn. Taking out a cord, outlet or strip only raises the score if it fixes a problem, such as a bad cable, an overloaded strip or gear that needed a free outlet.
 
 If a power strip or a UPS has no rating, or gear does not say what it draws, NexMap cannot tell whether what is left can carry the load. It then says so under the parts, and **No risks found. Not everything is known.** in place of **No risks**. Where nothing in a rack says what it draws or weighs, **Power** and **Weight** are *not known*.
 
 Devices without an asset tag, or with neither maker nor model, are mentioned under the parts. They do not lower the score.
 
-Every finding about cables takes 25 points off **Cabling**, so four bring it to nothing. Links between devices in racks that have no cable take off their share: if half of them have none, that is 50 points. A busy rack can have a low score because of a few small things.
+Every finding about cables takes 25 points off **Cabling**, so four bring it to nothing. Links touching this rack that no cable run carries take off their share. If half have no run, that is 50 points. **Suggestions** counts missing runs across the design. It lists links that share a cable separately. A busy rack can have a low score because of a few small things.
 
 ## Suggestions
 
@@ -107,5 +107,7 @@ The diagram says what should be joined. The cables say what is. Choose **Drawn a
 If a cable takes [something in between](rack-cabling.md#something-in-between), **Patch** asks what. **Settle all** adds what is missing on either side, or takes links to where their cables are. It never removes anything. If two lines want one port, it leaves the second for you.
 
 When you [move a cable](rack-moves.md), its link goes along. In a project from before 0.9.0 they may be apart: **3 links are drawn on other ports than their cables**, or **go to other devices than their cables**, stands among the suggestions then. **Show them** opens this list, and **Settle all** puts them right. Two links for one cable it leaves to you: **Join the two** keeps one, with what both of them say. Until then the sheet and the documentation say in one line that such links are there, and the CSV of the links has where the cable runs.
+
+For a device on the diagram that is cabled in a rack and has no link yet, its details can offer **Draw its link** or **Draw its 3 links**, for example.
 
 Gear that is not on the diagram at all has to go there first: see [Put rack gear on the diagram](rack-designer.md#put-rack-gear-on-the-diagram).

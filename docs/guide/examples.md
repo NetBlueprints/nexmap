@@ -21,7 +21,7 @@ Close the card whenever you like. What you have is an ordinary project, to keep,
 2. Choose **Network diagram**. Or run **New network diagram**, which goes straight here.
 3. Choose a design. It opens as a project of its own.
 
-An empty drawing also offers six of them under **Or start from**.
+An empty drawing also offers seven of them under **Or start from**.
 
 ## Add one to a drawing
 
