@@ -51,6 +51,10 @@ Move cables without surprises, order what is missing, and bring in the list of s
   that can be said has an entry too.
 - **The sheet and Rooms go by where a device stands on a floor plan**, as the plan does.
 - **A power strip on the rail of a rack looks like one** in Lifelines, and no longer like a UPS.
+- **Health and the first page of the documentation say what is not known**: services without a machine that Lifelines
+  finds, and what is behind wall sockets and panels where nobody has written it down. There is no score of 100 then where
+  services are open.
+- **Planned devices count by one rule** in the list of single points of failure: on a switch and on a UPS alike.
 
 ### Racks
 

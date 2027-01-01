@@ -12,6 +12,8 @@ use nexmap_model::{Device, Document, Id, Lifecycle};
 use nexmap_plan::text::plural;
 use nexmap_rack::trace::Wiring;
 
+use crate::net::Planned;
+
 use super::{Carries, Design, Key, Weights};
 
 /// A device that takes others with it.
@@ -46,8 +48,25 @@ pub struct Alones {
 }
 
 impl Alones {
-    /// `points` are those of the drawn network.
-    pub fn new(document: &Document, points: &[SinglePoint], design: &Design, weights: &Weights) -> Self {
+    /// `points` are those of the drawn network, which count devices that are only planned. Where there are
+    /// some, those that hang on the power or on other cables are counted too, as the numbers of a switch
+    /// and of a UPS stand in one list. Services are counted as Lifelines does: what is planned keeps none
+    /// of them going yet. `None` when `stop` says so.
+    pub fn new(
+        document: &Document,
+        points: &[SinglePoint],
+        design: &Design,
+        weights: &Weights,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Option<Self> {
+        let mut with_planned: HashMap<Id, usize> = HashMap::new();
+        if matches!(design.net.planned, Planned::Some(_)) {
+            let there = Design::new(&as_if_there(document));
+            for own in Weights::until(&there, stop)?.all {
+                let device = there.things.get(own.thing).and_then(|t| t.key.device());
+                with_planned.extend(device.map(|id| (id.clone(), own.dark + own.lost)));
+            }
+        }
         let mut out = Self::default();
         let mut by_id: HashMap<Id, Alone> = points
             .iter()
@@ -89,6 +108,16 @@ impl Alones {
             one.devices = one.devices.max(own.dark + own.lost);
             one.services = own.services;
         }
+        for (id, devices) in with_planned {
+            let is_ours = document.devices.get(id.as_str()).is_some_and(|d| !is_outside(&d.device_type));
+            match by_id.get_mut(&id) {
+                Some(one) => one.devices = one.devices.max(devices),
+                None if devices > 1 && is_ours => {
+                    by_id.insert(id.clone(), Alone { device: id, devices, theirs: 0, services: 0, drawn: 0 });
+                }
+                None => {}
+            }
+        }
         out.all = by_id.into_values().collect();
         let name = |a: &Alone| {
             let name = document.devices.get(a.device.as_str()).map_or("", display_name);
@@ -106,14 +135,14 @@ impl Alones {
         let services = weights.open_words(design);
         out.is_service_open = services.is_some();
         out.open.extend(services.into_iter().chain(behind(document)));
-        out
+        Some(out)
     }
 
     /// The same for a design that nobody has weighed yet. `None` when `stop` says so.
     pub fn of(document: &Document, points: &[SinglePoint], stop: &(dyn Fn() -> bool + Sync)) -> Option<Self> {
         let design = Design::new(document);
         let weights = Weights::until(&design, stop)?;
-        Some(Self::new(document, points, &design, &weights))
+        Self::new(document, points, &design, &weights, stop)
     }
 
     /// The score of the drawn network, less what it does not know: a device that takes others with it
@@ -179,6 +208,17 @@ impl Alone {
         let all = [some(self.services, "service"), some(self.devices, "device")];
         all.into_iter().flatten().collect::<Vec<_>>().join(" and ")
     }
+}
+
+/// The design once every device that is planned is in use.
+fn as_if_there(document: &Document) -> Document {
+    let planned = document.devices.iter().filter(|d| d.status == Some(Lifecycle::Planned));
+    let planned: Vec<Id> = planned.map(|d| d.id.clone()).collect();
+    let mut whole = document.clone();
+    for id in &planned {
+        whole.devices.update(id.as_str(), |d| d.status = None);
+    }
+    whole
 }
 
 /// From here on a score says that a design is sound.

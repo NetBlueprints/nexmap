@@ -42,7 +42,9 @@ The findings below the score go by the diagram. If your racks join two devices t
 
 The score and the number of single points also go by what [Lifelines](what-stops.md) knows: services, power, and cables that are only in the racks. Then Health adds a sentence, such as *Lifelines knows more than the links on the diagram: SRV-01 takes 15 services with it*. So 100 means that no device takes several others with it, as far as your design says. The first page of the [documentation](export.md) goes by the same.
 
-What is only planned counts here as if it were there, and in Lifelines not until it is in use. If a part of your design is planned, Health and the documentation say so beside the numbers: *31 planned devices count here as well. Lifelines leaves them out until they are in use.*
+Where your design leaves something open, Health and the first page say so: *Whether 4 services go on when a device fails is not known*, because nobody has said what they run on, or *What is behind 7 wall sockets is not written down*. Then no point of failure is **None known**, and where services are open there is no high score, but **Not known**.
+
+Devices that are only planned count here as if they were there, on the network and on a UPS or a strip alike. In Lifelines they do not count until they are in use, and services are counted as Lifelines does. If a part of your design is planned, Health and the documentation say so beside the numbers: *31 planned devices count here as well. Lifelines leaves them out until they are in use.*
 
 | Score | Word |
 | --- | --- |

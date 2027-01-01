@@ -416,12 +416,19 @@ fn rooms(p: &Plan, net: &Net, out: &mut Found) {
 /// The sentence beside the numbers of Health.
 fn health(p: &Plan, doc: &Document, html: &str, paper: &str, out: &mut Found) {
     let linked = |d: usize| {
-        // Health leaves out what only carries power.
-        p.links.iter().any(|(a, b, poe, how)| {
-            (*a == d || *b == d)
-                && !poe
-                && matches!(how, How::Link | How::Vpn | How::Both | How::PanelAndLink)
-        })
+        // What hangs on power or on other cables counts as well. A socket in the wall is neither.
+        let has_cable = doc.rack_cables.iter().any(|c| {
+            let name = |at: &PortRef| doc.devices.get(at.device_id.as_str()).map(|own| own.name.clone());
+            [&c.a_end, &c.b_end].into_iter().any(|end| name(end).as_deref() == Some(format!("d{d}").as_str()))
+        });
+        let has_cord = p.plugs.iter().any(|(own, into)| *own == d && into.is_some());
+        has_cable
+            || has_cord
+            || p.links.iter().any(|(a, b, poe, how)| {
+                (*a == d || *b == d)
+                    && !poe
+                    && matches!(how, How::Link | How::Vpn | How::Both | How::PanelAndLink)
+            })
     };
     let ours = |d: &usize| p.devs[*d].kind != DeviceType::Isp && !is_cloud(&p.devs[*d]);
     let used = (0..p.devs.len()).filter(ours).any(|d| p.devs[d].status == Status::Used);

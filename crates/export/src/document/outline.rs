@@ -189,7 +189,9 @@ pub fn outline(document: &Document, stamp: impl Into<Stamp>) -> Outline {
         let weights = Weights::until(&design, &crate::progress::stopper());
         crate::progress::check();
         let weights = weights.unwrap_or_default();
-        let alones = Alones::new(document, &points, &design, &weights);
+        let alones = Alones::new(document, &points, &design, &weights, &crate::progress::stopper());
+        crate::progress::check();
+        let alones = alones.unwrap_or_default();
         if racks_only {
             sections.push(rack_summary(document));
         } else {

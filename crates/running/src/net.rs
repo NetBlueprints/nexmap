@@ -174,6 +174,9 @@ pub fn planned_in_health(document: &Document) -> Option<String> {
         .iter()
         .filter(|l| !carries_power(l))
         .flat_map(|l| [&l.source_id, &l.target_id])
+        // By its cord it hangs on a UPS, which counts it too.
+        .chain(document.plugs.iter().filter(|p| p.into_id.is_some()).map(|p| &p.device_id))
+        .chain(document.rack_cables.iter().flat_map(|c| [&c.a_end.device_id, &c.b_end.device_id]))
         .collect();
     match of(Status::Planned).filter(|d| linked.contains(&d.id)).count() {
         0 => None,

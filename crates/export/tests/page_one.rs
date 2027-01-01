@@ -306,3 +306,32 @@ fn what_is_behind_open_ends_is_said_to_be_open() {
     assert!(summary.contains("1 single point of failure."), "{summary}");
     assert!(points == "1" && !more.contains("not written down"), "{points} {more}");
 }
+
+/// Three phones hang on a switch by cable and the switch on a UPS, and two of the phones are only
+/// planned. Both rows count by one rule, and it is said.
+#[test]
+fn planned_gear_counts_for_a_switch_and_for_its_power_alike() {
+    let mut doc = Document::new("Site");
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    let mut add = |id: &str, kind: DeviceType, status: Option<Lifecycle>| {
+        let device =
+            Device { id: id.into(), name: id.into(), status, ..Device::new(kind, 0., 0., layer.clone()) };
+        doc.devices.insert(device);
+    };
+    add("Line", DeviceType::Isp, None);
+    add("Ups", DeviceType::Ups, None);
+    add("Switch", DeviceType::Switch, None);
+    for (i, status) in [None, Some(Lifecycle::Planned), Some(Lifecycle::Planned)].into_iter().enumerate() {
+        add(&format!("Phone {i}"), DeviceType::IpPhone, status);
+    }
+    doc.plugs.insert(Plug::new("Switch".into(), Some("Ups".into())));
+    for far in ["Line", "Phone 0", "Phone 1", "Phone 2"] {
+        doc.links.insert(Link::new("Switch".into(), far.into(), layer.clone()));
+    }
+    let all = outline(&doc, "2026-01-02").sections;
+    let health = section(&all, "Health and risks").unwrap();
+    let rows = &health.table.as_ref().unwrap().rows;
+    let of = |name: &str| rows.iter().find(|r| r[0] == name).unwrap().last().unwrap().clone();
+    assert_eq!((of("Switch").as_str(), of("Ups").as_str()), ("3", "4"), "{rows:?}");
+    assert!(health.bullets.iter().any(|b| b.starts_with("2 planned devices count here as well.")));
+}
