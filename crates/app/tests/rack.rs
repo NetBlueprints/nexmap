@@ -1836,9 +1836,9 @@ fn a_line_being_typed_is_kept_when_the_design_is_left(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn what_is_marked_as_there_is_not_to_order(cx: &mut TestAppContext) {
+fn what_is_not_planned_is_not_to_order(cx: &mut TestAppContext) {
     let mut document = design();
-    document.devices.update("srv", |d| d.status = Some(nexmap_model::Lifecycle::Active));
+    document.devices.update("sw", |d| d.status = Some(nexmap_model::Lifecycle::Planned));
     let (_, view, _, cx) = open(document, cx);
     view.update(cx, |v, cx| {
         v.list_all_racks(cx);

@@ -170,7 +170,7 @@ fn device_value<'a>(located: &'a places::Located, d: &'a Device, column: usize) 
         4 => some(&d.vendor),
         5 => some(&d.model),
         6 => located.say(d),
-        _ => d.status.as_ref().unwrap_or(&Lifecycle::Active).as_str(),
+        _ => d.status.as_ref().map_or("not set", Lifecycle::as_str),
     }
 }
 
@@ -583,12 +583,13 @@ impl Panel {
                 let device_value = |d, i| device_value(&this.tables.located, d, i);
                 let muted = cx.theme().muted_foreground;
                 let text = |i: usize| div().truncate().text_xs().child(device_value(d, i).to_owned());
-                let (tone, status) = match d.status.as_ref().unwrap_or(&Lifecycle::Active) {
-                    Lifecycle::Planned => (Tone::Info, "Planned"),
-                    Lifecycle::Active => (Tone::Good, "Active"),
-                    Lifecycle::Maintenance => (Tone::Warning, "Maintenance"),
-                    Lifecycle::Decommissioned => (Tone::Neutral, "Out of use"),
-                    Lifecycle::Other(_) => (Tone::Neutral, "Other"),
+                let (tone, status) = match &d.status {
+                    None => (Tone::Neutral, "Not set"),
+                    Some(Lifecycle::Planned) => (Tone::Info, "Planned"),
+                    Some(Lifecycle::Active) => (Tone::Good, "Active"),
+                    Some(Lifecycle::Maintenance) => (Tone::Warning, "Maintenance"),
+                    Some(Lifecycle::Decommissioned) => (Tone::Neutral, "Out of use"),
+                    Some(Lifecycle::Other(_)) => (Tone::Neutral, "Other"),
                 };
                 Some(vec![
                     div()

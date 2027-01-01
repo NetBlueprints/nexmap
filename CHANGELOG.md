@@ -64,7 +64,9 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Racks and cabinets are in the list of materials and the install packet**, and the list says that their rails and screws
   are not counted.
 - **The list of materials says what is left to order.** Choose what is there already: nothing, what an earlier version had, or
-  what you marked as there. The list says how much it takes as there, and why.
+  what is not planned. The list says how much it takes as there, and why.
+- **A device without a status says so**: **Not set**, where it said "Active" before. It counts as in use everywhere, also in
+  the list of materials.
 - **Type your stock, spares and notes** right in the list, and add lines for what the design cannot know, such as cage nuts.
 - **It says how many cables have no length yet**, and **Estimate lengths** is right there.
 - **Cable in the wall** is one line for each kind, with the length of all runs together.

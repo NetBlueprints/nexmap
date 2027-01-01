@@ -50,7 +50,7 @@ Select it. The inspector shows what NexMap knows, in sections. Click a section's
 | Appearance | **Icon size**, **Name position** | How large it is drawn, and where its name stands. |
 | | **Layer**, **Locked in place** | See [Select, align and tidy](arranging.md). |
 | Rack | **Rack**, **Lowest unit** | Which rack it is in, and where. |
-| Asset | **Status** | Planned, Active, Under maintenance or Taken out of use. |
+| Asset | **Status** | Planned, Active, Under maintenance or Taken out of use. **Not set** counts as in use. |
 | | **Serial number**, **Asset tag**, **Owner**, **Warranty ends** | For whoever looks after it. Write a date as `2027-03-31`. |
 | Place | **Place**, **Location in words** | Where it stands: see [Places](places.md). |
 | Description and notes | **Description**, **Notes** | Formatted text, and plain text. |

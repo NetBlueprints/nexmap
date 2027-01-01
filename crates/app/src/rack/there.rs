@@ -1,5 +1,5 @@
-//! Which part of a design is there already, for the lists of what to buy: nothing of it, what
-//! somebody has marked, or what a version with a name had.
+//! Which part of a design is there already, for the lists of what to buy: nothing of it, what is
+//! not planned, or what a version with a name had.
 
 use gpui_kit::{
     component::{
@@ -64,7 +64,7 @@ pub fn read(pick: Pick, project: Option<&Id>, cx: &App) -> Task<Option<There>> {
 fn words(there: &There) -> SharedString {
     match there {
         There::Nothing => "Nothing".into(),
-        There::Marked => "What is marked".into(),
+        There::Marked => "What is not planned".into(),
         There::Version { name, .. } => name.clone().into(),
     }
 }
@@ -82,7 +82,7 @@ pub fn button(
     };
     let mut picks = vec![
         (Pick::Nothing, "Nothing, all of it is to be bought".into()),
-        (Pick::Marked, "What is marked as there: every device set to Active".into()),
+        (Pick::Marked, "What is not planned: every device but those set to Planned".into()),
     ];
     let named = |v: &Named| (Pick::Version(v.clone()), format!("What the version “{}” had", v.name));
     picks.extend(versions.iter().map(named));

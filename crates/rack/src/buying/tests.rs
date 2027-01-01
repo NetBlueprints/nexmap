@@ -135,10 +135,10 @@ fn what_was_still_to_come_in_a_version_was_not_there() {
 }
 
 #[test]
-fn only_what_somebody_has_marked_is_there() {
+fn what_is_not_planned_is_there_also_without_a_status() {
     let mut doc = office();
-    for id in ["sw", "pp"] {
-        doc.devices.update(id, |d| d.status = Some(Lifecycle::Active));
+    for id in ["srv", "o1", "o2"] {
+        doc.devices.update(id, |d| d.status = Some(Lifecycle::Planned));
     }
     let list = buying(&doc, Scope::All, &There::Marked, M);
     assert_eq!(line(&list, "C9200").to_order(), 0.);
@@ -146,7 +146,7 @@ fn only_what_somebody_has_marked_is_there() {
     assert_eq!(line(&list, "yellow").to_order(), 1.);
     assert_eq!(
         list.there.unwrap(),
-        "5 pieces on 4 lines count as there already, marked as there. 3 devices have no status set, and are to order."
+        "5 pieces on 4 lines count as there already, as they are not planned. 2 devices have no status set, and count as in use."
     );
     doc.rack_cables.update("c1", |c| c.status = Some(Lifecycle::Planned));
     assert_eq!(line(&buying(&doc, Scope::All, &There::Marked, M), "1 m, blue").to_order(), 1.);

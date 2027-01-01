@@ -126,7 +126,7 @@ struct Piece<'a> {
     feet: f64,
     /// A cord that the plan counts on and nobody has drawn.
     is_planned: bool,
-    /// Marked as there, and marked as still to come.
+    /// There by its status, and marked as still to come.
     is_marked: bool,
     is_to_come: bool,
     there: bool,
@@ -134,11 +134,10 @@ struct Piece<'a> {
     is_reused: bool,
 }
 
-/// Whether somebody has said that it is there. It counts for what is being repaired and for what is
-/// out of use as well: nobody has to buy it.
+/// Whether it is there by its status. It counts for what is being repaired and for what is out of use
+/// as well, as nobody has to buy it, and one without a status counts as in use, here as everywhere.
 fn is_marked(device: &Device) -> bool {
-    use Lifecycle::{Active, Decommissioned, Maintenance};
-    matches!(device.status, Some(Active | Maintenance | Decommissioned))
+    !is_to_come(device)
 }
 
 fn is_to_come(device: &Device) -> bool {
@@ -265,7 +264,7 @@ pub enum There {
     /// Everything is to be bought.
     #[default]
     Nothing,
-    /// What somebody has marked as there.
+    /// What is not planned, by its status.
     Marked,
     /// What an earlier version had.
     Version { id: Id, name: String, design: Arc<Document> },
@@ -564,13 +563,17 @@ pub fn buying(document: &Document, scope: Scope, there: &There, unit: LengthUnit
 fn in_words(lines: &[Line], there: &There, reused: usize, unsaid: usize) -> Option<String> {
     let why = match there {
         There::Nothing => return None,
-        There::Marked => "marked as there".to_owned(),
+        There::Marked => "as they are not planned".to_owned(),
         There::Version { name, .. } => format!("as in the version “{name}”"),
     };
     let pieces: usize = lines.iter().map(|l| l.pieces_there).sum();
     let on = lines.iter().filter(|l| l.pieces_there > 0).count();
     let mut out = match pieces {
+        0 if matches!(there, There::Marked) => "Nothing is there already: all of it is planned.".to_owned(),
         0 => format!("Nothing is there already: nothing is {why}."),
+        1 if matches!(there, There::Marked) => {
+            "1 piece counts as there already, as it is not planned.".into()
+        }
         1 => format!("1 piece counts as there already, {why}."),
         n => format!("{n} pieces on {} count as there already, {why}.", plural(on, "line")),
     };
@@ -580,8 +583,10 @@ fn in_words(lines: &[Line], there: &There, reused: usize, unsaid: usize) -> Opti
             &format!(" {reused} of them {is} of the same sort that the design no longer has where it was.");
     }
     if matches!(there, There::Marked) && unsaid > 0 {
-        let have = if unsaid == 1 { "device has" } else { "devices have" };
-        out += &format!(" {unsaid} {have} no status set, and are to order.");
+        out += &match unsaid {
+            1 => " 1 device has no status set, and counts as in use.".to_owned(),
+            n => format!(" {n} devices have no status set, and count as in use."),
+        };
     }
     Some(out)
 }

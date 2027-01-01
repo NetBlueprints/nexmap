@@ -1659,13 +1659,14 @@ impl RackDesigner {
     }
 
     fn status_menu(&self, ids: Vec<Id>, status: Option<Lifecycle>, cx: &mut Context<Self>) -> Div {
-        const NAMES: [(Lifecycle, &str); 4] = [
-            (Lifecycle::Planned, "Planned"),
-            (Lifecycle::Active, "Active"),
-            (Lifecycle::Maintenance, "Maintenance"),
-            (Lifecycle::Decommissioned, "Decommissioned"),
+        const NAMES: [(Option<Lifecycle>, &str); 5] = [
+            (None, "Not set, counts as in use"),
+            (Some(Lifecycle::Planned), "Planned"),
+            (Some(Lifecycle::Active), "Active"),
+            (Some(Lifecycle::Maintenance), "Maintenance"),
+            (Some(Lifecycle::Decommissioned), "Decommissioned"),
         ];
-        let now = NAMES.iter().find(|(s, _)| Some(s) == status.as_ref()).map_or("Active", |(_, n)| n);
+        let now = NAMES.iter().find(|(s, _)| *s == status).map_or("Something else", |(_, n)| n);
         let label = if ids.len() > 1 { "Set status" } else { now };
         let this = cx.entity().downgrade();
         div().flex().flex_col().gap_1().child(eyebrow("Status", cx)).child(
@@ -1682,7 +1683,7 @@ impl RackDesigner {
                             let _ = this.update(cx, |this, cx| {
                                 this.edit("Set status", cx, |d| {
                                     for id in &ids {
-                                        d.devices.update(id.as_str(), |d| d.status = Some(status.clone()));
+                                        d.devices.update(id.as_str(), |d| d.status.clone_from(status));
                                     }
                                 });
                             });

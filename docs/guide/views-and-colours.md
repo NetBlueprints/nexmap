@@ -25,7 +25,7 @@ Choose **Colour by** over the drawing.
 | **Subnet** | Colour by subnet | The [subnet](addressing.md) a device's address is in |
 | **Site** | Colour by site | The site a device stands in |
 | **Location** | Colour by location | The exact [place](places.md), such as a room |
-| **Status** | Colour by status | Planned, active, maintenance or decommissioned |
+| **Status** | Colour by status | Planned, active, maintenance or decommissioned. One without a status counts as active |
 | **Vendor** | Colour by vendor | Who makes it |
 | **Cable** | Colour by cable | The [kind of cable](rack-cabling.md#kinds-of-cable) each link is, by its ports, its patch cable or its type |
 | **Nothing** | Colour by nothing | Turns colours off |

@@ -760,21 +760,21 @@ impl Inspector {
     }
 
     fn status_choice(&self, ids: &[Id], cx: &App) -> Div {
-        let picks = [
+        let named = [
             (Lifecycle::Planned, "Planned"),
             (Lifecycle::Active, "Active"),
             (Lifecycle::Maintenance, "Under maintenance"),
             (Lifecycle::Decommissioned, "Taken out of use"),
         ]
-        .map(|(s, label)| Pick::new(s.as_str().to_owned(), label))
-        .into();
+        .map(|(s, label)| Pick::new(s.as_str().to_owned(), label));
+        let picks = [Pick::new("", "Not set, counts as in use")].into_iter().chain(named).collect();
         self.device_choice(
             "status",
             "Status",
             ids,
             picks,
-            |d| word(d.status.as_ref().unwrap_or(&Lifecycle::Active).as_str()),
-            |d, key| d.status = Some(key.into()),
+            |d| word(d.status.as_ref().map_or("", Lifecycle::as_str)),
+            |d, key| d.status = (!key.is_empty()).then(|| key.into()),
             cx,
         )
     }
