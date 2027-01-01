@@ -282,6 +282,8 @@ pub fn cable_schedule(document: &Document, scope: RackScope, unit: LengthUnit) -
         "feed",
         "port_note",
         "notes",
+        // Nobody has said it: it goes by the ports.
+        "kind_guessed",
     ];
     let rows = schedules::cable_rows(document, scope, unit);
     let rows = rows.iter().map(|r| {
@@ -308,6 +310,7 @@ pub fn cable_schedule(document: &Document, scope: RackScope, unit: LengthUnit) -
             &r.feed,
             &r.port_note,
             &r.note,
+            if r.kind_said || r.kind.is_empty() { "" } else { "yes" },
         ]
     });
     file(document, &suffix(document, scope, "cables"), table(&titles, rows))
@@ -673,7 +676,7 @@ mod tests {
         );
         assert!(bom.lines().any(|l| l.contains(",Cable,")), "{bom}");
         let list = text(cable_schedule(&d, RackScope::All, LengthUnit::Metres));
-        assert!(list.lines().next().unwrap().ends_with("kind,modules,feed,port_note,notes"));
+        assert!(list.lines().next().unwrap().ends_with("kind,modules,feed,port_note,notes,kind_guessed"));
         assert!(list.contains("SFP+ copper module"), "{list}");
     }
 }

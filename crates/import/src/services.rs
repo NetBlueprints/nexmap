@@ -476,8 +476,9 @@ impl Reader<'_, '_> {
     fn status(&mut self, text: &str, n: usize) -> Option<Lifecycle> {
         let lower: String = text.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
         let status = match lower.as_str() {
-            "" | "poweredon" | "on" | "running" | "live" | "production" | "prod" | "up" | "ok" | "aktiv"
-            | "inuse" | "started" | "yes" => return None,
+            "" => return None,
+            "poweredon" | "on" | "running" | "live" | "production" | "prod" | "up" | "ok" | "aktiv"
+            | "inuse" | "started" | "yes" => Lifecycle::Active,
             "undermaintenance" => Lifecycle::Maintenance,
             "takenoutofuse" | "retired" | "outofuse" | "old" => Lifecycle::Decommissioned,
             "geplant" | "gepland" | "future" => Lifecycle::Planned,
@@ -486,13 +487,13 @@ impl Reader<'_, '_> {
                 if known.is_none() {
                     let text = tidy(text, 60);
                     self.plan.notes.add(format!(
-                        "Row {n}: \"{text}\" is not a status NexMap knows, so it counts as active."
+                        "Row {n}: \"{text}\" is not a status NexMap knows, so it counts as in use."
                     ));
                 }
                 known?.clone()
             }
         };
-        Some(status).filter(|s| *s != Lifecycle::Active)
+        Some(status)
     }
 
     /// The machines and what is on them that other things can run on.
@@ -1645,8 +1646,10 @@ impl Reader<'_, '_> {
                 out.push(("priority", "priority", before, now.clone(), ServiceValue::Priority(now)));
             }
         }
-        if let Some(now) = own.status.clone().filter(|s| there.status.as_ref() != Some(s)) {
-            let before = there.status.as_ref().map_or("active", Lifecycle::as_str).to_owned();
+        // One that nobody has set counts as in use, so "active" changes nothing there.
+        let before = there.status.as_ref();
+        if let Some(now) = own.status.clone().filter(|s| *before.unwrap_or(&Lifecycle::Active) != *s) {
+            let before = before.map_or("not set", Lifecycle::as_str).to_owned();
             out.push(("status", "status", Some(before), now.as_str().to_owned(), ServiceValue::Status(now)));
         }
         let numbers = |all: &[ServicePort]| all.iter().map(port_in_words).collect::<Vec<_>>();

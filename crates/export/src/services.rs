@@ -1113,7 +1113,7 @@ pub fn table(document: &Document) -> Export {
                 own(&s.image),
                 own(&s.project),
                 own(&s.container),
-                s.status.as_ref().map_or("active", |s| s.as_str()).to_owned(),
+                s.status.as_ref().map_or("", |s| s.as_str()).to_owned(),
                 own(&s.notes),
                 names.better(s),
                 names.moves_to(s),

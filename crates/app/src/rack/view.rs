@@ -1725,7 +1725,8 @@ impl RackDesigner {
                 Lens::Material => return Default::default(),
                 Lens::Status => {
                     let (name, tone) = match &device.status {
-                        None | Some(Lifecycle::Active) => ("Active", Tone::Good),
+                        None => ("Not set", Tone::Neutral),
+                        Some(Lifecycle::Active) => ("Active", Tone::Good),
                         Some(Lifecycle::Planned) => ("Planned", Tone::Info),
                         Some(Lifecycle::Maintenance) => ("Maintenance", Tone::Warning),
                         Some(Lifecycle::Decommissioned) => ("Decommissioned", Tone::Bad),

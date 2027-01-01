@@ -254,3 +254,31 @@ fn a_status_that_nobody_set_is_left_empty() {
     assert!(!row(&paper, "| SRV-01 | Server |").contains("active"));
     assert!(row(&list, "NAS,").contains("active") && !row(&list, "SRV-01,").contains("active"));
 }
+
+/// The same for a service, its protocol, and the kind of a cable that goes by its ports.
+#[test]
+fn what_nobody_said_of_a_service_or_a_cable_is_not_said_for_them() {
+    let mut d = school();
+    let port = |protocol| ServicePort { protocol, ..ServicePort::new(53, Protocol::Tcp) };
+    d.services.update("DNS", |s| (s.status, s.ports) = (Some(Lifecycle::Active), vec![port(None)]));
+    d.services.update("Files", |s| s.ports = vec![port(Some(Protocol::Udp))]);
+    let table = String::from_utf8(nexmap_export::services::table(&d).bytes).unwrap();
+    let row = |start: &str| table.lines().find(|l| l.starts_with(start)).unwrap().to_owned();
+    assert!(row("DNS,").contains(",active,") && !row("Directory,").contains("active"));
+    assert!(!table.contains("tcp") && row("Files,").contains("53/udp"));
+
+    for (id, kind) in [("a", None), ("b", Some(CableKind::Cat6a))] {
+        let end = |device: &str| PortRef { device_id: device.into(), iface_id: id.into() };
+        for device in ["SRV-01", "SRV-02"] {
+            let made = Interface { id: id.into(), kind: Some("RJ45".into()), ..Interface::new(id) };
+            d.devices.update(device, |d| d.interfaces.push(made));
+        }
+        let cable = RackCable::new(end("SRV-01"), end("SRV-02"), "#2563eb");
+        d.rack_cables.insert(RackCable { id: id.into(), kind, ..cable });
+    }
+    let all = nexmap_rack::schedules::Scope::All;
+    let list = nexmap_export::csv::cable_schedule(&d, all, nexmap_engine::LengthUnit::Metres);
+    let list = String::from_utf8(list.bytes).unwrap();
+    let guessed: Vec<bool> = list.lines().skip(1).map(|l| l.trim_end().ends_with(",yes")).collect();
+    assert_eq!(guessed, [true, false], "{list}");
+}

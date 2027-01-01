@@ -1403,20 +1403,16 @@ impl Plan {
                 });
             })
         });
+        let named = STATES.iter().map(|(state, words)| Pick::new(state.as_str().to_owned(), *words));
         let states: Vec<Pick> =
-            STATES.iter().map(|(state, words)| Pick::new(state.as_str().to_owned(), *words)).collect();
-        let now = own
-            .status
-            .as_ref()
-            .map_or_else(|| Lifecycle::Active.as_str().to_owned(), |s| s.as_str().to_owned());
+            [Pick::new("", "Not set, counts as in use")].into_iter().chain(named).collect();
+        let now = own.status.as_ref().map_or("", Lifecycle::as_str).to_owned();
         let (view, service) = (cx.entity().downgrade(), id.clone());
         let status = choice("plan-status", "Status", Some(now.into()), states, cx, move |key, _, cx| {
-            let status = Lifecycle::from(key.as_ref());
+            let status = (!key.is_empty()).then(|| Lifecycle::from(key.as_ref()));
             let _ = view.update(cx, |this, cx| {
                 this.change("Status", cx, |d| {
-                    d.services.update(service.as_str(), |s| {
-                        s.status = Some(status).filter(|s| *s != Lifecycle::Active)
-                    });
+                    d.services.update(service.as_str(), |s| s.status = status);
                     Ok(())
                 });
             });

@@ -480,9 +480,9 @@ pub struct Buying {
 }
 
 impl Buying {
-    /// What paper says of the colours in the list, if there are any.
+    /// What paper says of the cables in the list, if there are any.
     pub fn about_colours(&self) -> Option<&'static str> {
-        let has_one = |l: &Line| l.key.sort == Sort::Cable && !l.key.colour.is_empty() && !l.is_gone;
+        let has_one = |l: &Line| l.key.sort == Sort::Cable && !l.is_gone;
         self.lines.iter().any(has_one).then_some(USUAL_ONES)
     }
 
@@ -579,9 +579,9 @@ pub fn buying(document: &Document, scope: Scope, there: &There, unit: LengthUnit
     out
 }
 
-/// Said once of all the colours of a list, as most cables have the one of their kind.
+/// Said once of all the cables of a list, as most have the kind and the colour that go with their ports.
 pub const USUAL_ONES: &str =
-    "Where nobody chose the colour of a cable, it is the one NexMap uses for its kind.";
+    "Where nobody chose the kind or the colour of a cable, NexMap takes the usual one for its ports.";
 
 fn in_words(lines: &[Line], there: &There, reused: usize, unsaid: usize) -> Option<String> {
     let why = match there {

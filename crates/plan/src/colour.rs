@@ -60,7 +60,7 @@ impl ColourBy {
             Self::Subnet => "Not in a subnet",
             Self::Site => "No site",
             Self::Location => "No location",
-            Self::Status => "No status",
+            Self::Status => "Not set",
             Self::Vendor => "No vendor",
             Self::Cable => "No cable",
         }
@@ -72,7 +72,7 @@ impl ColourBy {
             Self::Vlan => "Set VLANs on ports, links or subnets to see them here.",
             Self::Subnet => "Add subnets in IP Plan and give devices an address to see them here.",
             Self::Site | Self::Location => "Place devices or their racks in Locations to see them here.",
-            Self::Status => "Add a device to see its status here.",
+            Self::Status => "Give devices a status to see it here.",
             Self::Vendor => "Fill in Vendor on your devices to see them here.",
             Self::Cable => "Give links the ports they join, or a type such as fibre, to see them here.",
         }
@@ -417,9 +417,9 @@ fn status_group(status: Option<&Lifecycle>) -> Option<Found> {
         Some(Lifecycle::Planned) => (0, 0, "Planned"),
         Some(Lifecycle::Maintenance) => (2, 1, "Maintenance"),
         Some(Lifecycle::Decommissioned) => (3, 3, "Decommissioned"),
-        // A word from a newer version is not a fact to state.
-        Some(Lifecycle::Other(_)) => return None,
-        None | Some(Lifecycle::Active) => (1, 2, "Active"),
+        // A word from a newer version is not a fact to state, and nor is what nobody has said.
+        None | Some(Lifecycle::Other(_)) => return None,
+        Some(Lifecycle::Active) => (1, 2, "Active"),
     };
     Some(Found {
         key: format!("status:{}", status.to_lowercase()),
@@ -957,13 +957,15 @@ mod tests {
     }
 
     #[test]
-    fn status_defaults_to_active_with_a_fixed_colour() {
-        let mut doc = design("switch:a switch:b switch:c", "");
+    fn a_status_has_a_fixed_colour_and_one_that_nobody_set_has_none() {
+        let mut doc = design("switch:a switch:b switch:c switch:d", "");
+        doc.devices.update("a", |d| d.status = Some(Lifecycle::Active));
         doc.devices.update("b", |d| d.status = Some(Lifecycle::Planned));
         doc.devices.update("c", |d| d.status = Some("retiring".into()));
         let v = view(&doc, ColourBy::Status);
         let groups: Vec<_> = v.groups.iter().map(|g| (g.label.as_str(), g.style.hue, g.devices)).collect();
         assert_eq!(groups, [("Planned", 0, 1), ("Active", 2, 1)]);
+        assert_eq!(v.ungrouped_devices, 2);
     }
 
     fn vendors(pairs: &[(&str, &str)]) -> Document {

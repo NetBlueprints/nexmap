@@ -89,7 +89,11 @@ Move cables without surprises, order what is missing, and bring in the list of s
   "height not set" until you type it.
 - **Change all on a floor takes what is in a chosen cabinet along**, for the status and the owner, and says for how many.
 - **A device without a status says so**: **Not set**, where it said "Active" before. In the documentation, the CSV
-  file and the web page its status is empty. It counts as in use everywhere, also in the list of materials.
+  file and the web page its status is empty, and **Colour by status** gives it no colour. It counts as in use everywhere,
+  also in the list of materials. The same goes for a service, where you can choose **Not set** too. **Active** in a table
+  that you bring in is kept.
+- **Lists say what is only assumed of a cable**: the list of cables has `kind_guessed` where its kind goes by its ports, and
+  the list of materials says so too. The sheet adds `/tcp` to a port only where somebody has said it.
 - **Type your stock, spares and notes** right in the list, and add lines for what the design cannot know, such as cage nuts.
 - **It says how many cables have no length yet**, and **Estimate lengths** is right there.
 - **Cable in the wall** is one line for each kind, with the length of all runs together.

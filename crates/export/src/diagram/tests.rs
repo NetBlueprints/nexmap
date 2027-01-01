@@ -230,6 +230,7 @@ fn a_device_is_exported_in_the_look_it_has() {
 fn colour_comes_with_a_legend_in_words() {
     let mut d = office();
     d.devices.update("app-01", |x| x.status = Some(Lifecycle::Decommissioned));
+    d.devices.update("core-01", |x| x.status = Some(Lifecycle::Active));
     let svg = drawn(&d, &DiagramOptions { colour_by: Some(ColourBy::Status), ..plain() });
     for word in [">STATUS<", ">Active<", ">Planned<", ">Maintenance<", ">Decommissioned<"] {
         assert!(svg.contains(word), "{word}");

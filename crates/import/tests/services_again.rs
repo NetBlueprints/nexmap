@@ -300,3 +300,28 @@ fn a_service_with_two_lines_is_not_doubled_by_the_next_paste() {
     }
     assert!(doubled.is_empty(), "{}", doubled.join("\n"));
 }
+
+/// Somebody said that it is active, so a list made of it can say so too. Where nobody did, the same
+/// word in a table changes nothing, as it counts as in use already.
+#[test]
+fn active_is_kept_where_a_table_says_it() {
+    let bring = |text: &str, doc: &mut Document| {
+        let preview = read(text.as_bytes(), Some("s.tsv"), doc).unwrap();
+        let on = preview.changes.iter().filter(|c| c.on).count();
+        preview.apply(doc);
+        on
+    };
+    let mut doc = Document::new("x");
+    bring("Service\tRuns on\tStatus\nDNS\tsrv\tActive\nMail\tsrv\tRunning\nFiles\tsrv\t\n", &mut doc);
+    let status = |doc: &Document, name: &str| {
+        doc.services.iter().find(|s| s.name == name).and_then(|s| s.status.clone())
+    };
+    let active = Some(Lifecycle::Active);
+    assert_eq!(["DNS", "Mail", "Files"].map(|n| status(&doc, n)), [active.clone(), active, None]);
+    assert_eq!(bring("Service\tRuns on\tStatus\nFiles\tsrv\tActive\n", &mut doc), 0);
+
+    bring("Name,Type,Status\na,Switch,active\nb,Switch,\n", &mut doc);
+    let all: Vec<_> =
+        ["a", "b"].map(|n| doc.devices.iter().find(|d| d.name == n).unwrap().status.clone()).into();
+    assert_eq!(all, [Some(Lifecycle::Active), None]);
+}

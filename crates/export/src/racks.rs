@@ -2125,7 +2125,7 @@ mod tests {
             d.rack_cables.update(id.as_str(), |c| c.estimate(Some(10.)));
         }
         assert!(about(&d) > cords + 5, "{cords}");
-        assert!(packet(&d).iter().any(|w| w.contains("the one NexMap uses for its kind")));
+        assert!(packet(&d).iter().any(|w| w.contains("NexMap takes the usual one")));
     }
 
     #[test]

@@ -1059,12 +1059,11 @@ impl Table {
                 };
                 if status.is_none() {
                     plan.notes.add(format!(
-                        "Row {n}: \"{}\" is not a status NexMap knows, so {name} counts as active.",
+                        "Row {n}: \"{}\" is not a status NexMap knows, so {name} counts as in use.",
                         tidy(text, 60)
                     ));
                 }
-                // Active goes without saying.
-                status.filter(|s| **s != Lifecycle::Active).cloned()
+                status.cloned()
             });
             let (vendor, model) = self.make_and_model(row);
             let owner = self.owner(row, n, plan);

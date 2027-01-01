@@ -653,14 +653,14 @@ impl<'a> Lay<'a> {
         design.at(&Key::Service(own.through_id.clone()?))
     }
 
-    /// "443/tcp"
+    /// "443/tcp", or "443" where nobody has said which of the two.
     pub fn ports_of(&self, thing: usize) -> String {
         let design = &self.f.design;
         let document = design.document.as_ref();
         let own = document.and_then(|d| d.services.get(design.things[thing].key.service()?.as_str()));
         let one = |p: &nexmap_model::ServicePort| {
-            let protocol = p.protocol.as_ref().map_or("tcp", |p| p.as_str());
-            Some(format!("{}/{}", p.port?, names::short(protocol, 8)))
+            let protocol = p.protocol.as_ref().map(|p| format!("/{}", names::short(p.as_str(), 8)));
+            Some(format!("{}{}", p.port?, protocol.unwrap_or_default()))
         };
         let all: Vec<String> = own.iter().flat_map(|s| &s.ports).filter_map(one).take(3).collect();
         all.join(", ")
