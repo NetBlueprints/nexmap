@@ -44,6 +44,7 @@ use crate::{
     assets::icon,
     audio::{self, Sound},
     editor::fields::{TALL, TextField, is_date},
+    motion,
     theme::MONO,
     ui::{Held, Tone, eyebrow, name_field, put_name, tab_leaves},
     watch,
@@ -498,6 +499,30 @@ impl RackDesigner {
         if let Some(entry) = self.fields.entries.iter_mut().find(|e| e.field == field) {
             entry.before = now;
         }
+        self.unseen.set(Some(field));
+    }
+
+    /// Scrolls to a field once the keyboard is in it, as Tab may lead below the edge.
+    fn in_sight(&self, field: Field) -> impl IntoElement + use<> {
+        let (unseen, scroll) = (self.unseen.clone(), self.details.clone());
+        canvas(
+            move |spot, window, _| {
+                if unseen.get() != Some(field) {
+                    return;
+                }
+                unseen.set(None);
+                let shown = scroll.bounds();
+                let by = (spot.top() - px(12.) - shown.top()).min(px(0.))
+                    + (spot.bottom() + px(12.) - shown.bottom()).max(px(0.));
+                if by != px(0.) {
+                    scroll.set_offset(scroll.offset() - point(px(0.), by));
+                    motion::once_more(window);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
     }
 
     /// Gives the field that somebody types in what it said before. A note of several lines keeps what
@@ -754,6 +779,8 @@ impl RackDesigner {
         Some(
             div()
                 .debug_selector(move || format!("field-{label}"))
+                .relative()
+                .child(self.in_sight(field))
                 .flex()
                 .flex_col()
                 .flex_1()

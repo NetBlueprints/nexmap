@@ -250,15 +250,17 @@ impl Kind {
         }
     }
 
-    /// Whether what somebody noted about a thing can be in it. A picture and a list of what to buy
-    /// have names and types and no notes.
+    /// Whether what somebody noted about a thing can be in it. A picture, a list of links or
+    /// cords and one of what to buy have names and types and no notes.
     pub fn holds_notes(self) -> bool {
         !matches!(
             self,
             Self::Diagram
                 | Self::RackDrawing
                 | Self::Floor
+                | Self::Links
                 | Self::PartsList
+                | Self::PowerCords
                 | Self::PowerStrips
                 | Self::Labels
         )

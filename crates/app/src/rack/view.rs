@@ -34,7 +34,7 @@ use super::{
     connect::{Moving, Run},
     dialogs::Dialog,
     floor::{Faces, Floor, Hit, Work},
-    inspector::Fields,
+    inspector::{Field, Fields},
     notes::Writing,
     onto::Offer,
     paint::{Ghost, Lit, Traced},
@@ -374,6 +374,9 @@ pub struct RackDesigner {
     pub(super) found_at: usize,
     finding: Task<()>,
     pub(super) fields: Fields,
+    /// The field the keyboard came to, until it is in sight.
+    pub(super) unseen: Rc<Cell<Option<Field>>>,
+    pub(super) details: ScrollHandle,
     /// What the lengths of cables are shown and typed in.
     pub(super) unit: LengthUnit,
 
@@ -529,6 +532,8 @@ impl RackDesigner {
             found_at: 0,
             finding: Task::ready(()),
             fields: Fields::default(),
+            unseen: Rc::default(),
+            details: ScrollHandle::new(),
             unit: crate::settings::length_unit(cx),
             focus: cx.focus_handle(),
             root: Rc::default(),

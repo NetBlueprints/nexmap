@@ -13,6 +13,8 @@ use nexmap_engine::{
 use nexmap_model::{Device, DeviceType, Document, Id, Lifecycle, PortRef, Purchase};
 
 use crate::{
+    Fleet,
+    cabling::Lengths,
     gear::{figure, plural, positive},
     joining::{each_planned_cord, facts, is_inlet, name_in_list, trunk, usual_colours},
     notes::colour_name,
@@ -439,6 +441,8 @@ pub struct Buying {
     pub elsewhere: usize,
     /// What counts as there and why: "12 lines, 41 pieces are there already, as in “As found”."
     pub there: Option<String>,
+    /// Cables without a length that NexMap can estimate.
+    pub to_estimate: usize,
     /// What is on no line, and has to be said beside the list.
     pub left_out: Vec<String>,
 }
@@ -522,6 +526,13 @@ pub fn buying(document: &Document, scope: Scope, there: &There, unit: LengthUnit
         lines.into_values().partition(|l| l.pieces > 0 && l.pieces_there == l.pieces);
     out.lines = rest.into_iter().chain(there_already).chain(own).collect();
     out.there = in_words(&out.lines, there, reused, unsaid);
+    let fleet = Fleet::new(document);
+    let lengths = Lengths::new(&fleet, unit);
+    let on = |end: &PortRef| document.devices.get(end.device_id.as_str()).is_some_and(covers);
+    let missing = document.rack_cables.iter().filter(|c| c.length_ft.is_none());
+    out.to_estimate = missing
+        .filter(|c| (on(&c.a_end) || on(&c.b_end)) && lengths.between(&c.a_end, &c.b_end).is_some())
+        .count();
     (out.elsewhere, out.left_out) = crate::schedules::outside(document, scope);
     out
 }

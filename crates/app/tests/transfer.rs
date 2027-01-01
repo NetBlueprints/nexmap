@@ -1032,6 +1032,25 @@ fn rows_pasted_on_the_canvas_are_shown_first_and_undone_in_one_step(cx: &mut Tes
     assert_eq!(bench.design(cx).devices, before.devices);
 }
 
+/// The second paste did nothing and said nothing.
+#[gpui_kit::test]
+fn a_second_paste_says_why_it_waits(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    copy(cx, CSV);
+    press(cx, "secondary-v");
+    let view = bench.importing(cx);
+    let problem = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.trouble());
+    assert_eq!(problem(cx), None);
+    copy(cx, PARTS);
+    press(cx, "secondary-v");
+    assert!(problem(cx).unwrap().contains("press Choose another, and then paste"));
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.review().unwrap().totals.devices, 10, "what was there stays")
+    });
+    press(cx, "secondary-enter");
+    assert!(!bench.is_open(cx));
+}
+
 const PARTS: &str = "Item\tQty\nAccess point\t3\nSwitch\t2\nServer\t1.5\nLaptop\t0\n";
 
 /// Goes through the window that shows them, and counts what stands in the design afterwards.

@@ -200,21 +200,28 @@ impl RackDesigner {
     pub(super) fn render_materials_bar(&self, cx: &mut Context<Self>) -> Div {
         let whole = self.scope().scope() == Scope::All;
         let mut said: Vec<String> = Vec::new();
-        let mut button = None;
+        let mut buttons = Vec::new();
         let newest = self.stock.versions.first().cloned();
         match (&self.session.read(cx).there, newest) {
             _ if !whole => {
                 said.push("Stock and what to order are kept for all racks together.".into());
                 let show = cx.listener(|this, _, _, cx| this.list_all_racks(cx));
-                button = Some(Button::new("rack-buy-for-all").label("Show all racks").on_click(show));
+                buttons.push(Button::new("rack-buy-for-all").label("Show all racks").on_click(show));
             }
             (There::Nothing, Some(newest)) => {
                 said.push(format!("The newest version with a name is “{}”.", newest.name));
                 let count =
                     cx.listener(move |this, _, _, cx| this.count_as_there(Pick::Version(newest.clone()), cx));
-                button = Some(Button::new("rack-there-newest").label("Count what it had").on_click(count));
+                buttons.push(Button::new("rack-there-newest").label("Count what it had").on_click(count));
             }
             _ => {}
+        }
+        // A list to order from without lengths is of little use, and one press fills them in.
+        if let Some(count) = self.bought().map(|list| list.to_estimate).filter(|n| *n > 0) {
+            let have = if count == 1 { "cable has" } else { "cables have" };
+            said.insert(0, format!("{count} {have} no length yet. NexMap can estimate it."));
+            let fill = cx.listener(|this, _, _, cx| this.estimate_lengths(cx));
+            buttons.insert(0, Button::new("rack-buy-lengths").label("Estimate lengths").on_click(fill));
         }
         if let Some(list) = self.bought() {
             said.extend(list.there.iter().chain(&list.left_out).cloned());
@@ -254,7 +261,7 @@ impl RackDesigner {
                     .child(words)
                     .tooltip(move |window, cx| Tooltip::new(whole_words.clone()).build(window, cx)),
             )
-            .children(button.map(|b| div().flex_none().child(b.outline().small())))
+            .children(buttons.into_iter().map(|b| div().flex_none().child(b.outline().small())))
             .child(
                 Button::new("rack-add-line")
                     .debug_selector(|| "rack-add-line".into())

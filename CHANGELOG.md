@@ -41,6 +41,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **The list of materials says what is left to order.** Choose what is there already: nothing, what an earlier version had, or
   what you marked as there. The list says how much it takes as there, and why.
 - **Type your stock, spares and notes** right in the list, and add lines for what the design cannot know, such as cage nuts.
+- **It says how many cables have no length yet**, and **Estimate lengths** is right there.
 - **Cable in the wall** is one line for each kind, with the length of all runs together.
 - **Number many cables at once** by a pattern such as `{panel}-{port}`. You see every label before it is written, and which
   would be there twice. Cables that have a label keep it, unless you tick them.
@@ -82,10 +83,15 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **The voice VLAN and the VLANs of a trunk** are read from the configuration of a switch.
 - **A trunk is kept when you paste a switch in two parts**, first its neighbours and then its configuration. Where there is
   no link at a trunk port yet, NexMap says that this was left out, and when to paste it again.
+- **Cables that get another length are named** after the ports of a switch were put in order, also those whose length you
+  typed.
+- **A second paste while the first is still open** says what to do. It did nothing and said nothing.
 - **Choose the sheet** of a workbook, or a second table further down on it. A cell that spans several rows counts for each.
 
 ### And more
 
+- **Gear you add to a design that is all planned is planned too**, and NexMap says so once. Until now it counted as in use,
+  and Lifelines answered for that one thing alone. What you read from your devices stays in use, as it is there.
 - **A phone that you connect to a patch panel is not on the network yet**, and NexMap says which panel port to join to the
   switch next. A panel port with a patch in front says that its back is free for the phone. That gear got its usual ports is
   said once for each kind.
@@ -96,8 +102,10 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **A power strip or a transfer switch can be added anywhere**, on the diagram and on a floor too: search for "strip", "PDU"
   or "transfer". Both have a picture of their own there, and not that of a UPS. A table with "Power strip" as the type is
   read as one, and a safe copy calls it so.
+- **The lists of links and power cords** no longer warn of passwords in notes, as they have none.
 - **Of two passwords in lines that ran together, the second is found more often too**, in exports and safe copies.
 - **Tab leaves the parts list, the design as text and the planner for networks**, as it leaves notes.
+- **Tab brings the next field in Racks into sight** when it is below the edge.
 - **Esc gives a field in Racks its old value back.** Until now it kept what was typed. A note of several lines stays as
   typed. Esc in the name of a task no longer closes the whole panel.
 - **A number that cannot be leaves the old one**: whoever typed 5000 for a VLAN was left with 500. The end of a warranty in

@@ -466,6 +466,7 @@ impl ImportWindow {
     }
 
     fn tick_all(&mut self, rows: Vec<usize>, on: bool, cx: &mut Context<Self>) {
+        self.problem = None;
         let Some(review) = &mut self.review else { return };
         let mut ids = std::collections::HashSet::new();
         for row in rows {
@@ -2260,7 +2261,7 @@ fn render_line(
                 .child(change.label.clone()),
         )
         .child(value.when(!used, |el| el.opacity(0.65)))
-        .children(doubt.map(|text| quiet(text, cx).flex_none().text_color(Tone::Warning.colour(cx))))
+        .children(doubt.map(|text| quiet(text, cx).min_w_0().truncate().text_color(Tone::Warning.colour(cx))))
         .children(
             change
                 .source
@@ -2402,8 +2403,14 @@ impl Render for ImportWindow {
         .on_action(cx.listener(|this, _: &Go, _, cx| this.apply(cx)))
         .on_action(cx.listener(|this, _: &PasteHere, window, cx| {
             if !matches!(this.step, Step::Review | Step::Picture(_)) {
-                this.paste(window, cx);
+                return this.paste(window, cx);
             }
+            // What is ticked here is not thrown away for it.
+            let way = if this.later == 0 { "press Choose another" } else { "cancel" };
+            this.problem =
+                Some(format!("One after the other: import this, or {way}, and then paste.").into());
+            audio::play(Sound::Error, cx);
+            cx.notify();
         }))
     }
 }

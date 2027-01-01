@@ -519,10 +519,14 @@ impl RackDesigner {
                     }),
             )
             .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(div().id("rack-inspector-body").size_full().overflow_y_scrollbar().child(body)),
+                div().flex_1().min_h_0().vertical_scrollbar(&self.details).child(
+                    div()
+                        .id("rack-inspector-body")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.details)
+                        .child(body),
+                ),
             )
     }
 }

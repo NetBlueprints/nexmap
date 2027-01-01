@@ -598,10 +598,12 @@ fn lengths_estimated_for_the_wrong_holes_are_estimated_anew() {
     order.on = true;
     let applied = preview.apply(&mut doc);
     let after = lengths(&doc);
-    assert_eq!((applied.lengths.anew, applied.lengths.typed), (6, 2));
+    assert_eq!((applied.lengths.anew.len(), applied.lengths.typed.len()), (6, 2));
     assert_eq!(
         applied.lengths.words().unwrap(),
-        "6 cables now end in another place, so their lengths are estimated anew. 2 lengths you typed stay. Look at them."
+        "6 cables now end in another place, so their lengths are estimated anew: sw1 Gi1/0/43 to sw2 Gi1/0/43; \
+         sw1 Gi1/0/44 to sw2 Gi1/0/44; and 4 more. 2 lengths you typed stay. Look at them: \
+         sw1 Gi1/0/41 to sw2 Gi1/0/41; sw1 Gi1/0/42 to sw2 Gi1/0/42."
     );
     assert_eq!(after[..2], before[..2]);
     // Each is what a new cable between the same two ports gets.

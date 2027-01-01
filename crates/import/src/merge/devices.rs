@@ -393,7 +393,7 @@ pub(super) fn plan_existing(
             |names: &mut dyn Iterator<Item = &str>| names.take(4).collect::<Vec<_>>().join(", ") + ", …";
         let (from, to) = (first(&mut now.iter().copied()), first(&mut sorted.into_iter()));
         let edit = Edit::OrderPorts { device: device.id.clone() };
-        let about = "Every cable and link stays in its port. The picture of the device changes, and lengths that NexMap estimated are estimated anew.";
+        let about = "Cables and links stay in their ports. Lengths NexMap estimated may change.";
         let change = Change {
             about: Some(about.into()),
             ..difference("order", "Order of the ports", Some(&from), &to, None, edit)

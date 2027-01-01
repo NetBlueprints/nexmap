@@ -117,13 +117,15 @@ struct Typing {
     before: Document,
 }
 
-/// What an edit did to cables beside what it was for.
+/// What an edit did beside what it was for.
 #[derive(Clone, Copy, Default)]
 struct Beside {
     /// They run between rooms now, so their lengths went.
     lost: usize,
     /// Their new length makes optical ones of them.
     optical: usize,
+    /// Gear that is planned, as all else is. Said once, and not with each that is added.
+    planned: usize,
 }
 
 /// An open project: the document, its history, and what is selected.
@@ -138,6 +140,7 @@ pub struct Session {
     refused: Option<Refused>,
     /// What the last edit did to cables, and which revision that made.
     beside: (u64, Beside),
+    said_planned: bool,
     /// The design as it was before each large change, until the project keeps it.
     earlier: Vec<(VersionReason, Document)>,
     /// The place that is shown by itself. How one looks at a design is not part of it.
@@ -167,6 +170,7 @@ impl Session {
             typing: None,
             refused: None,
             beside: (0, Beside::default()),
+            said_planned: false,
             earlier: Vec::new(),
             focus: None,
             hides_rack_gear: false,
@@ -417,7 +421,7 @@ impl Session {
     /// What the last edit did beside what it was for, whichever way it was made. Whoever says
     /// what was done says this too.
     pub fn aside(&self) -> Option<String> {
-        let (at, Beside { lost, optical }) = self.beside;
+        let (at, Beside { lost, optical, planned }) = self.beside;
         if at != self.editor.revision() {
             return None;
         }
@@ -431,7 +435,12 @@ impl Session {
             1 => Some("1 cable is now an AOC, as it is too long for a DAC.".to_owned()),
             n => Some(format!("{n} cables are now AOCs, as they are too long for a DAC.")),
         };
-        let all: Vec<String> = lost.into_iter().chain(optical).collect();
+        let planned = match planned {
+            0 => None,
+            1 => Some("It is planned, as all else here is.".to_owned()),
+            _ => Some("They are planned, as all else here is.".to_owned()),
+        };
+        let all: Vec<String> = lost.into_iter().chain(optical).chain(planned).collect();
         (!all.is_empty()).then(|| all.join(" "))
     }
 
@@ -458,12 +467,26 @@ impl Session {
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut Document),
     ) -> Outcome {
+        self.attempt_as(label, true, cx, edit)
+    }
+
+    /// `adds`: what is new has been put in by hand, and not read from gear that is there.
+    fn attempt_as(
+        &mut self,
+        label: &str,
+        adds: bool,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut Document),
+    ) -> Outcome {
         self.finish_typing(cx);
         let before = self.document().clone();
         let (mut after, mut beside) = (None, Beside::default());
         let was = before.clone();
         let edit = |document: &mut Document| {
             edit(document);
+            if adds {
+                beside.planned = nexmap_engine::planned::stay_planned(&was, document);
+            }
             // A cord that is pulled leaves its supply on the feed it was on.
             nexmap_rack::power::keep_feeds(&was, document);
             nexmap_rack::trace::keep_backs(&was, document);
@@ -479,6 +502,9 @@ impl Session {
         };
         match self.editor.try_edit(label, edit, check) {
             Ok(changed) => {
+                if beside.planned > 0 && std::mem::replace(&mut self.said_planned, true) {
+                    beside.planned = 0;
+                }
                 self.beside = (self.editor.revision(), beside);
                 if self.after_change(changed, cx) { Outcome::Changed } else { Outcome::Same }
             }
@@ -500,7 +526,8 @@ impl Session {
     ) -> bool {
         self.finish_typing(cx);
         let before = self.document().clone();
-        let changed = match self.attempt(label, cx, edit) {
+        let adds = reason == VersionReason::BeforeTemplate;
+        let changed = match self.attempt_as(label, adds, cx, edit) {
             Outcome::Changed => true,
             Outcome::Same => false,
             Outcome::Refused => {

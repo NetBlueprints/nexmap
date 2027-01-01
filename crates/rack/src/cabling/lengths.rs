@@ -305,27 +305,34 @@ pub fn estimate_anew(document: &mut Document, cables: &[Id], unit: LengthUnit) -
 }
 
 /// What became of the lengths of cables whose ports are drawn in another place now.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Each is named by its two ends.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Anew {
     /// They were estimated, and are now estimated from the new place.
-    pub anew: usize,
+    pub anew: Vec<String>,
     /// Somebody typed them, so they stay, although the way is another one.
-    pub typed: usize,
+    pub typed: Vec<String>,
 }
 
 impl Anew {
     /// What is said about it, if anything.
-    pub fn words(self) -> Option<String> {
-        let anew = match self.anew {
-            0 => None,
-            1 => Some("1 cable now ends in another place, so its length is estimated anew.".to_owned()),
-            n => Some(format!("{n} cables now end in another place, so their lengths are estimated anew.")),
+    pub fn words(&self) -> Option<String> {
+        let which = |ends: &[String]| match ends {
+            [a, b, _, _, ..] => format!("{a}; {b}; and {} more", ends.len() - 2),
+            _ => ends.join("; "),
         };
-        let typed = match self.typed {
+        let anew = match self.anew.len() {
             0 => None,
-            1 => Some("1 length you typed stays. Look at it.".to_owned()),
-            n => Some(format!("{n} lengths you typed stay. Look at them.")),
+            1 => Some("1 cable now ends in another place, so its length is estimated anew".to_owned()),
+            n => Some(format!("{n} cables now end in another place, so their lengths are estimated anew")),
         };
+        let typed = match self.typed.len() {
+            0 => None,
+            1 => Some("1 length you typed stays. Look at it".to_owned()),
+            n => Some(format!("{n} lengths you typed stay. Look at them")),
+        };
+        let anew = anew.map(|words| format!("{words}: {}.", which(&self.anew)));
+        let typed = typed.map(|words| format!("{words}: {}.", which(&self.typed)));
         let all: Vec<String> = anew.into_iter().chain(typed).collect();
         (!all.is_empty()).then(|| all.join(" "))
     }
@@ -339,6 +346,10 @@ pub fn measure_anew(before: &Document, after: &mut Document, devices: &HashSet<I
         (Lengths::new(&was, LengthUnit::default()), Lengths::new(&now, LengthUnit::default()));
     let mut found = Anew::default();
     let mut new = Vec::new();
+    let name = |end: &PortRef| {
+        let port = now.device(&end.device_id).and_then(|d| d.interface(end.iface_id.as_str()));
+        format!("{} {}", now.name(&end.device_id), port.map_or("", |p| p.name.as_str()))
+    };
     for cable in after.rack_cables.iter() {
         let (a, b) = (&cable.a_end, &cable.b_end);
         if !devices.contains(&a.device_id) && !devices.contains(&b.device_id) {
@@ -354,14 +365,17 @@ pub fn measure_anew(before: &Document, after: &mut Document, devices: &HashSet<I
         }
         if old.is_estimated().unwrap_or_else(|| then.may_be_estimate(feet, &old.a_end, &old.b_end)) {
             let unit = LengthUnit::ALL.into_iter().find(|unit| stock_length(feet, *unit) == feet);
-            new.push((cable.id.clone(), feet, stock_length(to, unit.unwrap_or_default())));
+            let length = stock_length(to, unit.unwrap_or_default());
+            if feet != length {
+                found.anew.push(format!("{} to {}", name(a), name(b)));
+            }
+            new.push((cable.id.clone(), length));
         } else {
-            found.typed += 1;
+            found.typed.push(format!("{} to {}", name(a), name(b)));
         }
     }
-    for (id, feet, length) in new {
+    for (id, length) in new {
         after.rack_cables.update(id.as_str(), |c| c.estimate(Some(length)));
-        found.anew += usize::from(feet != length);
     }
     found
 }

@@ -1654,6 +1654,64 @@ fn keys(cx: &mut VisualTestContext, keys: &str) {
     }
 }
 
+/// A list to order from said "length not known", and not that one press fills them in.
+#[gpui_kit::test]
+fn the_materials_offer_to_estimate_lengths(cx: &mut TestAppContext) {
+    let mut document = design();
+    let end = |device: &str, i: usize| port(device, i);
+    let cable = nexmap_rack::cabling::connect(
+        &mut document,
+        end("sw", 5),
+        end("srv", 1),
+        "#64748b",
+        nexmap_engine::LengthUnit::Metres,
+    );
+    let cable = cable.unwrap();
+    document.rack_cables.update(cable.as_str(), |c| c.estimate(None));
+    let (session, view, _, cx) = open(document, cx);
+    view.update(cx, |v, cx| {
+        v.list_all_racks(cx);
+        v.show_schedule(Some(Schedule::Materials), cx);
+    });
+    settle(cx);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("rack-buy-lengths", cx);
+    });
+    settle(cx);
+    session.read_with(cx, |s, _| {
+        assert!(s.document().rack_cables.get(cable.as_str()).unwrap().length_ft.is_some());
+    });
+    assert!(!materials(&view, cx).iter().any(|l| l.contains("not known")));
+}
+
+/// One server in use changed every answer about a site that is only planned.
+#[gpui_kit::test]
+fn gear_added_to_a_planned_design_is_planned_and_that_is_said_once(cx: &mut TestAppContext) {
+    use nexmap_model::Lifecycle::Planned;
+    let mut document = design();
+    let all: Vec<Id> = document.devices.iter().map(|d| d.id.clone()).collect();
+    for id in &all {
+        document.devices.update(id.as_str(), |d| d.status = Some(Planned));
+    }
+    let (session, _, _, cx) = open(document, cx);
+    for said in [Some("It is planned, as all else here is."), None] {
+        session.update(cx, |s, cx| {
+            s.edit("Add", cx, |d| {
+                let key = nexmap_rack::catalogue::gear("server-1u").unwrap();
+                let free = (1..)
+                    .find_map(|ru| nexmap_rack::placement::mount_new(d, key, "r2", &key.slot(ru, 1)).ok());
+                assert!(free.is_some());
+            });
+        });
+        settle(cx);
+        session.read_with(cx, |s, _| {
+            assert!(s.document().devices.iter().all(|d| d.status == Some(Planned)));
+            assert_eq!(s.aside().as_deref(), said);
+        });
+    }
+}
+
 #[gpui_kit::test]
 fn stock_is_typed_in_its_line_and_comes_off_what_is_to_order(cx: &mut TestAppContext) {
     let (session, view, _, cx) = open(design(), cx);
@@ -1941,6 +1999,36 @@ fn field(cx: &mut VisualTestContext, name: &'static str) {
 
 /// Esc gives a field what it said when somebody came to it, also after a pause has stored some of
 /// what was typed.
+/// Tab went on below the edge of the details, and somebody typed where nothing was to be seen.
+#[gpui_kit::test]
+fn tab_brings_the_next_field_into_sight(cx: &mut TestAppContext) {
+    let (session, _, _, cx) = open(design(), cx);
+    cx.simulate_resize(size(px(1440.), px(620.)));
+    // Only the window in front tells its fields that the keyboard came.
+    cx.update(|window, _| window.activate_window());
+    session.update(cx, |s, cx| s.select(["srv".into()].into(), false, cx));
+    settle(cx);
+    let owner = |cx: &mut VisualTestContext| {
+        session.read_with(cx, |s, _| s.document().devices.get("srv").unwrap().owner.clone())
+    };
+    let bottom = |cx: &mut VisualTestContext| cx.debug_bounds("field-Owner").unwrap().bottom();
+    assert!(bottom(cx) > px(620.), "it begins below the edge");
+    field(cx, "field-Name");
+    for _ in 0..60 {
+        // As the window does it for Tab.
+        cx.update(|window, cx| window.focus_next(cx));
+        settle(cx);
+        cx.simulate_input("7");
+        cx.executor().advance_clock(Duration::from_secs(2));
+        settle(cx);
+        if owner(cx).is_some() {
+            break;
+        }
+    }
+    assert_eq!(owner(cx).as_deref(), Some("7"), "Tab comes to it");
+    assert!(bottom(cx) <= px(620.), "{:?}", bottom(cx));
+}
+
 #[gpui_kit::test]
 fn escape_puts_back_what_a_field_said(cx: &mut TestAppContext) {
     let mut document = design();

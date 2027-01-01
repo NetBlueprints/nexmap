@@ -682,6 +682,7 @@ fn is_in_no_file(text: &str) {
             assert!(kind.holds_notes(), "{kind:?}: the window has to say so");
         }
     }
+    assert!(!Kind::Links.holds_notes() && !Kind::PowerCords.holds_notes(), "nothing to warn of");
     for kind in [Kind::Inventory, Kind::Documentation, Kind::TypedList, Kind::Package] {
         assert!(kept.contains(&kind), "{kind:?} of {kept:?}");
     }

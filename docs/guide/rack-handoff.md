@@ -44,6 +44,7 @@ A project from elsewhere may have prices for its gear. **Materials** adds them u
 - A power strip has a cord of its own, into a UPS or the wall. NexMap cannot know which, so it is counted only once you draw it. The list says how many strips have none, also in the file.
 - **AOC, too long for a DAC** is a cable that became an optical one because of its length. NexMap says so when that happens. A kind that you set for a cable or import stays.
 - **Cable in the wall** is a run from a patch panel or a rack to a wall outlet, or from a panel to gear outside the racks. It is one line for each kind, with the length of all runs together. A run without a length is said beside it.
+- **Estimate lengths** is above the list while cables in the racks have none. It fills them in from where the gear sits.
 - The internet provider, and what runs in a cloud or on a machine, is no part and is not listed.
 - Racks, screws, cage nuts, jacks and boxes of cable are not in the list. [Add a line](#stock-spares-and-lines-of-your-own) for what you need of them.
 - A link on the diagram without a cable has no kind and no length. The list does not count it, and says how many there are.

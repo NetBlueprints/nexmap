@@ -366,10 +366,12 @@ impl TypedView {
         let done = self.session.update(cx, |session, cx| {
             session.edit_large(VersionReason::BeforeImport, "Type in a list", cx, |document| {
                 let blank = document.devices.is_empty();
+                let was = document.clone();
                 drop(typed::enter_beside(document, &text, &beside));
                 if blank {
                     nexmap_plan::layout::auto_layout(document, None);
                 }
+                nexmap_engine::planned::stay_planned(&was, document);
             })
         });
         forget_unfinished(&self.session, cx);
