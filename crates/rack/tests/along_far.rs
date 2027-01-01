@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nexmap_engine::LengthUnit;
-use nexmap_model::{Device, DeviceType, Document, Id, Interface, Link, PortRef, Rack, RackCable};
+use nexmap_model::{Device, DeviceType, Document, Editor, Id, Interface, Link, PortRef, Rack, RackCable};
 use nexmap_rack::{
     cabling::{Plug, connect},
     gear::{PARKED, is_parked},
@@ -302,19 +302,23 @@ fn check_far(before: &Document, after: &Document, said: &str) {
         let old = before.links.get(new.id.as_str()).unwrap();
         let Some(own) = ends(old) else { continue };
         let waits = was.elsewhere.iter().chain(&was.moved).any(|(id, _)| *id == old.id);
-        // The one link between two devices takes any cable that comes between them: see the last test here.
+        if old == new || waits || had.iter().any(|(a, b, _)| (a, b) == (&own.0, &own.1)) {
+            continue;
+        }
+        // Only a new cable, a single plan or a port in common can explain a change of plan.
         let joins = |l: &&Link| l.touches(&old.source_id) && l.touches(&old.target_id);
         let is_only = before.links.iter().filter(joins).count() == 1;
-        // So does one that comes to a port it names.
-        let is_met =
-            ends(new).is_some_and(|now| [&now.0, &now.1].iter().any(|p| **p == own.0 || **p == own.1));
-        if !is_new
-            && !is_only
-            && !(is_met && old != new)
-            && !waits
-            && !had.iter().any(|(a, b, _)| (a, b) == (&own.0, &own.1))
-        {
-            assert_eq!(old, new, "{said}: nothing was behind {}", old.id);
+        let now = ends(new).unwrap();
+        let is_met = [&now.0, &now.1].iter().any(|p| **p == own.0 || **p == own.1);
+        assert!(is_new || is_only || is_met, "{said}: nothing was behind {}", old.id);
+        // Even then the plan cannot take a cable that already had a link.
+        let (_, _, cables) = runs(after).into_iter().find(|(a, b, _)| (a, b) == (&now.0, &now.1)).unwrap();
+        for (id, run) in was.cabled.iter().chain(&was.elsewhere).chain(&was.moved) {
+            assert!(
+                !run.cables.iter().any(|c| cables.contains(c.as_str())),
+                "{said}: {} took a cable from {id}",
+                old.id
+            );
         }
     }
 }
@@ -407,34 +411,37 @@ fn what_an_older_version_left_loses_nothing() {
     assert!(settled > 0 && stuck == 0, "{settled} {stuck}");
 }
 
-/// Three devices, all drawn. "uplink" has a cable, from the nas to the switch, and "backup" is a plan: a
-/// line from the server to the switch, in ports of its own, with no cable yet. The cable is moved from
-/// the nas to another port of the server.
-fn with_a_plan(has_plan: bool) -> (Document, Document) {
+fn draw(doc: &mut Document, id: &str, a: PortRef, b: PortRef, vlan: &str) {
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    let label = |p: &PortRef| Some(p.iface_id.as_str().replace(p.device_id.as_str(), "Gi").replace('-', ""));
+    doc.links.insert(Link {
+        id: id.into(),
+        name: Some(id.into()),
+        vlan: Some(vlan.into()),
+        source_interface: label(&a),
+        target_interface: label(&b),
+        source_iface_id: Some(a.iface_id),
+        target_iface_id: Some(b.iface_id),
+        ..Link::new(a.device_id, b.device_id, layer)
+    });
+}
+
+/// "uplink" has a cable from the nas to the switch. "backup" is only planned, on ports of its own.
+fn before_move(has_plan: bool) -> Document {
     let mut doc = hall(&mut Dice::new(1));
     doc.links.retain(|_| false);
     doc.rack_cables.retain(|_| false);
-    let layer = doc.layers.at(0).unwrap().id.clone();
-    let mut draw = |id: &str, a: PortRef, b: PortRef, vlan: &str| {
-        let label =
-            |p: &PortRef| Some(p.iface_id.as_str().replace(p.device_id.as_str(), "Gi").replace('-', ""));
-        doc.links.insert(Link {
-            id: id.into(),
-            name: Some(id.into()),
-            vlan: Some(vlan.into()),
-            source_interface: label(&a),
-            target_interface: label(&b),
-            source_iface_id: Some(a.iface_id),
-            target_iface_id: Some(b.iface_id),
-            ..Link::new(a.device_id, b.device_id, layer.clone())
-        });
-    };
-    draw("uplink", port("nas", 1), port("two", 1), "20");
+    draw(&mut doc, "uplink", port("nas", 1), port("two", 1), "20");
     if has_plan {
-        draw("backup", port("srv", 0), port("two", 5), "99");
+        draw(&mut doc, "backup", port("srv", 0), port("two", 5), "99");
     }
     doc.rack_cables
         .insert(RackCable { id: "c".into(), ..RackCable::new(port("nas", 1), port("two", 1), "#000") });
+    doc
+}
+
+fn with_a_plan(has_plan: bool) -> (Document, Document) {
+    let mut doc = before_move(has_plan);
     let before = doc.clone();
     move_all(&mut doc, &[("c".into(), Plug::A, port("srv", 2))], LengthUnit::default()).unwrap();
     keep_links(&before, &mut doc);
@@ -448,9 +455,87 @@ fn a_link_goes_along_to_a_server_that_has_no_other() {
 }
 
 #[test]
-#[ignore = "not repaired: the plan takes the cable, and the link that had it stays behind without one"]
 fn a_planned_link_does_not_take_the_cable_of_another() {
     let (before, doc) = with_a_plan(true);
     assert_eq!(doc.links.get("backup"), before.links.get("backup"));
     assert_eq!(ends(doc.links.get("uplink").unwrap()), Some((key(&port("srv", 2)), key(&port("two", 1)))));
+    assert_eq!(check(&before, &doc, "move"), 1);
+}
+
+#[test]
+fn the_move_and_its_link_undo_and_redo_together_even_through_a_panel() {
+    for panel in [false, true] {
+        let mut before = before_move(true);
+        if panel {
+            let front = port("pa", 0);
+            let panel = before.devices.get("pa").unwrap();
+            let rear = panel.interface(front.iface_id.as_str()).unwrap().through_to.clone().unwrap();
+            before.rack_cables.update("c", |c| c.b_end = front);
+            let rear = PortRef { device_id: "pa".into(), iface_id: rear };
+            connect(&mut before, rear, port("two", 1), "#000", LengthUnit::default()).unwrap();
+        }
+        let mut editor = Editor::new(before.clone());
+        assert!(editor.edit("Move cable", |doc| {
+            move_all(doc, &[("c".into(), Plug::A, port("srv", 2))], LengthUnit::default()).unwrap();
+            keep_links(&before, doc);
+        }));
+        let after = editor.document().clone();
+        assert_eq!(after.links.get("backup"), before.links.get("backup"));
+        assert_eq!(
+            ends(after.links.get("uplink").unwrap()),
+            Some((key(&port("srv", 2)), key(&port("two", 1))))
+        );
+        assert_eq!(check(&before, &after, "move"), 1);
+        let found = compare_with_diagram(&after);
+        assert_eq!(found.cabled[0].0.as_str(), "uplink");
+        assert_eq!(found.not_cabled[0].0.as_str(), "backup");
+        assert!(found.left_over.is_empty());
+        assert!(editor.undo().is_some());
+        assert_eq!(editor.document(), &before);
+        assert!(editor.redo().is_some());
+        assert_eq!(editor.document(), &after);
+    }
+}
+
+#[test]
+fn both_links_follow_their_cables_in_a_swap_beside_a_plan() {
+    let mut doc = before_move(true);
+    draw(&mut doc, "other", port("srv", 2), port("one", 3), "30");
+    let unit = LengthUnit::default();
+    connect(&mut doc, port("srv", 2), port("one", 3), "#000", unit).unwrap();
+    let before = doc.clone();
+    let moves = swap(&doc, "c", Plug::A, &port("srv", 2)).unwrap();
+    move_all(&mut doc, &moves, unit).unwrap();
+    assert_eq!(keep_links(&before, &mut doc), 2);
+    assert_eq!(doc.links.get("backup"), before.links.get("backup"));
+    assert_eq!(ends(doc.links.get("uplink").unwrap()), Some((key(&port("srv", 2)), key(&port("two", 1)))));
+    assert_eq!(ends(doc.links.get("other").unwrap()), Some((key(&port("nas", 1)), key(&port("one", 3)))));
+    assert_eq!(check(&before, &doc, "swap"), 2);
+}
+
+#[test]
+fn a_link_goes_along_twice_past_two_plans() {
+    let mut doc = before_move(true);
+    draw(&mut doc, "spare", port("one", 0), port("two", 6), "98");
+    for to in [port("one", 2), port("srv", 2)] {
+        let before = doc.clone();
+        move_all(&mut doc, &[("c".into(), Plug::A, to.clone())], LengthUnit::default()).unwrap();
+        assert_eq!(keep_links(&before, &mut doc), 1);
+        assert_eq!(doc.links.get("backup"), before.links.get("backup"));
+        assert_eq!(doc.links.get("spare"), before.links.get("spare"));
+        assert_eq!(ends(doc.links.get("uplink").unwrap()), Some((key(&to), key(&port("two", 1)))));
+        assert_eq!(check(&before, &doc, "move again"), 1);
+    }
+}
+
+#[test]
+fn a_planned_link_can_take_a_new_cable_on_other_ports() {
+    let mut doc = before_move(true);
+    let before = doc.clone();
+    connect(&mut doc, port("srv", 2), port("two", 3), "#000", LengthUnit::default()).unwrap();
+    assert_eq!(keep_links(&before, &mut doc), 1);
+    assert_eq!(doc.links.get("uplink"), before.links.get("uplink"));
+    assert_eq!(ends(doc.links.get("backup").unwrap()), Some((key(&port("srv", 2)), key(&port("two", 3)))));
+    assert_eq!(check(&before, &doc, "new cable"), 1);
+    assert!(compare_with_diagram(&doc).matches());
 }
