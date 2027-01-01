@@ -84,6 +84,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
   a click, the menu and a drag, in 3D too. Until now a drag from a lower port could do nothing at all. A right-click there
   has the menu of the cable, and the way to its gear.
 - **The ends of a chosen cable are easier to take**, and a drag on the middle of a cable says where to take it.
+- **The power of a port is read as people write it**, also as 802.3af, at or bt, and "no LLDP" beside "PoE+" denies nothing.
+- **"12 bay NAS" in a pasted list is one NAS**, and the size of a UPS that was taken is no longer listed as not used.
 - **Labels and the amounts to order are no longer cut off** in the lists between the two panels. What matters less gives way.
 - **F2 renames the chosen device**, and labels the chosen cable.
 - **Racks and cabinets are in the list of materials and the install packet**, and the list says that their rails and screws

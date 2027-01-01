@@ -35,7 +35,11 @@ pub struct Unfed {
 fn watts_of(kind: &str) -> Option<f64> {
     let kind = kind.to_lowercase();
     let has = |all: &[&str]| all.iter().any(|w| kind.contains(w));
-    if has(&["poe++", "bt", "type 4", "upoe"]) {
+    // "10GBT" is the speed of a port, and no standard of power.
+    let is_bt = kind.split(|c: char| !c.is_alphanumeric()).any(|w| w == "bt" || w == "3bt");
+    if has(&["type 4", "upoe+"]) {
+        Some(71.3)
+    } else if is_bt || has(&["poe++", "upoe"]) {
         Some(51.)
     } else if has(&["poe+", "802.3at"]) {
         Some(25.5)
@@ -206,6 +210,21 @@ mod tests {
 
     fn sentences(document: &Document) -> Vec<String> {
         super::sentences(document, |_| true)
+    }
+
+    #[test]
+    fn the_watts_go_by_the_standard_and_not_by_the_speed() {
+        for (kind, watts) in [
+            ("RJ45 802.3af", Some(12.95)),
+            ("RJ45 PoE+", Some(25.5)),
+            ("RJ45 802.3bt", Some(51.)),
+            ("RJ45 PoE++", Some(51.)),
+            ("RJ45 802.3bt Type 4", Some(71.3)),
+            ("10GBT PoE", None),
+            ("RJ45 PoE", None),
+        ] {
+            assert_eq!(watts_of(kind), watts, "{kind}");
+        }
     }
 
     /// Two phones and an access point on one switch, whose ports are of this kind.

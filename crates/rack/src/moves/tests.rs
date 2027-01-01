@@ -354,3 +354,26 @@ fn a_poe_switch_of_the_library_is_known_to_give_power() {
         assert_eq!(sure, gives, "{key}");
     }
 }
+
+/// People write it in many ways, and a "no" may be about something else.
+#[test]
+fn what_a_port_says_of_its_power_is_read_as_people_write_it() {
+    for (kind, gives) in [
+        ("RJ45 PoE+", Some(true)),
+        ("RJ45 PoE+ / no LLDP", Some(true)),
+        ("RJ45, 802.3af", Some(true)),
+        ("RJ45 802.3bt Type 4", Some(true)),
+        ("RJ45 PoE: no", Some(false)),
+        ("RJ45 PoE off", Some(false)),
+        ("RJ45, no 802.3at", Some(false)),
+        ("RJ45 PoE no longer", Some(false)),
+        ("RJ45 without PoE", Some(false)),
+        ("RJ45 802.3z", None),
+        ("RJ45", None),
+    ] {
+        let port = Interface { kind: Some(kind.into()), ..Interface::new("Gi1") };
+        let switch = Device::new(Switch, 0., 0., "l".into());
+        let switch = Device { interfaces: vec![port.clone()], ..switch };
+        assert_eq!(gives_power(&switch, &port), gives, "{kind}");
+    }
+}

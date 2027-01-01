@@ -112,10 +112,19 @@ pub(crate) fn gives_power(device: &Device, port: &Interface) -> Option<bool> {
         let text = text.to_lowercase();
         let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
         let at = words.iter().position(|w| *w == "poe");
-        let at = at.or_else(|| words.windows(3).position(|w| w == ["power", "over", "ethernet"]))?;
+        let at = at.or_else(|| words.windows(3).position(|w| w == ["power", "over", "ethernet"]));
+        // "802.3af" says it too.
+        let is_standard = |w: &[&str]| w[0] == "802" && ["3af", "3at", "3bt"].contains(&w[1]);
+        let at = at.or_else(|| words.windows(2).position(is_standard))?;
         let before = at.checked_sub(1).is_some_and(|at| ["no", "non", "without"].contains(&words[at]));
-        let after = || words[at..].iter().find(|w| !["poe", "power", "over", "ethernet"].contains(w));
-        Some(!before && !after().is_some_and(|w| ["no", "off", "none", "disabled"].contains(w)))
+        let mut after = words[at..].iter().skip_while(|w| ["poe", "power", "over", "ethernet"].contains(w));
+        let is_off = match (after.next(), after.next()) {
+            // "PoE+ / no LLDP" denies something else.
+            (Some(&"no"), next) => next.is_none_or(|w| ["poe", "power", "longer"].contains(w)),
+            (Some(w), _) => ["off", "none", "disabled"].contains(w),
+            _ => false,
+        };
+        Some(!before && !is_off)
     };
     let kind = port.kind.as_deref().unwrap_or_default().trim();
     if let Some(said) = says(kind) {

@@ -19,7 +19,8 @@ fn is_known(word: &str, label: &str) -> bool {
         return true;
     }
     // "3000VA" says the same as "3 kVA".
-    if word.strip_suffix("000va").is_some_and(|k| label.contains(&format!(" {k} kva"))) {
+    let kilos = word.strip_suffix("000va").or_else(|| word.strip_suffix("kva"));
+    if kilos.is_some_and(|k| label.contains(&format!(" {k} kva"))) {
         return true;
     }
     let mut parts = word.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty());

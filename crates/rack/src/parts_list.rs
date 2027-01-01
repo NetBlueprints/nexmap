@@ -134,7 +134,7 @@ fn split_quantity(line: &str) -> (usize, &str) {
     }
     if let Some(found) = BARE.captures(line) {
         // "24 port switch" and "10 GbE switch" describe the item instead.
-        const UNITS: [&str; 9] = ["port", "ports", "u", "ru", "g", "gb", "gbe", "gige", "tb"];
+        const UNITS: [&str; 11] = ["bay", "bays", "port", "ports", "u", "ru", "g", "gb", "gbe", "gige", "tb"];
         let word = found.get(2).map_or("", |m| m.as_str());
         if !UNITS.iter().any(|u| u.eq_ignore_ascii_case(word)) {
             let start = found.get(2).map_or(0, |m| m.start());
@@ -1078,6 +1078,10 @@ mod tests {
             ("2 x Server (2U), spare", 2, "Not used: spare"),
             ("Core switch East", 1, "Not used: East"),
             ("UPS 3000VA", 1, ""),
+            ("UPS 3kVA 2U", 1, ""),
+            ("UPS 1.5kVA", 1, "A guess: the nearest in the library. Not used: 1.5kVA"),
+            ("12 bay NAS 2U", 1, "Not used: 12"),
+            ("12 NAS 2U", 12, ""),
             ("UPS 1500VA", 1, "A guess: the nearest in the library. Not used: 1500VA"),
             ("Patch panel (48)\t48\t2", 1, "Not used: 48, 2"),
             ("2 x PDU 32A 230V", 2, ""),
