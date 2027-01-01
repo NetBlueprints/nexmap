@@ -83,7 +83,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
   VLANs. Is the new switch not on the diagram yet, the link waits, and **Add rack gear to the diagram** moves it there
   instead of drawing a second one.
 - **Cables that were moved in an earlier version are found.** Suggestions names the links on old ports and those to another
-  device, and **Settle all** takes them along. Where a cable has two links by now, the list offers to remove one or to join
+  device, and **Settle all** takes them along. Even one named port is checked, and **Any port** stays open.
+  Where a cable has two links by now, the list offers to remove one or to join
   them, and does not say that all agree. Until that is done, the sheet, the documentation and the CSV of the links say so.
 - **The note of a port, such as "Till 1", goes with its cable**, and is in the list of cables, the install packet, on labels
   and in Find. A cable has a note of its own too.

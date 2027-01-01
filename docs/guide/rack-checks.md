@@ -104,7 +104,7 @@ The diagram says what should be joined. The cables say what is. Choose **Drawn a
 | **Power** | A power cord, which a diagram does not show | Nothing |
 | **Console or USB** | A cable for setting up or for a keyboard, which it does not show either | Nothing |
 
-If a cable takes [something in between](rack-cabling.md#something-in-between), **Patch** asks what. **Settle all** adds what is missing on either side, or takes links to where their cables are. It never removes anything. If two lines want one port, it leaves the second for you.
+If a cable takes [something in between](rack-cabling.md#something-in-between), **Patch** asks what. **Settle all** adds what is missing on either side, or takes links to where their cables are. If only one port is named, NexMap checks that port and leaves **Any port** at the other end. It never removes anything. If two lines want one port, it leaves the second for you.
 
 When you [move a cable](rack-moves.md), its link goes along. In a project from before 0.9.0 they may be apart: **3 links are drawn on other ports than their cables**, or **go to other devices than their cables**, stands among the suggestions then. **Show them** opens this list, and **Settle all** puts them right. Two links for one cable it leaves to you: **Join the two** keeps one, with what both of them say. Until then the sheet and the documentation say in one line that such links are there, and the CSV of the links has where the cable runs.
 

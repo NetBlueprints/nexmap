@@ -83,11 +83,17 @@ fn a_link_on_another_port_than_its_cable_is_named_on_paper() {
 }
 
 #[test]
-#[ignore = "A link with only the switch port assigned is called agreed even on the wrong port"]
 fn one_named_port_still_has_to_match_the_cable() {
     let mut doc = office();
     doc.links.update("l0", |l| l.target_iface_id = None);
     doc.rack_cables.update("c0", |c| c.a_end.iface_id = "sw-5".into());
     let text = String::from_utf8(csv::links(&doc, &Scope::Whole).bytes).unwrap();
     assert!(text.contains("cable_in_the_racks") && text.contains("sw Gi5"), "{text}");
+    let warning = nexmap_export::onesheet::Facts::read(&doc).unsettled.unwrap();
+    let made = outline(&doc, "2027-01-01");
+    for title in ["Connections", "Port map"] {
+        assert!(section(&made.sections, title).unwrap().intro.ends_with(&warning));
+    }
+    let report = nexmap_rack::analyse(&doc, nexmap_rack::Focus::default());
+    assert!(report.suggestions.iter().any(|s| s.id == nexmap_rack::suggestions::OTHER_PORTS));
 }
