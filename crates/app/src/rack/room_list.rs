@@ -462,7 +462,7 @@ impl RackDesigner {
                                 .child(head("Space", 78., cx))
                                 .child(head("Power", 66., cx))
                                 .when(roomy, |el| el.child(head("Weight", 60., cx)))
-                                .child(head("Cables out", 74., cx))
+                                .child(head("To other rooms", 92., cx))
                                 .when(roomy, |el| el.child(head("Note", 170., cx)))
                                 .child(div().w(px(116.)).flex_none()),
                         )
@@ -577,7 +577,7 @@ impl RackDesigner {
             .child(cell(78., or(some, format!("{}/{}U", row.used, row.height))))
             .child(cell(66., or(row.watts > 0., kilowatts(row.watts))))
             .when(roomy, |el| el.child(cell(60., or(row.weight_kg > 0., kilos(row.weight_kg)))))
-            .child(cell(74., or(row.runs > 0, row.runs.to_string())))
+            .child(cell(92., or(row.runs > 0, row.runs.to_string())))
             .when(roomy, |el| {
                 let note = row.note.lines().collect::<Vec<_>>().join(" ");
                 el.child(div().w(px(170.)).flex_none().truncate().text_xs().text_color(muted).child(note))

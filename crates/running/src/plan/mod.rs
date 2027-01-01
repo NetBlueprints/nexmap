@@ -5,12 +5,14 @@
 //! What is laid out and what is changed is here. Drawing it is for the app and for the
 //! exports.
 
+mod alone;
 mod ask;
 mod chain;
 mod change;
 mod design;
 mod section;
 
+pub use alone::{Alone, Alones, is_many};
 pub use ask::{
     Ask, Carries, Moment, Standing, Unsaid, Way, Weights, advice, ask_each, need_list, need_words,
     stray_words,

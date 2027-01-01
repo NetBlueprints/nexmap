@@ -76,6 +76,17 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Prices, stock and buying notes stay with you.** The handoff package leaves them out unless you switch them on, and a
   copied change log leaves out prices.
 
+### Documentation and Health
+
+- **The first page of the documentation goes by what Lifelines knows too**: services, power, and cables that are only in the
+  racks. It names the device that stops the most services. Until now it looked at the links on the diagram alone, and could
+  say "No single points of failure found" above a page where a server stops 15 services.
+- **The score in Health counts the same**, so there is no 100 beside a device that others stop with. A diagram without links
+  has no score, and Health says what Lifelines knows instead.
+- **Where nothing is joined yet, it says that what fails together is not known.**
+- **The table of rooms has the cables to other rooms and the cables to devices outside the racks apart.** A cabinet with eight
+  phones on it had "Cables out 0".
+
 ### Whereabouts
 
 - **A room that is only in your list is named before you draw it**: "Copy room (not drawn)", in the search and beside what

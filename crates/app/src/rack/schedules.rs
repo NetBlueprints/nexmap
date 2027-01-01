@@ -236,7 +236,7 @@ impl Table {
                     code("Units", 0.8),
                     code("Power", 0.8),
                     code("Weight", 0.8),
-                    code("Cables out", 0.8),
+                    code("To other rooms", 1.),
                     self::words("Note", 2.2),
                 ];
                 (columns, rows.collect())

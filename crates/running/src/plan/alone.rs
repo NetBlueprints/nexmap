@@ -1,0 +1,170 @@
+//! What takes others with it when it fails alone, by the diagram and by Lifelines together. The first
+//! page of a document and the score of a design go by this, so that neither denies what Lifelines says.
+
+use std::collections::{HashMap, HashSet};
+
+use nexmap_engine::{
+    HealthReport,
+    health::{SINGLE_POINT_COST, SinglePoint, is_at_provider, is_outside},
+    topology::display_name,
+};
+use nexmap_model::{Document, Id};
+
+use super::{Carries, Design, Key, Weights};
+
+/// A device that takes others with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alone {
+    pub device: Id,
+    /// Devices that stop or are cut off with it: the larger number of the two.
+    pub devices: usize,
+    /// How many at a provider lose it too. They run on there and are not counted.
+    pub theirs: usize,
+    /// Services that stop with it.
+    pub services: usize,
+    /// How many of its devices the drawn network counts.
+    drawn: usize,
+}
+
+/// All of them, the worst first.
+#[derive(Clone, Debug, Default)]
+pub struct Alones {
+    pub all: Vec<Alone>,
+    /// Something takes one other thing with it, and nothing takes more.
+    pub little: bool,
+    /// What takes others with it and is no device of one's own: the service or the provider that
+    /// takes the most.
+    pub beside: Option<String>,
+    of: usize,
+}
+
+impl Alones {
+    /// `points` are those of the drawn network.
+    pub fn new(document: &Document, points: &[SinglePoint], design: &Design, weights: &Weights) -> Self {
+        let mut out = Self::default();
+        let mut by_id: HashMap<Id, Alone> = points
+            .iter()
+            .map(|p| {
+                let own = Alone {
+                    device: p.device.clone(),
+                    devices: p.isolates,
+                    theirs: p.theirs,
+                    services: 0,
+                    drawn: p.isolates,
+                };
+                (p.device.clone(), own)
+            })
+            .collect();
+        for own in &weights.all {
+            let Some(thing) = design.things.get(own.thing) else { continue };
+            let id = &thing.key;
+            let many = is_many(own);
+            out.little |= own.services + own.dark + own.lost > 0;
+            let device = id.device().and_then(|id| document.devices.get(id.as_str()));
+            let is_beside = match device {
+                Some(device) => is_outside(&device.device_type),
+                None => matches!(id, Key::Service(_)),
+            };
+            if is_beside && many {
+                out.beside.get_or_insert_with(|| thing.name.to_string());
+            }
+            let Some(device) = device.filter(|_| !is_beside) else { continue };
+            if !many && !by_id.contains_key(&device.id) {
+                continue;
+            }
+            let one = by_id.entry(device.id.clone()).or_insert_with(|| Alone {
+                device: device.id.clone(),
+                devices: 0,
+                theirs: 0,
+                services: 0,
+                drawn: 0,
+            });
+            one.devices = one.devices.max(own.dark + own.lost);
+            one.services = own.services;
+        }
+        out.all = by_id.into_values().collect();
+        let name = |a: &Alone| {
+            let name = document.devices.get(a.device.as_str()).map_or("", display_name);
+            (name.chars().count(), name.to_owned())
+        };
+        out.all.sort_by_cached_key(|a| {
+            let most = a.devices.max(a.services);
+            (std::cmp::Reverse((most, a.devices + a.services)), name(a), a.device.clone())
+        });
+        let ours = document
+            .devices
+            .iter()
+            .filter(|d| !is_outside(&d.device_type) && !is_at_provider(&d.device_type));
+        out.of = ours.count() + document.services.len();
+        out
+    }
+
+    /// The same for a design that nobody has weighed yet. `None` when `stop` says so.
+    pub fn of(document: &Document, points: &[SinglePoint], stop: &(dyn Fn() -> bool + Sync)) -> Option<Self> {
+        let design = Design::new(document);
+        let weights = Weights::until(&design, stop)?;
+        Some(Self::new(document, points, &design, &weights))
+    }
+
+    /// The score of the drawn network, less what it does not know: a device that takes others with it
+    /// there costs by the same measure as one on the diagram. So there is never a full score beside one.
+    pub fn score(&self, drawn: u8) -> u8 {
+        let others = self.of.saturating_sub(1).max(1);
+        let more = self.all.iter().fold(0usize, |sum, a| {
+            let all = a.devices + a.services;
+            sum.saturating_add(all.saturating_sub(a.drawn).min(others))
+        });
+        let lost = more.saturating_mul(SINGLE_POINT_COST).div_ceil(others);
+        drawn.saturating_sub(u8::try_from(lost).unwrap_or(u8::MAX))
+    }
+
+    /// "SRV-01 takes 15 services with it, SRV-03 6 services and 2 devices", of those that take more than
+    /// the drawn network says. Nothing where it says it all.
+    pub fn words(&self, document: &Document) -> Option<String> {
+        const NAMED: usize = 3;
+        let more: Vec<&Alone> = self.all.iter().filter(|a| a.devices > a.drawn || a.services > 0).collect();
+        let (first, rest) = more.split_first()?;
+        let name = |a: &Alone| {
+            document.devices.get(a.device.as_str()).map_or_else(String::new, |d| display_name(d).to_owned())
+        };
+        let mut said = format!("{} takes {} with it", name(first), first.what());
+        let named: Vec<String> =
+            rest.iter().take(NAMED - 1).map(|a| format!("{} {}", name(a), a.what())).collect();
+        let others = rest.len() - named.len();
+        for (i, one) in named.iter().enumerate() {
+            let is_last = others == 0 && i + 1 == named.len();
+            said += if is_last { ", and " } else { ", " };
+            said += one;
+        }
+        if others > 0 {
+            said += &format!(", and {others} more take others too");
+        }
+        Some(format!("Lifelines knows more than the links on the diagram: {said}."))
+    }
+
+    /// Puts this into what Health says of the drawn network.
+    pub fn add_to(&self, document: &Document, health: &mut HealthReport) {
+        health.score = self.score(health.score);
+        let known: HashSet<Id> = health.single_points.iter().cloned().collect();
+        health.single_points.extend(self.all.iter().map(|a| a.device.clone()).filter(|d| !known.contains(d)));
+        health.granted.extend(self.words(document));
+    }
+}
+
+impl Alone {
+    /// "15 services and 2 devices"
+    pub fn what(&self) -> String {
+        let some = |n: usize, one: &str| match n {
+            0 => None,
+            1 => Some(format!("1 {one}")),
+            n => Some(format!("{n} {one}s")),
+        };
+        let all = [some(self.services, "service"), some(self.devices, "device")];
+        all.into_iter().flatten().collect::<Vec<_>>().join(" and ")
+    }
+}
+
+/// What a list of what stops the most has a line for: one thing alone is what anything takes with it.
+pub fn is_many(own: &Carries) -> bool {
+    own.services + own.dark + own.lost > 1
+}

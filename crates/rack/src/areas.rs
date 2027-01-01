@@ -319,6 +319,8 @@ pub struct AreaRow {
     /// Cables to other areas, and how many of those have no length.
     pub runs: usize,
     pub unmeasured: usize,
+    /// Cables to devices in the same room that stand in no rack, such as a phone.
+    pub beside: usize,
 }
 
 /// Every area with what it holds, in row order. Without areas, nothing.
@@ -352,13 +354,20 @@ pub fn area_rows(document: &Document) -> Vec<AreaRow> {
         .collect();
     let rooms = Rooms::new(&fleet);
     for cable in document.rack_cables.iter() {
-        if !rooms.are_apart(&cable.a_end.device_id, &cable.b_end.device_id) {
+        let is_apart = rooms.are_apart(&cable.a_end.device_id, &cable.b_end.device_id);
+        let in_rack = |end: &PortRef| fleet.device(&end.device_id).is_some_and(|d| d.rack_id.is_some());
+        let is_beside = !is_apart && in_rack(&cable.a_end) != in_rack(&cable.b_end);
+        if !is_apart && !is_beside {
             continue;
         }
         for end in [&cable.a_end, &cable.b_end] {
             let rack = fleet.device(&end.device_id).and_then(|d| d.rack_id.as_ref());
             let area = rack.and_then(|r| fleet.area_at(fleet.place_of(r.as_str())?));
             if let Some(row) = area.and_then(|i| rows.get_mut(i)) {
+                if is_beside {
+                    row.beside += 1;
+                    continue;
+                }
                 row.runs += 1;
                 row.unmeasured += usize::from(cable.length_ft.is_none());
             }

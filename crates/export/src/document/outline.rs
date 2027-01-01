@@ -30,7 +30,10 @@ use nexmap_rack::{
     schedules::Scope,
     trace::Wiring,
 };
-use nexmap_running::net::Planned;
+use nexmap_running::{
+    net::Planned,
+    plan::{Alones, Design, Weights},
+};
 
 use crate::{
     Stamp,
@@ -181,15 +184,21 @@ pub fn outline(document: &Document, stamp: impl Into<Stamp>) -> Outline {
     } else {
         let findings = validate(document);
         let points = single_points(document);
+        // Asked once, as the first page and the list of what stops the most go by the same.
+        let design = Design::new(document);
+        let weights = Weights::until(&design, &crate::progress::stopper());
+        crate::progress::check();
+        let weights = weights.unwrap_or_default();
+        let alones = Alones::new(document, &points, &design, &weights);
         if racks_only {
             sections.push(rack_summary(document));
         } else {
-            sections.push(summary(document, &findings, points.len()));
-            sections.extend(health(document, &points));
+            sections.push(summary(document, &findings, &alones));
+            sections.extend(health(document, &alones));
         }
         sections.extend(inventory(document));
         sections.extend(inside(document));
-        sections.extend(running(document));
+        sections.extend(running(document, (&design, &weights)));
         sections.extend(addresses(document));
         sections.extend(vlans(document));
         sections.extend(connections(document));
@@ -254,7 +263,35 @@ fn rack_summary(document: &Document) -> Section {
     section
 }
 
-fn summary(document: &Document, findings: &[nexmap_engine::Issue], points: usize) -> Section {
+/// Whether anything says what hangs on what.
+fn is_joined(document: &Document) -> bool {
+    !document.links.is_empty()
+        || !document.rack_cables.is_empty()
+        || !document.plugs.is_empty()
+        || !document.services.is_empty()
+}
+
+/// What to say where nothing takes several others with it, at the top and over the numbers.
+fn calm(document: &Document, alones: &Alones) -> [String; 2] {
+    if !is_joined(document) {
+        return [
+            "What fails together is not known yet.",
+            "What fails together is not known yet: no device is joined to another, and nothing says what runs here.",
+        ]
+        .map(Into::into);
+    }
+    if let Some(name) = &alones.beside {
+        let said = format!("No device of yours takes several others with it, but {} does.", short(name, 80));
+        return [said.clone(), said];
+    }
+    if alones.little {
+        return ["Nothing takes more than one other with it when it fails."; 2].map(Into::into);
+    }
+    ["No single points of failure found.", "No one device takes others off the network when it fails."]
+        .map(Into::into)
+}
+
+fn summary(document: &Document, findings: &[nexmap_engine::Issue], alones: &Alones) -> Section {
     let mut section = Section::new("Summary");
     let count = |n: usize, name: &str| (n.to_string(), name.to_owned());
     section.figures = vec![
@@ -268,9 +305,22 @@ fn summary(document: &Document, findings: &[nexmap_engine::Issue], points: usize
         0 => String::new(),
         n => format!(" across {}", plural(n, sites::word_for_places(document))),
     };
-    let risk = match points {
-        0 => "No single points of failure found.".to_owned(),
-        n => format!("{}.", plural_as(n, "single point of failure", "single points of failure")),
+    let risk = match alones.all.as_slice() {
+        [] => calm(document, alones)[0].clone(),
+        all => {
+            let risk =
+                format!("{}.", plural_as(all.len(), "single point of failure", "single points of failure"));
+            // What people notice are the services.
+            let worst = all.iter().max_by_key(|a| (a.services, std::cmp::Reverse(&a.device)));
+            match worst.filter(|a| a.services > 0) {
+                Some(a) => {
+                    let name = document.devices.get(a.device.as_str()).map_or("one", display_name);
+                    let verb = if a.services == 1 { "stops" } else { "stop" };
+                    format!("{risk} If {name} stops, {} {verb} with it.", plural(a.services, "service"))
+                }
+                None => risk,
+            }
+        }
     };
     let level = |s: Severity| findings.iter().filter(|i| i.severity() == s).count();
     let review: Vec<String> =
@@ -298,18 +348,30 @@ fn summary(document: &Document, findings: &[nexmap_engine::Issue], points: usize
     section
 }
 
-fn health(document: &Document, points: &[nexmap_engine::health::SinglePoint]) -> Option<Section> {
+fn health(document: &Document, alones: &Alones) -> Option<Section> {
     if document.devices.is_empty() {
         return None;
     }
     let health = analyze_health(document);
     let mut section = Section::new("Health and risks");
-    section.figures = vec![
-        (format!("{} / 100", health.score), "Topology score".into()),
-        (points.len().to_string(), "Single points of failure".into()),
-        (health.critical_links.len().to_string(), "Links with no backup".into()),
-        (health.conflicting_links.len().to_string(), "Links that disagree".into()),
-    ];
+    section.figures = vec![(alones.all.len().to_string(), "Single points of failure".into())];
+    // A diagram without a link has nothing to give a number to.
+    if document.links.is_empty() {
+        section.bullets.push("No links are drawn on the diagram, so the network has no score.".into());
+    } else {
+        let score = alones.score(health.score);
+        section.figures.insert(0, (format!("{score} / 100"), "Topology score".into()));
+        section.figures.extend([
+            (health.critical_links.len().to_string(), "Links with no backup".into()),
+            (health.conflicting_links.len().to_string(), "Links that disagree".into()),
+        ]);
+        if !document.rack_cables.is_empty() {
+            section.bullets.push(
+                "The numbers about links are those of the diagram. A cable that is only in the racks is not in them."
+                    .into(),
+            );
+        }
+    }
     if health.segments > 1 {
         section.bullets.push(format!(
             "The linked devices form {} separate groups with no path between them.",
@@ -321,25 +383,33 @@ fn health(document: &Document, points: &[nexmap_engine::health::SinglePoint]) ->
             "Some links were guessed from a scan and not confirmed, so read these results with care.".into(),
         );
     }
-    if points.is_empty() {
-        section.intro = "No one device takes others off the network when it fails.".into();
+    if alones.all.is_empty() {
+        section.intro = calm(document, alones)[1].clone();
     } else {
-        section.intro = "Devices whose failure cuts others off, worst first.".into();
-        let rows = points
+        section.intro = "Devices that take others with them when they fail, worst first.".into();
+        // A column for the services only where one stops.
+        let services = alones.all.iter().any(|a| a.services > 0);
+        let rows = alones
+            .all
             .iter()
-            .map(|p| {
-                let device = document.devices.get(p.device.as_str());
-                vec![
-                    device.map_or_else(|| p.device.to_string(), |d| display_name(d).to_owned()),
+            .map(|a| {
+                let device = document.devices.get(a.device.as_str());
+                let mut row = vec![
+                    device.map_or_else(|| a.device.to_string(), |d| display_name(d).to_owned()),
                     device.map_or("", |d| kind_label(d)).to_owned(),
-                    match p.theirs {
-                        0 => p.isolates.to_string(),
-                        n => format!("{}, and {n} more at a provider", p.isolates),
-                    },
-                ]
+                ];
+                row.extend(services.then(|| a.services.to_string()));
+                row.push(match a.theirs {
+                    0 => a.devices.to_string(),
+                    n => format!("{}, and {n} more at a provider", a.devices),
+                });
+                row
             })
             .collect();
-        section.table = Table::new(&["Device", "Type", "Devices cut off"], rows);
+        let mut columns = vec!["Device", "Type"];
+        columns.extend(services.then_some("Services that stop"));
+        columns.push("Devices that stop or are cut off");
+        section.table = Table::new(&columns, rows);
     }
     section.bullets.extend(health.granted);
     section.bullets.extend(nexmap_running::net::planned_in_health(document));
@@ -446,7 +516,7 @@ fn with_all(titles: &[&str], mut rows: Vec<Vec<String>>) -> Option<Table> {
 }
 
 /// What runs on the machines, how to look after it, and what stops the most.
-fn running(document: &Document) -> Option<Section> {
+fn running(document: &Document, weighed: (&Design, &Weights)) -> Option<Section> {
     if document.services.is_empty() {
         return None;
     }
@@ -500,7 +570,7 @@ fn running(document: &Document) -> Option<Section> {
             ..Section::new("After a power cut")
         });
     }
-    let (mut heavy, more, planned, granted) = services::heaviest(document, 10);
+    let (mut heavy, more, planned, granted) = services::heaviest(document, weighed, 10);
     // Where nothing in use hangs on anything, that is said if something planned would.
     if let (true, Planned::Some(_), Some(words)) = (heavy.is_empty(), planned, planned.words()) {
         section.sections.push(Section { intro: words, ..Section::new("What stops the most") });
@@ -949,6 +1019,7 @@ fn racks(document: &Document) -> Option<Section> {
                 if r.watts > 0. { kilowatts(r.watts) } else { String::new() },
                 kg(r.weight_kg),
                 r.runs.to_string(),
+                r.beside.to_string(),
             ]
         })
         .collect();
@@ -983,7 +1054,19 @@ fn racks(document: &Document) -> Option<Section> {
     Some(Section {
         intro,
         paragraphs: nexmap_plan::places::racks_elsewhere(document).into_iter().collect(),
-        table: Table::new(&["Room", "In", "Racks", "Units in use", "Power", "Weight", "Cables out"], table),
+        table: Table::new(
+            &[
+                "Room",
+                "In",
+                "Racks",
+                "Units in use",
+                "Power",
+                "Weight",
+                "Cables to other rooms",
+                "Cables to devices outside the racks",
+            ],
+            table,
+        ),
         sections,
         ..Section::new("Racks")
     })

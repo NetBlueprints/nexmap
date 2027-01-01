@@ -5,7 +5,11 @@ use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash as _, Hasher as _},
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use gpui_kit::{AppContext as _, Context, Entity, Subscription, Task};
@@ -19,12 +23,18 @@ use nexmap_plan::{
     colour::{ColourBy, ColourView, colour_view},
     reach::{self, Reach},
 };
+use nexmap_running::plan::Alones;
 
 use super::{
     fixes,
     session::{Event, Session},
 };
 use crate::ui::Tone;
+
+/// So long the other answers wait for what Lifelines knows. A large design has it a moment after them.
+const WAIT: Duration = Duration::from_millis(250);
+/// What is said until it is there.
+const WEIGHING: &str = "Lifelines is still working out what stops with what. The number may go down.";
 
 /// Up to this many connected devices, a network without backups is as it usually is.
 const SMALL: usize = 15;
@@ -109,6 +119,8 @@ struct Answers {
     reasons: HashMap<String, Vec<Offender>>,
     marks: RuleMarks,
     held: Held,
+    /// What is left to work out of what Lifelines knows, for the design that it is about.
+    weigh: Option<Document>,
     issues: Vec<Issue>,
     health: HealthReport,
     soundness: Soundness,
@@ -148,6 +160,9 @@ pub struct Analysis {
     /// The state of the design that the answers are about.
     about: Option<u64>,
     working: Option<Task<()>>,
+    weighing: Option<Task<()>>,
+    /// Tells the work above to give up.
+    stop: Arc<AtomicBool>,
     /// Something changed while working, so the answers on their way are old.
     stale: bool,
     _edits: Subscription,
@@ -189,6 +204,8 @@ impl Analysis {
             ready: false,
             about: None,
             working: None,
+            weighing: None,
+            stop: Arc::default(),
             stale: false,
             _edits: edits,
         };
@@ -207,7 +224,7 @@ impl Analysis {
 
     /// Which state of the design the checks have an answer about. `None` while they work.
     pub fn answered(&self) -> Option<u64> {
-        self.about.filter(|_| self.ready && self.working.is_none() && !self.stale)
+        self.about.filter(|_| self.ready && self.working.is_none() && self.weighing.is_none() && !self.stale)
     }
 
     pub fn colour_by(&self) -> Option<ColourBy> {
@@ -298,8 +315,46 @@ impl Analysis {
             self.redundancy = answers.redundancy;
         }
         self.ready = true;
+        self.stop.store(true, Ordering::Relaxed);
+        self.weighing = None;
+        if let Some(document) = answers.weigh.filter(|_| !self.stale) {
+            self.weigh(document, cx);
+        }
         cx.notify();
     }
+
+    /// Works out aside what takes others with it, where that takes longer than the rest.
+    fn weigh(&mut self, document: Document, cx: &mut Context<Self>) {
+        self.stop = Arc::default();
+        let stop = self.stop.clone();
+        let work = cx.background_spawn(async move {
+            let health = health_of(&document, &|| stop.load(Ordering::Relaxed))?;
+            Some((Soundness::of(&document, &health), health))
+        });
+        self.weighing = Some(cx.spawn(async move |this, cx| {
+            let Some((soundness, health)) = work.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.weighing = None;
+                (this.soundness, this.health) = (soundness, Rc::new(health));
+                cx.notify();
+            });
+        }));
+    }
+}
+
+/// Health of the drawn network with what Lifelines knows beside it: services, power, and cables in the
+/// racks. `None` when `stop` says so.
+fn health_of(document: &Document, stop: &(dyn Fn() -> bool + Sync)) -> Option<HealthReport> {
+    let mut health = drawn_health(document);
+    let points = nexmap_engine::health::single_points(document);
+    Alones::of(document, &points, stop)?.add_to(document, &mut health);
+    Some(health)
+}
+
+fn drawn_health(document: &Document) -> HealthReport {
+    let mut health = analyze_health(document);
+    health.granted.extend(nexmap_running::net::planned_in_health(document));
+    health
 }
 
 /// What the devices that hold up a rule depend on: the rules, what each device is,
@@ -341,9 +396,16 @@ fn answer(document: &Document, ask: &Ask, before: Option<&ColourView>, held: Opt
         broken: violations.iter().flat_map(|v| v.objects.iter().cloned()).collect(),
         holds: held.1.as_ref().clone(),
     };
-    let mut health = analyze_health(document);
-    health.granted.extend(nexmap_running::net::planned_in_health(document));
+    let began = Instant::now();
+    let known = health_of(document, &|| began.elapsed() > WAIT);
+    let weigh = known.is_none().then(|| document.clone());
+    let health = known.unwrap_or_else(|| {
+        let mut health = drawn_health(document);
+        health.granted.push(WEIGHING.into());
+        health
+    });
     Answers {
+        weigh,
         fixes: fixes::labels(document, &issues),
         reasons,
         marks,

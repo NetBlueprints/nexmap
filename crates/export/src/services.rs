@@ -13,8 +13,8 @@ use nexmap_images::OpenPicture;
 use nexmap_model::{Document, Id, Picture, Point, Rect, Running, Service, Target, TargetKind};
 use nexmap_running::net::Planned;
 use nexmap_running::plan::{
-    Arranged, Ask, Carries, Design, Is, Key, PAGE, Part, Sheet, Spot, Weights, heading, kind_name, lay,
-    lay_some, need_list, need_words, purpose_of,
+    Arranged, Ask, Carries, Design, Is, Key, PAGE, Part, Sheet, Spot, Weights, heading, is_many, kind_name,
+    lay, lay_some, need_list, need_words, purpose_of,
 };
 use nexmap_services::find;
 
@@ -1016,20 +1016,17 @@ pub(crate) fn after_a_power_cut(document: &Document) -> (Vec<Vec<String>>, Optio
 /// with them, what to say of what is only planned, and what all of it takes for granted.
 pub(crate) fn heaviest(
     document: &Document,
+    (design, weights): (&Design, &Weights),
     most: usize,
 ) -> (Vec<Vec<String>>, usize, Planned, Option<String>) {
-    let design = Design::new(document);
-    let weights = Weights::until(&design, &crate::progress::stopper());
-    crate::progress::check();
-    let Some(weights) = weights else { return Default::default() };
     let names = Names::new(document);
     let named = |thing: usize| match design.things[thing].key.target() {
         Some(target) => names.of(&target),
         None => design.things[thing].name.to_string(),
     };
-    let rows = weights.all.iter().filter(|own| own.services + own.dark + own.lost > 1);
+    let rows = weights.all.iter().filter(|own| is_many(own));
     let parts = |own: &Carries| {
-        let ask = Ask::new(&design, &[design.things[own.thing].key.clone()]);
+        let ask = Ask::new(design, &[design.things[own.thing].key.clone()]);
         ask.and_then(|ask| ask.falls.detail(named)).unwrap_or_default()
     };
     let row = |own: &Carries| {
