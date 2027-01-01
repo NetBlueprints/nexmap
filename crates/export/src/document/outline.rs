@@ -325,14 +325,15 @@ fn summary(document: &Document, findings: &[nexmap_engine::Issue], alones: &Alon
                 format!("{}.", plural_as(all.len(), "single point of failure", "single points of failure"));
             // What people notice are the services.
             let worst = all.iter().max_by_key(|a| (a.services, std::cmp::Reverse(&a.device)));
-            match worst.filter(|a| a.services > 0) {
+            let said = match worst.filter(|a| a.services > 0) {
                 Some(a) => {
                     let name = document.devices.get(a.device.as_str()).map_or("one", display_name);
                     let verb = if a.services == 1 { "stops" } else { "stop" };
                     format!("{risk} If {name} stops, {} {verb} with it.", plural(a.services, "service"))
                 }
                 None => risk,
-            }
+            };
+            if alones.open.is_empty() { said } else { format!("{said} {}", alones.open.join(" ")) }
         }
     };
     let level = |s: Severity| findings.iter().filter(|i| i.severity() == s).count();

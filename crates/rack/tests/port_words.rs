@@ -26,16 +26,17 @@ fn warning(medium: &str, watts: f64) -> Option<Why> {
 }
 
 #[test]
-#[ignore = "Off after a standard, or no followed by the speed, is read as power on"]
 fn a_disabled_port_does_not_feed_an_access_point() {
     assert_eq!(warning("RJ45 PoE off", 5.), Some(Why::None));
     for kind in ["RJ45 802.3at off", "RJ45 802.3af disabled", "RJ45 PoE: no, 1 Gbps"] {
         assert_eq!(warning(kind, 5.), Some(Why::None), "{kind}");
     }
+    for kind in ["RJ45 802.3at, no LLDP", "RJ45 PoE+, no 802.1X", "RJ45 802.3af 1 Gbps"] {
+        assert_eq!(warning(kind, 5.), None, "{kind}");
+    }
 }
 
 #[test]
-#[ignore = "Type-4 and Type4 get the lower limit of Type 3"]
 fn type_four_has_the_same_power_with_or_without_a_space() {
     assert_eq!(warning("RJ45 802.3bt Type 4", 60.), None);
     for kind in ["RJ45 802.3bt Type-4", "RJ45 802.3bt Type4"] {
@@ -44,15 +45,16 @@ fn type_four_has_the_same_power_with_or_without_a_space() {
 }
 
 #[test]
-#[ignore = "A capacity in kVA before UPS or the number of disks before NAS is read as a quantity"]
 fn a_leading_rating_is_not_a_quantity() {
-    for text in ["3 kVA UPS 2U", "12 disk NAS 2U", "12 drive NAS 2U"] {
+    for text in ["3 kVA UPS 2U", "12 disk NAS 2U", "12 drive NAS 2U", "8 outlet PDU"] {
         assert_eq!(parse(text).unwrap()[0].quantity, 1, "{text}");
+    }
+    for (text, count) in [("3 disk shelves", 3), ("2 UPS 3 kVA", 2), ("4 NAS 2U", 4)] {
+        assert_eq!(parse(text).unwrap()[0].quantity, count, "{text}");
     }
 }
 
 #[test]
-#[ignore = "An exact UPS rating still says Not used with a space or a decimal"]
 fn an_exact_rating_is_used_however_the_unit_is_separated() {
     for text in ["UPS 10000 VA", "UPS 10.0kVA", "UPS 3,000VA"] {
         let lines = parse(text).unwrap();
@@ -63,7 +65,6 @@ fn an_exact_rating_is_used_however_the_unit_is_separated() {
 }
 
 #[test]
-#[ignore = "The preview says 1U for a NAS that occupies two units"]
 fn the_height_on_the_line_agrees_with_the_space_taken() {
     let lines = parse("12 bay NAS 2U").unwrap();
     let line = &lines[0];

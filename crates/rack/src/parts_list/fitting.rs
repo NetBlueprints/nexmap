@@ -19,7 +19,7 @@ const SIZES: [&[&str]; 8] = [
     &["nas-1u", "storage"],
 ];
 
-static VA: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static VA: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(\d{1,3}(?:[ ,.]\d{3})+|\d+(?:[.,]\d+)?)\s*(k?)va\b").expect("the pattern is valid")
 });
 static OUTLETS: LazyLock<Regex> = LazyLock::new(|| {
@@ -28,7 +28,8 @@ static OUTLETS: LazyLock<Regex> = LazyLock::new(|| {
 static NO_POE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(?:no|non|without)[\s-]*poe\b").expect("the pattern is valid"));
 
-fn kva(text: &str) -> Option<f64> {
+/// The kVA that a text says first.
+pub(super) fn kva(text: &str) -> Option<f64> {
     let found = VA.captures(text)?;
     let (number, kilo) = (&found[1], !found[2].is_empty());
     let whole = number.len() > 4 && !kilo;
