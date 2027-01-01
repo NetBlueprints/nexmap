@@ -80,6 +80,8 @@ Under **Print on it**, switch each part on or off.
 
 **Logo** puts the project's [logo](logo.md) at the right of each label that has room for it. A wide one goes beside the shorter lines, at the top or the bottom if need be. It is off until you want it, and is offered only if the project has a logo.
 
+**Colour** writes the colour of a cable if you chose one. While it is only the one NexMap uses for that kind, its name is left out, as the real cable may look different. The stripe is as in the drawing. A length that NexMap estimated says so: **about 3 m, estimated**.
+
 If a label is small, the least important lines are dropped from the end. NexMap never makes up a number: a cable without a label has no heading.
 
 ## Labels round a cable

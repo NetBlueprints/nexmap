@@ -656,9 +656,8 @@ fn wall(rack: &Rack, gap: f64, seen: bool, letters: f64) -> Vec<Item> {
             ));
         }
     }
-    let words = Text::new(x + 18., middle + letters * 0.36, letters, millimetres(lift(rack)))
-        .font(Font::Mono)
-        .colour(BODY);
+    let high = mounting::lift_said(rack).map_or("height not set".into(), millimetres);
+    let words = Text::new(x + 18., middle + letters * 0.36, letters, high).font(Font::Mono).colour(BODY);
     items.push(Item::Text(words));
     items
 }
@@ -1189,9 +1188,9 @@ fn between(flow: &mut Flow, document: &Document, scope: Scope, options: &Elevati
         .into_iter()
         .map(|r| {
             let hue = colour::or(Some(&r.colour), [0x6b, 0x72, 0x80]);
-            let length = match r.length.as_str() {
-                "" => "not known".to_owned(),
-                number => format!("{number} {}", unit.short()),
+            let length = match r.length_words(unit) {
+                none if none.is_empty() => "not known".to_owned(),
+                length => length,
             };
             let named = |text: String| options.names.then(|| Cell::from(text));
             let own = [
@@ -1269,7 +1268,11 @@ fn area_pages(
             [
                 line(&rack.name, 80),
                 mounting::describe(rack).into(),
-                if on_wall(rack) { format!("Wall, {} up", millimetres(lift(rack))) } else { "Floor".into() },
+                match (on_wall(rack), mounting::lift_said(rack)) {
+                    (true, Some(mm)) => format!("Wall, {} up", millimetres(mm)),
+                    (true, None) => "Wall, height not set".into(),
+                    (false, _) => "Floor".into(),
+                },
                 format!("{} of {}", budget.used, budget.height),
                 budget.power_words(),
                 budget.weight_words(),
@@ -1490,15 +1493,16 @@ fn packet_pages(
     if cables.is_empty() {
         missing(&mut flow, "No cables are recorded.");
     } else {
+        let about = cables.iter().any(|r| r.is_estimated).then_some("A length with “about” is an estimate.");
+        let words: Vec<&str> = std::iter::once(nexmap_rack::buying::USUAL_ONES).chain(about).collect();
+        flow.paragraph(&words.join(" "), 9., Font::Sans, MUTED, 0.);
+        flow.space(3.);
         let one_rack = matches!(scope, Scope::Rack(_));
         let rows: Vec<Vec<Cell>> = cables
             .into_iter()
             .map(|r| {
                 let hue = colour::or(Some(&r.colour), [0x6b, 0x72, 0x80]);
-                let length = match r.length.as_str() {
-                    "" => String::new(),
-                    number => format!("{number} {}", unit.short()),
-                };
+                let length = r.length_words(unit);
                 let note = r.notes();
                 vec![
                     tick(),
@@ -1552,8 +1556,7 @@ fn packet_pages(
             .map(|r| {
                 let own = r.cable.as_ref().and_then(|id| plugged.get(id));
                 let label = own.map_or(String::new(), |c| c.label.clone());
-                let length = own.filter(|c| !c.length.is_empty());
-                let length = length.map_or(String::new(), |c| format!("{} {}", c.length, unit.short()));
+                let length = own.map_or(String::new(), |c| c.length_words(unit));
                 let text =
                     [r.rack, r.device, r.units, r.feed, r.strip, r.outlet, r.cord.to_owned(), label, length];
                 let text = text.map(Cell::from);
@@ -1647,11 +1650,10 @@ fn packet_pages(
             .cables
             .iter()
             .map(|c| {
-                let length = c.length_ft.map(|feet| format!("{} {}", unit.number(feet), unit.short()));
                 vec![
                     c.count.to_string().into(),
                     c.words().into(),
-                    length.unwrap_or_else(|| "not known".into()).into(),
+                    c.length_words(unit).unwrap_or_else(|| "not known".into()).into(),
                 ]
             })
             .collect();
@@ -2098,6 +2100,32 @@ mod tests {
         );
         assert!(page[0].contains(&"Wall, 1,234 mm up".to_owned()));
         assert!(page[1].iter().any(|w| w.contains("On the wall, 1,234 mm above the floor")));
+        // Nobody is to drill where NexMap happens to draw it.
+        d.racks.update(id.as_str(), |r| r.floor_mm = None);
+        let drawing = elevation(&d, Scope::Rack(id.as_str()), &ElevationOptions::default());
+        assert!(words(&drawing).contains(&"height not set"));
+        let room = d.racks.get(id.as_str()).unwrap().location_id.clone();
+        let page = all_pages(&d, Scope::Area(room.as_ref().map(Id::as_str)));
+        assert!(page[0].contains(&"Wall, height not set".to_owned()));
+    }
+
+    #[test]
+    fn the_packet_marks_lengths_that_are_estimated() {
+        let mut d = school();
+        let packet = |d: &Document| {
+            let pages = packet_pages(d, Scope::All, Paper::A4, &Stamp::from(""), LengthUnit::Metres);
+            pages.iter().flat_map(words).map(str::to_owned).collect::<Vec<_>>()
+        };
+        let about = |d: &Document| packet(d).iter().filter(|w| w.starts_with("about ")).count();
+        for id in d.rack_cables.ids().cloned().collect::<Vec<_>>() {
+            d.rack_cables.update(id.as_str(), |c| c.give_length(Some(10.)));
+        }
+        let cords = about(&d);
+        for id in d.rack_cables.ids().cloned().collect::<Vec<_>>() {
+            d.rack_cables.update(id.as_str(), |c| c.estimate(Some(10.)));
+        }
+        assert!(about(&d) > cords + 5, "{cords}");
+        assert!(packet(&d).iter().any(|w| w.contains("the one NexMap uses for its kind")));
     }
 
     #[test]

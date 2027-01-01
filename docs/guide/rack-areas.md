@@ -133,7 +133,7 @@ Cabinets and frames for the wall have 4 to 18 units: see [Kinds of rack](rack-ge
 
 **Hangs on the wall** adds the weight of the gear to what an empty rack of that size usually weighs. Give the rack a **Weight cap** for its gear, from what its maker says and what the wall takes. The [suggestions](rack-checks.md) then say when there is too much in it. They also mention gear that is deeper than the cabinet, and gear on the rear of a cabinet that does not swing out.
 
-A wall rack hangs at its height in every view, in 3D and on every drawing you export.
+A wall rack hangs at its height in every view, in 3D and on every drawing you export. Until you type the height, NexMap draws it where such a rack usually hangs, and paper says **height not set**.
 
 ## Vertical brackets
 

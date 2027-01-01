@@ -271,6 +271,7 @@ pub fn cable_schedule(document: &Document, scope: RackScope, unit: LengthUnit) -
         "cross_rack",
         "vlan",
         &length,
+        "length_estimated",
         "route",
         "from_path",
         "to_path",
@@ -296,6 +297,7 @@ pub fn cable_schedule(document: &Document, scope: RackScope, unit: LengthUnit) -
             &r.cross_rack,
             &r.vlan,
             &r.length,
+            if r.is_estimated { "yes" } else { "" },
             &r.route,
             &r.from_path,
             &r.to_path,
@@ -448,7 +450,8 @@ fn parts_list(
             suffix(document, scope, "").trim()
         )
     });
-    for words in only.iter().chain(&elsewhere).chain(&list.left_out) {
+    let colours = list.about_colours().map(str::to_owned);
+    for words in only.iter().chain(&elsewhere).chain(&list.left_out).chain(&colours) {
         let mut said = vec![String::new(), words.clone()];
         said.resize(titles.len(), String::new());
         rows.push(said);

@@ -69,6 +69,9 @@ Move cables without surprises, order what is missing, and bring in the list of s
   what is not planned. The list says how much it takes as there, and why.
 - **The parts list in the export window is the list of materials**: all racks, with your stock and what is left to order,
   which is the first column of both now. Choose one rack, and the list says that it is only of that one.
+- **Paper says what is a guess.** An estimated length has "about" before it in the install packet and on labels, and the
+  list of materials says which are estimated. Labels leave out a colour that nobody chose, and a cabinet on the wall has
+  "height not set" until you type it.
 - **Change all on a floor takes what is in a chosen cabinet along**, for the status and the owner, and says for how many.
 - **A device without a status says so**: **Not set**, where it said "Active" before. It counts as in use everywhere, also in
   the list of materials.

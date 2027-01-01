@@ -44,7 +44,8 @@ A project from elsewhere may have prices for its gear. **Materials** adds them u
 - A power strip has a cord of its own, into a UPS or the wall. NexMap cannot know which, so it is counted only once you draw it. The list says how many strips have none, also in the file.
 - **AOC, too long for a DAC** is a cable that became an optical one because of its length. NexMap says so when that happens. A kind that you set for a cable or import stays.
 - **Cable in the wall** is a run from a patch panel or a rack to a wall outlet, or from a panel to gear outside the racks. It is one line for each kind, with the length of all runs together. A run without a length is said beside it.
-- **Estimate lengths** is above the list while cables in the racks have none. It fills them in from where the gear sits.
+- **Estimate lengths** is above the list while cables in the racks have none. It fills them in from where the gear sits. A line then says **length estimated**, until you type what you measured.
+- The colour of a cable is the one NexMap uses for its kind, unless you chose one. The file and the install packet say so.
 - The internet provider, and what runs in a cloud or on a machine, is no part and is not listed.
 - Rails, screws, cage nuts, jacks and boxes of cable are not in the list. [Add a line](#stock-spares-and-lines-of-your-own) for what you need of them.
 - A link on the diagram without a cable has no kind and no length. The list does not count it, and says how many there are.
@@ -89,7 +90,7 @@ All of this is kept in the project, and undo works as anywhere. If you take some
 **Export** in the rack designer starts with the rack you are looking at, and holds only racks. **Take the whole design** goes to the [sheet](sheet.md), which has the network and the services as well.
 
 - **Rack drawing** has every rack from the front and the back, as PDF, PNG or SVG. Each [kind of cable](rack-cabling.md#kinds-of-cable) has its own form, and a key below the racks names those that are there, so a print in black and white says the same. Cables to other racks are not drawn. Each rack has a line below it that counts them and names those racks, and the cable list has them all.
-- **Install packet** has that, and then every cable, power cord and part. Each cable and cord has one box to tick. Above the power strips it says how many of the devices behind the loads are only planned or out of use. The heading tells cables between gear in racks from those to things outside them. Racks in [rooms](rack-areas.md#print-it) come room by room, after a list of contents.
+- **Install packet** has that, and then every cable, power cord and part. Each cable and cord has one box to tick. A length that is an estimate has **about** before it. Above the power strips it says how many of the devices behind the loads are only planned or out of use. The heading tells cables between gear in racks from those to things outside them. Racks in [rooms](rack-areas.md#print-it) come room by room, after a list of contents.
 - [Labels](rack-labels.md) go on the cables, devices and panels.
 
 [Export](export.md) explains the choices each has.

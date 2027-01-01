@@ -141,6 +141,12 @@ pub fn describe(rack: &Rack) -> &'static str {
     }
 }
 
+/// How high a rack on a wall is to hang, when somebody has said so. NexMap draws the others at the
+/// usual height.
+pub fn lift_said(rack: &Rack) -> Option<f64> {
+    rack.floor_mm.filter(|mm| mm.is_finite() && *mm >= 0. && on_wall(rack)).map(|_| lift(rack))
+}
+
 /// "On the wall, 1,300 mm above the floor", or where it stands.
 pub fn standing(rack: &Rack) -> String {
     if on_wall(rack) {
@@ -151,7 +157,10 @@ pub fn standing(rack: &Rack) -> String {
             Some(Facing::Right) => ", ports to the right",
             None => "",
         };
-        format!("On the wall, {} above the floor{ports}", millimetres(lift(rack)))
+        match lift_said(rack) {
+            Some(mm) => format!("On the wall, {} above the floor{ports}", millimetres(mm)),
+            None => format!("On the wall, its height above the floor is not set{ports}"),
+        }
     } else {
         "On the floor".into()
     }
@@ -320,6 +329,8 @@ mod tests {
             standing(&Rack { floor_mm: Some(1300.), ..wall(6) }),
             "On the wall, 1,300 mm above the floor"
         );
+        // It is drawn at the usual height, which is no reason to drill there.
+        assert_eq!(standing(&wall(6)), "On the wall, its height above the floor is not set");
     }
 
     #[test]

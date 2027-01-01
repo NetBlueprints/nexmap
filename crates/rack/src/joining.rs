@@ -86,6 +86,13 @@ pub fn facts(document: &Document, cable: &RackCable) -> Option<Facts> {
     Some(Facts::new(a, b, cable.kind.as_ref(), cable.length_ft))
 }
 
+/// Whether a cable has the colour that NexMap gives its kind. Nobody has to have said so of the
+/// cable itself, so paper that is taken to it does not say it either.
+pub fn has_usual_colour(document: &Document, cable: &RackCable) -> bool {
+    let key = colour_key(facts(document, cable).and_then(|f| f.kind).as_ref());
+    USUAL_COLOURS.iter().any(|(known, _, hex)| *known == key && hex.eq_ignore_ascii_case(cable.color.trim()))
+}
+
 /// What a cable is in short, for drawing it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mark {
@@ -791,11 +798,23 @@ pub struct CableStock {
     pub family: Family,
     pub length_ft: Option<f64>,
     pub count: usize,
+    /// How many of them have their length from an estimate of NexMap.
+    pub estimated: usize,
     /// A power cord that the plan counts on and nobody has drawn.
     pub planned: bool,
 }
 
 impl CableStock {
+    /// "3 m", "about 3 m" when that is an estimate, or "3 m, 2 estimated".
+    pub fn length_words(&self, unit: LengthUnit) -> Option<String> {
+        let length = unit.text(self.length_ft?);
+        Some(match self.estimated {
+            0 => length,
+            n if n == self.count => format!("about {length}"),
+            n => format!("{length}, {n} estimated"),
+        })
+    }
+
     /// "Power cord, C14 to C13, planned, not drawn yet"
     pub fn words(&self) -> String {
         if self.planned { format!("{}, planned, not drawn yet", self.name) } else { self.name.clone() }
@@ -827,7 +846,9 @@ pub fn small_parts(document: &Document, covers: impl Fn(&Device) -> bool) -> Sma
             continue;
         }
         let length = cable.length_ft.filter(|l| l.is_finite() && *l > 0.).map(f64::to_bits);
-        *stock.entry((facts.family(), name_in_list(&facts), length)).or_default() += 1;
+        let (count, estimated) = stock.entry((facts.family(), name_in_list(&facts), length)).or_default();
+        *count += 1;
+        *estimated += usize::from(length.is_some() && cable.is_estimated() == Some(true));
     }
     out.cables = in_lines(stock, false);
     out
@@ -841,14 +862,17 @@ pub(crate) fn name_in_list(facts: &Facts) -> String {
     if is_untold { format!("{words}, plugs not known") } else { words }
 }
 
-type Stock = BTreeMap<(Family, String, Option<u64>), usize>;
+/// How many there are of each, and how many have an estimated length.
+type Stock = BTreeMap<(Family, String, Option<u64>), (usize, usize)>;
 
 fn in_lines(stock: Stock, planned: bool) -> Vec<CableStock> {
-    let line = |((family, name, length), count): ((Family, String, Option<u64>), usize)| CableStock {
+    type Of = (Family, String, Option<u64>);
+    let line = |((family, name, length), (count, estimated)): (Of, (usize, usize))| CableStock {
         name,
         family,
         length_ft: length.map(f64::from_bits),
         count,
+        estimated,
         planned,
     };
     stock.into_iter().map(line).collect()
@@ -870,7 +894,10 @@ pub(crate) struct PlannedCord<'a> {
 pub fn planned_cords(document: &Document, scope: Scope, unit: LengthUnit) -> Vec<CableStock> {
     let mut stock = Stock::new();
     for cord in each_planned_cord(document, scope, unit) {
-        *stock.entry((Family::Power, cord.name, cord.length_ft.map(f64::to_bits))).or_default() += 1;
+        let (count, estimated) =
+            stock.entry((Family::Power, cord.name, cord.length_ft.map(f64::to_bits))).or_default();
+        *count += 1;
+        *estimated += usize::from(cord.length_ft.is_some());
     }
     in_lines(stock, true)
 }

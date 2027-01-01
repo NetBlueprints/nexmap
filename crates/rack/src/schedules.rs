@@ -86,6 +86,8 @@ pub struct CableRow {
     pub vlan: String,
     /// The number alone, in the unit asked for.
     pub length: String,
+    /// That is an estimate of NexMap.
+    pub is_estimated: bool,
     /// "Power cord, C14 to C13"
     pub kind: String,
     pub family: Family,
@@ -108,6 +110,15 @@ pub struct CableRow {
 }
 
 impl CableRow {
+    /// Its length for paper: "3 m", or "about 3 m" for an estimate. Empty if it has none.
+    pub fn length_words(&self, unit: LengthUnit) -> String {
+        match self.length.as_str() {
+            "" => String::new(),
+            number if self.is_estimated => format!("about {number} {}", unit.short()),
+            number => format!("{number} {}", unit.short()),
+        }
+    }
+
     /// Whether it runs from one area to another.
     pub fn is_between(&self) -> bool {
         self.between
@@ -206,6 +217,7 @@ pub fn cable_rows(document: &Document, scope: Scope, unit: LengthUnit) -> Vec<Ca
             to_area: area(far),
             vlan,
             length: cable.length_ft.map_or(String::new(), |feet| unit.number(feet)),
+            is_estimated: cable.is_estimated() == Some(true),
             kind: known.as_ref().filter(|f| f.kind.is_some()).map_or(String::new(), Facts::words_in_list),
             family: known.as_ref().map_or(Family::Unknown, Facts::family),
             kind_said: cable.kind.is_some(),

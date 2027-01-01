@@ -234,13 +234,16 @@ fn cables(index: &Index, scope: &LabelScope, f: Fields, near_only: bool) -> Vec<
     for (c, near, far) in runs {
         let hue = colour::or(Some(&c.color), [0x6b, 0x72, 0x80]);
         let mut facts = Vec::new();
-        if f.colour {
+        // A sticker goes on a cable that somebody has in their hand, which may look otherwise.
+        if f.colour && !nexmap_rack::joining::has_usual_colour(index.document, c) {
             facts.push(colour::name(hue).to_owned());
         }
         let known = nexmap_rack::joining::facts(index.document, c).filter(|_| f.kind);
         facts.extend(known.filter(|k| k.kind.is_some()).map(|k| k.words()));
         if let Some(feet) = c.length_ft.filter(|l| f.length && l.is_finite()) {
-            facts.push(f.unit.text(feet));
+            let length = f.unit.text(feet);
+            let is_estimated = c.is_estimated() == Some(true);
+            facts.push(if is_estimated { format!("about {length}, estimated") } else { length });
         }
         let port = |at: &PortRef| index.device(at).and_then(|d| d.interface(at.iface_id.as_str()));
         let note = clean(&nexmap_rack::schedules::port_notes([port(near), port(far)]));
@@ -426,26 +429,26 @@ mod tests {
         let own: Vec<Vec<String>> = all.iter().map(text).filter(|t| t[0] == "X-1").collect();
         assert_eq!(
             own[0],
-            [
-                "X-1",
-                "B-SW  Gi0/1",
-                "To SW01  Gi1/0/2",
-                "Blue  Cat 6  3.05 m",
-                "Rack B  U5",
-                "To Rack A  U10-U11"
-            ]
+            ["X-1", "B-SW  Gi0/1", "To SW01  Gi1/0/2", "Cat 6  3.05 m", "Rack B  U5", "To Rack A  U10-U11"]
         );
         assert_eq!(
             own[1],
-            [
-                "X-1",
-                "SW01  Gi1/0/2",
-                "To B-SW  Gi0/1",
-                "Blue  Cat 6  3.05 m",
-                "Rack A  U10-U11",
-                "To Rack B  U5"
-            ]
+            ["X-1", "SW01  Gi1/0/2", "To B-SW  Gi0/1", "Cat 6  3.05 m", "Rack A  U10-U11", "To Rack B  U5"]
         );
+    }
+
+    /// Nobody said that the cables are blue, or how long they are, and a label goes on the real one.
+    #[test]
+    fn a_label_says_what_is_a_guess() {
+        let mut d = design();
+        let facts = |d: &Document| {
+            let all = labels(d, Kind::Cables, &LabelScope::All, Fields::default(), false);
+            let own = all.iter().map(text).find(|t| t[0] == "X-1").unwrap();
+            own[3].clone()
+        };
+        assert_eq!(facts(&d), "Cat 6  3.05 m", "the usual colour of its kind");
+        d.rack_cables.update("c1", |c| (c.estimated_ft, c.color) = (c.length_ft, "#dc2626".into()));
+        assert_eq!(facts(&d), "Red  Cat 6  about 3.05 m, estimated");
     }
 
     #[test]

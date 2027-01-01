@@ -124,6 +124,8 @@ struct Piece<'a> {
     rack: Option<&'a Rack>,
     /// The feet of a run in the wall.
     feet: f64,
+    /// Its length is an estimate of NexMap.
+    is_estimated: bool,
     /// A cord that the plan counts on and nobody has drawn.
     is_planned: bool,
     /// There by its status, and marked as still to come.
@@ -166,6 +168,7 @@ fn pieces<'a>(document: &'a Document, unit: LengthUnit) -> Vec<Piece<'a>> {
         device: None,
         rack: None,
         feet: 0.,
+        is_estimated: false,
         is_planned: false,
         there: false,
         is_reused: false,
@@ -237,7 +240,8 @@ fn pieces<'a>(document: &'a Document, unit: LengthUnit) -> Vec<Piece<'a>> {
             Some(_) => (true, false),
             None => (piece.is_marked, piece.is_to_come),
         };
-        out.push(Piece { feet: feet.unwrap_or(0.), is_marked, is_to_come, ..piece });
+        let is_estimated = feet.is_some() && cable.is_estimated() == Some(true);
+        out.push(Piece { feet: feet.unwrap_or(0.), is_estimated, is_marked, is_to_come, ..piece });
     }
     let mut unnamed: HashMap<&Id, usize> = HashMap::new();
     for cord in each_planned_cord(document, Scope::All, unit) {
@@ -253,7 +257,7 @@ fn pieces<'a>(document: &'a Document, unit: LengthUnit) -> Vec<Piece<'a>> {
         let at = PortRef { device_id: cord.device.id.clone(), iface_id: inlet };
         let key = Key { length, colour, ..Key::new(Sort::Cable, CABLE, &cord.name) };
         let piece = one(key, Which::Cord(at), vec![cord.device]);
-        out.push(Piece { is_planned: true, ..piece });
+        out.push(Piece { is_planned: true, is_estimated: length.is_some(), ..piece });
     }
     out
 }
@@ -347,6 +351,8 @@ pub struct Line {
     pub pieces_there: usize,
     /// Runs in the wall whose length nobody knows, which are not in the feet.
     pub unmeasured: usize,
+    /// Those whose length is an estimate of NexMap.
+    pub estimated: usize,
     /// Cords that nobody has drawn yet.
     pub planned: usize,
     pub have: Option<f64>,
@@ -373,6 +379,7 @@ impl Line {
             pieces: 0,
             pieces_there: 0,
             unmeasured: 0,
+            estimated: 0,
             planned: 0,
             have: None,
             spare: None,
@@ -438,6 +445,11 @@ impl Line {
         if self.unmeasured > 0 {
             out.push(format!("{} without a length", self.unmeasured));
         }
+        match self.estimated {
+            0 => {}
+            n if n == self.pieces => out.push("length estimated".into()),
+            n => out.push(format!("{n} with an estimated length")),
+        }
         match self.planned {
             0 => {}
             n if n == self.pieces => out.push("not drawn yet".into()),
@@ -468,6 +480,12 @@ pub struct Buying {
 }
 
 impl Buying {
+    /// What paper says of the colours in the list, if there are any.
+    pub fn about_colours(&self) -> Option<&'static str> {
+        let has_one = |l: &Line| l.key.sort == Sort::Cable && !l.key.colour.is_empty() && !l.is_gone;
+        self.lines.iter().any(has_one).then_some(USUAL_ONES)
+    }
+
     /// The pieces on it, runs in the wall and own lines among them.
     pub fn pieces(&self) -> usize {
         self.lines.iter().map(|l| l.pieces).sum()
@@ -499,6 +517,7 @@ pub fn buying(document: &Document, scope: Scope, there: &There, unit: LengthUnit
             reused += usize::from(piece.is_reused);
         }
         line.unmeasured += usize::from(line.is_by_length() && piece.feet == 0.);
+        line.estimated += usize::from(piece.is_estimated);
         line.planned += usize::from(piece.is_planned);
         if let Some(device) = piece.device {
             let (watts, weight_kg) = (figure(device.watts), figure(device.weight_kg));
@@ -559,6 +578,10 @@ pub fn buying(document: &Document, scope: Scope, there: &There, unit: LengthUnit
     (out.elsewhere, out.left_out) = crate::schedules::outside(document, scope);
     out
 }
+
+/// Said once of all the colours of a list, as most cables have the one of their kind.
+pub const USUAL_ONES: &str =
+    "Where nobody chose the colour of a cable, it is the one NexMap uses for its kind.";
 
 fn in_words(lines: &[Line], there: &There, reused: usize, unsaid: usize) -> Option<String> {
     let why = match there {
