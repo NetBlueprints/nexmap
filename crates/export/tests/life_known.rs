@@ -516,13 +516,12 @@ impl<'a> Calc<'a> {
     /// Everything that a service can do its work at. Largest set that holds together.
     fn services(&self, up: &[bool], g: &[usize]) -> Vec<Vec<Place>> {
         let p = self.p;
-        let machine_gone = (0..up.len())
-            .any(|i| self.calm[i] && !up[i] && !passes(&p.devs[i]) && p.devs[i].kind != DeviceType::Ups);
+        let device_gone = (0..up.len()).any(|i| self.calm[i] && !up[i]);
         let mut at: Vec<Vec<Place>> = Vec::new();
         for (i, s) in p.svcs.iter().enumerate() {
             let mut own = Vec::new();
             if !self.b.svc.contains(&i) && Self::counts(self.w, s.status) {
-                if s.hosts.is_empty() && (self.w.kind || !machine_gone) {
+                if s.hosts.is_empty() && (self.w.kind || !device_gone) {
                     own.push(Place::Unknown);
                 }
                 for h in &s.hosts {

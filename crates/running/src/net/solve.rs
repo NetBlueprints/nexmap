@@ -446,7 +446,7 @@ impl Net {
             match node.kind {
                 Kind::Line => way_gone = true,
                 Kind::Gear { .. } if passes(node.sort.as_ref()) => way_gone = true,
-                Kind::Gear { .. } => machine_gone = true,
+                Kind::Gear { .. } | Kind::Ups { .. } | Kind::Strip => machine_gone = true,
                 _ => {}
             }
         }
@@ -465,7 +465,8 @@ impl Net {
         for node in failed {
             let own = &self.nodes[*node];
             let is_gear = matches!(own.kind, Kind::Gear { .. });
-            if self.is_settled && is_gear && calm.up[*node] {
+            let is_device = matches!(own.kind, Kind::Gear { .. } | Kind::Ups { .. } | Kind::Strip);
+            if self.is_settled && is_device && calm.up[*node] {
                 now.way_gone |= passes(own.sort.as_ref());
                 now.machine_gone |= !passes(own.sort.as_ref());
             }
@@ -770,7 +771,7 @@ impl Net {
         let hosts = &self.hosts[node];
         let outside = self.outside[node].is_some();
         if hosts.is_empty() && !outside {
-            if upset.world.worst && now.machine_gone {
+            if upset.world.worst && (now.way_gone || now.machine_gone) {
                 return gone(None, Some(Doubt::Place(node)));
             }
         } else {
