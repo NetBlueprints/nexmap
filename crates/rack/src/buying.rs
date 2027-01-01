@@ -582,13 +582,66 @@ impl Typed {
 /// The most anybody buys of one thing. More is a slip of the keyboard.
 const MOST: f64 = 1_000_000.;
 
+/// Whether somebody typed what is a thousand in one country and one in the next: "1,500".
+pub fn is_unclear(text: &str) -> bool {
+    let number = text.trim_end_matches(|c: char| c.is_alphabetic() || c.is_whitespace());
+    read_number(number, false).is_none() && read_number(number, true).is_some()
+}
+
+/// "1000", "1,000", "1.000", "1 000" and "1'000" are a thousand, "1,5" and "1.5" one and a half. Where
+/// three digits follow the only comma or point, either can be meant, unless it has to be `whole`.
+fn read_number(text: &str, whole: bool) -> Option<f64> {
+    let is_space = |c: char| c.is_whitespace() || matches!(c, '\'' | '’');
+    let is_group = |t: &str| t.len() == 3 && t.bytes().all(|b| b.is_ascii_digit());
+    let is_first = |t: &str| (1..=3).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_digit());
+    // All of a number in groups of three, whatever stands between them.
+    let grouped = |t: &str, between: &dyn Fn(char) -> bool| -> Option<String> {
+        let mut parts = t.split(between);
+        let first = parts.next()?;
+        let rest: Vec<&str> = parts.collect();
+        let fits =
+            rest.is_empty() || is_first(first) && !first.starts_with('0') && rest.iter().all(|g| is_group(g));
+        fits.then(|| first.to_owned() + &rest.concat())
+    };
+    let signs: Vec<(usize, char)> = text.char_indices().filter(|(_, c)| matches!(c, ',' | '.')).collect();
+    let (body, decimals) = match signs.as_slice() {
+        [] => (grouped(text, &is_space)?, None),
+        [.., (at, last)] => {
+            let (before, after) = (&text[..*at], &text[at + 1..]);
+            let same = signs.iter().filter(|(_, c)| c == last).count();
+            let other = signs.iter().any(|(_, c)| c != last);
+            let has_space = before.contains(is_space);
+            if same > 1 {
+                // The same sign twice only parts groups.
+                (grouped(text, &|c| c == *last).filter(|_| !other)?, None)
+            } else if other {
+                (grouped(before, &|c| matches!(c, ',' | '.') && c != *last)?, Some(after))
+            } else if is_group(after) && is_first(before) && !before.starts_with('0') && !has_space {
+                if !whole {
+                    return None;
+                }
+                (format!("{before}{after}"), None)
+            } else {
+                (grouped(before, &is_space)?, Some(after))
+            }
+        }
+    };
+    let digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
+    if !digits(&body) || !decimals.is_none_or(digits) {
+        return None;
+    }
+    format!("{body}.{}", decimals.unwrap_or("0")).parse().ok()
+}
+
 /// What somebody typed as an amount: nothing at all, or a number. `None` for what is neither.
 fn read_amount(text: &str, line: &Line, unit: LengthUnit) -> Option<Option<f64>> {
     if text.is_empty() {
         return Some(None);
     }
-    let text = text.strip_suffix(unit.short()).unwrap_or(text).trim().replace(',', ".");
-    let amount = text.parse::<f64>().ok().filter(|n| (0. ..=MOST).contains(n))?;
+    let text = text.strip_suffix(unit.short()).unwrap_or(text).trim();
+    let is_whole = !line.is_by_length() && line.key.sort != Sort::Own;
+    let amount = read_number(text, is_whole)?;
+    let amount = Some(amount).filter(|n| (0. ..=MOST).contains(n))?;
     if line.is_by_length() {
         return Some(Some(unit.to_feet(amount)));
     }

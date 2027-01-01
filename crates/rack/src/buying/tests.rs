@@ -335,3 +335,38 @@ fn what_is_typed_from_an_old_list_is_not_lost() {
     write(&mut d, &now, Typed::Have, "1", LengthUnit::Metres);
     assert_eq!(d.purchases.len(), 1);
 }
+
+#[test]
+fn a_thousand_is_read_as_people_write_it() {
+    for (text, whole, wanted) in [
+        ("12", true, Some(12.)),
+        ("1000", true, Some(1000.)),
+        ("1,000", true, Some(1000.)),
+        ("1.000", true, Some(1000.)),
+        ("1 000", true, Some(1000.)),
+        ("1\u{a0}000", false, Some(1000.)),
+        ("1'000'000", false, Some(1_000_000.)),
+        ("1,000,000", false, Some(1_000_000.)),
+        ("1,000.5", false, Some(1000.5)),
+        ("1.000,5", false, Some(1000.5)),
+        ("1,5", false, Some(1.5)),
+        ("1.5", false, Some(1.5)),
+        ("0,125", false, Some(0.125)),
+        (".5", false, Some(0.5)),
+        ("10.25", false, Some(10.25)),
+        // A thousand and a half, or one and a half.
+        ("1,500", false, None),
+        ("1.500", false, None),
+        ("1,500", true, Some(1500.)),
+        ("1,00,000", false, None),
+        ("1,0000,000", false, None),
+        ("10 00", true, None),
+        ("-5", true, None),
+        ("x", true, None),
+        ("1e3", true, None),
+        (",", false, None),
+    ] {
+        assert_eq!(super::read_number(text, whole), wanted, "{text} {whole}");
+    }
+    assert!(super::is_unclear("1,500 m") && !super::is_unclear("x") && !super::is_unclear("1,5"));
+}
