@@ -25,6 +25,16 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Machines that are not in your design come along**, unless you untick them. A list of virtual machines from your
   hypervisor works too.
 - **The same table again doubles nothing.** Where it says something else than your design, you see both and decide.
+- **Gear that waits for power says all it waits for.** Where one planned power strip is not enough, the others are named too.
+  "No outlet is left" is said only where none is: gear you plugged in somewhere by hand keeps no second outlet for itself.
+- **Where a strip or a UPS may be too much loaded, the devices without watts are named**: "What hangs on pdu-02 may be too
+  much for it, as srv-01 has no watts written down."
+- **"As far as is known" stands wherever something is open** that the foot of the sheet does not show. The list **Not known**
+  names just those that its number counts.
+- **The sheet has its texts apart on A4**, and how many it is not known of stands beside the number. A strip of which only
+  that can be said has an entry too.
+- **The sheet and Rooms go by where a device stands on a floor plan**, as the plan does.
+- **A power strip on the rail of a rack looks like one** in Lifelines, and no longer like a UPS.
 
 ### Racks
 

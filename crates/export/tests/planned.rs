@@ -424,6 +424,172 @@ fn why_something_has_no_power_is_true() {
     assert!(all.contains("because b is only planned.") && all.contains("one has no power. "), "{all}");
 }
 
+/// Gear that somebody has plugged in by hand keeps no outlet of the racks for itself beside that.
+#[test]
+fn what_is_plugged_in_by_hand_takes_no_other_outlet() {
+    use PowerFeed::{A, B};
+    let gear = [
+        ("a", true, A, Lifecycle::Active),
+        ("b", true, B, Lifecycle::Active),
+        ("first", false, A, Lifecycle::Active),
+        ("second", false, A, Lifecycle::Active),
+    ];
+    let mut document = in_a_rack(&gear);
+    document.devices.update("a", |d| d.interfaces.truncate(1));
+    let dark = |document: &Document| {
+        let design = Design::new(document);
+        (design.without_power(), (0..design.things.len()).filter(|t| design.is_dark(*t)).count())
+    };
+    assert_eq!(dark(&document).1, 1);
+    // In the wall, or on the other strip: the one outlet on A is for the other of the two.
+    for into in [None, Some("b")] {
+        for name in ["first", "second"] {
+            let mut document = document.clone();
+            document.plugs.insert(Plug::new(name.into(), into.map(Id::from)));
+            assert_eq!(dark(&document), (None, 0), "{name} in {into:?}");
+        }
+    }
+    // On the strip itself it has that outlet, whoever comes first in the rack.
+    for (name, other) in [("first", "second"), ("second", "first")] {
+        let mut document = document.clone();
+        document.plugs.insert(Plug::new(name.into(), Some("a".into())));
+        let words = format!("{other} has no power, because no outlet on feed A is left for it in its rack.");
+        assert_eq!(dark(&document), (Some(words), 1));
+        // One that is out of use takes none from what is in use.
+        document.devices.update(name, |d| d.status = Some(Lifecycle::Decommissioned));
+        assert_eq!(dark(&document), (None, 0));
+    }
+}
+
+/// A transfer switch that says nothing of its inputs is in the strips of its rack, and not in the wall.
+#[test]
+fn a_transfer_switch_without_inlets_hangs_on_the_strips() {
+    use PowerFeed::{A, B};
+    let gear = [
+        ("a", true, A, Lifecycle::Active),
+        ("b", true, B, Lifecycle::Active),
+        ("ats", true, A, Lifecycle::Active),
+    ];
+    let mut document = in_a_rack(&gear);
+    document.devices.update("ats", |d| d.look = Some("transfer".into()));
+    let stops = |names: &[&str]| {
+        let design = Design::new(&document);
+        let keys: Vec<Key> = names.iter().map(|n| Key::Device((*n).into())).collect();
+        let ask = Ask::new(&design, &keys).unwrap();
+        ask.end(design.at(&Key::Device("ats".into())).unwrap()).is_finite()
+    };
+    assert!(!stops(&["a"]) && !stops(&["b"]) && stops(&["a", "b"]));
+}
+
+/// Where what is named would not be enough, the others that are missing are named as well, and nothing
+/// that it does not take.
+#[test]
+fn all_that_is_missing_for_power_is_named() {
+    use Lifecycle::{Active, Planned};
+    use PowerFeed::{A, B};
+    let mut document = in_a_rack(&[
+        ("a", true, A, Active),
+        ("b", true, B, Planned),
+        ("more", true, B, Planned),
+        ("spare", true, A, Planned),
+        ("one", false, B, Active),
+        ("two", false, B, Active),
+    ]);
+    let few = |document: &mut Document, name: &str, n: usize| {
+        document.devices.update(name, |d| d.interfaces.truncate(n));
+    };
+    few(&mut document, "b", 1);
+    few(&mut document, "more", 1);
+    let said = |document: &Document| Design::new(document).without_power().unwrap();
+    // Two has the first outlet that there is, and one waits for the other.
+    let both = "one has no power, because b and more are only planned. \
+                two has no power, because more is only planned.";
+    assert_eq!(said(&document), both);
+    // With that in use two has it, and no outlet is there for one.
+    let mut built = document.clone();
+    built.devices.update("b", |d| d.status = Some(Active));
+    assert_eq!(said(&built), "one has no power, because no outlet on feed B is left for it in its rack.");
+    // One of them is enough for both.
+    few(&mut document, "more", 0);
+    document.devices.update("b", |d| {
+        d.interfaces = (0..8).map(|n| Interface::new(format!("Outlet {n}"))).collect();
+    });
+    assert_eq!(said(&document), "one and two have no power, because b is only planned.");
+}
+
+/// A service without a place leaves it open what any device takes with it, and so does a link that is
+/// not cabled. The line over the foot is no all-clear then, on paper and on the page for a phone.
+#[test]
+fn no_single_device_is_only_said_as_far_as_is_known() {
+    let gear =
+        [("one", false, PowerFeed::A, Lifecycle::Active), ("two", false, PowerFeed::A, Lifecycle::Active)];
+    let mut document = in_a_rack(&gear);
+    let words = |document: &Document| {
+        let tolls = nexmap_export::onesheet::Tolls::new(&Facts::read(document));
+        tolls.alone_words().unwrap()
+    };
+    assert_eq!(words(&document), "No single device takes anything else with it.");
+    document.services.insert(Service::new("Lost"));
+    assert_eq!(words(&document), "As far as is known, no single device takes anything else with it.");
+}
+
+/// Strip B may give out once all hangs on it. Without strip A that is all there is to say, and it has
+/// an entry at the foot even where the two are no feeds.
+#[test]
+fn a_strip_of_which_only_something_is_not_known_has_an_entry() {
+    let gear = [
+        ("Strip A", true, PowerFeed::A, Lifecycle::Active),
+        ("Strip B", true, PowerFeed::A, Lifecycle::Active),
+    ];
+    let mut document = in_a_rack(&gear);
+    document.devices.update("Strip B", |d| (d.rated_amps, d.rated_volts) = (Some(1.), Some(120.)));
+    for name in ["Strip A", "Strip B"] {
+        document.devices.update(name, |d| (d.rack_id, d.ru) = (None, None));
+    }
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for name in ["NAS", "Host"] {
+        let mut own = Device::new(DeviceType::Server, 0., 0., layer.clone());
+        (own.id, own.name) = (name.into(), name.into());
+        document.devices.insert(own);
+        for strip in ["Strip A", "Strip B"] {
+            document.plugs.insert(Plug::new(name.into(), Some(strip.into())));
+        }
+    }
+    let tolls = nexmap_export::onesheet::Tolls::new(&Facts::read(&document));
+    let own = tolls.wide.iter().find(|w| w.name == "Strip A").expect("an entry");
+    assert_eq!((own.count_words().as_str(), own.open), ("not known", 2));
+    let why = "what hangs on Strip B may be too much for it, as NAS and Host have no watts written down.";
+    assert_eq!(own.words, format!("Whether NAS and Host go on is not known: {why}"));
+    assert!(tolls.alone_words().unwrap().starts_with("As far as is known, "));
+}
+
+/// The Sheet has gear where it stands on a floor plan, as the Plan does.
+#[test]
+fn the_sheet_goes_by_the_floor_plan() {
+    let gear =
+        [("one", false, PowerFeed::A, Lifecycle::Active), ("two", false, PowerFeed::A, Lifecycle::Active)];
+    let mut document = in_a_rack(&gear);
+    let set = Location::new("Attic", LocationKind::Room);
+    let floor = Location::new("Cellar", LocationKind::Floor);
+    for name in ["one", "two"] {
+        document.devices.update(name, |d| (d.rack_id, d.location_id) = (None, Some(set.id.clone())));
+    }
+    let plan = FloorPlan::new(Some(floor.id.clone()), 90., 50.);
+    let at = Point { x: 9., y: 9. };
+    document.spots.insert(Spot::new(plan.id.clone(), SpotThing::device("two".into()), at));
+    document.locations.insert(set);
+    document.locations.insert(floor);
+    document.floor_plans.insert(plan);
+    let facts = Facts::read(&document);
+    let place = |name: &str| {
+        let own = facts.gear.iter().find(|g| g.name == name).unwrap();
+        facts.places[own.place].clone()
+    };
+    assert_eq!((place("one").as_str(), place("two").as_str()), ("Attic", "Cellar"));
+    let paper = onesheet::svg(&document, &SheetOptions::default());
+    assert!(String::from_utf8(paper.bytes).unwrap().contains("Cellar"));
+}
+
 /// What is out of use is not counted either, and the Sheet says so beside the numbers.
 #[test]
 fn the_sheet_says_that_what_is_out_of_use_is_not_counted() {
@@ -634,7 +800,7 @@ fn the_foot_says_what_is_not_known_and_why() {
     assert_eq!((known.0.as_str(), known.2.starts_with("No single device")), ("0 stop", true));
     document.devices.update("NAS", |d| d.watts = None);
     let open = feed(&document);
-    let why = "what hangs on Strip B has no watts written down, and may be too much for it.";
+    let why = "what hangs on Strip B may be too much for it, as NAS has no watts written down.";
     assert_eq!(open.1, format!("Whether NAS goes on is not known: {why}"));
     assert_eq!(open.0, "not known");
     assert!(open.2.starts_with("As far as is known, no single device"), "{}", open.2);

@@ -79,8 +79,8 @@ pub struct Tolls {
     pub planned: Option<String>,
     /// What all of it takes for granted.
     pub granted: Option<String>,
-    /// Whether the design leaves open what else stops with one thing or another.
-    is_open: bool,
+    /// The single things with which the design leaves open what else stops or is cut off.
+    open: Vec<usize>,
     services: usize,
     devices: usize,
 }
@@ -90,7 +90,12 @@ impl Tolls {
     pub fn new(f: &Facts) -> Self {
         let design = &f.design;
         let gives = |thing: usize| matches!(design.things[thing].is, Is::Power(_) | Is::Strip(_));
-        let known: HashMap<usize, (Carries, Vec<usize>, bool, usize)> = {
+        let count = |thing: usize, ask: &Ask| {
+            let how = Carries { thing, ..ask.carries(design) };
+            let open = ask.open_answer(design).map_or(0, |o| o.0);
+            (how, gone_with(f, ask), open)
+        };
+        let known: HashMap<usize, (Carries, Vec<usize>, usize)> = {
             // Also what runs nothing itself and is used by what does, such as a file server.
             let joins = design.net.joins();
             let leans = |thing: usize| {
@@ -103,11 +108,6 @@ impl Tolls {
                 f.gear.iter().filter(|g| g.services > 0 || g.thing.is_some_and(leans) || !g.down.is_empty());
             let things = gear.filter_map(|g| g.thing).filter(|t| !design.is_off(*t));
             let things: Vec<usize> = things.collect();
-            let count = |thing: usize, ask: &Ask| {
-                let how = Carries { thing, ..ask.carries(design) };
-                let open = ask.open_answer(design).map_or(0, |o| o.0);
-                (how, gone_with(f, ask), !ask.open(design).0.is_empty(), open)
-            };
             let found = ask_each(design, &things, &crate::progress::stopper(), count);
             crate::progress::check();
             found.unwrap_or_default().into_iter().collect()
@@ -123,13 +123,13 @@ impl Tolls {
                 known.values().map(|w| w.0.services).max().unwrap_or(0),
                 known.values().map(|w| w.0.dark.max(w.0.lost).max(w.1.len())).max().unwrap_or(0),
             ),
-            is_open: known.values().any(|w| w.2),
+            open: known.iter().filter(|(_, w)| w.2 > 0).map(|(thing, _)| *thing).collect(),
             ..Self::default()
         };
         let lines: HashSet<usize> = f.ways.iter().flat_map(|w| w.chain.clone()).collect();
         for (i, own) in f.gear.iter().enumerate() {
             let Some(thing) = own.thing.filter(|_| !lines.contains(&i)) else { continue };
-            let (how, gone, _, open) = known.get(&thing).cloned().unwrap_or_default();
+            let (how, gone, open) = known.get(&thing).cloned().unwrap_or_default();
             // What takes one thing with it says little. One of three is much, though.
             let many = how.services > 1 || how.lost.max(gone.len()) > 1 || how.dark > 1;
             // Whatever a strip takes goes with the UPS that it is plugged into.
@@ -149,8 +149,41 @@ impl Tolls {
         for toll in out.all.iter_mut().take(8) {
             toll.words = words_of(f, toll.thing);
         }
+        // That nothing takes much with it is said of every device, also of those that nothing hangs on.
+        if out.open.is_empty() && out.alone().is_some() {
+            let others = f.gear.iter().filter_map(|g| g.thing);
+            let others: Vec<usize> =
+                others.filter(|t| !known.contains_key(t) && !design.is_off(*t)).collect();
+            let is_open = |_, ask: &Ask| ask.open_answer(design).is_some();
+            let found = ask_each(design, &others, &crate::progress::stopper(), is_open);
+            crate::progress::check();
+            let found = found.unwrap_or_default().into_iter();
+            out.open.extend(found.filter(|(_, is_open)| *is_open).map(|(thing, _)| thing));
+        }
+        out.open.sort_unstable();
         out.widen(f);
         out
+    }
+
+    /// Whether it is not known what goes with something that is not among the first `shown`. That may
+    /// be as much as what these take.
+    pub fn hides_open(&self, shown: usize) -> bool {
+        let is_shown = |thing: &usize| self.all.iter().take(shown).any(|t| t.thing == *thing);
+        !self.all.is_empty() && self.open.iter().any(|t| !is_shown(t))
+    }
+
+    /// What to say beside a list of the first `shown`: how many more there are, and if that is all.
+    pub fn most_words(&self, shown: usize) -> Option<String> {
+        if self.all.is_empty() {
+            return None;
+        }
+        let most = (self.all.len() > shown)
+            .then(|| format!("The {shown} that take the most, of {}", self.all.len()));
+        match (most, self.hides_open(shown)) {
+            (most, false) => most.map(|most| format!("{most}.")),
+            (None, true) => Some("That is as far as is known.".into()),
+            (Some(most), true) => Some(format!("{most}, as far as is known.")),
+        }
     }
 
     /// What can be said of every single device, where none of them takes much with it.
@@ -168,7 +201,7 @@ impl Tolls {
     /// The same as it is told: that nothing is known of is no all-clear.
     pub fn alone_words(&self) -> Option<String> {
         let words = self.alone()?;
-        Some(match words.strip_prefix("No ").filter(|_| self.is_open) {
+        Some(match words.strip_prefix("No ").filter(|_| !self.open.is_empty()) {
             Some(rest) => format!("As far as is known, no {rest}"),
             None => words.into(),
         })
@@ -278,6 +311,20 @@ impl Tolls {
             let words = if lost(&how) == 0 { feed.fine.clone() } else { feed.bad.clone() };
             let own = made(feed.name.clone(), feed.things.clone(), (how, None), words);
             self.wide.push(Wide { open: feed.open, ..own });
+        }
+        // A strip or a UPS of which nothing is certain, and only open what goes with it, is not among
+        // those above. One that is a whole feed has been told with that.
+        let gives = |thing: &usize| matches!(design.things[*thing].is, Is::Power(_) | Is::Strip(_));
+        let is_told = |thing: &usize| {
+            self.all.iter().any(|t| t.thing == *thing) || self.wide.iter().any(|w| w.things == [*thing])
+        };
+        let own = self.open.iter().filter(|t| gives(t) && !is_told(t));
+        let own = own.map(|t| (*t, ask(&[*t])));
+        let own = own.filter(|(_, (how, open))| how.is_none() && open.is_some());
+        let most = own.max_by_key(|(t, (_, open))| (open.as_ref().map(|o| o.0), std::cmp::Reverse(*t)));
+        if let Some((thing, answer)) = most {
+            let name = design.things[thing].name.to_string();
+            self.wide.push(made(name, vec![thing], answer, String::new()));
         }
     }
 }

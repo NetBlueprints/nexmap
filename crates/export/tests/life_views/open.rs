@@ -534,7 +534,8 @@ enum Why {
     Apart(String),
     NoLine(String),
     NoPlace(String),
-    Load(String),
+    /// The strip or the UPS, and what on it has no watts, as it is listed.
+    Load(String, String),
     Drawn(String, String),
     Vague(String),
 }
@@ -547,8 +548,10 @@ impl Why {
             .or_else(|| within("How ", " reaches the internet is not drawn.").map(Self::NoLine))
             .or_else(|| within("Nobody has said where ", " runs.").map(Self::NoPlace))
             .or_else(|| {
-                within("What hangs on ", " has no watts written down, and may be too much for it.")
-                    .map(Self::Load)
+                let words = within("What hangs on ", " no watts written down.")?;
+                let (own, open) = words.split_once(" may be too much for it, as ")?;
+                let open = open.strip_suffix(" has").or_else(|| open.strip_suffix(" have"))?;
+                Some(Self::Load(own.into(), open.into()))
             })
             .or_else(|| {
                 let both = within("", " are drawn as joined, but not cabled in the racks.")?;
@@ -563,7 +566,7 @@ impl Why {
             Self::Apart(_) => "2 not joined to the rest",
             Self::NoLine(_) => "3 how it reaches the internet",
             Self::NoPlace(_) => "4 nobody has said where",
-            Self::Load(_) => "5 a strip or UPS may give out",
+            Self::Load(..) => "5 a strip or UPS may give out",
             Self::Drawn(..) => "6 drawn as joined, not cabled",
             Self::Vague(_) => "7 something is not written down",
         }
@@ -618,7 +621,7 @@ impl Why {
                 let Some(s) = index('s', name) else { return Some("it is no service") };
                 (!p.svcs[s].hosts.is_empty()).then_some("that is said")
             }
-            Self::Load(name) => {
+            Self::Load(name, listed) => {
                 let Some(d) = index('d', name) else { return Some("it is no strip or UPS") };
                 if p.devs[d].rated.is_none() {
                     return Some("nobody has said what it can carry");
@@ -626,17 +629,30 @@ impl Why {
                 let mut next = vec![design.net.of(&id('d', d)).unwrap()];
                 let mut seen = std::collections::BTreeSet::new();
                 let mut is_open = false;
+                let mut without = std::collections::BTreeSet::new();
                 while let Some(at) = next.pop() {
                     for l in design.net.leads.iter().filter(|l| l.power && l.from == at) {
                         let own = design.net.nodes[l.to].device.as_ref().and_then(|d| index('d', d.as_str()));
+                        let of = own.map(|o| id('d', o).to_string());
                         let own = own.map(|o| &p.devs[o]);
-                        is_open |= own.is_some_and(|o| o.kind != DeviceType::Ups && o.watts.is_none());
+                        if own.is_some_and(|o| o.kind != DeviceType::Ups && o.watts.is_none()) {
+                            is_open = true;
+                            without.extend(of);
+                        }
                         if seen.insert(l.to) {
                             next.push(l.to);
                         }
                     }
                 }
-                (!is_open).then_some("all on it has its watts written down")
+                // "d1", "d1 and d2", "d1, d2 and d3" or "d1, d2 and 3 more"
+                let names: Vec<&str> = listed.split(", ").flat_map(|n| n.split(" and ")).collect();
+                let is_one = |n: &&&str| without.contains(**n);
+                let others = names.iter().filter(|n| !is_one(n));
+                let is_right = others.count() == usize::from(listed.ends_with(" more"));
+                match is_open {
+                    false => Some("all on it has its watts written down"),
+                    true => (!is_right).then_some("what is named has its watts, or is not on it"),
+                }
             }
             Self::Drawn(a, b) => {
                 let (Some(a), Some(b)) = (device(a), device(b)) else { return Some("they are no devices") };
@@ -676,7 +692,7 @@ impl Why {
                 let own = out.links.iter_mut().filter(|l| (l.0, l.1) == (a, b) || (l.0, l.1) == (b, a));
                 own.for_each(|l| l.3 = How::Both);
             }
-            Self::Load(name) => out.devs[index('d', name)?].rated = None,
+            Self::Load(name, _) => out.devs[index('d', name)?].rated = None,
             Self::Vague(_) => return None,
         }
         Some(out)

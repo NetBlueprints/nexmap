@@ -725,7 +725,6 @@ impl Lay<'_> {
             let place = if there && self.led != Some(host) { self.place_of(host) } else { String::new() };
             let said = [own.role.as_str(), &place].into_iter().filter(|t| !t.is_empty());
             let role = said.collect::<Vec<_>>().join(", ");
-            x += b.text(x, 18., &format!("{role}{again}"), 220., QUIET, None) + 12.;
             let hangs = self.hangs(host);
             let from = if hangs.is_empty() || part.unwrap_or(0) > 0 || self.led == Some(host) {
                 String::new()
@@ -736,6 +735,11 @@ impl Lay<'_> {
             };
             let taken = if from.is_empty() { 0. } else { DIM.width(&from).min(w * 0.4) + 12. };
             b.text_end(w - 12., 18., &from, taken, DIM, None);
+            // On a narrow page the two would meet, and where it comes from says more.
+            let room = (w - 12. - taken - x).min(220.);
+            if room > 24. {
+                x += b.text(x, 18., &format!("{role}{again}"), room, QUIET, None) + 12.;
+            }
             if part.unwrap_or(0) == 0 {
                 self.known_in_line(&mut b, host, x, 18., w - x - taken - 12.);
             }

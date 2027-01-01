@@ -274,12 +274,7 @@ impl Rooms {
         let (block, document) = (self.blocks.get(self.at)?, self.design.document.as_ref()?);
         let all = (0..self.design.things.len()).filter(|i| block.holds(&self.design, *i));
         let own = all.filter_map(|i| document.devices.get(self.design.things[i].key.device()?.as_str()));
-        let rooms: Vec<Id> = own
-            .filter_map(|d| {
-                let rack = || document.rack_of(d)?.location_id.clone();
-                d.location_id.clone().or_else(rack)
-            })
-            .collect();
+        let rooms: Vec<Id> = own.filter_map(|d| self.design.stands_in(&d.id).cloned()).collect();
         // One that is drawn, if any is.
         let drawn = |id: &&Id| document.room_outlines.iter().any(|o| o.location_id.as_ref() == Some(id));
         let room = rooms.iter().find(drawn).or_else(|| rooms.first())?;

@@ -10,7 +10,7 @@ Choose something and then **What stops without it?**, or run **What stops if…?
 
 - What stops turns red, and so does the way there. The line on top has the answer in a sentence.
 - **When** says what stops at once and what stops when a battery is empty. Press a line to see that moment.
-- Gear that has no power in its rack, because [no outlet is left for it](rack-power.md) or its power strip is only planned or out of use, is off before you ask, and so is what runs on it. The plan shows it like that and says why. It does not count as stopping.
+- Gear that has no power in its rack, because [no outlet is left for it](rack-power.md) or the power strips it waits for are only planned or out of use, is off before you ask, and so is what runs on it. The plan shows it like that and says why. It does not count as stopping.
 - What still runs can have lost the rest all the same: see [cut off, without internet, and in parts](#cut-off-without-internet-and-in-parts).
 - **Not known** lists what may stop or go on, with what is missing for an answer: see [when it is not known](#when-it-is-not-known).
 - **Who notices** says for each team what they miss.
@@ -57,7 +57,7 @@ NexMap says that something stops only if that is certain. If the answer hangs on
 - a link on the diagram has no cable in the racks, although the gear at both ends is cabled to something else,
 - a device has no cable, or its part of the network is not joined to the rest,
 - a service has no machine,
-- it is not known what a device draws, and a UPS or a power strip could be overloaded by it.
+- it is not known what a device draws, and a UPS or a power strip could be overloaded by it. NexMap names the devices whose watts are missing.
 
 A button beside each leads to the place where you fill it in. What a device draws is under **Watts it draws** when you choose it. If only the size of a battery or what hangs on it is missing, NexMap still says what stops, and that nobody knows when.
 

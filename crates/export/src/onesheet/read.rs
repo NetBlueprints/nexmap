@@ -493,7 +493,9 @@ impl Facts {
         let mut known: HashMap<Id, usize> = HashMap::new();
         let mut place_of = |device: &Device| -> usize {
             let rack = device.rack_id.as_ref().and_then(|id| document.racks.get(id.as_str()));
-            let id = device.location_id.as_ref().or(rack.and_then(|r| r.location_id.as_ref()));
+            // Where it stands on a floor plan counts first, as in the Plan.
+            let id = design.stands_in(&device.id).or(device.location_id.as_ref());
+            let id = id.or(rack.and_then(|r| r.location_id.as_ref()));
             let place = id.and_then(|id| document.locations.get(id.as_str()));
             if let Some(place) = place {
                 if let Some(at) = known.get(&place.id) {

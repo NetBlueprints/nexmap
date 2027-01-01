@@ -659,9 +659,10 @@ impl Ask {
         Some((own.len(), format!("Whether {what} is not known: {why}")))
     }
 
-    /// What is not written down and leaves part of the answer open, what the most hangs on first.
+    /// What is not written down and leaves part of the answer open, what the most hangs on first. It
+    /// names just what the number counts.
     pub fn unsaid(&self, design: &Design) -> Vec<Unsaid> {
-        let (stop, cut) = self.open(design);
+        let (stop, cut) = self.open_things(design);
         unsaid(design, stop.iter().chain(&cut))
     }
 
