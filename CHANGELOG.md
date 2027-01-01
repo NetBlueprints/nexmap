@@ -26,7 +26,10 @@ Move cables without surprises, order what is missing, and bring in the list of s
   hypervisor works too.
 - **The same table again doubles nothing.** Where it says something else than your design, you see both and decide.
 - **Gear that waits for power says all it waits for.** Where one planned power strip is not enough, the others are named too.
-  "No outlet is left" is said only where none is: gear you plugged in somewhere by hand keeps no second outlet for itself.
+  "No outlet is left" is said only where none is: gear you plugged in somewhere by hand keeps no second outlet for itself,
+  and where a planned strip has room on that feed, it is named. A transfer switch without power says why as well.
+- **One cause for services and devices is said once**: "Whether 6 services go on and whether 21 devices are cut off is not
+  known", and then why.
 - **Where a strip or a UPS may be too much loaded, the devices without watts are named**: "What hangs on pdu-02 may be too
   much for it, as srv-01 has no watts written down."
 - **"As far as is known" stands wherever something is open** that the foot of the sheet does not show. The list **Not known**

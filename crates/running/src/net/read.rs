@@ -102,55 +102,63 @@ impl Net {
         let whole = whole.as_ref().unwrap_or(document);
         let fleet = Fleet::new(whole);
         let recorded = leads(whole);
-        let today =
-            without_hand_made(document, &|id| self.of(id).is_none_or(|n| self.status[n] == Status::InUse));
-        let present = match &today {
-            // What is in the racks may all be in use, and something plugged in by hand not.
-            Some(today) => self.in_use_alone(today, &leads(today), &[]).or_else(|| Some(today.clone())),
-            None => self.in_use_alone(whole, &recorded, &[]),
-        };
-        let present = present.as_ref().map(|d| (d, Fleet::new(d), leads(d)));
+        let both = [Status::InUse, Status::Planned];
+        let counts = |own| own == Status::InUse || self.status.contains(&own);
+        let by_hand = both.map(|own| {
+            let is_there = |id: &Id| self.of(id).is_none_or(|n| self.is_there_for(n, own));
+            without_hand_made(document, &is_there).filter(|_| counts(own))
+        });
+        let there = [0, 1].map(|i| match &by_hand[i] {
+            // What is in the racks may all be there, and something plugged in by hand not.
+            Some(own) => self.only_there(own, &leads(own), both[i], &[]).or_else(|| Some(own.clone())),
+            None if counts(both[i]) => self.only_there(whole, &recorded, both[i], &[]),
+            None => None,
+        });
+        let there = [0, 1].map(|i| there[i].as_ref().map(|d| (d, Fleet::new(d), leads(d))));
         for rack in fleet.racks() {
             let gear = fleet.gear_in(rack.id.as_str());
             let all = RackPower::with_leads(rack, gear, &recorded);
-            let used = present
-                .as_ref()
-                .map(|(_, fleet, leads)| RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), leads));
-            let (dark_all, dark_used) = (all.dark_now(), used.as_ref().map(RackPower::dark_now));
+            let powers = [0, 1].map(|i| {
+                let (_, fleet, leads) = there[i].as_ref()?;
+                let power = RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), leads);
+                let dark = power.dark_now();
+                Some((power, dark))
+            });
+            let dark_all = all.dark_now();
             let is_used = |id: &Id| self.of(id).is_none_or(|n| self.status[n] == Status::InUse);
-            let power_of = |id: &Id| used.as_ref().filter(|_| is_used(id)).unwrap_or(&all);
-            let is_dark =
-                |id: &Id| dark_used.as_ref().filter(|_| is_used(id)).unwrap_or(&dark_all).contains(id);
+            let for_it = |id: &Id| powers[0].as_ref().filter(|_| is_used(id));
+            let power_of = |id: &Id| for_it(id).map_or(&all, |p| &p.0);
+            let is_dark = |id: &Id| for_it(id).map_or(&dark_all, |p| &p.1).contains(id);
             // What somebody has plugged in by hand has its power from there.
             let own =
                 || gear.iter().filter_map(|d| Some((d, self.of(&d.id)?))).filter(|(_, n)| !fed.contains(n));
             let off: Vec<usize> = own().filter(|(d, _)| is_dark(&d.id)).map(|(_, n)| n).collect();
-            // Of a strip whose outlets are all taken by hand nothing is left to count.
-            let by_hand = Feed::BOTH.map(|feed| {
-                let on =
-                    gear.iter().filter(|d| d.device_type == DeviceType::Ups && feed_of_source(d) == feed);
-                on.into_iter().any(|d| {
-                    let own = document.devices.get(d.id.as_str());
-                    own.is_some_and(|own| own.interfaces.len() > d.interfaces.len())
-                })
-            });
-            let why = own()
-                .filter(|(_, n)| off.contains(n))
-                .filter_map(|(d, n)| Some((n, self.why_dark(&d.id, n, (power_of(&d.id), &all), by_hand)?)));
-            let mut why: Vec<(usize, NoPower)> = why.collect();
-            if why.iter().any(|(_, why)| matches!(why, NoPower::Absent(_))) {
-                let from = only_rack(today.as_ref().unwrap_or(whole), &rack.id);
+            // What is out of use may have the outlet that something planned waits for. Of that nothing is
+            // said, but where it has none without that either.
+            let why_of = |d: &Device, n: usize| match (self.status[n], &powers[1]) {
+                (Status::Planned, Some((_, dark))) if !dark.contains(&d.id) => None,
+                (Status::Planned, Some((power, _))) => self.why_dark(d, n, (power, &all)),
+                _ => self.why_dark(d, n, (power_of(&d.id), &all)),
+            };
+            let of_it = own().filter(|(_, n)| off.contains(n));
+            let mut why: Vec<(usize, Option<NoPower>)> = of_it.map(|(d, n)| (n, why_of(d, n))).collect();
+            for (own, by_hand) in both.into_iter().zip(&by_hand) {
+                let of_it: Vec<_> = why.iter_mut().filter(|w| self.status[w.0] == own).collect();
+                if of_it.is_empty() {
+                    continue;
+                }
+                let from = only_rack(by_hand.as_ref().unwrap_or(whole), &rack.id);
                 let cords_there = leads(&from);
                 let dark_with = |more: &[usize]| -> BTreeSet<Id> {
-                    let there = self.in_use_alone(&from, &cords_there, more);
+                    let there = self.only_there(&from, &cords_there, own, more);
                     let there = there.as_ref().unwrap_or(&from);
                     let fleet = Fleet::new(there);
                     let power = RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads(there));
                     power.dark_now()
                 };
-                self.name_all_absent(&mut why, gear, (&all, &recorded), &dark_with);
+                self.name_all_absent(of_it, own, gear, (&all, &recorded), &dark_with);
             }
-            let is_open = used.as_ref().unwrap_or(&all).is_open();
+            let is_open = powers[0].as_ref().map_or(&all, |p| &p.0).is_open();
             let backing = |feed| -> Vec<usize> {
                 let on = |d: &&&Device| {
                     carries_a_feed(d) && (d.power_feed == Some(PowerFeed::Both) || feed_of_source(d) == feed)
@@ -218,7 +226,7 @@ impl Net {
                         && c.plug.as_ref().and_then(|p| self.of(&p.strip)).is_some_and(|n| !is_there(n, node))
                 };
                 let kept = all.cords_of(&device.id).filter(is_absent);
-                let kept: Vec<&PowerCord> = kept.filter(|_| used.is_some()).collect();
+                let kept: Vec<&PowerCord> = kept.filter(|_| powers[0].is_some()).collect();
                 let is_kept = |c: &&PowerCord| kept.iter().any(|k| k.supply == c.supply);
                 let mut count = 0;
                 for cord in power.cords_of(&device.id).filter(|c| !is_kept(c)).chain(kept.iter().copied()) {
@@ -240,7 +248,7 @@ impl Net {
                     cords.insert(node, count);
                 }
             }
-            self.no_power.extend(why);
+            self.no_power.extend(why.into_iter().filter_map(|(n, why)| Some((n, why?))));
             self.dark.extend(off);
             self.has_open_racks |= is_open;
             for (from, to, supply) in found {
@@ -305,69 +313,84 @@ impl Net {
         }
     }
 
+    /// Whether something counts for what has this status: what is in use hangs on nothing that is only
+    /// planned, and neither of them on what is out of use.
+    fn is_there_for(&self, node: usize, own: Status) -> bool {
+        match own {
+            Status::InUse => self.status[node] == Status::InUse,
+            Status::Planned => self.status[node] != Status::Out,
+            Status::Out => true,
+        }
+    }
+
     /// Why something has no power in its rack: `now` is the power there as it counts for it, and
-    /// `whole` with all that is planned or out of use as well. `by_hand` are the feeds on which somebody
-    /// has plugged something in by hand.
+    /// `whole` with all that is planned or out of use as well.
     fn why_dark(
         &self,
-        id: &Id,
+        device: &Device,
         node: usize,
         (now, whole): (&RackPower, &RackPower),
-        by_hand: [bool; 2],
     ) -> Option<NoPower> {
         let cords = |power: &RackPower| -> Vec<PowerCord> {
-            let inputs = power.into_switches().iter().filter(|c| c.device == *id);
-            power.cords_of(id).chain(inputs).cloned().collect()
+            let inputs = power.into_switches().iter().filter(|c| c.device == device.id);
+            power.cords_of(&device.id).chain(inputs).cloned().collect()
         };
-        if self.status[node] == Status::InUse {
-            let strips = cords(whole).into_iter().filter_map(|c| self.of(&c.plug?.strip));
-            let mut absent: Vec<usize> = strips.filter(|s| self.status[*s] != Status::InUse).collect();
-            absent.sort_unstable();
-            absent.dedup();
-            if !absent.is_empty() {
-                return Some(NoPower::Absent(absent));
-            }
+        let strips = cords(whole).into_iter().filter_map(|c| self.of(&c.plug?.strip));
+        let mut absent: Vec<usize> = strips.filter(|s| !self.is_there_for(*s, self.status[node])).collect();
+        absent.sort_unstable();
+        absent.dedup();
+        if !absent.is_empty() {
+            return Some(NoPower::Absent(absent));
         }
         let mut waits: Vec<Feed> = cords(now).iter().filter(|c| c.plug.is_none()).map(|c| c.feed).collect();
+        // One that says nothing of its inputs takes what it finds.
+        if waits.is_empty() && is_transfer_switch(device) && supplies_of(device).is_empty() {
+            waits.extend(Feed::BOTH);
+        }
         waits.sort_unstable();
         waits.dedup();
-        // What takes the last outlet from something planned may be out of use itself.
-        let is_sure = self.status[node] == Status::InUse || !self.status.contains(&Status::Out);
-        let has_any = |feed: &Feed| now.coverage(*feed).outlets > 0 || by_hand[*feed as usize];
-        let is_full = |feed: &Feed| is_sure && has_any(feed) && now.free_outlets(*feed) == 0;
+        let is_full = |feed: &Feed| now.has_strip(*feed) && now.free_outlets(*feed) == 0;
+        let has_none = |feed: &Feed| !whole.has_strip(*feed);
         match waits.as_slice() {
-            [] => None,
-            // One that is not in use would not help it either, and is still on that feed.
-            [feed] if !now.has_strip(*feed) => (!whole.has_strip(*feed)).then_some(NoPower::NoStrip(*feed)),
+            [feed] if has_none(feed) => Some(NoPower::NoStrip(*feed)),
             [feed] if is_full(feed) => {
                 Some(NoPower::Full((now.free_outlets(feed.other()) > 0).then_some(*feed)))
             }
-            all if all.iter().all(is_full) => Some(NoPower::Full(None)),
+            // With a feed that has no strip at all, it is the other one that it waits for.
+            all if all.iter().any(is_full) && all.iter().all(|f| is_full(f) || has_none(f)) => {
+                Some(NoPower::Full(None))
+            }
             _ => None,
         }
     }
 
     /// Where gear would still have no power with what it is said to wait for, the others are named too:
-    /// what that hangs on itself, and what the gear beside it waits for. `dark_with` gives what is dark
-    /// in the rack with some things as if they were in use.
+    /// what that hangs on itself, and what the gear beside it waits for. Where it is only said that no
+    /// outlet is left, and something planned would have one, that is named instead. `dark_with` gives
+    /// what is dark in the rack with some things as if they were there for what has the status `own`.
     fn name_all_absent(
         &self,
-        why: &mut [(usize, NoPower)],
+        why: Vec<&mut (usize, Option<NoPower>)>,
+        status: Status,
         gear: &[&Device],
         (whole, recorded): (&RackPower, &Leads),
         dark_with: &dyn Fn(&[usize]) -> BTreeSet<Id>,
     ) {
-        let absent = |id: &Id| self.of(id).filter(|n| self.status[*n] != Status::InUse);
+        let absent = |id: &Id| self.of(id).filter(|n| !self.is_there_for(*n, status));
         let all: Vec<usize> = why
             .iter()
-            .filter_map(|(_, why)| if let NoPower::Absent(own) = why { Some(own.clone()) } else { None })
+            .filter_map(|w| if let Some(NoPower::Absent(own)) = &w.1 { Some(own.clone()) } else { None })
             .flatten()
             .collect();
         let in_rack = gear.iter().filter(|d| d.device_type == DeviceType::Ups);
         let in_rack: Vec<usize> = in_rack.filter_map(|d| absent(&d.id)).collect();
+        if all.is_empty() && in_rack.is_empty() {
+            return;
+        }
+        let is_planned = |n: &usize| self.status[*n] == Status::Planned;
+        let planned: Vec<usize> = in_rack.iter().copied().filter(is_planned).collect();
         let mut known: HashMap<Vec<usize>, BTreeSet<Id>> = HashMap::new();
-        for (node, own) in why.iter_mut() {
-            let NoPower::Absent(own) = own else { continue };
+        for (node, why) in why {
             let Some(id) = self.nodes[*node].device.as_ref() else { continue };
             let mut is_dark = |more: &[usize]| {
                 let mut more = more.to_vec();
@@ -375,7 +398,11 @@ impl Net {
                 more.dedup();
                 known.entry(more).or_insert_with_key(|more| dark_with(more)).contains(id)
             };
-            if !is_dark(own) {
+            let own = match why {
+                Some(NoPower::Absent(own)) => own.clone(),
+                _ => Vec::new(),
+            };
+            if !is_dark(&own) {
                 continue;
             }
             // What these are in, and so on.
@@ -392,7 +419,13 @@ impl Net {
                 }
                 at += 1;
             }
-            let found = [&behind, &all, &in_rack].into_iter().find_map(|more| {
+            // An outlet on a strip that is out of use is no way out where the others are only full.
+            let more = match why {
+                Some(NoPower::Absent(_)) => [&behind, &all, &in_rack],
+                Some(_) => [&planned; 3],
+                None => [&planned, &planned, &in_rack],
+            };
+            let found = more.into_iter().filter(|more| !more.is_empty()).find_map(|more| {
                 let with: Vec<usize> = own.iter().chain(more).copied().collect();
                 (!is_dark(&with)).then_some(with)
             });
@@ -406,16 +439,21 @@ impl Net {
                     with = without;
                 }
             }
-            *own = with;
+            *why = Some(NoPower::Absent(with));
         }
     }
 
-    /// The racks with only what is in use, where something else stands there or gives power too. A supply
-    /// that somebody has plugged into something that is not in use is left out: it takes no outlet.
-    /// Those of `more` count as if they were in use.
-    fn in_use_alone(&self, document: &Document, recorded: &Leads, more: &[usize]) -> Option<Document> {
-        let is_used =
-            |id: &Id| self.of(id).is_none_or(|n| self.status[n] == Status::InUse || more.contains(&n));
+    /// The racks with only what is there for what has the status `own`, where something else stands there or gives power too. A supply
+    /// that somebody has plugged into something that is not there is left out: it takes no outlet.
+    /// Those of `more` count as if they were there.
+    fn only_there(
+        &self,
+        document: &Document,
+        recorded: &Leads,
+        own: Status,
+        more: &[usize],
+    ) -> Option<Document> {
+        let is_used = |id: &Id| self.of(id).is_none_or(|n| self.is_there_for(n, own) || more.contains(&n));
         let has_part = |d: &Device| d.rack_id.is_some() || d.device_type == DeviceType::Ups;
         if !document.devices.iter().any(|d| has_part(d) && !is_used(&d.id)) {
             return None;

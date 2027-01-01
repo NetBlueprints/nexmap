@@ -461,6 +461,127 @@ fn what_is_plugged_in_by_hand_takes_no_other_outlet() {
     }
 }
 
+/// A feed that is full today and has room on a planned strip: the strip is named, and not the outlets.
+/// Rooms says so in its own words.
+#[test]
+fn a_planned_strip_with_room_is_named_where_the_feed_is_full() {
+    use Lifecycle::{Active, Planned};
+    use PowerFeed::{A, B};
+    for (feed, why) in [
+        (B, "because later is only planned"),
+        // On the other feed it is no help.
+        (A, "because no outlet on feed B is left for it in its rack"),
+    ] {
+        let mut document = in_a_rack(&[
+            ("a", true, A, Active),
+            ("one", false, B, Active),
+            ("b", true, B, Active),
+            ("two", false, B, Active),
+            ("later", true, feed.clone(), Planned),
+        ]);
+        document.devices.update("b", |d| d.interfaces.truncate(1));
+        // The planned one is nearer to what has the outlet now.
+        document.devices.update("later", |d| d.ru = Some(20));
+        document.devices.update("two", |d| d.ru = Some(10));
+        let said = Design::new(&document).without_power().unwrap();
+        assert!(said.ends_with(&format!("has no power, {why}.")), "{said}");
+        let net = nexmap_running::net::Net::new(&document);
+        let tale = nexmap_running::tale::Tale::calm(&net);
+        let said = nexmap_running::tale::words(&net, &tale, 0.).then;
+        let is_full = said.contains("No outlet is left for it in the rack.");
+        let is_absent = said.contains("Nothing that is in use in the rack gives it any.");
+        assert_eq!((is_full, is_absent), (feed == A, feed == B), "{said}");
+    }
+}
+
+/// A transfer switch without power says why, planned or in use, and so does gear with two supplies
+/// where one feed is full and the other has no strip.
+#[test]
+fn a_transfer_switch_says_why_it_has_no_power() {
+    use Lifecycle::{Active, Planned};
+    use PowerFeed::{A, B, Both};
+    for status in [Active, Planned] {
+        let mut document =
+            in_a_rack(&[("a", true, A, Active), ("one", false, A, Active), ("ats", true, A, status.clone())]);
+        document.devices.update("a", |d| d.interfaces.truncate(1));
+        document.devices.update("ats", |d| d.look = Some("transfer".into()));
+        let said = |document: &Document, name: &str| {
+            let design = Design::new(document);
+            design.off_words(design.at(&Key::Device(name.into())).unwrap())
+        };
+        let full = Some("It has no power, because no outlet is left for it in its rack.".to_owned());
+        assert_eq!(said(&document, "ats"), full, "{status:?}");
+        let both = [
+            ("a", true, A, Active),
+            ("one", false, Both, status.clone()),
+            ("two", false, Both, status.clone()),
+        ];
+        let mut two = in_a_rack(&both);
+        two.devices.update("a", |d| d.interfaces.truncate(1));
+        assert_eq!([said(&two, "one"), said(&two, "two")].iter().filter(|s| **s == full).count(), 1);
+        if status == Planned {
+            continue;
+        }
+        document.devices.update("a", |d| d.status = Some(Planned));
+        document.devices.update("one", |d| d.power_feed = Some(B));
+        let mut b = document.devices.get("a").unwrap().clone();
+        (b.id, b.name, b.status) = ("b".into(), "b".into(), Some(Active));
+        (b.ru, b.power_feed) = (Some(30), Some(B));
+        document.devices.insert(b);
+        let why = "It has no power, because a is only planned.";
+        assert_eq!(said(&document, "ats").as_deref(), Some(why));
+    }
+}
+
+/// Services may stop and devices be cut off for one and the same reason, which is said once. Where they
+/// have different ones each has its own.
+#[test]
+fn one_cause_for_services_and_devices_is_said_once() {
+    let mut document = nexmap_running::sizes::small_office();
+    let of = |name: &str| document.devices.iter().find(|d| d.name == name).unwrap().id.clone();
+    let gear = ["Server", "FW-1", "SW-1"].map(of);
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for plug in document.plugs.ids().cloned().collect::<Vec<_>>() {
+        document.plugs.remove(plug.as_str());
+    }
+    for name in ["PDU A", "PDU B"] {
+        let mut strip = Device::new(DeviceType::Ups, 0., 0., layer.clone());
+        (strip.id, strip.name, strip.look) = (name.into(), name.into(), Some("strip".into()));
+        (strip.rated_amps, strip.rated_volts) = (Some(1.), Some(120.));
+        document.devices.insert(strip);
+        for own in &gear {
+            document.devices.update(own.as_str(), |d| d.watts = None);
+            document.plugs.insert(Plug::new(own.clone(), Some(name.into())));
+        }
+    }
+    let said = |document: &Document| {
+        let design = Design::new(document);
+        let ask = Ask::new(&design, &[Key::Device("PDU A".into())]).unwrap();
+        let (count, words) = ask.open_said(&design).unwrap();
+        let (stop, cut) = ask.open_things(&design);
+        let services = ask.unsure(&design);
+        assert_eq!(count, services + cut.len(), "{words}");
+        assert!(stop.len() >= services);
+        (services, cut.len(), words)
+    };
+    let (services, cut, words) = said(&document);
+    assert!(services > 2 && cut > 2, "{services} {cut}");
+    let both =
+        format!("Whether {services} services go on and whether {cut} devices are cut off is not known: ");
+    let why = words.strip_prefix(&both).unwrap_or_else(|| panic!("{words}"));
+    assert!(why.starts_with("what hangs on PDU B may be too much for it, as "), "{why}");
+    assert!(!why.contains("Whether"), "{why}");
+    document.services.insert(Service::new("Lost"));
+    let (services, cut, words) = said(&document);
+    let first =
+        format!("Whether {services} services go on is not known: 2 things about that are not written down. ");
+    let rest = words.strip_prefix(&first).unwrap_or_else(|| panic!("{words}"));
+    assert!(
+        rest.starts_with(&format!("Whether {cut} devices are cut off is not known: what hangs on")),
+        "{rest}"
+    );
+}
+
 /// A transfer switch that says nothing of its inputs is in the strips of its rack, and not in the wall.
 #[test]
 fn a_transfer_switch_without_inlets_hangs_on_the_strips() {
@@ -505,10 +626,10 @@ fn all_that_is_missing_for_power_is_named() {
     let both = "one has no power, because b and more are only planned. \
                 two has no power, because more is only planned.";
     assert_eq!(said(&document), both);
-    // With that in use two has it, and no outlet is there for one.
+    // With that in use two has it, and one waits for the other strip.
     let mut built = document.clone();
     built.devices.update("b", |d| d.status = Some(Active));
-    assert_eq!(said(&built), "one has no power, because no outlet on feed B is left for it in its rack.");
+    assert_eq!(said(&built), "one has no power, because more is only planned.");
     // One of them is enough for both.
     few(&mut document, "more", 0);
     document.devices.update("b", |d| {

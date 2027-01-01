@@ -117,7 +117,7 @@ pub fn wrong_words(doc: &Document, seen: &mut Seen) -> Vec<(String, String)> {
         let line = format!("{words} Open: {open:?}, cut off or not: {cut:?}");
         if !open.is_empty() && !is_said {
             out.push(("the line does not say that something is open".into(), line));
-        } else if open.is_empty() && is_said {
+        } else if open.is_empty() && cut.is_empty() && is_said {
             out.push(("the line says that something is open, and nothing is".into(), line));
         } else if !is_said && !cut.is_empty() {
             out.push(("the line is an all-clear, and whether something is cut off is open".into(), line));
