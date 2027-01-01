@@ -28,6 +28,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
   the rest of the answer.
 - **"Not said who uses this"** stands where nobody has written down who uses a service. Until now it said that nobody
   notices, with a green dot beside everybody who only looks after something. Who looks after what stops is now named as that.
+  The client document says "Not said" there too, also in a design without any people, and not 0.
 - **The small cards of the sheet say what their services need**, and a page without room for it says at its foot that it is
   left out.
 - **Machines that are not in your design come along**, unless you untick them. A list of virtual machines from your

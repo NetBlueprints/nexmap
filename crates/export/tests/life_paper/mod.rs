@@ -445,7 +445,15 @@ fn heaviest(p: &Plan, doc: &Document, found: &mut Found) -> usize {
     let mut least = usize::MAX;
     for r in rows {
         let Some(want) = right.get(&r[0]) else { continue };
-        let has: (usize, usize) = (r[1].parse().unwrap(), r[2].parse().unwrap());
+        // Without anybody in the design there is no number of people, and only then.
+        let notice = match r[2].as_str() {
+            "Not said" if doc.people.is_empty() => 0,
+            n => {
+                assert!(!doc.people.is_empty(), "{n} people of none: {r:?}");
+                n.parse().unwrap()
+            }
+        };
+        let has: (usize, usize) = (r[1].parse().unwrap(), notice);
         least = least.min(has.0);
         if has != *want {
             let what = if has.0 != want.0 { "services" } else { "people" };

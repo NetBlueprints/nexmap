@@ -230,6 +230,8 @@ fn nobody_is_counted_as_noticing_nothing_where_no_use_is_written_down() {
         table.rows.iter().map(|r| r[at].to_string()).collect::<Vec<_>>()
     };
     let mut d = school();
+    assert!(d.people.is_empty() && !noticing(&d).is_empty());
+    assert!(noticing(&d).iter().all(|n| n == "Not said"), "{:?}", noticing(&d));
     let tom = Person::new("Tom", PersonKind::Person);
     let id = tom.id.clone();
     d.people.insert(tom);

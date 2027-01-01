@@ -1029,8 +1029,8 @@ pub(crate) fn heaviest(
         let ask = Ask::new(design, &[design.things[own.thing].key.clone()]);
         ask.and_then(|ask| ask.falls.detail(named)).unwrap_or_default()
     };
-    // Where there are people and nobody's use is written down, nobody knows who notices.
-    let is_said = !matches!(design.users_said(), (0, 1..));
+    // Where nobody's use is written down, or nobody is in the design, nobody knows who notices.
+    let is_said = design.users_said().0 > 0;
     let row = |own: &Carries| {
         vec![
             named(own.thing),
