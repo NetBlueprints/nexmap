@@ -1,7 +1,5 @@
 //! What is known: about one thing, about the whole, or about what stops.
 
-use std::collections::HashSet;
-
 use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _,
@@ -1783,15 +1781,11 @@ impl Plan {
         }
         let shown = self.first_of("unsaid", all.len(), 4);
         let more = self.rest("unsaid", all.len() - shown, cx);
-        // Those that are counted, where there are any.
-        let (stop, cut) = ask.open_things(&design);
-        let told: HashSet<usize> = stop.iter().chain(&cut).map(|u| u.0).collect();
         let rows: Vec<Div> = all[..shown]
             .iter()
             .enumerate()
             .map(|(n, own)| {
-                let counted: Vec<usize> = own.which.iter().copied().filter(|i| told.contains(i)).collect();
-                let which = if counted.is_empty() { &own.which } else { &counted };
+                let which = &own.which;
                 let mut names: Vec<String> =
                     which.iter().take(3).map(|i| design.things[*i].name.to_string()).collect();
                 if which.len() > 3 {

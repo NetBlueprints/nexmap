@@ -889,33 +889,38 @@ impl<'a> Lay<'a> {
             && !tolls.all.is_empty()
         {
             b.text(used + 10., 9., &format!("At least that. {why}"), w - used - 10., BODY, None);
-        } else if tolls.all.len() > shown.len() && tolls.alone().is_none() {
-            let words = format!("The {} that take the most, of {}.", shown.len(), tolls.all.len());
+        } else if let Some(words) = tolls.most_words(shown.len()) {
             b.text(used + 10., 9., &words, w - used - 10., QUIET, None);
         }
         const APART: f64 = 14.;
         let cw = ((w + APART) / shown.len() as f64 - APART).min(420.);
+        // Where a number has no room beside its name, all of them have a line of their own. What is not
+        // known is part of it.
+        let is_wide = |foot: &Foot| CODE.width(&foot.count) > cw * 0.6;
+        let own_line = shown.iter().any(is_wide);
+        let down = if own_line { 15. } else { 0. };
         let mut more = 0f64;
         for (n, foot) in shown.into_iter().enumerate() {
             let x = n as f64 * (cw + APART);
-            // The name has to be read as well. What is not known is said again below.
-            let whole = foot.count.as_str();
-            let short = whole.rsplit_once(", ").filter(|(_, last)| last.ends_with("not known"));
-            let count = short.filter(|_| CODE.width(whole) > cw * 0.6).map_or(whole, |s| s.0);
-            let taken = CODE.width(count) + 8.;
-            b.text(x, 26., &foot.name, cw - taken, plain(NAME), None);
-            b.text_end(x + cw, 26., count, taken, CODE, None);
-            b.fill(rect(x, 31., cw, 3.), 1.5, Tone::Wash, None);
-            if foot.share > 0. {
-                b.fill(rect(x, 31., (cw * foot.share).max(3.), 3.), 1.5, Tone::Bad, None);
+            if own_line {
+                b.text(x, 26., &foot.name, cw, plain(NAME), None);
+                b.text(x, 26. + down, &foot.count, cw, CODE, None);
+            } else {
+                let taken = CODE.width(&foot.count) + 8.;
+                b.text(x, 26., &foot.name, cw - taken, plain(NAME), None);
+                b.text_end(x + cw, 26., &foot.count, taken, CODE, None);
             }
-            let h = b.lines((x, 46.), &foot.words, cw, foot.lines, QUIET, None);
+            b.fill(rect(x, 31. + down, cw, 3.), 1.5, Tone::Wash, None);
+            if foot.share > 0. {
+                b.fill(rect(x, 31. + down, (cw * foot.share).max(3.), 3.), 1.5, Tone::Bad, None);
+            }
+            let h = b.lines((x, 46. + down), &foot.words, cw, foot.lines, QUIET, None);
             let own = (h - 2. * QUIET.step()).max(0.);
             more = more.max(own);
             let words = format!("If {} stops: {}. {}", foot.name, foot.count, foot.words);
-            b.spots.push(Spot { at: rect(x, 14., cw, 46. + own), what: foot.what, asks: true, words });
+            b.spots.push(Spot { at: rect(x, 14., cw, 46. + down + own), what: foot.what, asks: true, words });
         }
-        b.h = 60. + more;
+        b.h = 60. + down + more;
         beside_it(&mut b, tolls);
         b
     }

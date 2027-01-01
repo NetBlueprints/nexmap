@@ -2,7 +2,7 @@
   "schemaVersion": 15,
   "minReader": 8,
   "madeWith": "nexmap-desktop",
-  "appVersion": "0.8.0",
+  "appVersion": "0.9.0",
   "project": {
     "id": "project-old-depot",
     "name": "Old depot",

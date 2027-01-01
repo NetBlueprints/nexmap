@@ -1128,6 +1128,72 @@ fn what_is_planned_is_said_of_the_same_devices_beside_health() {
     assert!(seen[1] > 5 && seen[2] > 2, "{seen:?}");
 }
 
+/// Up to three names, and then two with how many more there are.
+#[test]
+fn what_has_no_watts_is_named_where_a_strip_may_give_out() {
+    for (count, names) in [
+        (1, "n1 has"),
+        (2, "n1 and n2 have"),
+        (3, "n1, n2 and n3 have"),
+        (4, "n1, n2 and 2 more have"),
+        (5, "n1, n2 and 3 more have"),
+    ] {
+        let list: String = (1..=count).map(|n| format!("\nn{n}: nas")).collect();
+        let mut document = typed(&format!("known: server{list}\nA: ups\nB: ups"));
+        let all: Vec<Id> = document.devices.ids().cloned().collect();
+        let of = |name: &str| device(&document, name);
+        let (a, b, known) = (of("A"), of("B"), of("known"));
+        for id in all.iter().filter(|id| **id != a && **id != b) {
+            for strip in [&a, &b] {
+                document.plugs.insert(nexmap_model::Plug::new(id.clone(), Some(strip.clone())));
+            }
+            document.devices.update(id.as_str(), |d| d.watts = (*id == known).then_some(10.));
+        }
+        for strip in [&a, &b] {
+            document.devices.update(strip.as_str(), |d| {
+                (d.look, d.rated_amps, d.rated_volts) = (Some("strip".into()), Some(1.), Some(120.));
+            });
+        }
+        let said = why(&document, "A", "n1");
+        assert_eq!(
+            said,
+            format!("What hangs on B may be too much for it, as {names} no watts written down.")
+        );
+    }
+}
+
+/// The number over the list is that of all it names: a strip that may give out is told by what hangs on
+/// it, and has no row where nothing else is open for it.
+#[test]
+fn the_list_of_what_is_not_known_has_just_what_is_counted() {
+    let mut document = typed("n: nas\nm: nas\nA: ups\nB: ups\nC: ups");
+    let of = |name: &str| device(&document, name);
+    let (n, m, a, b, c) = (of("n"), of("m"), of("A"), of("B"), of("C"));
+    for (what, into) in [(&n, &a), (&n, &b), (&m, &c), (&b, &c)] {
+        document.plugs.insert(nexmap_model::Plug::new(what.clone(), Some(into.clone())));
+    }
+    for strip in [&a, &b, &c] {
+        document.devices.update(strip.as_str(), |d| {
+            (d.look, d.rated_amps, d.rated_volts) = (Some("strip".into()), Some(1.), Some(120.));
+        });
+    }
+    document.devices.update(n.as_str(), |d| d.watts = None);
+    document.devices.update(m.as_str(), |d| d.watts = None);
+    let design = Design::new(&document);
+    let mut mixed = 0;
+    for thing in 0..design.things.len() {
+        let Some(ask) = Ask::new(&design, &[design.things[thing].key.clone()]) else { continue };
+        let (stop, cut) = ask.open_things(&design);
+        let mut told: Vec<usize> = stop.iter().chain(&cut).map(|o| o.0).collect();
+        let mut named: Vec<usize> = ask.unsaid(&design).iter().flat_map(|u| u.which.clone()).collect();
+        told.sort_unstable();
+        named.sort_unstable();
+        assert_eq!(told, named, "{}", design.things[thing].name);
+        mixed += usize::from(ask.open(&design).0.len() > stop.len());
+    }
+    assert!(mixed > 0);
+}
+
 /// What is said of one thing where the answer about another is open.
 fn why(document: &Document, asked: &str, about: &str) -> String {
     let design = Design::new(document);

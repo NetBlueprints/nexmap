@@ -152,6 +152,73 @@ fn no_words_lie_on_others_and_none_leave_the_page_in_any_size() {
     assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults[..faults.len().min(60)].join("\n"));
 }
 
+/// With names, roles and places as long as people write them, on each paper.
+#[test]
+fn long_names_and_places_do_not_lie_on_each_other() {
+    let mut faults = Vec::new();
+    for (name, make) in nexmap_running::sizes::ALL {
+        let mut document = make();
+        // The largest take their time, and are laid out alike.
+        if document.devices.len() > 400 {
+            continue;
+        }
+        let ids: Vec<Id> = document.devices.ids().cloned().collect();
+        for (n, id) in ids.iter().enumerate() {
+            document.devices.update(id.as_str(), |d| {
+                d.name = format!("{} of the south wing", d.name);
+                d.location = Some(format!("Long corridor beside the kitchen {}", n % 4));
+                d.location_id = None;
+            });
+        }
+        for paper in [Paper::A3, Paper::A4, Paper::Letter] {
+            misplaced(name, &laid(&document, paper), &mut faults);
+        }
+    }
+    assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults[..faults.len().min(60)].join("\n"));
+}
+
+/// How many it is not known of stands with the number, and not only in the words below it.
+#[test]
+fn what_is_not_known_stays_beside_the_number() {
+    let (mut faults, mut seen) = (Vec::new(), 0);
+    for (name, make) in nexmap_running::sizes::ALL {
+        let mut document = make();
+        if document.devices.len() > 400 {
+            continue;
+        }
+        document.services.insert(nexmap_model::Service::new("Lost"));
+        for paper in [Paper::A3, Paper::A4, Paper::Letter] {
+            let made = laid(&document, paper);
+            let words: Vec<String> = made.sheet.pages.iter().flat_map(texts_of).collect();
+            // The first is there on every page, however narrow.
+            let Some(own) = made.tolls.all.first().map(|t| t.count_words()) else { continue };
+            seen += usize::from(own.ends_with(" not known"));
+            if !words.contains(&own) {
+                faults.push(format!("{name} {paper:?}: {own}"));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+    assert!(seen > 10, "{seen}");
+}
+
+#[test]
+#[ignore = "what lies on each other in the designs in the folder DESIGNS"]
+fn what_is_misplaced_in_a_folder() {
+    let Ok(folder) = std::env::var("DESIGNS") else { return };
+    let mut faults = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        let Ok(loaded) = nexmap_model::load(&bytes) else { continue };
+        for paper in PAPERS {
+            let name = path.file_name().unwrap().to_string_lossy();
+            misplaced(&name, &laid(&loaded.document, paper), &mut faults);
+        }
+    }
+    println!("{} faults:\n{}", faults.len(), faults.join("\n"));
+}
+
 #[test]
 fn no_cable_crosses_a_card_or_a_word() {
     let mut faults = Vec::new();

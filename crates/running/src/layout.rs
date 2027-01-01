@@ -238,7 +238,7 @@ pub fn blocks(design: &Design) -> Vec<Block> {
         }
         let mut racks: Vec<Id> = Vec::new();
         let mut loose = Vec::new();
-        for i in here {
+        for &i in &here {
             match device_of(design, i)
                 .and_then(|d| d.rack_id.clone())
                 .filter(|r| document.racks.get(r.as_str()).is_some())
@@ -252,7 +252,7 @@ pub fn blocks(design: &Design) -> Vec<Block> {
             let order = |id: &Id| document.racks.get(id.as_str()).and_then(|r| r.order).unwrap_or(f64::MAX);
             order(a).total_cmp(&order(b))
         });
-        let above = above_of(document, design, &loose, &racks);
+        let above = above_of(document, design, &here, &racks);
         let devices = |of: &[usize]| of.iter().filter_map(|i| device_of(design, *i)).collect::<Vec<_>>();
         if !name.is_empty() && **name != *"Elsewhere" {
             let sort = sort_of(name, &devices(&loose), racks.len());
@@ -336,10 +336,14 @@ fn is_homely(design: &Design, document: &Document) -> bool {
     !teams && !named && !is_shop(design, document) && (leisure || words || document.devices.len() < 12)
 }
 
-/// What a room is in: its floor or building, by its own place or that of its rack.
-fn above_of(document: &Document, design: &Design, loose: &[usize], racks: &[Id]) -> Option<Id> {
-    let rack = racks.first().and_then(|r| document.racks.get(r.as_str())?.location_id.clone());
-    let place = rack.or_else(|| loose.iter().find_map(|i| device_of(design, *i)?.location_id.clone()))?;
+/// What a room is in: its floor or building, by where its gear stands.
+fn above_of(document: &Document, design: &Design, here: &[usize], racks: &[Id]) -> Option<Id> {
+    let in_rack = |i: &&usize| {
+        let rack = device_of(design, **i).and_then(|d| d.rack_id.as_ref());
+        racks.first().is_some_and(|first| rack == Some(first))
+    };
+    let of = |i: &usize| design.stands_in(&device_of(design, *i)?.id);
+    let place = here.iter().filter(in_rack).find_map(of).or_else(|| here.iter().find_map(of))?;
     document.locations.get(place.as_str())?.parent_id.clone()
 }
 

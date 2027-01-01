@@ -388,6 +388,11 @@ impl Page<'_> {
         self.out.push_str(&beside);
         if let Some(why) = &tolls.missing {
             let _ = write!(self.out, "<p class=\"quiet\">At least that. {}</p>", e(why));
+        } else if let Some(words) = tolls
+            .alone_words()
+            .or_else(|| tolls.hides_open(8).then(|| "That is as far as is known.".to_owned()))
+        {
+            let _ = write!(self.out, "<p class=\"quiet\">{}</p>", e(&words));
         }
         self.out.push_str("<ul class=\"tolls\">");
         let bar = |share: f64| {

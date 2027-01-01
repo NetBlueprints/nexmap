@@ -9,7 +9,11 @@ use std::{
 use nexmap_art::{Device as Art, Look};
 use nexmap_engine::topology::display_name;
 use nexmap_model::{Device, Document, Id, Running, Service, StartOrder, Target, TargetKind, far_words};
-use nexmap_plan::sites::{Level, NO_PLACE, split_where};
+use nexmap_plan::{
+    places::Located,
+    sites::{Level, NO_PLACE, split_where},
+};
+use nexmap_rack::gear::{is_pdu, is_transfer_switch};
 use nexmap_services::{Group, find};
 
 use super::ask::Unsaid;
@@ -145,6 +149,8 @@ pub struct Design {
     pub document: Option<Document>,
     pub net: Arc<Net>,
     pub places: Vec<Arc<str>>,
+    /// Where each device stands: on a floor plan, or else where it was set.
+    located: Located,
     pub things: Vec<Thing>,
     by_key: HashMap<Key, usize>,
     /// The node of each thing in the net, and the other way round.
@@ -339,7 +345,10 @@ impl Design {
     pub fn new(document: &Document) -> Self {
         let net = Arc::new(Net::new(document));
         let running = Running::new(document);
-        let mut m = Making { document, out: Self { net: net.clone(), ..Self::default() } };
+        let mut m = Making {
+            document,
+            out: Self { net: net.clone(), located: Located::of(document), ..Self::default() },
+        };
         // Things of the diagram that are services are shown as those.
         let twins: HashSet<&Id> = document
             .services
@@ -578,6 +587,11 @@ impl Design {
         self
     }
 
+    /// The place that a device stands in: that on a floor plan first, then its own or that of its rack.
+    pub fn stands_in(&self, device: &Id) -> Option<&Id> {
+        self.located.at(device)
+    }
+
     /// Where a thing is, if it is there.
     pub fn at(&self, key: &Key) -> Option<usize> {
         self.by_key.get(key).copied()
@@ -627,15 +641,7 @@ impl Design {
                     _ => "How long it lasts is not known".into(),
                 };
                 let mut why = lasts.missing().unwrap_or_default().to_owned();
-                let open = self.without_watts(thing);
-                if !open.is_empty() {
-                    let names: Vec<&str> = open.iter().take(3).map(|i| &*self.things[*i].name).collect();
-                    let more = open.len() - names.len();
-                    let names = match (names.as_slice(), more) {
-                        ([one], 0) => format!("{one} has"),
-                        ([all @ .., last], 0) => format!("{} and {last} have", all.join(", ")),
-                        (all, more) => format!("{} and {more} more have", all.join(", ")),
-                    };
+                if let Some(names) = self.without_watts_words(thing) {
                     let battery = match lasts {
                         Lasts::Unknown { battery: true } => "What its battery holds is not written down. ",
                         _ => "",
@@ -645,6 +651,19 @@ impl Design {
                 (words, Some(why))
             }
         }
+    }
+
+    /// "srv-01, srv-02 and 3 more have", for what hangs on a supply and has no watts written down.
+    fn without_watts_words(&self, thing: usize) -> Option<String> {
+        let open = self.without_watts(thing);
+        let names: Vec<&str> = open.iter().map(|i| &*self.things[*i].name).collect();
+        Some(match names.as_slice() {
+            [] => return None,
+            [one] => format!("{one} has"),
+            [a, b] => format!("{a} and {b} have"),
+            [a, b, c] => format!("{a}, {b} and {c} have"),
+            [a, b, more @ ..] => format!("{a}, {b} and {} more have", more.len()),
+        })
     }
 
     /// What hangs on a supply, also over strips, and has no watts written down.
@@ -720,10 +739,14 @@ impl Design {
             Doubt::Drawn(a, b) => {
                 (format!("{} and {} are drawn as joined, but not cabled in the racks.", name(a), name(b)), a)
             }
-            Doubt::Load(n) => (
-                format!("What hangs on {} has no watts written down, and may be too much for it.", name(n)),
-                n,
-            ),
+            Doubt::Load(n) => {
+                let open = self.thing_of(n).and_then(|t| self.without_watts_words(t));
+                let why = match open {
+                    Some(names) => format!(", as {names} no watts written down"),
+                    None => String::new(),
+                };
+                (format!("What hangs on {} may be too much for it{why}.", name(n)), n)
+            }
         };
         Unsaid { words, doubt, at: self.thing_of(at), which: vec![thing] }
     }
@@ -832,10 +855,23 @@ impl Design {
                 match strips.as_slice() {
                     [one] => format!(", because {} is {state}", name(one)),
                     [a, b] => format!(", because {} and {} are {state}", name(a), name(b)),
-                    more => format!(", because {} power strips are {state}", more.len()),
+                    more => format!(", because {} {} are {state}", more.len(), self.sources_words(more)),
                 }
             }
         })
+    }
+
+    /// What gives power, in the plural and by its kinds.
+    fn sources_words(&self, all: &[usize]) -> &'static str {
+        let document = self.document.as_ref();
+        let of = |n: &usize| document?.devices.get(self.net.nodes[*n].device.as_ref()?.as_str());
+        let has = |is: fn(&Device) -> bool| all.iter().filter_map(of).any(is);
+        match (has(is_transfer_switch), has(|d| !is_pdu(d))) {
+            (false, false) => "power strips",
+            (true, false) => "transfer switches and power strips",
+            (false, true) => "UPS units and power strips",
+            (true, true) => "UPS units, transfer switches and power strips",
+        }
     }
 
     pub fn thing_of(&self, node: usize) -> Option<usize> {

@@ -587,7 +587,7 @@ impl Shelf {
 
 pub fn look_of(device: &nexmap_model::Device) -> Look {
     let kind = Kind::from_slug(device.device_type.as_str()).unwrap_or(Kind::Generic);
-    Look::named(kind, device.look.as_deref())
+    Look::named(kind, device.drawn_look())
 }
 
 /// The low walls between rooms, and the ends of the far ones.
@@ -999,4 +999,25 @@ pub fn pool(points: &[Pt], strength: f32, owner: u16) -> Shape {
     let mut shape = props::flat(points, 0.2, Tone::Glow, 0.).clear(strength).part(Part::Picture);
     shape.owner = owner;
     shape
+}
+
+#[cfg(test)]
+mod tests {
+    use nexmap_model::{Device, DeviceType, Id, Mount};
+
+    use super::look_of;
+
+    /// Files keep a strip on the rail of a rack as a UPS, and many say nothing of its look.
+    #[test]
+    fn a_strip_on_a_rail_has_the_picture_of_a_strip() {
+        let ups = |mount, look: Option<&str>| {
+            let mut own = Device::new(DeviceType::Ups, 0., 0., Id::from("layer"));
+            (own.mount, own.look) = (mount, look.map(Into::into));
+            look_of(&own)
+        };
+        let strip = ups(None, Some("strip"));
+        assert_eq!(ups(Some(Mount::Rail), None), strip);
+        assert_ne!(ups(None, None), strip);
+        assert_eq!(ups(Some(Mount::Rail), Some("transfer")), ups(None, Some("transfer")));
+    }
 }

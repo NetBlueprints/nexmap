@@ -621,18 +621,32 @@ impl Ask {
                 more => more_of(more.len(), "devices and people"),
             };
             let verb = if own.len() == 1 { one } else { many };
-            let why = match unsaid(design, own.iter()).as_slice() {
-                [one] => one.words.clone(),
-                all => format!("{} things about that are not written down.", all.len()),
-            };
-            Some((count, format!("Whether {what} {verb} is not known: {}", lower_first(&why))))
+            let why: Vec<String> = unsaid(design, own.iter()).into_iter().map(|u| u.words).collect();
+            Some((count, format!("whether {what} {verb}"), why))
         };
-        let said = [
-            open(stop, ("goes on", "go on"), now + later > 0 || is_dark),
-            open(cut, ("is cut off", "are cut off"), is_cut),
-        ];
-        let (counts, said): (Vec<usize>, Vec<String>) = said.into_iter().flatten().unzip();
-        (!said.is_empty()).then(|| (counts.iter().sum(), said.join(" ")))
+        let why = |all: &[String]| match all {
+            [one] => lower_first(one),
+            all => format!("{} things about that are not written down.", all.len()),
+        };
+        let said = |what: &str, own: &[String]| {
+            let mut said = format!("{what} is not known: {}", why(own));
+            said[..1].make_ascii_uppercase();
+            said
+        };
+        let is_same = |a: &[String], b: &[String]| a.len() == b.len() && a.iter().all(|w| b.contains(w));
+        let goes = open(stop, ("goes on", "go on"), now + later > 0 || is_dark);
+        let cut = open(cut, ("is cut off", "are cut off"), is_cut);
+        match (goes, cut) {
+            // What both hang on is said once.
+            (Some((n, goes, a)), Some((m, cut, b))) if is_same(&a, &b) => {
+                Some((n + m, said(&format!("{goes} and {cut}"), &a)))
+            }
+            (goes, cut) => {
+                let all: Vec<_> = goes.into_iter().chain(cut).collect();
+                let words: Vec<String> = all.iter().map(|(_, what, own)| said(what, own)).collect();
+                (!all.is_empty()).then(|| (all.iter().map(|a| a.0).sum(), words.join(" ")))
+            }
+        }
     }
 
     /// The same in few words and by the devices, for what is said of a whole feed: "Whether NAS and 2
@@ -659,9 +673,10 @@ impl Ask {
         Some((own.len(), format!("Whether {what} is not known: {why}")))
     }
 
-    /// What is not written down and leaves part of the answer open, what the most hangs on first.
+    /// What is not written down and leaves part of the answer open, what the most hangs on first. It
+    /// names just what the number counts.
     pub fn unsaid(&self, design: &Design) -> Vec<Unsaid> {
-        let (stop, cut) = self.open(design);
+        let (stop, cut) = self.open_things(design);
         unsaid(design, stop.iter().chain(&cut))
     }
 

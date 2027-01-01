@@ -1,7 +1,10 @@
 //! The drawing of the sample designs: everything is in it, in an order that can be painted.
 
 use nexmap_art::{Theme, solid::project};
-use nexmap_model::{Device, DeviceType, Document, Id, Location, LocationKind, Service, Target};
+use nexmap_model::{
+    Device, DeviceType, Document, FloorPlan, Id, Location, LocationKind, Point, Service, Spot, SpotThing,
+    Target,
+};
 use nexmap_rack::solid::Room;
 use nexmap_running::{
     batch::batches,
@@ -160,6 +163,36 @@ fn rooms_of_many_places_come_a_few_at_a_time() {
     assert_eq!(made.len(), 6);
     assert_eq!(made[0].name, "House 0");
     is_whole(&document);
+}
+
+/// Set for a room in one house and put on a floor of the other, it is drawn in that other house.
+#[test]
+fn a_room_is_in_the_house_where_its_gear_stands() {
+    let mut document = Document::new("Campus");
+    let layer = layer(&document);
+    let mut rooms = Vec::new();
+    for house in ["North", "South"] {
+        let building = Location::new(house, LocationKind::Building);
+        let room = Location {
+            parent_id: Some(building.id.clone()),
+            ..Location::new(format!("Hall {house}"), LocationKind::Floor)
+        };
+        rooms.push(room.id.clone());
+        document.locations.insert(building);
+        document.locations.insert(room);
+    }
+    let own =
+        Device { location_id: Some(rooms[0].clone()), ..Device::new(DeviceType::EndUser, 0., 0., layer) };
+    let plan = FloorPlan::new(Some(rooms[1].clone()), 90., 50.);
+    let at = Point { x: 9., y: 9. };
+    let names = |document: &Document| -> Vec<String> {
+        blocks(&Design::new(document)).iter().map(|b| b.name.clone()).collect()
+    };
+    document.devices.insert(own.clone());
+    assert_eq!(names(&document), ["North"]);
+    document.spots.insert(Spot::new(plan.id.clone(), SpotThing::device(own.id), at));
+    document.floor_plans.insert(plan);
+    assert_eq!(names(&document), ["South"]);
 }
 
 #[test]

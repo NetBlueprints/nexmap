@@ -5,7 +5,7 @@ use nexmap_model::DeviceType;
 use crate::{
     falls::Falls,
     lasts::Lasts,
-    net::{Kind, Net, Node, State, Status, Upset, card_terminal},
+    net::{Kind, Net, NoPower, Node, State, Status, Upset, card_terminal},
     what_if::{Fate, what_if},
 };
 
@@ -377,7 +377,12 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
                 all.filter(|(i, n)| want(*i, n)).count()
             };
             let services = off(&|i, _| net.counts_as_service(i));
-            let mut then = format!("No outlet is left for {them} in the rack.");
+            // What would give it power may be there, and only not in use.
+            let is_full = |n: &usize| !matches!(net.no_power.get(n), Some(NoPower::Absent(_)));
+            let mut then = match dark.iter().all(is_full) {
+                true => format!("No outlet is left for {them} in the rack."),
+                false => format!("Nothing that is in use in the rack gives {them} any."),
+            };
             match off(&|_, n| matches!(n.kind, Kind::Gear { .. } | Kind::Ups { .. } | Kind::Strip)) {
                 0 => {}
                 1 => then += &format!(" One more device that hangs on {them} is off too."),
