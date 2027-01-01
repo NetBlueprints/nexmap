@@ -1260,16 +1260,22 @@ impl Reader<'_, '_> {
     }
 
     /// Which end of the numbers came first when they came in before: the one that the services of the
-    /// design go by, if they go by one alone.
+    /// design go by, if they go by one alone. A step in the middle is the same either way and says nothing.
     fn as_before(&self, scale: &Scale) -> Option<Meant> {
         let there = self.document.services.iter();
         let said: Vec<_> =
             there.filter_map(|s| Some((s.priority.as_ref()?, s.start_order.as_ref()?))).collect();
-        let fits =
-            |is_turned| said.iter().any(|(text, step)| scale.order(text, is_turned).as_ref() == Some(*step));
+        let fits = |is_turned| {
+            said.iter().any(|(text, step)| {
+                let own = scale.order(text, is_turned);
+                own.as_ref() == Some(*step) && own != scale.order(text, !is_turned)
+            })
+        };
+        // A table with other numbers can have its first step where the design has its last.
+        let known = order::is_turned(said.iter().map(|(text, step)| (text.as_str(), *step)));
         match (fits(false), fits(true)) {
-            (true, false) => Some(Meant::LowFirst),
-            (false, true) => Some(Meant::HighFirst),
+            (true, false) if known != Some(true) => Some(Meant::LowFirst),
+            (false, true) if known != Some(false) => Some(Meant::HighFirst),
             _ => None,
         }
     }
@@ -1626,16 +1632,33 @@ impl Reader<'_, '_> {
             let word = |slug: &str| nexmap_services::find(slug).map_or(slug, |k| k.name).to_owned();
             out.push(("kind", "kind", there.kind.as_deref().map(word), word(&now), ServiceValue::Kind(now)));
         }
-        if let Some(now) = own.start_order.clone().filter(|o| there.start_order.as_ref() != Some(o)) {
+        let order = own.start_order.clone().filter(|o| there.start_order.as_ref() != Some(o));
+        let priority = differs(&own.priority, &there.priority);
+        // The step comes from the priority, so one without the other would say two things.
+        let both = order.clone().zip(priority.clone()).filter(|_| row.order.is_empty());
+        if let Some((order, priority)) = &both {
+            let before = there.priority.iter().cloned();
+            let before = before.chain(there.start_order.as_ref().map(|o| order_words(o).to_owned()));
+            out.push((
+                "priority",
+                "priority, and when it is started",
+                was(before.collect::<Vec<_>>().join(", ")),
+                format!("{priority}, {}", order_words(order)),
+                ServiceValue::PriorityAndOrder(priority.clone(), order.clone()),
+            ));
+        }
+        if let Some(now) = order.filter(|_| both.is_none()) {
             let before = there.start_order.as_ref().map(|o| order_words(o).to_owned());
             let words = order_words(&now).to_owned();
             out.push(("order", "start again", before, words, ServiceValue::StartOrder(now)));
         }
         let is_open = self.questions.iter().any(|q| q.asked == Asked::Scale && q.answer.is_none());
-        if let Some(now) = differs(&own.priority, &there.priority) {
+        let mut waits = false;
+        if let Some(now) = priority.filter(|_| both.is_none()) {
             let before = there.priority.clone();
             if is_open && there.start_order.is_some() {
                 // The word alone would say something else than the order it stands beside.
+                waits = true;
                 self.plan.left_out.add(format!(
                     "The priority of {} in row {} is \"{}\" now. Until you say which end comes first, it stays as it is.",
                     there.name,
@@ -1672,7 +1695,7 @@ impl Reader<'_, '_> {
                 ServiceValue::Notes(now),
             ));
         }
-        if out.is_empty() {
+        if out.is_empty() && !waits {
             self.plan.known += 1;
         }
         for (what, words, from, to, value) in out {

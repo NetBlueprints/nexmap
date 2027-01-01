@@ -151,6 +151,26 @@ pub(super) fn scale<'a>(all: impl Iterator<Item = &'a str>) -> Scale {
     if is_scale { Scale::Counted(counted.into_iter().map(|(_, word)| word).collect()) } else { Scale::None }
 }
 
+/// Whether the largest number comes first, by the steps that services have: where a larger number never
+/// has an earlier step than a smaller one, or never a later one. `None` where nothing says it.
+pub(super) fn is_turned<'a>(all: impl Iterator<Item = (&'a str, &'a StartOrder)>) -> Option<bool> {
+    let step = |order: &StartOrder| match order {
+        StartOrder::First => Some(0),
+        StartOrder::Soon => Some(1),
+        StartOrder::Later => Some(2),
+        StartOrder::Other(_) => None,
+    };
+    let mut all: Vec<(u32, i32)> =
+        all.filter_map(|(text, order)| Some((number(text)?, step(order)?))).collect();
+    all.sort_unstable();
+    all.dedup();
+    let apart = |a: &(u32, i32), b: &(u32, i32)| a.0 != b.0 && a.1 != b.1;
+    let pairs = all.iter().enumerate().flat_map(|(i, a)| all[i + 1..].iter().map(move |b| (a, b)));
+    let mut turned = pairs.filter(|(a, b)| apart(a, b)).map(|(a, b)| a.1 > b.1);
+    let first = turned.next()?;
+    turned.all(|own| own == first).then_some(first)
+}
+
 impl Scale {
     /// The first and the last word.
     pub(super) fn ends(&self) -> Option<(&str, &str)> {
@@ -228,6 +248,16 @@ mod tests {
         assert_eq!(read(&["*", "***", "**"], true), "later first soon");
         assert!(matches!(scale(["1", "2"].into_iter()), Scale::Counted(_)));
         assert!(matches!(scale(["Tier 2"].into_iter()), Scale::None), "one step is no scale");
+    }
+
+    #[test]
+    fn services_say_which_end_came_first() {
+        use StartOrder::{First, Later, Soon};
+        let turned = |all: &[(&str, StartOrder)]| is_turned(all.iter().map(|(t, o)| (*t, o)));
+        assert_eq!(turned(&[("1", First), ("2", Soon), ("3", Later)]), Some(false));
+        assert_eq!(turned(&[("P1", Later), ("P2", Soon)]), Some(true));
+        assert_eq!(turned(&[("2", Soon), ("2", Soon)]), None, "the middle fits both ways");
+        assert_eq!(turned(&[("1", First), ("2", Later), ("3", First)]), None);
     }
 
     #[test]

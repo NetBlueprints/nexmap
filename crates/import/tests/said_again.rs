@@ -23,7 +23,6 @@ fn said(preview: &Preview) -> String {
 /// The first answer, which end of 1, 2 and 3 comes first, is in the design. So the table is understood
 /// when it comes again with two of them the other way round.
 #[test]
-#[ignore = "fails: the step in the middle fits both ways, so it is asked again each time (Reader::as_before)"]
 fn the_end_that_comes_first_is_known_the_second_time() {
     for meant in [Meant::LowFirst, Meant::HighFirst] {
         let mut document = Document::new("Site");
@@ -32,6 +31,8 @@ fn the_end_that_comes_first_is_known_the_second_time() {
         preview.apply(&mut document);
         assert!(document.services.iter().all(|s| s.start_order.is_some()));
         let mut preview = read_text(&table(&["3", "2", "1"]), &document).unwrap();
+        // The priority and its step are one change, as one alone would say something else.
+        assert_eq!(preview.changes.len(), 2, "{meant:?}: {:?}", preview.changes);
         preview.changes.iter_mut().for_each(|c| c.on = true);
         preview.apply(&mut document);
         let first = document.services.iter().next().unwrap();
@@ -43,7 +44,6 @@ fn the_end_that_comes_first_is_known_the_second_time() {
 
 /// A service whose priority is another one now is not "just as the table says".
 #[test]
-#[ignore = "fails: what is only left out is counted as the same (Reader::compare, plan.known)"]
 fn what_differs_is_not_called_the_same() {
     let mut document = Document::new("Site");
     let mut preview = read_text(&table(&["1", "2", "3"]), &document).unwrap();
@@ -56,7 +56,6 @@ fn what_differs_is_not_called_the_same() {
 
 /// "Not set" and "Active" are two things since a device without a status is called "Not set".
 #[test]
-#[ignore = "fails: \"active\" is read as no status at all (csv.rs, Field::Status)"]
 fn a_list_that_says_active_is_taken_at_its_word() {
     let mut document = Document::new("Site");
     let text = "Name\tType\tStatus\nsw-01\tswitch\tactive\nsw-02\tswitch\tplanned\nsw-03\tswitch\t\n";

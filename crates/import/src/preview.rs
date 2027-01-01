@@ -71,6 +71,8 @@ pub enum ServiceValue {
     Status(Lifecycle),
     StartOrder(StartOrder),
     Priority(String),
+    /// Its priority, and the step that this stands for.
+    PriorityAndOrder(String, StartOrder),
     Notes(String),
 }
 
@@ -777,7 +779,7 @@ fn found_in(edit: &Edit) -> Vec<Found> {
             ServiceValue::PublicName(t) => text("name", t),
             ServiceValue::Notes(t) => text("notes", t),
             ServiceValue::RunsOnNamed(t) => text("runsOnNamed", t),
-            ServiceValue::Priority(t) => text("priority", t),
+            ServiceValue::Priority(t) | ServiceValue::PriorityAndOrder(t, _) => text("priority", t),
             ServiceValue::AddNeeds { needs: all, .. } | ServiceValue::Needs(all) => secrets_in(all, care),
             _ => Vec::new(),
         },
@@ -830,6 +832,9 @@ fn cleared(edit: &Edit, keep: impl Fn(&Found) -> bool) -> Option<Edit> {
                 ServiceValue::Notes(t) => ServiceValue::Notes(text("notes", t)?),
                 ServiceValue::RunsOnNamed(t) => ServiceValue::RunsOnNamed(text("runsOnNamed", t)?),
                 ServiceValue::Priority(t) => ServiceValue::Priority(text("priority", t)?),
+                ServiceValue::PriorityAndOrder(t, order) => {
+                    ServiceValue::PriorityAndOrder(text("priority", t)?, order.clone())
+                }
                 ServiceValue::AddNeeds { needs, settled } => {
                     ServiceValue::AddNeeds { needs: clear(needs, care, keep)?, settled: settled.clone() }
                 }
@@ -868,6 +873,9 @@ impl ServiceValue {
             Self::Ports(all) => own.ports = all,
             Self::Status(status) => own.status = Some(status),
             Self::StartOrder(order) => own.start_order = Some(order),
+            Self::PriorityAndOrder(text, order) => {
+                (own.priority, own.start_order) = (Some(text), Some(order));
+            }
             Self::Priority(text) => own.priority = Some(text),
             Self::Notes(text) => own.notes = Some(text),
         }
