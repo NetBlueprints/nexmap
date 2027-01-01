@@ -292,8 +292,9 @@ pub(crate) fn plan(table: &Table, document: &Document, plan: &mut Plan) {
     };
     reader.read();
     reader.find_places();
-    reader.find_same();
+    // Joined first: a row that says nothing about its place would take the service for itself.
     reader.join_doubles();
+    reader.find_same();
     reader.pass_by_addresses();
     reader.orders();
     let needs = reader.find_needs();

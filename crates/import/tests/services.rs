@@ -289,6 +289,52 @@ fn a_row_may_go_on_below_and_a_title_is_no_service() {
     assert!(said(&preview, "Rows 5 and 8 are both about Files"), "{:?}", preview.notes);
 }
 
+/// Several rows about one service, in any order and however its name is written. Pasted again they
+/// change nothing.
+#[test]
+fn rows_that_belong_together_do_so_the_next_time_too() {
+    fn orders(rows: &[&'static str]) -> Vec<Vec<&'static str>> {
+        if rows.is_empty() {
+            return vec![Vec::new()];
+        }
+        let mut out = Vec::new();
+        for i in 0..rows.len() {
+            let mut rest = rows.to_vec();
+            let first = rest.remove(i);
+            out.extend(orders(&rest).into_iter().map(|more| [vec![first], more].concat()));
+        }
+        out
+    }
+    let mut wrong = Vec::new();
+    for (count, rows) in [
+        (1, &["Wiki;;DNS", "Wiki;srv01;Mail"][..]),
+        (1, &["Wiki;;DNS", "wiki;srv01;Mail", " WIKI ;;Files"]),
+        (1, &["Wiki;?;DNS", "Wi ki;SRV01;Mail", "wi-ki;srv 01;"]),
+        (2, &["Wiki;;DNS", "wiki;srv01;Mail", "WIKI;srv02;"]),
+        (2, &["Wiki;srv01;DNS", "Wiki;srv02;Mail", "Wiki;srv02;Files"]),
+        (1, &["Wiki;;DNS", "Wiki;;Mail"]),
+        (1, &["Wiki;Docker;DNS", "Wiki;;Mail", "Docker;srv01;"]),
+    ] {
+        for order in orders(rows) {
+            let others = "DNS;srv01;\nMail;srv01;\nFiles;srv01;";
+            let text = format!("Service;Runs on;Needs\n{}\n{others}\n", order.join("\n"));
+            let (mut doc, _) = import_file(text.as_bytes(), "s.csv", &empty());
+            let is_wiki = |s: &&Service| s.name.to_lowercase().replace([' ', '-'], "") == "wiki";
+            assert_eq!(doc.services.iter().filter(is_wiki).count(), count, "{order:?}");
+            for turn in 2..4 {
+                let before = told(&doc);
+                let preview = read(text.as_bytes(), Some("s.csv"), &doc).unwrap();
+                let on = preview.changes.iter().filter(|c| c.on).count();
+                preview.apply(&mut doc);
+                if on > 0 || told(&doc) != before {
+                    wrong.push(format!("{order:?}, time {turn}: {:?}", told(&doc)));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong, {}", wrong.len(), wrong[0]);
+}
+
 #[test]
 fn passwords_stay_out() {
     let text =
