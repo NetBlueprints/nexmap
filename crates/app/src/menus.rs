@@ -324,6 +324,7 @@ pub fn menus(scope: Scope, alone: bool, offered: Offered) -> Vec<Menu> {
             item("Move to\u{2026}", Box::new(p::MoveTo)),
             rule(),
             item("What Stops If\u{2026}?", Box::new(p::WhatStops)),
+            item("What to Start First After a Power Cut", Box::new(p::StartOrder)),
         ]));
     }
     if floors {

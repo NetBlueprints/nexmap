@@ -10,7 +10,7 @@ Cable port to port, as it will be in life. NexMap draws each cable along the cab
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/cable-dark.webp"><img src="images/cable-light.webp" alt="A cable being drawn from a switch port, with a line at the top that says to choose the port at the other end"></picture>
 
-Ports in use have a lit ring. Point at a port to see what it is and whether it is free, and at a cable to see its kind, length, ends and modules. Where they cross, you get what is in front. A free port behind a cable is still a port: drag from it. While you hold a cable, ports it does not fit are faded. If you try one, NexMap says why, and what would work.
+Ports in use have a lit ring. Point at a port to see what it is and whether it is free, and at a cable to see its kind, length, ends and modules. In a port you get that port and its cable, whatever hangs across. Elsewhere you get the cable in front. While you hold a cable, ports it does not fit are faded. If you try one, NexMap says why, and what would work.
 
 **Cable tool** (<kbd>W</kbd>) saves you from hitting small ports. While it is on, drag from one device to another, and each takes its first free port that fits. A power cord takes the nearest free outlet, unless the [lists](rack-handoff.md) plan another one for it. Drag from a strip or a transfer switch to a device, or the other way.
 

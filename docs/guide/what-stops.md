@@ -13,9 +13,14 @@ Choose something and then **What stops without it?**, or run **What stops if…?
 - Gear that has no power in its rack, because [no outlet is left for it](rack-power.md) or the power strips it waits for are only planned or out of use, is off before you ask, and so is what runs on it. The plan shows it like that and says why. It does not count as stopping.
 - What still runs can have lost the rest all the same: see [cut off, without internet, and in parts](#cut-off-without-internet-and-in-parts).
 - **Not known** lists what may stop or go on, with what is missing for an answer: see [when it is not known](#when-it-is-not-known).
-- **Who notices** says for each team what they miss.
+- **Who notices** says for each person or team what they miss. NexMap can only tell it of those who have something under what they use, or a device they sit at. Where nobody has, it says **Not said who uses this**, and never that nobody notices.
+- **Who looks after it** names those who look after the services that stop. Whether they use them as well is not taken from that.
 - **What would help** has one piece of advice.
 - **Bring back in this order** is for afterwards. What others wait for comes first, and nothing before what it needs, whether or not the way between them is drawn. Among the rest, **After a power cut** in the details of a service says which comes first. **Show more** opens the whole order. If services need each other all round, it says so. The [sheet](sheet.md) and the interactive page take their order from here.
+
+### What to start first after a power cut
+
+Press **What to start first after a power cut** with nothing chosen. It is also in the command palette, from the sheet and from Rooms too. It asks what stops without the wall sockets, and shows the whole order before the rest of the answer.
 
 **Put it back**, or <kbd>Esc</kbd>, ends it. Asking changes nothing in the design.
 

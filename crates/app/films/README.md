@@ -69,7 +69,7 @@ A target is one of these. Add ` + 0,40` to any of them for so many pixels to the
 
 ## Keep them calm
 
-- One thing to learn in each, in 25 to 60 seconds.
+- One thing to learn in each, in 25 to 60 seconds. A whole job, such as number 16, may take 90.
 - Say it first, then do it. Move the camera seldom: one place that suits several steps is better than three.
 - What is pressed has to be in the picture. The tool stops when it is not.
 - A window that opens at once comes softly over a sixth of a second. That is the one change to what the app shows.

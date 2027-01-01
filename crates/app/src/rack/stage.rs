@@ -125,6 +125,7 @@ impl RackDesigner {
             return Some(hit);
         }
         let (mut device, mut port) = (None, None);
+        let held = self.held_ports();
         if let Some(index) = index {
             for id in self.floor.gear.get(index).into_iter().flatten().rev() {
                 let Some(shared) = self.document().devices.get_shared(id.as_str()) else { continue };
@@ -142,7 +143,7 @@ impl RackDesigner {
                         .ports
                         .iter()
                         .map(|p| (aim::beside(p.rect, x, y), p))
-                        .filter(|(off, _)| *off < 0.8)
+                        .filter(|(off, p)| *off < Self::slack_of(&held, id, &p.id, 0.8, scale))
                         .min_by(|a, b| a.0.total_cmp(&b.0))
                         .map(|(off, p)| aim::Near {
                             what: PortRef { device_id: id.clone(), iface_id: p.id.clone() },
@@ -239,17 +240,6 @@ impl RackDesigner {
         if self.space.on { self.hit_room(self.local(position), cx) } else { self.hit(at, cx) }
     }
 
-    /// The port at a place on the stage, whatever lies over it.
-    fn port_beneath(&mut self, local: Point, cx: &App) -> Option<PortRef> {
-        let was = std::mem::replace(&mut self.cable_tool, true);
-        let hit = if self.space.on { self.hit_room(local, cx) } else { self.hit(self.scene(local), cx) };
-        self.cable_tool = was;
-        match hit {
-            Some(Hit::Port(port)) => Some(port),
-            _ => None,
-        }
-    }
-
     // ---- the pointer -----------------------------------------------------
 
     pub(super) fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -322,7 +312,14 @@ impl RackDesigner {
                 });
                 audio::play(Sound::Select, cx);
             }
-            Some(Hit::Port(_)) => {}
+            Some(Hit::Port(_)) => {
+                if add && let Some(cable) = self.cable_meant(hit.as_ref()) {
+                    audio::play(Sound::Select, cx);
+                    self.toggle_cable(cable, cx);
+                    self.gesture = Gesture::None;
+                    return;
+                }
+            }
             Some(Hit::Note(note)) => {
                 audio::play(Sound::Select, cx);
                 self.choose_note(note.clone(), cx);
@@ -478,13 +475,6 @@ impl RackDesigner {
     }
 
     fn start_drag(&mut self, hit: Option<Hit>, from: Point, at: Point, cx: &mut Context<Self>) {
-        // A cable is not dragged, so what is meant is the free port that it lies over.
-        let hit = match hit {
-            Some(Hit::Cable(_)) => {
-                self.port_beneath(from, cx).filter(|p| self.plug_in(p).is_none()).map(Hit::Port)
-            }
-            hit => hit,
-        };
         match hit {
             Some(Hit::Port(port)) => {
                 self.unfollow(cx);
@@ -494,6 +484,13 @@ impl RackDesigner {
                     None => (port, None),
                 };
                 self.gesture = Gesture::Cable { from, to: at, moving };
+            }
+            Some(Hit::Cable(_)) => {
+                self.gesture = Gesture::None;
+                let far = !self.space.on && self.camera.borrow().detail != Detail::Full;
+                let closer = if far { "Zoom in, and drag" } else { "Drag" };
+                self.refuse(format!("A cable is moved by its ends. {closer} it from the port it is in."), cx);
+                return;
             }
             Some(Hit::Plate(rack)) if self.only().is_none() => {
                 let start = self.camera.borrow().view.to_scene(from);
@@ -624,7 +621,7 @@ impl RackDesigner {
                 audio::play(Sound::Select, cx);
             }
             Gesture::Press { hit: Some(Hit::Port(port)), .. } => {
-                if let Some(cable) = self.cable_on(&port).map(|c| c.id.clone()) {
+                if let Some(cable) = self.cable_meant(Some(&Hit::Port(port.clone()))) {
                     self.choose_cable(cable, cx);
                 } else {
                     let ids = HashSet::from([port.device_id]);

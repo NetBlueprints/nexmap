@@ -947,8 +947,8 @@ fn names_that_stayed_open_are_answered_later(cx: &mut TestAppContext) {
         document.open_names().into_iter().map(|n| (n.name.clone(), n.waiting().len())).collect()
     };
     assert_eq!(names(cx), [("mail server".to_owned(), 2), ("Quux".to_owned(), 1)]);
-    let said = bench.words(cx);
-    assert_eq!(said, "Added 3 services. 2 names are still open.");
+    let said = bench.shell.read_with(cx, |s, cx| s.transfer().read(cx).news().join("\n"));
+    assert!(said.contains("3 services") && said.contains("2 names are still open."), "{said}");
 
     // The list is in the panel at once, with everything that it could be.
     click(cx, "plan-name-0");
@@ -1172,6 +1172,62 @@ fn a_compose_file_brought_to_import_goes_to_its_own_window(cx: &mut TestAppConte
     let view = transfer.read_with(cx, |t, _| t.import_window().cloned()).unwrap();
     let why = view.read_with(cx, |v, _| v.trouble()).unwrap();
     assert!(why.contains("Docker Compose file"), "{why}");
+}
+
+/// What came in is said once, and not over the answer to what is asked next.
+#[gpui_kit::test]
+fn an_import_is_said_once_and_gives_way_to_what_is_asked(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, two_servers());
+    let transfer = bench.shell.read_with(cx, |s, _| s.transfer().clone());
+    let news = |cx: &mut VisualTestContext| transfer.read_with(cx, |t, _| t.news().join("\n"));
+    let bring = |list: &str, cx: &mut VisualTestContext| {
+        let list = transfer::Input::Text(list.into());
+        transfer.update_in(cx, |t, window, cx| t.import(Some(list), window, cx));
+        settle(cx);
+        let view = transfer.read_with(cx, |t, _| t.import_window().cloned()).expect("the import window");
+        view.update(cx, |view, cx| view.apply(cx));
+        settle(cx);
+        assert!(!transfer.read_with(cx, |t, _| t.is_open()), "it is in");
+    };
+    bring("Service\tRuns on\tNeeds\nDNS\tNorth\t\nMail\tNorth\tDNS\nTill\tSouth\tHeadquarters\n", cx);
+    assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Services));
+    assert_eq!(bench.picked(cx), Vec::<String>::new(), "the panel has the name that is open");
+    let said = news(cx);
+    assert!(said.contains("3 services") && said.contains("1 name is still open"), "{said}");
+    assert_eq!(bench.words(cx), "", "once is enough");
+    press(cx, "w");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert!(bench.plan(cx).read_with(cx, |p, _| p.asked().is_some()));
+    assert_eq!((news(cx).as_str(), bench.words(cx).as_str()), ("", ""));
+
+    // The same on the diagram.
+    bring("Name,Type\nEast,switch\n", cx);
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Diagram, window, cx));
+    settle(cx);
+    assert!(news(cx).starts_with("Imported"), "{}", news(cx));
+    cx.dispatch_action(editor::ToggleStressTest);
+    settle(cx);
+    assert_eq!(news(cx), "");
+
+    // And on the sheet, and in the racks.
+    cx.dispatch_action(editor::ToggleStressTest);
+    bring("Name,Type\nWest,switch\n", cx);
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    press(cx, "secondary-shift-2");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert!(news(cx).starts_with("Imported"), "{}", news(cx));
+    press(cx, "w");
+    assert_eq!(news(cx), "");
+    bring("Name,Type\nYard,switch\n", cx);
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Racks, window, cx));
+    settle(cx);
+    assert!(news(cx).starts_with("Imported"), "{}", news(cx));
+    cx.dispatch_action(rack::FailA);
+    settle(cx);
+    assert_eq!(news(cx), "");
 }
 
 #[gpui_kit::test]
@@ -1530,4 +1586,32 @@ fn the_wheel_slides_the_plan_wherever_it_is_pressed_and_from_afar_names_are_said
     cx.simulate_event(gpui_kit::ScrollEvent { position: to, delta: away, ..Default::default() });
     settle(cx);
     assert!(bounds(cx, "plan-hint").is_none(), "nothing is under the pointer any more");
+}
+
+/// The order to start things again is one press away, all of it, and before the rest of the answer.
+#[gpui_kit::test]
+fn what_to_start_first_after_a_power_cut_is_one_press_away(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, sizes::lab());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    click(cx, "plan-start-order");
+    let plan = bench.plan(cx);
+    let (all, shown) = cx.update(|_, cx| plan.read(cx).to_bring_back());
+    assert!(all > 6 && shown == all, "{shown} of {all}");
+    let top =
+        |cx: &mut VisualTestContext, name: &str| bounds(cx, name).unwrap_or_else(|| panic!("{name}")).top();
+    assert!(top(cx, "plan-section-back") < top(cx, "plan-section-when"));
+    // From the sheet too, and an ordinary question is answered as ever.
+    press(cx, "escape");
+    press(cx, "secondary-shift-2");
+    settle(cx);
+    cx.dispatch_action(nexmap_app::running::StartOrder);
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    settle(cx);
+    assert_eq!(cx.update(|_, cx| plan.read(cx).to_bring_back()), (all, all));
+    press(cx, "escape");
+    press(cx, "w");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    settle(cx);
+    assert!(top(cx, "plan-section-when") < top(cx, "plan-section-back"));
 }

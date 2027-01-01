@@ -23,7 +23,7 @@ use nexmap_services::{Group, find};
 
 use super::{
     pick::Purpose,
-    screen::{symbol, symbol_in},
+    screen::{ORDER, symbol, symbol_in},
     view::Plan,
 };
 use crate::{
@@ -146,6 +146,7 @@ impl Plan {
             .child(
                 div()
                     .id(SharedString::from(format!("plan-section-{name}")))
+                    .debug_selector(move || format!("plan-section-{name}"))
                     .role(Role::Button)
                     .aria_label(title.clone())
                     .aria_expanded(!shut)
@@ -2201,19 +2202,11 @@ impl Plan {
         let (muted, border, ink) = (theme.muted_foreground, theme.border, theme.foreground);
         let (hover, ring, radius) = (theme.accent, theme.ring, theme.radius);
         let services = self.design.count(|i| *i == Is::Service);
-        let people = self.design.heads();
         let name = self.document(cx).project.name.clone();
-        let words = match (services, people) {
-            (0, _) if self.design.count(|i| matches!(i, Is::Machine(_))) == 0 => {
-                "Nothing here yet".to_owned()
-            }
-            (0, _) => "Machines, and nothing on them yet".to_owned(),
-            (_, 0) => format!("{}, and nobody who uses them yet", count(services, "service", "services")),
-            _ => format!(
-                "{} for {}",
-                count(services, "service", "services"),
-                count(people as usize, "person", "people")
-            ),
+        let words = match services {
+            0 if self.design.count(|i| matches!(i, Is::Machine(_))) == 0 => "Nothing here yet".to_owned(),
+            0 => "Machines, and nothing on them yet".to_owned(),
+            _ => self.design.use_words(),
         };
         let head = div()
             .px_3()
@@ -2239,6 +2232,7 @@ impl Plan {
             .copied()
             .collect();
         let most = heavy.iter().map(|w| w.services).max().unwrap_or(1);
+        let is_said = self.design.users_said().0 > 0;
         let shown = self.first_of("weight", heavy.len(), 6);
         let heavier = self.rest("weight", heavy.len() - shown, cx);
         let rows: Vec<_> = heavy
@@ -2251,7 +2245,10 @@ impl Plan {
                 div()
                     .id(("plan-weight", i))
                     .role(Role::Button)
-                    .aria_label(format!("What stops without {}: {count} services, {people} people", own.name))
+                    .aria_label(match is_said || people > 0 {
+                        true => format!("What stops without {}: {count} services, {people} people", own.name),
+                        false => format!("What stops without {}: {count} services", own.name),
+                    })
                     .tab_index(0)
                     .mx(px(-6.))
                     .px(px(5.))
@@ -2279,7 +2276,7 @@ impl Plan {
                                     .child(SharedString::from(own.name.clone())),
                             )
                             .child(div().font_family(MONO).text_xs().child(format!("{count}")))
-                            .child(
+                            .children((is_said || people > 0).then(|| {
                                 div()
                                     .min_w(px(66.))
                                     .text_right()
@@ -2288,8 +2285,8 @@ impl Plan {
                                     .text_color(muted)
                                     .flex_none()
                                     .whitespace_nowrap()
-                                    .child(self::count(people as usize, "person", "people")),
-                            ),
+                                    .child(self::count(people as usize, "person", "people"))
+                            })),
                     )
                     .child(div().h(px(3.)).rounded(px(2.)).bg(border).child(
                         div().h_full().rounded(px(2.)).bg(ink.opacity(0.75)).w(relative(share.max(0.02))),
@@ -2351,10 +2348,30 @@ impl Plan {
             .child(head)
             // What came in and waits for a word is the first thing to do.
             .children(names)
+            .when(services > 0, |el| {
+                el.child(
+                    div().px_3().py_2().border_b_1().border_color(border).child(
+                        Button::new("plan-start-order")
+                            .debug_selector(|| "plan-start-order".into())
+                            .ghost()
+                            .small()
+                            .icon(icon(Icon::Power))
+                            .label(ORDER)
+                            .on_click(cx.listener(|this, _, _, cx| this.ask_order(cx))),
+                    ),
+                )
+            })
             .when(!rows.is_empty(), |el| {
                 let open = self.is_open("weight");
                 el.child(self.section("weight", "What carries the most", cx).when(open, |el| {
-                    el.child(Self::quiet("Services that stop with it, and who notices.", cx))
+                    el.child(Self::quiet(
+                        if is_said {
+                            "Services that stop with it, and who notices."
+                        } else {
+                            "Services that stop with it. Not said who uses them."
+                        },
+                        cx,
+                    ))
                         .children(rows)
                         .children(heavier)
                 }))
@@ -2376,6 +2393,33 @@ impl Plan {
     }
 
     // ---- what stops ----------------------------------------------------------------
+
+    /// Who looks after what stops, and what of it. Whether they notice is another matter.
+    fn keepers(&mut self, ask: &Ask, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let design = self.design.clone();
+        let all = ask.keepers(&design);
+        if all.is_empty() {
+            return None;
+        }
+        let shown = self.first_of("keepers", all.len(), 6);
+        let more = self.rest("keepers", all.len() - shown, cx);
+        let rows: Vec<Div> = all[..shown]
+            .iter()
+            .map(|(who, services)| {
+                let aside = match services.as_slice() {
+                    [one] => design.things[*one].name.to_string(),
+                    all => count(all.len(), "service", "services"),
+                };
+                div().flex().child(self.link(*who, aside, window, cx))
+            })
+            .collect();
+        let open = self.is_open("keepers");
+        Some(
+            self.section("keepers", "Who looks after it", cx)
+                .gap_0p5()
+                .when(open, |el| el.children(rows).children(more)),
+        )
+    }
 
     fn stops(&mut self, ask: &Ask, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(&broken) = ask.at.last() else { return div().into_any_element() };
@@ -2464,20 +2508,10 @@ impl Plan {
             }))
             .child(div().font_family(MONO).text_xs().child(count(on, "service", "services")));
 
-        let mut people: Vec<(f32, usize)> = things
-            .iter()
-            .enumerate()
-            .filter(|(i, t)| matches!(t.is, Is::People(_)) && !ask.is_broken(*i))
-            // Whoever is cut off notices then.
-            .map(|(i, _)| (ask.cut_at(i).unwrap_or(ask.end(i)), i))
-            .collect();
+        // Whoever is cut off notices then. Of whom nothing says what they use, nothing is told.
+        let mut people: Vec<(f32, usize)> =
+            ask.known_people(&design).into_iter().map(|i| (ask.cut_at(i).unwrap_or(ask.end(i)), i)).collect();
         people.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let noticing: u32 = people
-            .iter()
-            .filter(|p| ask.notices(p.1))
-            .map(|p| if let Is::People(n) = things[p.1].is { n } else { 0 })
-            .sum();
-        let everybody = noticing > 0 && people.iter().all(|p| ask.notices(p.1) || design.is_off(p.1));
         let rows: Vec<_> = people
             .iter()
             .take(12)
@@ -2614,13 +2648,8 @@ impl Plan {
             notes.extend(design.planned_words());
         }
         let said = ask.sentence(&design);
-        let who = match noticing {
-            _ if people.is_empty() => "Nobody in this design uses anything yet.".to_owned(),
-            0 => "Nobody notices.".into(),
-            _ if everybody => "Everybody notices.".into(),
-            1 => "One person notices.".into(),
-            n => format!("{n} people notice."),
-        };
+        let who = ask.notice_words(&design);
+        let keepers = self.keepers(ask, window, cx);
         let art = match things[broken].is {
             Is::Service | Is::Host => symbol_in(things[broken].slug, things[broken].group, 17., bad, bad),
             _ => self.picture(broken, 15., window, cx),
@@ -2632,7 +2661,16 @@ impl Plan {
             names.join(" and ")
         };
         let help = advice(&design, ask);
-        let show_back = !back.is_empty();
+        let order = (!back.is_empty()).then(|| {
+            let open = self.is_open("back");
+            self.section("back", "Bring back in this order", cx).gap_0p5().when(open, |el| {
+                el.children(back)
+                    .children(self.rest("back", more, cx))
+                    .children(about.into_iter().map(|words| div().pt_1().child(Self::quiet(words, cx))))
+            })
+        });
+        // First for whoever asked for it.
+        let (before, after) = if self.order_first { (order, None) } else { (None, order) };
         div()
             .flex()
             .flex_col()
@@ -2696,6 +2734,7 @@ impl Plan {
                     )
                     .child(Self::quiet("Press anything to ask about it instead. Hold Shift to add it.", cx)),
             )
+            .children(before)
             .child(
                 self.section("when", "When", cx)
                     .gap_0p5()
@@ -2710,18 +2749,12 @@ impl Plan {
                 let open = self.is_open("notices");
                 el.child(self.section("notices", "Who notices", cx).when(open, |el| el.children(rows)))
             })
+            .children(keepers)
             .children(help.map(|text| {
                 self.section("help", "What would help", cx)
                     .child(div().text_sm().line_height(px(20.)).child(text))
             }))
-            .when(show_back, |el| {
-                let open = self.is_open("back");
-                el.child(self.section("back", "Bring back in this order", cx).gap_0p5().when(open, |el| {
-                    el.children(back)
-                        .children(self.rest("back", more, cx))
-                        .children(about.into_iter().map(|words| div().pt_1().child(Self::quiet(words, cx))))
-                }))
-            })
+            .children(after)
             .into_any_element()
     }
 }

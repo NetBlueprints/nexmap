@@ -5,7 +5,7 @@
 use nexmap_running::plan::Is;
 
 use super::{
-    lay::Lay,
+    lay::{Lay, NEEDS},
     marks::{BIG, BODY, Block, CODE, DIM, NAME, QUIET, SMALL, Shape, Tone, What, broken, pt, rect},
     read::{Gear, megabits},
 };
@@ -1055,6 +1055,13 @@ impl Lay<'_> {
                     let at = rect(6., y - 10., w - 12., 15.);
                     b.spot(at, What::Thing(own), self.say(own));
                     y += 15.5;
+                    // On the least of pages it is left out, and the page says so.
+                    let needs = self.needs(own);
+                    if !needs.is_empty() && !self.tight {
+                        let most = if self.short { 1 } else { 2 };
+                        let words = format!("{NEEDS}{needs}");
+                        y += b.lines((25., y - 2.), &words, room - 17., most, QUIET, Some(own)) + 1.;
+                    }
                 }
             }
         }

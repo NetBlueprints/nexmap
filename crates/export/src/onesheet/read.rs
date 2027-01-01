@@ -1029,8 +1029,14 @@ impl Facts {
                 }
             }
         }
-        let mut starts: Vec<usize> =
-            (0..count).filter(|i| self.gear[*i].wires.len() > usize::from(!edge[*i])).collect();
+        // Two that have only each other are joined all the same.
+        let is_pair = |i: usize| match self.gear[i].wires.as_slice() {
+            [one] => self.gear[self.wires[*one].far(i).0].wires.len() == 1,
+            _ => false,
+        };
+        let mut starts: Vec<usize> = (0..count)
+            .filter(|i| self.gear[*i].wires.len() > usize::from(!edge[*i]) || is_pair(*i))
+            .collect();
         starts.sort_by_key(|i| {
             let own = &self.gear[*i];
             let first = if edge[*i] { rank(own) } else { 2 };

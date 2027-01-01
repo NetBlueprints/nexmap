@@ -761,6 +761,25 @@ impl<'a> Lay<'a> {
         }
     }
 
+    /// The pages on which services stand without what they need, for lack of room. Where there are
+    /// several pages, one of the others may have it.
+    fn without_needs(&self, pages: &[(Block, f64)]) -> HashSet<usize> {
+        let things = 0..self.f.design.things.len();
+        let mut open: HashSet<usize> = things.filter(|t| !self.needs(*t).is_empty()).collect();
+        for mark in pages.iter().flat_map(|p| &p.0.marks) {
+            if let (Some(owner), Shape::Text { text, .. }) = (mark.owner, &mark.shape)
+                && text.starts_with(NEEDS.trim_end())
+            {
+                open.remove(&owner);
+            }
+        }
+        // What is only counted is nowhere by its name.
+        let is_on = |page: &Block| page.marks.iter().any(|m| m.owner.is_some_and(|o| open.contains(&o)));
+        let on = pages.iter().enumerate().filter(|(_, p)| is_on(&p.0)).map(|(n, _)| n);
+        let on: HashSet<usize> = on.collect();
+        if on.is_empty() && !open.is_empty() { HashSet::from([0]) } else { on }
+    }
+
     /// How to read it: only what is on it.
     fn legend(&self, w: f64) -> Block {
         let f = self.f;
@@ -2598,6 +2617,12 @@ impl Lay<'_> {
     }
 }
 
+/// How the line begins that says what a service needs.
+pub(super) const NEEDS: &str = "\u{2192} needs ";
+
+/// Said at the foot of a page that has no room for that.
+const LEFT_OUT: &str = "What services need is left out where there is no room for it.";
+
 /// How a line begins that was written in the export window. There it says so, and among the notes of
 /// a device it would not be known for what it is without.
 pub const IF_WRONG: &str = "If something goes wrong:";
@@ -2708,6 +2733,7 @@ pub fn lay(f: &Facts, paper: (f64, f64), o: &SheetOptions, tolls: &Tolls, logo: 
         }
     }
     let count = pages.len();
+    let without = lay.without_needs(&pages);
     let who: Vec<String> =
         [super::day(&o.date), names::short(&o.author, 80)].into_iter().filter(|t| !t.is_empty()).collect();
     let made = pages
@@ -2717,9 +2743,17 @@ pub fn lay(f: &Facts, paper: (f64, f64), o: &SheetOptions, tolls: &Tolls, logo: 
             let (w, h) = (page.w, page.h);
             let used = page.marks.iter().map(|m| m.shape.bottom()).fold(0., f64::max);
             let y = h - MARGIN + 8.;
-            page.text(MARGIN, y, &format!("NexMap \u{b7} {}", who.join(" \u{b7} ")), w * 0.6, SMALL, None);
+            let who = format!("NexMap \u{b7} {}", who.join(" \u{b7} "));
+            let taken = page.text(MARGIN, y, &who, w * 0.6, SMALL, None);
             if count > 1 {
                 page.text_end(w - MARGIN, y, &format!("Page {} of {count}", n + 1), 120., SMALL, None);
+            }
+            if without.contains(&n) {
+                let end = w - MARGIN - if count > 1 { 80. } else { 0. };
+                let wide = SMALL.width(LEFT_OUT);
+                let is_beside = MARGIN + taken + 16. + wide <= end;
+                let (end, y) = if is_beside { (end, y) } else { (w - MARGIN, y + 9.) };
+                page.text_end(end, y, LEFT_OUT, wide + 2., SMALL, None);
             }
             super::PageOf { marks: page.marks, spots: page.spots, scale, used: used * scale }
         })

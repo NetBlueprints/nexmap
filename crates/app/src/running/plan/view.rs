@@ -37,6 +37,7 @@ use crate::{
     audio::{self, Sound},
     editor::{Event, Outcome, Session, sprites::Sprites},
     motion::Mark,
+    notes,
     ui::Tone,
 };
 
@@ -140,6 +141,8 @@ pub struct Plan {
     pub(super) shut: HashSet<&'static str>,
     /// Lists of which all is shown, and not the first few.
     pub(super) whole: HashSet<&'static str>,
+    /// The order to start things again was asked for, so it comes first in the answer.
+    pub(super) order_first: bool,
     pub(super) library_open: Option<bool>,
     pub(super) panel_open: Option<bool>,
     pub(super) weights: Rc<Weights>,
@@ -275,6 +278,7 @@ impl Plan {
             open: HashSet::new(),
             shut: HashSet::new(),
             whole: HashSet::new(),
+            order_first: false,
             library_open: None,
             panel_open: None,
             weights: Rc::default(),
@@ -523,13 +527,34 @@ impl Plan {
         (self.adding, self.picking, self.waits) = (None, None, false);
         self.ask = Ask::new(&self.design, &keys);
         self.whole.clear();
+        self.order_first = false;
         if self.ask.is_some() {
+            notes::asked(cx);
+            self.said = None;
             self.panel_scroll.set_offset(Point::default());
             self.picked = keys;
             self.settle();
             audio::play(Sound::Fail, cx);
         }
         cx.notify();
+    }
+
+    /// What to start first after a power cut: all of the order, before the rest of the answer.
+    pub(super) fn ask_order(&mut self, cx: &mut Context<Self>) {
+        notes::asked(cx);
+        let ask = Ask::new(&self.design, &[Key::Mains]);
+        if ask.is_none_or(|ask| ask.back(&self.design).is_empty()) {
+            return self.say(
+                "Nothing here stops in a power cut, so nothing has to be started.",
+                Tone::Info,
+                cx,
+            );
+        }
+        self.ask_keys(vec![Key::Mains], cx);
+        self.order_first = true;
+        self.whole.insert("back");
+        self.shut.remove("back");
+        self.panel_open = Some(true);
     }
 
     /// Asks about what is chosen, or about what carries the most.
@@ -894,8 +919,8 @@ impl Plan {
         self.say_done(said, cx);
     }
 
-    /// Shows what was just taken in from elsewhere.
-    pub fn show_added(&mut self, made: &[Id], cx: &mut Context<Self>) {
+    /// Shows what was just taken in from elsewhere. An import has `told` of it already.
+    pub fn show_added(&mut self, made: &[Id], told: bool, cx: &mut Context<Self>) {
         self.refresh(cx);
         self.show_made(Some(made.to_vec()), "Added", cx);
         // The names that are still open are in the panel of the whole design.
@@ -906,6 +931,9 @@ impl Plan {
             self.panel_open = Some(true);
             let names = if open == 1 { "1 name is".to_owned() } else { format!("{open} names are") };
             self.say_done(format!("Added {} services. {names} still open.", made.len()), cx);
+        }
+        if told {
+            self.said = None;
         }
     }
 

@@ -158,9 +158,9 @@ impl RunningView {
     }
 
     /// Shows what was just taken in from elsewhere.
-    pub fn show_added(&mut self, made: &[Id], cx: &mut Context<Self>) {
+    pub fn show_added(&mut self, made: &[Id], told: bool, cx: &mut Context<Self>) {
         self.face = Face::Plan;
-        self.plan.update(cx, |plan, cx| plan.show_added(made, cx));
+        self.plan.update(cx, |plan, cx| plan.show_added(made, told, cx));
     }
 
     pub fn set_save_note(&mut self, note: Option<(Tone, SharedString)>, cx: &mut Context<Self>) {
@@ -199,6 +199,7 @@ impl Render for RunningView {
         let el = Self::in_plan::<super::Turn>(el, cx);
         // The sheet answers these itself, and so nothing of them comes up here.
         let el = Self::in_plan::<super::WhatStops>(el, cx);
+        let el = Self::in_plan::<super::StartOrder>(el, cx);
         Self::in_plan::<super::Find>(el, cx).child(view)
     }
 }

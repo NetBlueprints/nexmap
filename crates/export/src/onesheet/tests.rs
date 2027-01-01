@@ -813,6 +813,19 @@ fn a_server_on_the_line_itself_is_joined_to_something() {
     );
 }
 
+/// The sheet said of both that no cable of theirs is written down, and beside it where it goes.
+#[test]
+fn two_that_have_only_each_other_are_joined() {
+    use nexmap_model::DeviceType::{IpPhone, Server, Switch};
+    let kinds = [(IpPhone, "phone"), (Switch, "switch"), (Server, "alone")];
+    let made = laid(&joined(&kinds, &[("phone", "switch")]), Paper::A4);
+    let names = |all: &[usize]| all.iter().map(|g| made.facts.gear[*g].name.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        (names(&made.facts.bands), names(&made.facts.loose)),
+        (vec!["switch".into()], vec!["alone".into()])
+    );
+}
+
 /// The panel of the plan shows it by and by. On paper and on the page to send it is whole.
 #[test]
 fn the_order_to_bring_things_back_is_whole_where_it_is_given_away() {
@@ -987,4 +1000,59 @@ fn a_note_for_a_bad_day_is_printed_to_the_last_letter() {
     }
     assert!(on_more > 5, "{on_more}");
     assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults[..faults.len().min(40)].join("\n"));
+}
+
+/// A server beside the switch with two services, and one of them needs the other.
+fn a_small_server(services: usize) -> Document {
+    use nexmap_model::DeviceType::{Server, Switch};
+    let mut document = joined(&[(Switch, "Core"), (Server, "SRV-02")], &[("Core", "SRV-02")]);
+    let mut before: Option<nexmap_model::Id> = None;
+    for n in 1..=services {
+        let mut own = nexmap_model::Service::new(format!("Part {n}"));
+        own.runs_on = vec![nexmap_model::Target::device("SRV-02".into())];
+        if let Some(before) = before.replace(own.id.clone()) {
+            own.needs = vec![nexmap_model::Need::new([nexmap_model::Target::service(before)])];
+        }
+        document.services.insert(own);
+    }
+    document
+}
+
+/// A small card says what its services need, and where it has no room for that, the page says so.
+#[test]
+fn a_small_card_says_what_its_services_need_or_that_it_is_left_out() {
+    for count in [2, 4, 9] {
+        for paper in [Paper::A4, Paper::A3] {
+            let words = written_on(&laid(&a_small_server(count), paper)).join(" ");
+            assert!(words.contains("\u{2192} needs Part 1"), "{count} on {paper:?}: {words}");
+            assert!(!words.contains("left out"), "{count} on {paper:?}: {words}");
+        }
+    }
+    // A switch with more on it than a small card lists.
+    let mut document = a_small_server(5);
+    document.devices.update("SRV-02", |d| d.device_type = nexmap_model::DeviceType::Switch);
+    let words = written_on(&laid(&document, Paper::A4)).join(" ");
+    assert!(words.contains("5 services") && words.contains("need is left out"), "{words}");
+}
+
+#[test]
+fn no_page_leaves_out_what_a_service_needs_without_a_word() {
+    let mut seen = [0, 0];
+    for (name, make) in nexmap_running::sizes::ALL {
+        let document = make();
+        if document.devices.len() > 400 {
+            continue;
+        }
+        for paper in [Paper::A3, Paper::A4] {
+            let made = laid(&document, paper);
+            let lay = super::lay::Lay::new(&made.facts);
+            let needy = (0..made.facts.design.things.len()).filter(|t| !lay.needs(*t).is_empty()).count();
+            let all: Vec<String> = made.sheet.pages.iter().flat_map(texts_of).collect();
+            let told = all.iter().filter(|t| t.starts_with("\u{2192} needs")).count();
+            let is_said = all.iter().any(|t| t.contains("need is left out"));
+            seen[usize::from(is_said)] += 1;
+            assert!(is_said || told >= needy, "{name} on {paper:?}: {told} of {needy}");
+        }
+    }
+    println!("with all of it {}, and with less {}", seen[0], seen[1]);
 }

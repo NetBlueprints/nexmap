@@ -596,7 +596,7 @@ impl Render for Panel {
 /// What a panel shows when it is empty: a drawing, what is missing, what to do.
 fn nothing(
     scene: nexmap_art::Scene,
-    title: &'static str,
+    title: impl Into<SharedString>,
     hint: impl Into<SharedString>,
     action: Option<AnyElement>,
     cx: &App,
@@ -624,7 +624,7 @@ fn nothing(
                         .items_start()
                         .gap_1()
                         .max_w(px(320.))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(title.into()))
                         .child(div().text_sm().text_color(cx.theme().muted_foreground).child(hint.into()))
                         .children(action.map(|a| div().pt_2().child(a))),
                 ),

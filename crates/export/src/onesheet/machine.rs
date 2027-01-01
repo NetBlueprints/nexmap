@@ -8,7 +8,7 @@ use nexmap_running::plan::{Is, Key, kind_name, need_list, need_words};
 use nexmap_services::{Group, find};
 
 use super::{
-    lay::Lay,
+    lay::{Lay, NEEDS},
     marks::{BIG, BODY, Block, CODE, DIM, NAME, QUIET, SMALL, Shape, Style, Tone, What, broken, pt, rect},
 };
 use crate::names;
@@ -398,7 +398,7 @@ impl Lay<'_> {
         let told = usize::from(!detail.is_empty());
         if fits(&detail, mono) {
             0
-        } else if !needs.is_empty() && !self.short && fits(&format!("\u{2192} needs {needs}"), false) {
+        } else if !needs.is_empty() && !self.short && fits(&format!("{NEEDS}{needs}"), false) {
             told
         } else {
             told + usize::from(!needs.is_empty() && !self.short)
@@ -477,7 +477,7 @@ impl Lay<'_> {
             }
             let needs = self.needs(thing);
             if !needs.is_empty() && !(self.short && y > 30. + if long { 13.5 } else { 0. }) {
-                b.text(27., y, &format!("\u{2192} needs {needs}"), w - 27., QUIET, me);
+                b.text(27., y, &format!("{NEEDS}{needs}"), w - 27., QUIET, me);
             }
         }
         b.spot(rect(0., 0., w, h), What::Thing(thing), self.say(thing));

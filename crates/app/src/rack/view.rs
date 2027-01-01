@@ -1651,6 +1651,9 @@ impl RackDesigner {
     pub fn fail_feed(&mut self, feed: Option<Feed>, cx: &mut Context<Self>) {
         let next = feed.filter(|f| self.failure.is_none_or(|(now, _)| now != *f));
         audio::play(if next.is_some() { Sound::Fail } else { Sound::Recover }, cx);
+        if next.is_some() {
+            crate::notes::asked(cx);
+        }
         self.failure = next.map(|f| (f, cx.background_executor().now()));
         cx.notify();
     }

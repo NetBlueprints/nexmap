@@ -132,7 +132,7 @@ impl Table {
         let (columns, rows) = match kind {
             Schedule::Cables => (
                 vec![
-                    words("Label", 1.),
+                    words("Label", 1.5),
                     words("Kind", 1.6),
                     code("From", 2.),
                     code("Units", 0.7),
@@ -236,7 +236,7 @@ impl Table {
                     code("Units", 0.8),
                     code("Power", 0.8),
                     code("Weight", 0.8),
-                    code("Cables out", 0.8),
+                    code("To other rooms", 1.),
                     self::words("Note", 2.2),
                 ];
                 (columns, rows.collect())
@@ -349,6 +349,17 @@ impl Table {
         matches!(self.kind, Schedule::Cables | Schedule::Between)
     }
 
+    /// Whether all its columns are wide enough to be read in so much room. Where they are not, the
+    /// ones that matter least are left out.
+    fn fits(&self, room: f32) -> bool {
+        let least = match self.kind {
+            Schedule::Cables => 64.,
+            Schedule::Materials => 78.,
+            _ => 0.,
+        };
+        room >= least * self.columns.iter().map(|c| c.share).sum::<f32>()
+    }
+
     fn nothing(&self) -> &'static str {
         if !self.families.is_empty() {
             return "No cable of this kind here. Pick another kind, or all of them.";
@@ -436,7 +447,12 @@ impl RackDesigner {
         }
     }
 
-    pub(super) fn render_schedule(&mut self, wide: bool, short: bool, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn render_schedule(
+        &mut self,
+        (wide, room): (bool, f32),
+        short: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let schedule = self.schedule?;
         let theme = cx.theme();
         let (border, muted, page) = (theme.border, theme.muted_foreground, theme.background);
@@ -448,7 +464,7 @@ impl RackDesigner {
             Some(table) if table.rows.is_empty() && !self.has_new_line() => {
                 div().p_4().text_sm().text_color(muted).child(table.nothing()).into_any_element()
             }
-            Some(table) => self.table(table.clone(), wide, cx).into_any_element(),
+            Some(table) => self.table(table.clone(), wide && table.fits(room), cx).into_any_element(),
         };
         let grouped = self.has_areas();
         let reach: &[(u8, &str)] = match (grouped, wide) {
@@ -780,4 +796,25 @@ pub(super) fn cell(share: f32) -> Div {
     style.flex_shrink = Some(1.);
     style.flex_basis = Some(relative(0.).into());
     cell
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Document, LengthUnit, Schedule, Scope, Table, There};
+
+    /// Between two panels the amounts to order can be read, and what matters less gives way.
+    #[test]
+    fn a_list_leaves_out_what_it_has_no_room_to_say() {
+        let document = Document::new("Nothing");
+        let table =
+            |kind, scope| Table::new(&document, kind, scope, LengthUnit::Metres, None, &There::default());
+        let all = table(Schedule::Materials, Scope::All);
+        assert!(all.columns.iter().any(|c| c.name == "To order"));
+        // At 1280 with both panels, and at 1920.
+        assert!(!all.fits(1280. - 548.) && all.fits(1920. - 548.));
+        let one = table(Schedule::Materials, Scope::Rack("r"));
+        assert!(one.fits(1280. - 548.), "one rack has no such columns");
+        let cables = table(Schedule::Cables, Scope::All);
+        assert!(!cables.fits(1280. - 548.) && cables.fits(1920. - 548.));
+    }
 }

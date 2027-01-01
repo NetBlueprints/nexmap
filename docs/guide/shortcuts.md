@@ -267,6 +267,7 @@ These work where you say what runs on the machines.
 | Type in what there is | - | - |
 | Paste a Compose file | - | - |
 | What stops if…? | <kbd>W</kbd> | <kbd>W</kbd> |
+| What to start first after a power cut | - | - |
 | What helps most? | - | - |
 | Say that one thing needs another | <kbd>J</kbd> | <kbd>J</kbd> |
 | By machine or by need | <kbd>N</kbd> | <kbd>N</kbd> |

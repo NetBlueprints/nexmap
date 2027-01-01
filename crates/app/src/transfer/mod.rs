@@ -156,6 +156,7 @@ pub struct Transfer {
     /// Files to import once the one being looked at is done with.
     queue: VecDeque<Input>,
     _edits: Option<Subscription>,
+    _asked: Option<Subscription>,
 }
 
 impl EventEmitter<TransferEvent> for Transfer {}
@@ -173,6 +174,7 @@ impl Transfer {
             whole: false,
             queue: VecDeque::new(),
             _edits: None,
+            _asked: None,
         }
     }
 
@@ -196,6 +198,11 @@ impl Transfer {
                 cx.notify();
             }
         }));
+        // What was done is no news to somebody who asks the next thing, and would lie on the answer.
+        self._asked = Some(cx.observe_global::<notes::Asked>(|this, cx| {
+            this.cards.retain(|(_, card)| !matches!(card, Card::Said { .. } | Card::Saved { .. }));
+            cx.notify();
+        }));
         self.place = Some(Place { session, project });
         cx.notify();
     }
@@ -214,7 +221,7 @@ impl Transfer {
         self.before = None;
         self.queue.clear();
         self.cards.retain(|(_, card)| !matches!(card, Card::Said { undo: Some(_), .. }));
-        (self.place, self._edits) = (None, None);
+        (self.place, self._edits, self._asked) = (None, None, None);
         cx.notify();
     }
 

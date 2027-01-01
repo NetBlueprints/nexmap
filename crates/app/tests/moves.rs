@@ -218,6 +218,53 @@ fn the_link_on_the_diagram_goes_along(cx: &mut TestAppContext) {
     assert_eq!(linked(&document(&session, cx)), ["2", "1", "3"]);
 }
 
+/// A real switch has two rows of ports, and the cable of an upper port hangs across the lower one. What
+/// is dragged from there is the cable in the lower port, and its line on the diagram goes along.
+#[gpui_kit::test]
+fn a_cable_is_dragged_from_a_port_that_another_hangs_across(cx: &mut TestAppContext) {
+    let (session, view, cx) = open(cx);
+    session.update(cx, |session, cx| {
+        session.edit("Two rows", cx, |doc| {
+            let layer = doc.layers.at(0).unwrap().id.clone();
+            let mut real = nexmap_rack::catalogue::gear("sw-48").unwrap().device("sw", layer.clone());
+            for (i, own) in real.interfaces.iter_mut().enumerate() {
+                own.id = port("sw", i + 1).iface_id;
+            }
+            (real.id, real.rack_id, real.ru) = ("sw".into(), Some("r1".into()), Some(9));
+            doc.devices.insert(real);
+            for (i, id) in ["till", "phone", "camera"].into_iter().enumerate() {
+                doc.links.insert(nexmap_model::Link {
+                    id: id.into(),
+                    source_iface_id: Some(port("pp", i + 1).iface_id),
+                    target_iface_id: Some(port("sw", i + 1).iface_id),
+                    ..nexmap_model::Link::new("pp".into(), "sw".into(), layer.clone())
+                });
+            }
+        });
+    });
+    settle(cx);
+    let linked = |document: &Document| {
+        ["till", "phone", "camera"].map(|id| {
+            let end = document.links.get(id).unwrap().target_iface_id.clone().unwrap();
+            end.as_str().trim_start_matches("sw-").to_owned()
+        })
+    };
+    let (upper, lower) = (at_port(&view, 1, cx), at_port(&view, 2, cx));
+    assert!(upper.y < lower.y && (upper.x - lower.x).abs() < px(2.), "two rows: {upper:?} {lower:?}");
+
+    drag(&view, 2, 3, cx);
+    press(cx, "rack-swap");
+    let (was, swapped) = (["1", "2", "3"].map(String::from), ["1", "3", "2"].map(String::from));
+    let now = document(&session, cx);
+    assert_eq!((ends(&now), linked(&now)), (swapped.clone(), swapped));
+    if asking(&view, cx) {
+        keys(cx, "escape");
+    }
+    keys(cx, "secondary-z");
+    let now = document(&session, cx);
+    assert_eq!((ends(&now), linked(&now)), (was.clone(), was), "one step back for all of it");
+}
+
 #[gpui_kit::test]
 fn the_other_cable_goes_to_a_free_port_with_those_of_its_vlan_on_top(cx: &mut TestAppContext) {
     let (session, view, cx) = open(cx);

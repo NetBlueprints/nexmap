@@ -30,7 +30,7 @@ Open **Health** below the drawing. **Topology soundness** is a number from 0 to 
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/health-dark.webp"><img src="images/health-light.webp" alt="The Health panel: the soundness score, what lowers it, and a question about two devices"></picture>
 
-The score starts at 100. A device that cuts off all others when it fails takes 25, and one that cuts off half of them takes half that. A port channel that disagrees takes 5, and separate pieces take 10.
+The score starts at 100. A device that cuts off all others when it fails takes 25, and one that cuts off half of them takes half that. A service that stops with it counts like a device. A port channel that disagrees takes 5, and separate pieces take 10.
 
 So your only firewall costs far more than a switch with two desks on it.
 
@@ -38,7 +38,9 @@ A **single point of failure** is a device whose loss cuts others off from every 
 
 What stands at a provider does not count as cut off here either, as in the stress test.
 
-Health looks at the diagram only. If your racks join two devices that the diagram does not, also over a patch panel, it says *as drawn on the diagram* beside the number, because in truth more or fewer devices may be cut off. **What stops if…?** in [Lifelines](what-stops.md) looks at both.
+The findings below the score go by the diagram. If your racks join two devices that the diagram does not, also over a patch panel, they say *as drawn on the diagram*.
+
+The score and the number of single points also go by what [Lifelines](what-stops.md) knows: services, power, and cables that are only in the racks. Then Health adds a sentence, such as *Lifelines knows more than the links on the diagram: SRV-01 takes 15 services with it*. So 100 means that no device takes several others with it, as far as your design says. The first page of the [documentation](export.md) goes by the same.
 
 What is only planned counts here as if it were there, and in Lifelines not until it is in use. If a part of your design is planned, Health and the documentation say so beside the numbers: *31 planned devices count here as well. Lifelines leaves them out until they are in use.*
 

@@ -35,12 +35,13 @@ impl RackDesigner {
     pub(in crate::rack) fn show_room(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let at = self.local(self.pointer);
         let from = match (&self.gesture, &self.cable_from) {
-            (Gesture::Cable { from, .. }, _) | (_, Some(from)) => Some(from.clone()),
+            (Gesture::Cable { from, moving, .. }, _) => Some((from.clone(), moving.clone())),
+            (_, Some(from)) => Some((from.clone(), self.moving.clone())),
             _ => None,
         };
-        let wire = from.map(|from| {
+        let wire = from.map(|(from, moving)| {
             let ok = match &self.hover {
-                Some(Hit::Port(port)) => self.may_connect(&from, port).is_ok(),
+                Some(Hit::Port(port)) => self.may_end(&from, moving.as_ref(), port),
                 _ => true,
             };
             (from, (at.x as f32, at.y as f32), ok)

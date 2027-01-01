@@ -140,7 +140,7 @@ pub fn inventory(document: &Document, scope: &Scope) -> Export {
             own(&d.role),
             own(&d.location),
             own(&d.management_ip),
-            d.status.as_ref().map_or("active", |s| s.as_str()),
+            d.status.as_ref().map_or("", |s| s.as_str()),
             own(&d.serial),
             own(&d.asset_tag),
             own(&d.owner),
@@ -528,7 +528,7 @@ mod tests {
         d.devices.update("fw-01", |x| x.management_ip = Some("10.20.99.2/24".into()));
         let all = text(inventory(&d, &Scope::Whole));
         assert_eq!(all.lines().count(), 1 + d.devices.len());
-        assert!(all.contains("fw-01,Firewall,Juniper,SRX345,firewall,Harbour Street,10.20.99.2/24,active"));
+        assert!(all.contains("fw-01,Firewall,Juniper,SRX345,firewall,Harbour Street,10.20.99.2/24,,"));
         d.devices.update("core-01", |x| x.look = Some("chassis".into()));
         let looks = text(inventory(&d, &Scope::Whole));
         assert!(looks.lines().any(|l| l.starts_with("core-01,") && l.ends_with(",Chassis,HQ")), "{looks}");

@@ -24,10 +24,17 @@ Move cables without surprises, order what is missing, and bring in the list of s
   later.
 - **Say what comes first after a power cut.** The priorities of your table say it for each service, or you choose it. What
   something needs still comes before it, and where the two do not agree, NexMap tells you.
-- **Nothing is started again before what it needs**, also where services need each other, and whatever you wish to come
-  first. What both of them need comes before either.
+- **Nothing is started again before what it needs**, also where services need each other, where they lead back to each
+  other through one that never stopped, and whatever you wish to come first. What both of them need comes before either.
 - **A priority that does not fit the others is asked about**, such as "1" among High, Medium and Low. Whatever else of a table
   cannot be read is named, in each column, and "Everything in it was read" stands only where it is so.
+- **What to start first after a power cut is one press away**, from Lifelines and the command palette: the whole order, before
+  the rest of the answer.
+- **"Not said who uses this"** stands where nobody has written down who uses a service. Until now it said that nobody
+  notices, with a green dot beside everybody who only looks after something. Who looks after what stops is now named as that.
+  The client document says "Not said" there too, also in a design without any people, and not 0.
+- **The small cards of the sheet say what their services need**, and a page without room for it says at its foot that it is
+  left out.
 - **Machines that are not in your design come along**, unless you untick them. A list of virtual machines from your
   hypervisor works too.
 - **The same table again doubles nothing.** Where it says something else than your design, you see both and decide.
@@ -64,6 +71,11 @@ Move cables without surprises, order what is missing, and bring in the list of s
   **Settle all** puts their ports right.
 - **The note of a port, such as "Till 1", goes with its cable**, and is in the list of cables, the install packet, on labels
   and in Find. A cable has a note of its own too.
+- **In a port you get that port and the cable in it**, also where the cable of the port above hangs across: for what it says,
+  a click, the menu and a drag, in 3D too. Until now a drag from a lower port could do nothing at all. A right-click there
+  has the menu of the cable, and the way to its gear.
+- **The ends of a chosen cable are easier to take**, and a drag on the middle of a cable says where to take it.
+- **Labels and the amounts to order are no longer cut off** in the lists between the two panels. What matters less gives way.
 - **F2 renames the chosen device**, and labels the chosen cable.
 - **Racks and cabinets are in the list of materials and the install packet**, and the list says that their rails and screws
   are not counted.
@@ -76,8 +88,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
   list of materials says which are estimated. Labels leave out a colour that nobody chose, and a cabinet on the wall has
   "height not set" until you type it.
 - **Change all on a floor takes what is in a chosen cabinet along**, for the status and the owner, and says for how many.
-- **A device without a status says so**: **Not set**, where it said "Active" before. It counts as in use everywhere, also in
-  the list of materials.
+- **A device without a status says so**: **Not set**, where it said "Active" before. In the documentation, the CSV
+  file and the web page its status is empty. It counts as in use everywhere, also in the list of materials.
 - **Type your stock, spares and notes** right in the list, and add lines for what the design cannot know, such as cage nuts.
 - **It says how many cables have no length yet**, and **Estimate lengths** is right there.
 - **Cable in the wall** is one line for each kind, with the length of all runs together.
@@ -94,6 +106,21 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Choose several cables** in the list or in the racks with Ctrl or Shift, to change or delete them together.
 - **Prices, stock and buying notes stay with you.** The handoff package leaves them out unless you switch them on, and a
   copied change log leaves out prices.
+
+### Documentation and Health
+
+- **The first page of the documentation goes by what Lifelines knows too**: services, power, and cables that are only in the
+  racks. It names the device that stops the most services. Until now it looked at the links on the diagram alone, and could
+  say "No single points of failure found" above a page where a server stops 15 services.
+- **The score in Health counts the same**, so there is no 100 beside a device that others stop with. A diagram without links
+  has no score, and Health says what Lifelines knows instead.
+- **So the score can be lower than in 0.8.0, though your design is the same.** A device that takes services, power or racks
+  with it counts now, and was not seen before. Health names it. The score of a rack can fall as well, by up to 8 points,
+  for each switch without PoE that has to power phones, access points or cameras.
+- **Where nothing is joined yet, it says that what fails together is not known.**
+- **A switch with one thing on it and nothing else** is no longer among those without a cable on the sheet.
+- **The table of rooms has the cables to other rooms and the cables to devices outside the racks apart.** A cabinet with eight
+  phones on it had "Cables out 0".
 
 ### Whereabouts
 
@@ -127,6 +154,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Cables that get another length are named** after the ports of a switch were put in order, also those whose length you
   typed.
 - **A second paste while the first is still open** says what to do. It did nothing and said nothing.
+- **An import is said once.** After a table of services two notes said the same, on top of the drawing. And what was just
+  imported or saved makes room as soon as you ask what stops, in Lifelines, on the diagram and in the racks.
 - **Choose the sheet** of a workbook, or a second table further down on it. A cell that spans several rows counts for each.
 
 ### And more

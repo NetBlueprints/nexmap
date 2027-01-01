@@ -670,7 +670,9 @@ impl ImportWindow {
                         if done {
                             let mut words = summary(&came.0, came.1, true);
                             let open = this.session.read(cx).document().open_names().len();
-                            if open > 0 && matches!(preview.source, Source::Table(_)) {
+                            if open > 0
+                                && (!services.is_empty() || matches!(preview.source, Source::Table(_)))
+                            {
                                 let names = super::save::count(open, "name is", "names are");
                                 words += &format!(" {names} still open. Lifelines lists them.");
                             }

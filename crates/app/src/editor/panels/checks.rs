@@ -39,7 +39,7 @@ pub struct State {
 const ROW: f32 = 34.;
 
 /// How the score is made, in the words of docs/guide/health-and-tests.md.
-pub(crate) const SCORE_EXPLAINED: &str = "The score starts at 100. A device that cuts off all others when it fails takes 25, and one that cuts off half of them takes half that. A port channel that disagrees takes 5, and separate pieces take 10.";
+pub(crate) const SCORE_EXPLAINED: &str = "The score starts at 100. A device that cuts off all others when it fails takes 25, and one that cuts off half of them takes half that. A service that stops with it counts like a device. A port channel that disagrees takes 5, and separate pieces take 10.";
 
 impl Panel {
     /// Goes to some things: a row in a table, or on the drawing.
@@ -408,6 +408,17 @@ impl Panel {
         if document.links.is_empty() {
             // Without links there can still be racks with power to think of.
             let ask = (!document.racks.is_empty()).then(|| self.ask_button(cx).into_any_element());
+            // What Lifelines knows of services, power and cables is no less true without a link.
+            let alone = health.single_points.len();
+            if alone > 0 {
+                let words = health.granted.join(" ");
+                let title = if alone == 1 {
+                    "1 single point of failure, and no links to score".to_owned()
+                } else {
+                    format!("{alone} single points of failure, and no links to score")
+                };
+                return nothing(Scene::NoLinks, title, words, ask, cx);
+            }
             return nothing(
                 Scene::NoLinks,
                 "Nothing to measure yet",

@@ -63,13 +63,13 @@ fn details(
         e(display_name(device))
     );
     let make = [&device.vendor, &device.model].map(|t| t.as_deref().unwrap_or_default()).join(" ");
-    let status = device.status.as_ref().map_or("active", |s| s.as_str());
+    let status = device.status.as_ref().map(|s| s.as_str());
     for (name, value, mono) in [
         ("Address", device.management_ip.as_deref().filter(|_| tells.addresses), true),
         ("Model", Some(make.as_str()), false),
         ("Role", device.role.as_deref(), false),
         ("Location", tells.names.then(|| tells.located.say(device)), false),
-        ("Status", Some(status), false),
+        ("Status", status, false),
     ] {
         if let Some(value) = filled(value) {
             let class = if mono { " class=\"mono\"" } else { "" };

@@ -78,6 +78,7 @@ NexMap says the last three only when you have typed how high the bracket hangs. 
 - Cables that take [something in between](rack-cabling.md#something-in-between), such as a module that is not there. A button puts it in, for one or for all of a kind.
 - Cables you connected as they are, and cables that are longer than [their kind reaches](rack-cabling.md#how-far-a-cable-reaches). These three are notes, and do not lower the score.
 - Ends that disagree on speed or VLAN.
+- Phones, access points and cameras on a port without PoE, and what needs a VLAN on a port that names none. Where nothing says whether a switch gives PoE, that is a note and does not lower the score.
 - Cables on gear that is in no rack, and cables between racks without a length.
 - Cables [between rooms](rack-areas.md#cables-between-rooms) whose length is not known.
 - Runs that go nowhere. Often a panel port is not wired through to its rear.

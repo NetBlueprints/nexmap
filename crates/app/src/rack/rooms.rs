@@ -1204,7 +1204,15 @@ impl RackDesigner {
     /// The menu of what is under a place in the window.
     fn open_menu_at(&mut self, at: gpui_kit::Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let hit = self.under_window(at, cx);
-        let entries = match hit {
+        // In a port that is in use the cable is meant, as it is for a click. The gear is not far.
+        let gear = match &hit {
+            Some(Hit::Port(port)) => {
+                self.floor.device(&port.device_id).map(|d| (d.id.clone(), d.name.clone()))
+            }
+            _ => None,
+        };
+        let hit = self.cable_meant(hit.as_ref()).map(Hit::Cable).or(hit);
+        let mut entries = match hit {
             Some(Hit::Plate(index) | Hit::Cabinet(index)) => {
                 if !self.is_picked(index) {
                     self.pick_rack(index, false, false, cx);
@@ -1234,6 +1242,14 @@ impl RackDesigner {
                 None => self.ground_entries(),
             },
         };
+        if let Some((id, name)) = gear.filter(|_| self.cable.is_some()) {
+            entries.insert(
+                0,
+                Entry::new(format!("Choose {name}"), Icon::Rack, move |this, _, cx| {
+                    this.session.update(cx, |s, cx| s.select([id.clone()].into(), false, cx));
+                }),
+            );
+        }
         self.show_menu(at, entries, window, cx);
     }
 

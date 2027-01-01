@@ -48,7 +48,7 @@ wait 1
 click parts-done
 
 say Hold Ctrl and turn the wheel, to go closer.
-look part:0.555,0.435 1.4
+look part:0.615,0.45 1.3
 zoom device:Patch Panel + -95,0 by 150
 
 say Press W, and drag a cable from one port to another.
@@ -61,23 +61,21 @@ say These two do not match: one takes a module, one a plain plug.
 drag port:SW-1/Te1/1/1 to port:FW-1/port1
 wait 0.1
 say NexMap asks what goes in between. Enter takes its first answer.
-look rack-question 1.7
-wait 1.4
+wait 2
 key enter
 check cables 3
 check modules 1
 
 say Fast ports have a choice too. One short cable does it here.
-look part:0.555,0.435 1.4
 drag port:SW-1/Te1/1/2 to port:FW-1/port9
-wait 1.2
-key enter
+wait 1.6
+click rack-way-go
 check cables 4
+click unit:7
 key escape
 
 say Press K for the key. Every kind of cable has a look of its own.
-look part:0.45,0.6 1.5
-click unit:7
+look part:0.45,0.6 1.4
 key k
 wait 1
 poster
