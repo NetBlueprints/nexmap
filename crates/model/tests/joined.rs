@@ -156,3 +156,39 @@ fn ordinary_notes_stay() {
     assert_eq!(held, ["Mountain pass 1200 m", "Clave: conserje"]);
     assert!(notes().iter().all(|n| secrets(n, Care::Plain).is_empty()));
 }
+
+/// Found by going through them, and repaired: a line before it or after it has run into each.
+#[test]
+fn a_password_that_ran_into_another_line_is_found() {
+    for text in [
+        "enable secret zebrafinch9Gateway: 10.0.12.1",
+        "pw Zq7markGateway: 10.0.12.1",
+        "Wi-Fi key Zq7markGateway: 10.0.12.1",
+        "username admin password 7 Zq7markUplink: Gi1/0/48",
+        "ghu_¦Zq7mark0123456789012345678901Uplink: Gi1/0/48",
+        "password: zebrafinchUplink: Gi1/0/48",
+        "Atticadmin/Zq7mark",
+        "Attic--pass Zq7mark",
+        "Atticsk-ant-¦Zq7mark0123456789012345678901",
+        "Atticmot de passe : Zq7mark",
+        "Atticrecovery codes: Zq7mark",
+        "Atticseed phrase: Zq7mark",
+        "Ask Mia! password: Zq7mark",
+        "Ask Mia? password: Zq7mark",
+    ] {
+        let text = &text.replace('¦', "");
+        assert!(!holds(&left(text)), "{text:?} -> {:?}", left(text));
+    }
+}
+
+#[test]
+#[ignore = "known: of two that ran together only the first is found"]
+fn both_of_two_that_ran_together_are_found() {
+    for text in [
+        "enable secret Zq7marksnmp-server community Zq7mark RO",
+        "username robin password 7 Zq7markpassword 7 Zq7mark",
+        "pw: Zq7markWi-Fi key: Zq7mark",
+    ] {
+        assert!(!holds(&left(text)), "{text:?} -> {:?}", left(text));
+    }
+}

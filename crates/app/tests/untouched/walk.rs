@@ -141,6 +141,13 @@ fn short(change: &Change) -> String {
     format!("{} {:?} -> {:?}", change.0, cut(&change.1), cut(&change.2))
 }
 
+/// Tab and Shift+Tab, as a keyboard sends them.
+fn real_tab(back: bool, cx: &mut VisualTestContext) {
+    let keystroke = gpui_kit::Keystroke::parse(if back { "shift-tab" } else { "tab" }).unwrap();
+    cx.simulate_event(gpui_kit::KeyDownEvent { keystroke, is_held: false, prefer_character_input: false });
+    settle(cx);
+}
+
 /// As a keyboard sends it. `simulate_keystrokes` also types a line break after it, which no field of
 /// one line shows but which counts as typing.
 fn real_enter(cx: &mut VisualTestContext) {
@@ -584,5 +591,47 @@ async fn what_is_being_typed_when_the_window_closes_is_kept(cx: &mut TestAppCont
             matches!(&now[..], [(_, Some(a), Some(b))] if a == note && *b == format!("{note}Z")),
             "{side:?} {field}: {now:?}"
         );
+    }
+}
+
+/// Tab goes on from a note and writes nothing into it, and what was typed before it is kept.
+#[gpui_kit::test]
+fn tab_leaves_a_note_as_it_is(cx: &mut TestAppContext) {
+    for side in [Side::Diagram, Side::Racks] {
+        let cx = &mut cx.clone();
+        let mut design = nexmap_rack::rooms::room("server-room").unwrap().document(Default::default());
+        let device = design.devices.iter().find(|d| d.rack_id.is_some()).unwrap().id.clone();
+        let note = "One\n\tTwo\n";
+        design.devices.update(device.as_str(), |d| {
+            d.notes = Some(note.into());
+            d.role = Some(note.into());
+        });
+        let (bench, was, cx) = with_design(cx, design, side);
+        if side == Side::Racks {
+            let racks = bench.shell.read_with(cx, |s, _| s.racks()).unwrap();
+            racks.update(cx, |r, cx| r.reveal(&device, cx));
+        } else {
+            bench.session(cx).update(cx, |s, cx| s.choose_only([device.clone()].into(), cx));
+        }
+        settle(cx);
+        for field in ["Notes", "Role"] {
+            for back in [false, true] {
+                assert!(click_field(cx, field), "{field}");
+                let here = cx.update(|window, cx| window.focused(cx));
+                real_tab(back, cx);
+                let there = cx.update(|window, cx| window.focused(cx));
+                assert!(here != there && there.is_some(), "{side:?} {field}: still in it");
+                bench.is_untouched(&was, &format!("{side:?}, Tab in {field}"), cx);
+            }
+        }
+        click_field(cx, "Notes");
+        press(cx, "secondary-end");
+        cx.simulate_input("Three");
+        real_tab(false, cx);
+        press(cx, "secondary-s");
+        let session = bench.session(cx);
+        let now =
+            session.read_with(cx, |s, _| s.document().devices.get(device.as_str()).unwrap().notes.clone());
+        assert_eq!(now.unwrap(), format!("{note}Three"), "{side:?}");
     }
 }
