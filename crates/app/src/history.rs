@@ -31,7 +31,7 @@ use crate::{
     store::{Changed, Store},
     theme::Signal,
     transfer::{self, Shown},
-    ui::{Tone, badge, eyebrow},
+    ui::{Held, Tone, badge, eyebrow},
 };
 
 /// Differences listed beside the picture before the rest are only counted.
@@ -80,6 +80,8 @@ pub struct History {
     name: Entity<InputState>,
     /// The name for the version that is chosen.
     rename: Entity<InputState>,
+    /// What the field for another name held when it was opened.
+    shown: Held,
     clock: Clock,
     focus: FocusHandle,
     list: FocusHandle,
@@ -136,6 +138,7 @@ impl History {
             trouble: None,
             name,
             rename,
+            shown: Held::default(),
             clock: Clock::read(),
             focus: cx.focus_handle(),
             list: cx.focus_handle().tab_stop(true),
@@ -297,12 +300,18 @@ impl History {
             input.set_value(now, window, cx);
             input.focus(window, cx);
         });
+        self.shown = Held::in_field(&self.rename, cx);
         cx.notify();
     }
 
     fn give_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.rename.read(cx).value().trim().to_string();
         let Some(version) = self.chosen.clone().filter(|_| !name.is_empty()) else { return };
+        if self.shown.typed(&self.rename, cx).is_none() {
+            self.asking = Asking::Nothing;
+            self.list.focus(window, cx);
+            return cx.notify();
+        }
         let named = self.project.update(cx, |project, cx| project.name_version(version, name, cx));
         self.list.focus(window, cx);
         self.after(named, |this, _| this.asking = Asking::Nothing, cx);

@@ -8,6 +8,7 @@ use nexmap_plan::{
     places,
     text::{natural_cmp, type_label},
 };
+use nexmap_rack::gear::{is_pdu, kind_label};
 
 use crate::{
     Refusal, plans, sane, shape,
@@ -35,10 +36,15 @@ pub struct Placed {
     pub offer: Offer,
 }
 
+/// What a device is: its type, but for a power strip and a transfer switch, which files keep as a UPS.
+pub fn kind_of(device: &Device) -> &str {
+    if is_pdu(device) { kind_label(device) } else { type_label(&device.device_type) }
+}
+
 /// What a thing is called.
 pub fn name(doc: &Document, what: &SpotThing) -> String {
     let own = match what.kind {
-        SpotKind::Device => doc.devices.get(what.id.as_str()).map(|d| (&d.name, type_label(&d.device_type))),
+        SpotKind::Device => doc.devices.get(what.id.as_str()).map(|d| (&d.name, kind_of(d))),
         SpotKind::Rack => doc.racks.get(what.id.as_str()).map(|r| (&r.name, "Rack")),
         SpotKind::Other(_) => None,
     };
@@ -331,7 +337,7 @@ pub fn not_placed(doc: &Document, plan: Option<&Id>, room: Option<&Id>) -> Vec<W
         let (rank, reason, path) = nearness(&what);
         let nowhere = has_no_body(&device.device_type);
         let rank = if nowhere { 5 } else { rank };
-        let kind = type_label(&device.device_type).to_owned();
+        let kind = kind_of(device).to_owned();
         all.push((rank, Waiting { name: name(doc, &what), what, kind, reason, path, nowhere }));
     }
     let is_device = |w: &Waiting| w.what.kind == SpotKind::Device;

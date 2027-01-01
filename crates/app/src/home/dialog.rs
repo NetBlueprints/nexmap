@@ -36,7 +36,7 @@ use crate::{
     notes::{self, Whose},
     shell::forget_copy,
     theme::Signal,
-    ui::{Tone, eyebrow},
+    ui::{Held, Tone, eyebrow},
 };
 
 /// How long word of a change stays up.
@@ -71,6 +71,8 @@ enum Kind {
     Ask {
         label: &'static str,
         input: Entity<InputState>,
+        /// What it was asked with, and what the field held then.
+        was: (String, Held),
         password: Option<Entity<InputState>>,
         act: OnAnswer,
     },
@@ -189,14 +191,15 @@ impl Home {
         act: impl Fn(&mut Self, Answer, &mut Context<Self>) + 'static,
     ) {
         let before = window.focused(cx);
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(ask.value));
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(ask.value.clone()));
+        let was = (ask.value, Held::in_field(&input, cx));
         let password = ask.password.then(|| {
             cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("The project's password"))
         });
         let dialog = Dialog {
             title: ask.title,
             hint: ask.hint,
-            kind: Kind::Ask { label: ask.label, input, password, act: Rc::new(act) },
+            kind: Kind::Ask { label: ask.label, input, was, password, act: Rc::new(act) },
             verb: ask.verb,
             error: None,
             busy: false,
@@ -286,9 +289,9 @@ impl Home {
     pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = self.dialog.as_mut().filter(|d| !d.busy) else { return };
         match &dialog.kind {
-            Kind::Ask { label, input, password, act } => {
-                let text = input.read(cx).value().trim().to_owned();
-                if !label.is_empty() && text.is_empty() {
+            Kind::Ask { label, input, was: (was, shown), password, act } => {
+                let text = shown.typed(input, cx).map_or_else(|| was.clone(), |t| t.trim().to_owned());
+                if !label.is_empty() && text.trim().is_empty() {
                     dialog.error = Some("Enter a name.".into());
                     return cx.notify();
                 }

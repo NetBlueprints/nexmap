@@ -16,6 +16,8 @@ use super::{
     writer::{Formats, Writer, WriterEvent},
 };
 
+use crate::ui::Held;
+
 pub struct Editing {
     pub id: Id,
     field: Field,
@@ -23,7 +25,7 @@ pub struct Editing {
 }
 
 enum Field {
-    Line(Entity<InputState>),
+    Line(Entity<InputState>, Held),
     Note {
         writer: Entity<Writer>,
         /// It was only just added, so it is not worth keeping without words.
@@ -90,7 +92,8 @@ impl Canvas {
                         InputEvent::Blur => this.finish_editing(true, cx),
                         _ => {}
                     });
-                (Field::Line(state), heard)
+                let shown = Held::in_field(&state, cx);
+                (Field::Line(state, shown), heard)
             }
         };
         self.editing = Some(Editing { id: id.clone(), field, _typing: typing });
@@ -120,8 +123,8 @@ impl Canvas {
         cx.notify();
         let id = editing.id;
         match editing.field {
-            Field::Line(state) if keep => {
-                let text = state.read(cx).value().trim().to_owned();
+            Field::Line(state, shown) if keep => {
+                let Some(text) = shown.typed(&state, cx).map(|text| text.trim().to_owned()) else { return };
                 self.session.update(cx, |session, cx| {
                     session.edit("Rename", cx, |document| {
                         let some = (!text.is_empty()).then(|| text.clone());
@@ -135,7 +138,7 @@ impl Canvas {
                     })
                 });
             }
-            Field::Line(_) => {}
+            Field::Line(..) => {}
             Field::Note { writer, new } => {
                 let writer = writer.read(cx);
                 let (blank, changed) = (writer.is_blank(), writer.is_changed() && keep);
@@ -221,7 +224,7 @@ impl Canvas {
                 cx.stop_propagation();
             }));
         Some(match &editing.field {
-            Field::Line(state) => {
+            Field::Line(state, _) => {
                 holder.child(Input::new(state).small().aria_label("Name")).into_any_element()
             }
             Field::Note { writer, .. } => self.note_editor(&editing.id, writer, place, cx)?,

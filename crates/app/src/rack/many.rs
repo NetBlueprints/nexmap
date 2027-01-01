@@ -30,7 +30,7 @@ use super::{
 use crate::{
     audio::{self, Sound},
     theme::MONO,
-    ui::{Tone, eyebrow},
+    ui::{Held, Tone, eyebrow},
 };
 
 const ROW: f32 = 28.;
@@ -52,6 +52,7 @@ enum What {
     Lengths,
     Labels {
         input: Entity<InputState>,
+        shown: Held,
         pattern: Result<Pattern, PatternError>,
         /// Patterns to start from, each with what the first cable would get.
         ideas: Vec<(String, String)>,
@@ -232,7 +233,9 @@ impl RackDesigner {
                 this.read_pattern(&text, cx);
             }
         });
-        let what = What::Labels { input: input.clone(), pattern, ideas: shown, _events: events };
+        let shown_first = Held::in_field(&input, cx);
+        let what =
+            What::Labels { input: input.clone(), shown: shown_first, pattern, ideas: shown, _events: events };
         self.open_many(cables, on, what, window, cx);
         input.update(cx, |input, cx| input.focus(window, cx));
     }
@@ -425,9 +428,13 @@ impl RackDesigner {
                 };
                 (done, if count == 1 { "1 length".into() } else { format!("{count} lengths") }, kept)
             }
-            What::Labels { input, pattern, .. } => {
+            What::Labels { input, shown, ideas, pattern, .. } => {
                 let Ok(pattern) = pattern else { return };
-                let scheme = input.read(cx).value().trim().to_owned();
+                // The first idea is the one that is stored, where one is.
+                let scheme = match (shown.typed(&input, cx), ideas.into_iter().next()) {
+                    (None, Some((first, _))) => first,
+                    _ => input.read(cx).value().trim().to_owned(),
+                };
                 let done = self.edit("Number cables", cx, |d| {
                     count = numbering::write(d, &on, &pattern);
                     d.project.label_scheme = Some(scheme);

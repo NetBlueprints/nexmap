@@ -19,6 +19,7 @@ mod tasks;
 mod trash;
 mod view;
 
+pub use drawer::Tab;
 use gpui_kit::{App, actions};
 #[cfg(feature = "frames")]
 pub(crate) use shots::sample;

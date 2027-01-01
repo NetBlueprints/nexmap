@@ -638,9 +638,14 @@ fn no_text_of_a_design_is_missed_by_an_export() {
 /// the notice in the window goes by.
 #[test]
 fn no_kind_of_file_has_a_password_in_it_unless_somebody_keeps_it() {
+    for line in ["password: {}", "Old onepw: {}", "Sparesnmp-server community {} RO"] {
+        is_in_no_file(&line.replace("{}", MARK));
+    }
+}
+
+fn is_in_no_file(text: &str) {
     let mut whole = nexmap_running::examples::office();
-    let text = format!("password: {MARK}");
-    let mark = Some(text.clone());
+    let mark = Some(text.to_owned());
     for id in whole.devices.ids().cloned().collect::<Vec<_>>() {
         whole.devices.update(id.as_str(), |d| {
             d.notes = mark.clone();
@@ -656,7 +661,7 @@ fn no_kind_of_file_has_a_password_in_it_unless_somebody_keeps_it() {
     for id in whole.racks.ids().cloned().collect::<Vec<_>>() {
         whole.racks.update(id.as_str(), |r| r.notes = mark.clone());
     }
-    whole.project.description = text;
+    whole.project.description = text.into();
     let holds = |kind, keep_secrets| {
         let choices = Choices {
             kind,

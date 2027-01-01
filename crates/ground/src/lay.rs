@@ -10,7 +10,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use nexmap_model::{
     Device, DeviceType, Document, FloorPlan, Id, Point, Rack, Rect, RoomOutline, SpotKind, SpotThing,
 };
-use nexmap_plan::text::type_label;
 
 use crate::{placing, shape, sheet::Sheet};
 
@@ -798,7 +797,7 @@ fn count(
 
 fn kind(doc: &Document, what: &SpotThing) -> String {
     let device = doc.devices.get(what.id.as_str()).filter(|_| what.kind == SpotKind::Device);
-    let name = device.map_or("Rack", |d| type_label(&d.device_type));
+    let name = device.map_or("Rack", placing::kind_of);
     // "IP phone" stays, and "Camera" becomes "camera".
     let shouts = name.chars().nth(1).is_some_and(char::is_uppercase);
     if shouts { name.to_owned() } else { name.to_lowercase() }

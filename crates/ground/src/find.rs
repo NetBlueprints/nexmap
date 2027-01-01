@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use nexmap_model::{Device, Document, Id, LocationKind, Point, Rack, SpotKind, SpotThing};
-use nexmap_plan::text::{natural_cmp, type_label};
+use nexmap_plan::text::natural_cmp;
 
 use crate::{placing, plans, shape, written};
 
@@ -130,7 +130,7 @@ pub fn find(doc: &Document, typed: &str, open: Option<&Id>) -> Vec<Found> {
     }
     let several: Vec<&str> = typed.split_whitespace().collect();
     for device in doc.devices.iter() {
-        let kind = type_label(&device.device_type);
+        let kind = placing::kind_of(device);
         // Only its look says that a device is a tablet, or a dome camera.
         let look = device.known_look().map(|l| l.label);
         let by_words = || {

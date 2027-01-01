@@ -6,12 +6,14 @@
 //! One pass over the text, line by line, in a time that grows with its length only.
 
 mod design;
+mod glued;
 mod names;
 mod quiet;
 
 use std::ops::Range;
 
 pub use design::{Found, Place, clear, secrets_in};
+use glued::Kind;
 use names::{Name, is_harmless_value, is_odd, is_shape, name_of, says_where};
 
 /// How closely it is looked at.
@@ -530,7 +532,8 @@ impl<'a> Reader<'a> {
                 since = i;
                 continue;
             }
-            match self.at_word(&all, since, i, end, (config, indented)) {
+            let hit = self.at_word(&all, since, i, end, (config, indented));
+            match hit.or_else(|| self.glued(&mut all, i, &line[word.at - at..], end)) {
                 Some(hit) => {
                     let start = hit.from.max(done);
                     self.add(n, start..hit.to, hit.begins);
@@ -554,6 +557,29 @@ impl<'a> Reader<'a> {
                 }
             }
         }
+    }
+
+    /// What a word at the end of another one announces, as "Old onepw: x" has it. What stands
+    /// before it stays.
+    fn glued(&self, all: &mut [Word<'a>], i: usize, rest: &'a str, end: usize) -> Option<Hit> {
+        let whole = all[i];
+        let hit = glued::joints(whole.text, rest).into_iter().find_map(|glued::Joint { at, kind }| {
+            let own = Word { at: whole.at + at, text: &whole.text[at..] };
+            if kind == Kind::Shape {
+                let to = own.text.find(['"', '\'', '`', '<']).unwrap_or(own.text.len());
+                let begins = is_shape(own.core())?;
+                return Some(Hit::word(own.at, own.at + to, begins.into()));
+            }
+            all[i] = own;
+            // A command has what it announces a few words on: "username robin password x".
+            let (config, many) = (kind == Kind::Config, if kind == Kind::Config { 8 } else { 3 });
+            let of = (config, kind == Kind::Key);
+            let own = &all[i..];
+            (0..many.min(own.len())).find_map(|n| self.at_word(own, 0, n, end, of))
+        });
+        all[i] = whole;
+        // It begins where the other word ends, whatever was found.
+        hit.filter(|h| h.from > whole.at)
     }
 
     /// Where the words begin that announce a secret of this form, such as "login with".

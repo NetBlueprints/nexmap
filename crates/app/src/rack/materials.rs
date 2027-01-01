@@ -26,7 +26,10 @@ use super::{
     there::{self, Named, Pick},
     view::RackDesigner,
 };
-use crate::{theme::MONO, ui::Tone};
+use crate::{
+    theme::MONO,
+    ui::{Held, Tone},
+};
 
 /// What of the list is no part of the design: how it is looked at, and what is being typed.
 #[derive(Default)]
@@ -60,8 +63,7 @@ struct Typing {
     place: Place,
     what: Typed,
     input: Entity<InputState>,
-    /// What stood there before.
-    was: String,
+    shown: Held,
     _events: Subscription,
 }
 
@@ -300,7 +302,8 @@ impl RackDesigner {
             Typed::Note => "Note",
             _ => "0",
         };
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(was.clone()));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(was));
+        let shown = Held::in_field(&input, cx);
         let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => this.keep_bought(Next::Below, window, cx),
             InputEvent::Blur => this.keep_bought(Next::Nowhere, window, cx),
@@ -310,7 +313,7 @@ impl RackDesigner {
             input.focus(window, cx);
             input.select_all(window, cx);
         });
-        self.stock.typing = Some(Typing { place, what, input, was, _events: events });
+        self.stock.typing = Some(Typing { place, what, input, shown, _events: events });
         cx.notify();
     }
 
@@ -347,7 +350,7 @@ impl RackDesigner {
     }
 
     /// Whether something is typed in the list. Escape leaves it as it was.
-    pub(super) fn is_typing_stock(&self) -> bool {
+    pub fn is_typing_stock(&self) -> bool {
         self.stock.typing.is_some()
     }
 
@@ -381,7 +384,7 @@ impl RackDesigner {
         let Some((at, line)) = self.bought_line(&typing.place).map(|(at, line)| (at, line.clone())) else {
             return;
         };
-        if text != typing.was {
+        if typing.shown.typed(&typing.input, cx).is_some() {
             let (unit, mut is_read) = (self.unit, true);
             let label = match typing.what {
                 Typed::Name => "Rename a line",

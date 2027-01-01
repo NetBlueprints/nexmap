@@ -309,6 +309,13 @@ impl Field {
         )
     }
 
+    /// Whether this value of it takes a field of several lines. One line would lose its line breaks
+    /// and tabs with the next letter that is typed. Only a name is always one line.
+    fn needs_lines(&self, value: &str) -> bool {
+        let is_name = matches!(self.label(), "Name" | "Label");
+        self.long() || !is_name && value.contains(['\n', '\r', '\t'])
+    }
+
     /// Numbers, addresses and names of parts line up better in the mono face.
     fn mono(&self) -> bool {
         matches!(
@@ -753,6 +760,9 @@ impl Field {
     }
 }
 
+/// How high a field of several lines is.
+pub(crate) const TALL: Pixels = px(72.);
+
 /// How a field is set out.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Frame {
@@ -762,21 +772,22 @@ pub enum Frame {
     Bare,
 }
 
+/// A field for a text, of one line or of several.
 #[derive(Clone)]
-enum Entry {
+pub(crate) enum TextField {
     Line(Entity<InputState>),
     Area(Entity<TextareaState>),
 }
 
-impl Entry {
-    fn value(&self, cx: &App) -> SharedString {
+impl TextField {
+    pub(crate) fn value(&self, cx: &App) -> SharedString {
         match self {
             Self::Line(state) => state.read(cx).value(),
             Self::Area(state) => state.read(cx).value(),
         }
     }
 
-    fn set(&self, value: String, window: &mut Window, cx: &mut App) {
+    pub(crate) fn set(&self, value: String, window: &mut Window, cx: &mut App) {
         match self {
             Self::Line(state) => state.update(cx, |s, cx| s.set_value(value, window, cx)),
             Self::Area(state) => state.update(cx, |s, cx| s.set_value(value, window, cx)),
@@ -790,7 +801,7 @@ impl Entry {
         }
     }
 
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
+    pub(crate) fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self {
             Self::Line(state) => state.focus_handle(cx),
             Self::Area(state) => state.focus_handle(cx),
@@ -804,10 +815,11 @@ pub struct FieldInput {
     ids: Vec<Id>,
     /// Unique to the field and what it belongs to. Its typing is one undo step.
     key: String,
-    input: Entry,
+    input: TextField,
     frame: Frame,
     differs: bool,
-    _subscriptions: [Subscription; 2],
+    typing: Subscription,
+    _edits: Subscription,
 }
 
 impl FieldInput {
@@ -824,29 +836,40 @@ impl FieldInput {
         let differs = value.is_none();
         let hint = hint(&field, frame, differs, session.read(cx).document(), &ids);
         let value = value.unwrap_or_default();
-        let (input, typing) = if field.long() {
-            let state = cx.new(|cx| TextareaState::new(window, cx).placeholder(hint).default_value(value));
-            let typing =
-                cx.subscribe_in(&state, window, |this, _, event, window, cx| this.heard(event, window, cx));
-            (Entry::Area(state), typing)
-        } else {
-            let state = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value));
-            let typing =
-                cx.subscribe_in(&state, window, |this, _, event, window, cx| this.heard(event, window, cx));
-            (Entry::Line(state), typing)
-        };
+        let (input, typing) = Self::filled(field.needs_lines(&value), value, hint, window, cx);
         let edits = cx.subscribe_in(&session, window, |this, _, event: &Event, window, cx| {
             if matches!(event, Event::Edited) {
                 this.reload(false, window, cx);
             }
         });
-        Self { session, field, ids, key, input, frame, differs, _subscriptions: [typing, edits] }
+        Self { session, field, ids, key, input, frame, differs, typing, _edits: edits }
+    }
+
+    /// A new field with this in it.
+    fn filled(
+        long: bool,
+        value: String,
+        hint: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (TextField, Subscription) {
+        if long {
+            let state = cx.new(|cx| TextareaState::new(window, cx).placeholder(hint).default_value(value));
+            let typing =
+                cx.subscribe_in(&state, window, |this, _, event, window, cx| this.heard(event, window, cx));
+            (TextField::Area(state), typing)
+        } else {
+            let state = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value));
+            let typing =
+                cx.subscribe_in(&state, window, |this, _, event, window, cx| this.heard(event, window, cx));
+            (TextField::Line(state), typing)
+        }
     }
 
     fn heard(&mut self, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             InputEvent::Change => self.typed(window, cx),
-            InputEvent::PressEnter { .. } if self.field.long() => {}
+            InputEvent::PressEnter { .. } if matches!(self.input, TextField::Area(_)) => {}
             InputEvent::Blur | InputEvent::PressEnter { .. } => {
                 self.session.update(cx, |session, cx| session.finish_typing(cx));
                 secrets::left_field(&self.input.value(cx), cx);
@@ -912,7 +935,12 @@ impl FieldInput {
                 .first()
                 .is_some_and(|id| self.field.complaint(self.session.read(cx).document(), id, &now).is_some());
         if value != now.as_ref() && !typing && !wrong {
-            self.input.set(value, window, cx);
+            let one_line = matches!(self.input, TextField::Line(_));
+            if one_line && !self.is_focused(window, cx) && self.field.needs_lines(&value) {
+                (self.input, self.typing) = Self::filled(true, value, hint, window, cx);
+            } else {
+                self.input.set(value, window, cx);
+            }
         }
         cx.notify();
     }
@@ -941,15 +969,15 @@ impl Render for FieldInput {
         let bad = Signal::of(cx).bad;
         let (name, mono, bare) = (self.field.label(), self.field.mono(), self.frame == Frame::Bare);
         let input = match &self.input {
-            Entry::Line(state) => Input::new(state)
+            TextField::Line(state) => Input::new(state)
                 .small()
                 .aria_label(name)
                 .when(bare, |el| el.appearance(false).px_1())
                 .when(mono, |el| el.font_family(MONO).text_xs())
                 .when(problem.is_some(), |el| el.border_color(bad))
                 .into_any_element(),
-            Entry::Area(state) => {
-                let area = Textarea::new(state).h(px(72.)).aria_label(name).text_sm();
+            TextField::Area(state) => {
+                let area = Textarea::new(state).h(TALL).aria_label(name).text_sm();
                 // It goes in as it is, and is looked at when the field is left.
                 let paste = cx.listener(|_, _: &keys_of::Paste, _, cx| secrets::pasted(cx));
                 div().capture_action(paste).child(area).into_any_element()

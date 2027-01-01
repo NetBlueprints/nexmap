@@ -20,7 +20,7 @@ use nexmap_ground::{
     units,
 };
 use nexmap_model::{Device, Document, FloorPlan, Id, Point, Rect, SpotKind, SpotThing};
-use nexmap_plan::{nameless::Nameless, text::type_label};
+use nexmap_plan::nameless::Nameless;
 
 use crate::{
     Export, ExportError, Stamp,
@@ -135,7 +135,7 @@ fn kinds(document: &Document, sheet: &Sheet) -> Vec<Kind> {
         let (label, look) = match spot.what.kind {
             SpotKind::Device => {
                 let Some(device) = document.devices.get(spot.what.id.as_str()) else { continue };
-                (names::short(type_label(&device.device_type), 40), Some(look(device)))
+                (names::short(placing::kind_of(device), 40), Some(look(device)))
             }
             SpotKind::Rack => ("Rack".to_owned(), None),
             SpotKind::Other(_) => continue,
@@ -1130,6 +1130,27 @@ mod tests {
     }
 
     /// A plan often says what scale it has, and that holds for its own paper only.
+    /// Files keep a power strip and a transfer switch as a UPS, which they are not.
+    #[test]
+    fn a_power_strip_is_called_one_wherever_a_floor_names_it() {
+        let mut doc = samples::office();
+        let mut on_it = doc.spots.iter().filter(|s| s.what.kind == SpotKind::Device);
+        let ids = [(); 3].map(|()| on_it.next().unwrap().what.id.clone());
+        for (id, look) in ids.iter().zip([Some("strip"), Some("transfer"), None]) {
+            doc.devices.update(id.as_str(), |d| {
+                d.device_type = DeviceType::Ups;
+                d.look = look.map(Into::into);
+            });
+        }
+        let all = words(&picture(&doc, &FloorOptions::default()).unwrap().0);
+        for text in ["Power strip", "Transfer switch", "UPS"] {
+            assert!(has(&all, text), "{text}: {all:?}");
+        }
+        let doc = Document { spots: Default::default(), ..doc };
+        let kinds: Vec<String> = placing::not_placed(&doc, None, None).into_iter().map(|w| w.kind).collect();
+        assert!(has(&kinds, "Power strip") && has(&kinds, "Transfer switch"), "{kinds:?}");
+    }
+
     #[test]
     fn a_plan_that_may_name_a_scale_is_measured_with_the_bar() {
         let doc = samples::drawn();

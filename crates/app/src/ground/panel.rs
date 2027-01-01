@@ -52,6 +52,11 @@ fn fact(name: &'static str, value: impl Into<SharedString>, cx: &App) -> Div {
         .child(div().min_w_0().truncate().child(value.into()))
 }
 
+/// "4 rooms, 149 m²". Two figures side by side would be read as one.
+fn drawn_rooms(count: usize, area: &str) -> String {
+    format!("{}, {area}", plural(count, "room"))
+}
+
 fn button(id: &'static str, glyph: Icon, words: impl Into<SharedString>) -> Button {
     plain(id, glyph, words).outline()
 }
@@ -467,7 +472,7 @@ impl Floors {
         let rooms = match plan.metres_per_unit.filter(|m| *m > 0. && !rooms.is_empty()) {
             Some(m) => {
                 let all = units::show_area(rooms.iter().sum::<f64>() * m * m, Self::unit(cx));
-                format!("{}, {all} in all", rooms.len())
+                drawn_rooms(rooms.len(), &all)
             }
             None => rooms.len().to_string(),
         };
@@ -552,5 +557,16 @@ impl Floors {
                         .on_click(cx.listener(|this, _, _, cx| this.fit(cx))),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drawn_rooms;
+
+    #[test]
+    fn the_count_of_rooms_and_their_area_are_no_one_figure() {
+        assert_eq!(drawn_rooms(4, "149 m²"), "4 rooms, 149 m²");
+        assert_eq!(drawn_rooms(1, "12 m²"), "1 room, 12 m²");
     }
 }

@@ -16,7 +16,7 @@ fn large(count: usize) -> Document {
         0 => DeviceType::Isp,
         1 => DeviceType::Firewall,
         _ if i < 2 + switches => DeviceType::Switch,
-        _ if i % 50 == 0 => DeviceType::Ups,
+        _ if i.is_multiple_of(50) => DeviceType::Ups,
         _ => DeviceType::Server,
     };
     let mut ids: Vec<Id> = Vec::new();

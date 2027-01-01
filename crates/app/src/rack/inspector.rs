@@ -6,7 +6,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _,
         button::{Button, ButtonVariants as _},
-        input::{Input, InputEvent, InputState},
+        input::{Input, InputEvent, InputState, Textarea, TextareaState},
         menu::{DropdownMenu as _, PopupMenuItem},
     },
     prelude::FluentBuilder as _,
@@ -43,8 +43,9 @@ use super::{
 use crate::{
     assets::icon,
     audio::{self, Sound},
+    editor::fields::{TALL, TextField},
     theme::MONO,
-    ui::{Tone, eyebrow, name_field, put_name},
+    ui::{Held, Tone, eyebrow, name_field, put_name},
     watch,
 };
 
@@ -133,13 +134,23 @@ impl Field {
                 | Self::AreaNote
         )
     }
+
+    /// Whether this value of it takes several lines: a note, and what else has some already.
+    fn needs_lines(self, value: &str) -> bool {
+        let is_name = matches!(self, Self::Name | Self::AreaName);
+        matches!(self, Self::Notes | Self::AreaNote)
+            || self.is_words() && !is_name && value.contains(['\n', '\r', '\t'])
+    }
 }
 
 struct Entry {
     field: Field,
-    input: Entity<InputState>,
+    input: TextField,
     /// What the document said when the field was last filled in.
     known: String,
+    /// What the field held then, or when it was last stored. Nothing is typed until it holds
+    /// something else.
+    shown: Held,
     _events: Subscription,
 }
 
@@ -184,6 +195,11 @@ fn length(text: &str, unit: LengthUnit) -> Result<Option<f64>, String> {
 fn words(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// A note keeps its spaces and blank lines, as it does beside the diagram.
+fn note(text: &str) -> Option<String> {
+    words(text).map(|_| text.to_owned())
 }
 
 /// Counts a tag up: "A-0099" gives "A-0100". A tag without a number gets one.
@@ -359,16 +375,29 @@ impl RackDesigner {
                     let value = known.clone();
                     let hint = hint.to_owned();
                     let is_name = target.names(field);
-                    let input = cx.new(|cx| {
-                        let input = InputState::new(window, cx).placeholder(hint).default_value(value);
-                        if is_name { name_field(input) } else { input }
-                    });
-                    let events = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| match event {
+                    let several = field.needs_lines(&value);
+                    let heard = move |this: &mut Self, event: &InputEvent, cx: &mut Context<Self>| match event
+                    {
+                        InputEvent::PressEnter { .. } if several => {}
                         InputEvent::Blur | InputEvent::PressEnter { .. } => this.keep_fields(cx),
                         InputEvent::Change if field.is_words() => this.keep_soon(cx),
                         _ => {}
-                    });
-                    Entry { field, input, known, _events: events }
+                    };
+                    let (input, events) = if several {
+                        let area = cx
+                            .new(|cx| TextareaState::new(window, cx).placeholder(hint).default_value(value));
+                        let events = cx.subscribe(&area, move |this, _, event, cx| heard(this, event, cx));
+                        (TextField::Area(area), events)
+                    } else {
+                        let line = cx.new(|cx| {
+                            let input = InputState::new(window, cx).placeholder(hint).default_value(value);
+                            if is_name { name_field(input) } else { input }
+                        });
+                        let events = cx.subscribe(&line, move |this, _, event, cx| heard(this, event, cx));
+                        (TextField::Line(line), events)
+                    };
+                    let shown = Held::new(input.value(cx));
+                    Entry { field, input, known, shown, _events: events }
                 })
                 .collect();
             self.fields = Fields { target, entries };
@@ -380,13 +409,15 @@ impl RackDesigner {
             let entry = &mut self.fields.entries[i];
             if entry.known != now {
                 // Somebody is still at it, and a space at the end is on its way to a next word.
-                let typing = entry.input.read(cx).focus_handle(cx).is_focused(window)
-                    && entry.input.read(cx).value().trim() == now.as_str();
+                let typing = entry.input.focus_handle(cx).is_focused(window)
+                    && entry.input.value(cx).trim() == now.as_str();
                 entry.known = now.clone();
-                if !typing && is_name {
-                    put_name(&entry.input, now, window, cx);
-                } else if !typing {
-                    entry.input.update(cx, |input, cx| input.set_value(now, window, cx));
+                if !typing {
+                    match &entry.input {
+                        TextField::Line(input) if is_name => put_name(input, now, window, cx),
+                        input => input.set(now, window, cx),
+                    }
+                    entry.shown = Held::new(entry.input.value(cx));
                 }
             }
         }
@@ -396,7 +427,7 @@ impl RackDesigner {
     pub fn type_name(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(entry) = self.fields.entries.iter().find(|e| e.field == Field::Name) {
             let text = text.to_owned();
-            entry.input.update(cx, |input, cx| input.set_value(text, window, cx));
+            entry.input.set(text, window, cx);
         }
     }
 
@@ -412,7 +443,7 @@ impl RackDesigner {
 
     fn enter(&self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(entry) = self.fields.entries.iter().find(|e| e.field == field) {
-            entry.input.update(cx, |input, cx| input.focus(window, cx));
+            entry.input.focus_handle(cx).focus(window, cx);
         }
     }
 
@@ -420,7 +451,7 @@ impl RackDesigner {
     pub fn type_height(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(entry) = self.fields.entries.iter().find(|e| e.field == Field::Lift) {
             let text = text.to_owned();
-            entry.input.update(cx, |input, cx| input.set_value(text, window, cx));
+            entry.input.set(text, window, cx);
         }
         self.keep_fields(cx);
     }
@@ -446,13 +477,13 @@ impl RackDesigner {
                 }
                 for i in 0..this.fields.entries.len() {
                     let entry = &this.fields.entries[i];
-                    let (field, value) = (entry.field, entry.input.read(cx).value().to_string());
-                    if field.is_words()
-                        && value != entry.known
-                        && value.trim() != entry.known
-                        && this.store(&target, field, &value, cx).is_ok()
-                    {
-                        this.fields.entries[i].known = value;
+                    let (field, value) = (entry.field, entry.input.value(cx));
+                    let Some(value) = entry.shown.changed(value).filter(|_| field.is_words()) else {
+                        continue;
+                    };
+                    if value.trim() != entry.known && this.store(&target, field, &value, cx).is_ok() {
+                        let entry = &mut this.fields.entries[i];
+                        (entry.known, entry.shown) = (value.to_string(), Held::new(value));
                     }
                 }
             });
@@ -464,16 +495,12 @@ impl RackDesigner {
         // A note is stored as it is typed. This ends the step.
         self.session.update(cx, |session, cx| session.finish_typing(cx));
         let target = self.fields.target.clone();
-        let typed: Vec<(usize, Field, String)> = self
-            .fields
-            .entries
-            .iter()
-            .enumerate()
-            .map(|(i, e)| (i, e.field, e.input.read(cx).value().to_string()))
-            .filter(|(i, _, value)| *value != self.fields.entries[*i].known)
-            .collect();
+        let entries = self.fields.entries.iter().enumerate();
+        let typed: Vec<(usize, Field, SharedString)> =
+            entries.filter_map(|(i, e)| Some((i, e.field, e.shown.changed(e.input.value(cx))?))).collect();
         for (i, field, value) in typed {
-            self.fields.entries[i].known = value.clone();
+            let entry = &mut self.fields.entries[i];
+            (entry.known, entry.shown) = (value.to_string(), Held::new(value.clone()));
             if let Err(why) = self.store(&target, field, &value, cx) {
                 // Not the stored value, so the next pass puts that back.
                 self.fields.entries[i].known = "\u{0}".into();
@@ -515,7 +542,7 @@ impl RackDesigner {
                     }
                     d.racks.update(id.as_str(), |r: &mut Rack| match field {
                         Field::Name => r.name = value.trim().to_owned(),
-                        Field::Notes => r.notes = words(&value),
+                        Field::Notes => r.notes = note(&value),
                         Field::MaxWatts => r.max_watts = number,
                         Field::MaxWeight => r.max_weight_kg = number,
                         Field::Depth => r.depth_mm = number,
@@ -545,7 +572,7 @@ impl RackDesigner {
                 self.edit("Edit room", cx, |d| {
                     d.locations.update(id.as_str(), |l| match field {
                         Field::AreaName => l.name = value.trim().to_owned(),
-                        _ => l.notes = words(value),
+                        _ => l.notes = note(value),
                     });
                 });
             }
@@ -554,7 +581,7 @@ impl RackDesigner {
                 self.edit("Edit cable", cx, |d| {
                     d.rack_cables.update(id.as_str(), |c| match field {
                         Field::Label => c.label = words(value),
-                        Field::Notes => c.notes = words(value),
+                        Field::Notes => c.notes = note(value),
                         _ => c.give_length(number),
                     });
                 });
@@ -633,7 +660,7 @@ impl RackDesigner {
                         Field::AssetTag => d.asset_tag = words(value),
                         Field::Serial => d.serial = words(value),
                         Field::Warranty => d.warranty_expiry = words(value),
-                        Field::Notes => d.notes = words(value),
+                        Field::Notes => d.notes = note(value),
                         _ => {}
                     });
                 });
@@ -676,15 +703,22 @@ impl RackDesigner {
 
     pub(super) fn field(&self, field: Field, label: &'static str, cx: &App) -> Option<Div> {
         let entry = self.fields.entries.iter().find(|e| e.field == field)?;
+        let input = match &entry.input {
+            TextField::Line(state) => Input::new(state).small().aria_label(label).into_any_element(),
+            TextField::Area(state) => {
+                Textarea::new(state).h(TALL).aria_label(label).text_sm().into_any_element()
+            }
+        };
         Some(
             div()
+                .debug_selector(move || format!("field-{label}"))
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w_0()
                 .gap_1()
                 .child(eyebrow(label, cx))
-                .child(Input::new(&entry.input).small().aria_label(label)),
+                .child(input),
         )
     }
 
