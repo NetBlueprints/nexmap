@@ -49,7 +49,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
   in its VLAN are on top.
 - **NexMap asks when a cable ends up in another VLAN.** Take the VLANs along, choose another port, or say that it is meant to
   change. It counts them all, as with a phone that has a computer behind it, or an access point with several networks. What
-  you leave open stays in Suggestions, where one button does it for all.
+  you leave open stays in Suggestions, where one button does it for all, also where the new port names no VLAN.
 - **A move warns you** when the new port gives no power to a phone, an access point or a camera, or is slower, if your
   design says so. If it does not, you read that it is not known.
 - **A pasted list of gear is taken at its word**: "24-port PoE switch" is the one with PoE, and "UPS 5 kVA" the one of that

@@ -41,6 +41,8 @@ pub const LOOSE: &str = "loose-cables";
 
 /// The one about cables that go to another VLAN than the one that is needed there.
 pub const OTHER_VLAN: &str = "other-vlan";
+/// The one about cables in ports that name no VLAN, for what needs one.
+pub const NO_VLAN: &str = "no-vlan";
 
 /// The heading a suggestion goes under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -133,7 +135,7 @@ impl Fix {
                 cables.iter().filter(|id| document.rack_cables.remove(id.as_str()).is_some()).count()
             }
             Self::TakeAlong(cables) => {
-                let odd = moves::odds(document).into_iter().filter(|odd| cables.contains(&odd.cable));
+                let odd = moves::open(document).into_iter().filter(|odd| cables.contains(&odd.cable));
                 let ends: Vec<_> = odd.filter_map(|odd| Some((odd.cable, odd.plug?))).collect();
                 ends.iter().filter(|(cable, plug)| moves::take_along(document, cable, *plug)).count()
             }
@@ -1013,6 +1015,25 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         let to_do = format!("Set the right VLAN for {}", cables(vlans.len()));
         let s = list.add(Warn, Cabling, OTHER_VLAN.into(), title, detail, to_do);
         s.count = vlans.len();
+        (s.fix, s.objects) = (Some(Fix::TakeAlong(wanting.clone())), wanting);
+    }
+
+    let (unsaid, findings): (Vec<&Finding>, Vec<&Finding>) =
+        findings.into_iter().partition(|f| f.code == checks::NO_VLAN);
+    if let Some(first) = unsaid.first() {
+        let wanting: Vec<Id> = unsaid.iter().flat_map(|f| f.objects.clone()).collect();
+        let (title, more) = match unsaid.len() {
+            1 => ("1 cable is in a port that names no VLAN".to_owned(), String::new()),
+            n => {
+                let more = format!(" The same goes for {} more.", n - 1);
+                (format!("{n} cables are in ports that name no VLAN"), more)
+            }
+        };
+        let detail =
+            format!("{}{more} Taking the VLAN along sets the port of the switch to it.", first.message);
+        let to_do = format!("Set the VLAN for {}", cables(unsaid.len()));
+        let s = list.add(Warn, Cabling, NO_VLAN.into(), title, detail, to_do);
+        s.count = unsaid.len();
         (s.fix, s.objects) = (Some(Fix::TakeAlong(wanting.clone())), wanting);
     }
 

@@ -7,6 +7,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         menu::{DropdownMenu as _, PopupMenuItem},
     },
+    prelude::FluentBuilder as _,
     *,
 };
 use nexmap_model::{Document, Id, PortRef};
@@ -535,8 +536,11 @@ impl RackDesigner {
     pub(super) fn render_cable_vlan(&self, id: &Id, cx: &mut Context<Self>) -> Option<Div> {
         let document = self.document();
         let cable = document.rack_cables.get(id.as_str())?;
-        let odd = moves::odd(document, &nexmap_rack::trace::Wiring::around(document, &cable.a_end), cable)?;
-        let out = section("Another VLAN", cx).child(div().text_xs().child(odd.words));
+        let wiring = nexmap_rack::trace::Wiring::around(document, &cable.a_end);
+        let unsaid = || Some((moves::unsaid(document, &wiring, cable)?, false));
+        let (odd, is_other) = moves::odd(document, &wiring, cable).map(|odd| (odd, true)).or_else(unsaid)?;
+        let out = section(if is_other { "Another VLAN" } else { "No VLAN" }, cx)
+            .child(div().text_xs().child(odd.words));
         let Some(plug) = odd.plug else { return Some(out) };
         let (take, keep) = (id.clone(), id.clone());
         Some(
@@ -559,14 +563,17 @@ impl RackDesigner {
                         }
                     })),
             )
-            .child(
-                Button::new("rack-cable-meant")
-                    .debug_selector(|| "rack-cable-meant".into())
-                    .outline()
-                    .small()
-                    .label("It is meant to change")
-                    .on_click(cx.listener(move |this, _, _, cx| this.accept(vec![(keep.clone(), plug)], cx))),
-            ),
+            .when(is_other, |el| {
+                let accept = cx.listener(move |this, _, _, cx| this.accept(vec![(keep.clone(), plug)], cx));
+                el.child(
+                    Button::new("rack-cable-meant")
+                        .debug_selector(|| "rack-cable-meant".into())
+                        .outline()
+                        .small()
+                        .label("It is meant to change")
+                        .on_click(accept),
+                )
+            }),
         )
     }
 }

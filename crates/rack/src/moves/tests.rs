@@ -135,6 +135,26 @@ fn the_question_names_the_thing_and_both_vlans() {
     assert_eq!(port_at(&doc, &sw(1)).vlan, Some(1));
 }
 
+/// It is said when the cable is moved, and the message goes.
+#[test]
+fn a_vlan_that_the_new_port_does_not_name_stays_in_suggestions() {
+    let mut doc = shop();
+    set(&mut doc, &sw(43), |p| p.vlan = None);
+    let went = go(&mut doc, "P-15", 43);
+    assert!(went.not_known().contains("its VLAN") && !went.is_question());
+    let list = analyse(&doc, crate::Focus::default()).suggestions;
+    let one = list.iter().find(|s| s.id == crate::suggestions::NO_VLAN).expect("a suggestion");
+    assert_eq!((one.title.as_str(), one.count), ("1 cable is in a port that names no VLAN", 1));
+    assert!(one.detail.contains("AP hall") && one.detail.contains("VLAN 40 Wireless"), "{}", one.detail);
+    assert_eq!(one.fix.clone().unwrap().apply(&mut doc, METRES), 1);
+    assert_eq!(port_at(&doc, &sw(43)).vlan, Some(40));
+    assert!(open(&doc).is_empty());
+
+    // Where the switch names no VLAN at all, nobody is asked for all of them.
+    (1..=48).for_each(|n| set(&mut doc, &sw(n), |p| p.vlan = None));
+    assert!(open(&doc).is_empty());
+}
+
 #[test]
 fn two_cables_change_places_with_their_notes() {
     let mut doc = shop();

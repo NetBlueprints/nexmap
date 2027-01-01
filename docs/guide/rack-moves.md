@@ -45,7 +45,7 @@ If you have moved many, **8 cables end in another VLAN** stands among the [sugge
 > [!IMPORTANT]
 > This changes your design, not the switch. Set the ports on the real switch too.
 
-NexMap knows the VLANs from the [ports of a device](devices.md#ports), or from [what the switch prints](import-from-devices.md). If a port has none, the message says **Not known**. It asks about ports of switches, routers and firewalls, not of patch panels.
+NexMap knows the VLANs from the [ports of a device](devices.md#ports), or from [what the switch prints](import-from-devices.md). If a port has none, the message says **Not known**. If other ports of that switch have one, it stays among the suggestions, where **Take the VLAN along** sets it. It asks about ports of switches, routers and firewalls, not of patch panels.
 
 ## Power and speed
 

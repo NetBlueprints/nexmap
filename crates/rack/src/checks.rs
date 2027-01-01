@@ -32,6 +32,8 @@ pub(crate) const TOO_LONG: &str = "rack-cable-reach";
 pub(crate) const CAUTION: &str = "rack-cable-caution";
 /// A cable to something that needs another VLAN than its port is in.
 pub(crate) const OTHER_VLAN: &str = "rack-other-vlan";
+/// A cable to something that needs a VLAN, in a port that names none.
+pub(crate) const NO_VLAN: &str = "rack-no-vlan";
 /// A cable between two ports of the same standing that are set to different VLANs.
 pub(crate) const VLANS: &str = "rack-vlan-mismatch";
 /// A phone, an access point or the like on a port that gives no power.
@@ -177,6 +179,8 @@ pub(crate) fn check_cabling(fleet: &Fleet, wiring: &Wiring, circuits: &[Circuit]
         if let Some(odd) = crate::moves::odd(fleet.document, wiring, cable) {
             // What can be set right at a press is a suggestion of its own.
             found(if odd.plug.is_some() { OTHER_VLAN } else { VLANS }, odd.words, own.clone());
+        } else if let Some(open) = crate::moves::unsaid(fleet.document, wiring, cable) {
+            found(NO_VLAN, open.words, own.clone());
         }
         let mounted = [a.0, b.0].map(|d| fleet.is_mounted(d));
         for (device, mounted) in [a.0, b.0].into_iter().zip(mounted) {

@@ -545,16 +545,53 @@ pub fn odd(document: &Document, wiring: &Wiring, cable: &nexmap_model::RackCable
         Some(device) => device.name.clone(),
         None => format!("What is at {}", port_words(document, far)),
     };
-    let note = note_of(document, near)
-        .map_or(String::new(), |note| format!(", with the note \"{}\",", first_line(&note)));
+    let note = with_note(document, near);
     let (needs, gives) = (needs.words(document), gives.words(document));
     own(Some(plug), format!("{thing} needs {needs}. {}{note} is in {gives}.", port_words(document, near)))
+}
+
+/// ", with the note "Till 1","
+fn with_note(document: &Document, port: &PortRef) -> String {
+    note_of(document, port)
+        .map_or(String::new(), |note| format!(", with the note \"{}\",", first_line(&note)))
+}
+
+/// A cable whose other end needs a VLAN, in a port of a switch that names none while others of the
+/// same switch do. Where none of them does, nobody writes that down here.
+pub fn unsaid(document: &Document, wiring: &Wiring, cable: &nexmap_model::RackCable) -> Option<Odd> {
+    let ends = [&cable.a_end, &cable.b_end];
+    let [a, b] = ends.map(|end| wiring.port(end));
+    let (a, b) = (a?, b?);
+    let (near, far, plug) = match (is_set_up(a.0), is_set_up(b.0)) {
+        (true, false) => (a, b, Plug::A),
+        (false, true) => (b, a, Plug::B),
+        _ => return None,
+    };
+    let (needs, gives) = (Setting::of(far.1), Setting::of(near.1));
+    if !needs.is_known() || gives.is_known() || !near.0.interfaces.iter().any(|p| Setting::of(p).is_known()) {
+        return None;
+    }
+    let (near_end, far_end) = plug.of(cable);
+    let thing = match thing_at(document, wiring, far_end) {
+        Some(device) => device.name.clone(),
+        None => format!("What is at {}", port_words(document, far_end)),
+    };
+    let (port, note) = (port_words(document, near_end), with_note(document, near_end));
+    let words = format!("{thing} needs {}. {port}{note} names no VLAN.", needs.words(document));
+    Some(Odd { cable: cable.id.clone(), plug: Some(plug), words })
 }
 
 /// Every cable whose two ends are set to VLANs that do not go together.
 pub fn odds(document: &Document) -> Vec<Odd> {
     let wiring = Wiring::new(document);
     document.rack_cables.iter().filter_map(|c| odd(document, &wiring, c)).collect()
+}
+
+/// Every cable of which one end can be set to the VLANs that the other needs.
+pub fn open(document: &Document) -> Vec<Odd> {
+    let wiring = Wiring::new(document);
+    let one = |c| odd(document, &wiring, c).or_else(|| unsaid(document, &wiring, c));
+    document.rack_cables.iter().filter_map(one).collect()
 }
 
 /// Sets this end's port as the other end needs it.
