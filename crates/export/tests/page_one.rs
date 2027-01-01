@@ -1,0 +1,241 @@
+//! The first page of the documentation against each device of a design asked about by itself: with racks,
+//! cables, panels, supplies with two cords, other places to run in, and needs that one of several meets.
+
+#![allow(clippy::unwrap_used)]
+
+use std::collections::BTreeMap;
+
+use nexmap_export::document::{Section, outline};
+use nexmap_model::*;
+use nexmap_running::plan::{Ask, Design, Key};
+
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as usize % sides.max(1)
+    }
+}
+
+fn place(dice: &mut Dice) -> Document {
+    let mut doc = Document::new("Site");
+    use DeviceType::{AccessPoint, Cloud, EndUser, Firewall, IpPhone, Isp, Nas, Router, Server, Switch, Ups};
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    doc.racks.insert(Rack { id: "rack".into(), ..Rack::new("Rack", 42) });
+    let kinds =
+        [Switch, Switch, Server, Server, Firewall, Router, AccessPoint, IpPhone, Nas, EndUser, Isp, Cloud];
+    let most = if dice.roll(2) == 0 { 2 } else { 9 };
+    let count = 2 + dice.roll(most);
+    let mut ids: Vec<Id> = Vec::new();
+    for n in 0..count {
+        let kind = kinds[dice.roll(kinds.len())].clone();
+        let is_mounted = matches!(kind, Switch | Server | Firewall | Router | Nas) && dice.roll(2) == 0;
+        let id: Id = format!("d{n}").into();
+        let port = |i| Interface { id: format!("d{n}-{i}").into(), ..Interface::new(format!("{i}")) };
+        doc.devices.insert(Device {
+            id: id.clone(),
+            name: format!("Dev {n}"),
+            interfaces: (0..8).map(port).collect(),
+            rack_id: is_mounted.then(|| "rack".into()),
+            ru: is_mounted.then_some(1 + n as i32),
+            ru_span: Some(1),
+            status: [
+                None,
+                None,
+                Some(Lifecycle::Active),
+                Some(Lifecycle::Planned),
+                Some(Lifecycle::Decommissioned),
+            ][if dice.roll(6) == 0 { 2 + dice.roll(3) } else { dice.roll(2) }]
+            .clone(),
+            ..Device::new(kind, 100. * n as f64, 0., layer.clone())
+        });
+        ids.push(id);
+    }
+    // Power: a UPS or two, and a strip.
+    let mut sources: Vec<Id> = Vec::new();
+    for n in 0..dice.roll(3) {
+        let id: Id = format!("u{n}").into();
+        doc.devices.insert(Device {
+            id: id.clone(),
+            name: format!("Ups {n}"),
+            ..Device::new(Ups, 0., 300., layer.clone())
+        });
+        sources.push(id);
+    }
+    for id in &ids {
+        for _ in 0..dice.roll(3) {
+            let source =
+                (!sources.is_empty() && dice.roll(4) > 0).then(|| sources[dice.roll(sources.len())].clone());
+            doc.plugs.insert(Plug::new(id.clone(), source));
+        }
+    }
+    let mut used: BTreeMap<usize, usize> = BTreeMap::new();
+    for n in 0..dice.roll(count + 3) {
+        let (a, b) = (dice.roll(count), dice.roll(count));
+        if a == b {
+            continue;
+        }
+        let way = dice.roll(3);
+        if way != 1 {
+            doc.links.insert(Link::new(ids[a].clone(), ids[b].clone(), layer.clone()));
+        }
+        if way != 0 {
+            let mut end = |d: usize| {
+                let port = used.entry(d).or_default();
+                *port += 1;
+                PortRef { device_id: ids[d].clone(), iface_id: format!("d{d}-{}", *port - 1).into() }
+            };
+            let (a, b) = (end(a), end(b));
+            let fits = |p: &PortRef| {
+                doc.devices.get(p.device_id.as_str()).unwrap().interface(p.iface_id.as_str()).is_some()
+            };
+            if fits(&a) && fits(&b) {
+                doc.rack_cables
+                    .insert(RackCable { id: format!("c{n}").into(), ..RackCable::new(a, b, "#000") });
+            }
+        }
+    }
+    let services = if dice.roll(3) == 0 { 0 } else { dice.roll(9) };
+    for n in 0..services {
+        let needs = (0..dice.roll(3)).filter(|_| n > 0).map(|_| {
+            let any: Vec<Target> = (0..1 + dice.roll(2))
+                .map(|_| Target::service(format!("s{}", dice.roll(services)).into()))
+                .collect();
+            Need { optional: (dice.roll(4) == 0).then_some(true), ..Need::new(any) }
+        });
+        let needs = needs.collect();
+        let runs_on =
+            (0..dice.roll(3)).map(|_| Target::device(ids[dice.roll(count)].clone())).collect::<Vec<_>>();
+        doc.services.insert(Service {
+            id: format!("s{n}").into(),
+            runs_on_named: (runs_on.is_empty() && dice.roll(2) == 0).then(|| "somewhere".into()),
+            runs_on,
+            needs,
+            ..Service::new(format!("Service {n}"))
+        });
+    }
+    for n in 0..dice.roll(3) {
+        if services == 0 {
+            break;
+        }
+        let need = Need::new(vec![Target::service(format!("s{}", dice.roll(services)).into())]);
+        doc.people.insert(Person { needs: vec![need], ..Person::new(format!("P{n}"), PersonKind::Person) });
+    }
+    doc
+}
+
+fn section<'a>(all: &'a [Section], title: &str) -> Option<&'a Section> {
+    all.iter().find_map(|s| if s.title == title { Some(s) } else { section(&s.sections, title) })
+}
+
+#[test]
+fn every_device_that_takes_others_with_it_is_on_page_one() {
+    let (mut seen, mut calm) = (0, 0);
+    for seed in 1..3000_u64 {
+        let dice = &mut Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let doc = place(dice);
+        let made = outline(&doc, "2027-01-01");
+        let health = section(&made.sections, "Health and risks").unwrap();
+        let summary = section(&made.sections, "Summary").unwrap().paragraphs.join(" ");
+        let design = Design::new(&doc);
+        let mut any = false;
+        let mut most = 0;
+        for device in doc.devices.iter() {
+            let key = Key::Device(device.id.clone());
+            let Some(at) = design.things.iter().position(|t| t.key == key) else { continue };
+            if design.is_off(at) || nexmap_engine::health::is_outside(&device.device_type) {
+                continue;
+            }
+            let ask = Ask::new(&design, &[key]).unwrap();
+            // Counted by when each of them ends, and not by what the app adds up.
+            let services = design.things.iter().enumerate().filter(|(i, t)| {
+                matches!(t.key, Key::Service(_))
+                    && *i != at
+                    && !design.is_off(*i)
+                    && ask.end_in_use(&design, *i).is_finite()
+            });
+            let services = services.count();
+            let devices = design.things.iter().enumerate().filter(|(i, t)| {
+                matches!(t.key, Key::Device(_))
+                    && *i != at
+                    && !design.is_off(*i)
+                    && ask.end_in_use(&design, *i).is_finite()
+            });
+            let devices = devices.count();
+            if services + devices < 2 {
+                continue;
+            }
+            any = true;
+            most = most.max(services);
+            let table = health
+                .table
+                .as_ref()
+                .unwrap_or_else(|| panic!("seed {seed}: {} takes {services} and {devices}", device.name));
+            let row = table.rows.iter().find(|r| r[0] == device.name);
+            let row = row.unwrap_or_else(|| panic!("seed {seed}: {} is missing", device.name));
+            let cell = |title: &str| {
+                let at = table.columns.iter().position(|c| c == title);
+                at.map_or(0, |at| row[at].split([' ', ',']).next().unwrap().parse::<usize>().unwrap())
+            };
+            assert_eq!(cell("Services that stop"), services, "seed {seed}: {row:?}");
+            assert!(cell("Devices that stop or are cut off") >= devices, "seed {seed}: {row:?} {devices}");
+        }
+        if any {
+            seen += 1;
+            for denied in ["No single point", "No one device", "Nothing takes", "not known yet"] {
+                assert!(
+                    !summary.contains(denied) && !health.intro.contains(denied),
+                    "seed {seed}: {summary}"
+                );
+            }
+            let score = health.figures.iter().find(|f| f.1 == "Topology score");
+            assert!(score.is_none_or(|s| s.0 != "100 / 100"), "seed {seed}");
+            if most > 0 {
+                let verb = if most == 1 { "stops" } else { "stop" };
+                let services = if most == 1 { "service" } else { "services" };
+                assert!(
+                    summary.contains(&format!("{most} {services} {verb} with it.")),
+                    "seed {seed}: {most} {summary}"
+                );
+            }
+        } else if !health.intro.contains("not known yet") {
+            calm += 1;
+        }
+    }
+    assert!(seen > 1000 && calm > 50, "{seen} {calm}");
+}
+
+/// Four services on a machine that nobody has named yet, as a pasted table leaves them. Lifelines says of
+/// each device that it is not known whether they go on, so page one cannot say that nothing happens.
+#[test]
+#[ignore = "fails: \"No device of yours takes several others with it\" (outline.rs, calm)"]
+fn where_it_is_not_known_what_runs_on_a_device_page_one_says_so() {
+    let mut doc = Document::new("Office");
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    for (name, kind) in [("Switch", DeviceType::Switch), ("SRV-01", DeviceType::Server)] {
+        doc.devices.insert(Device {
+            id: name.into(),
+            name: name.into(),
+            ..Device::new(kind, 0., 0., layer.clone())
+        });
+    }
+    doc.links.insert(Link::new("Switch".into(), "SRV-01".into(), layer));
+    for name in ["Directory", "DNS", "Files", "Mail"] {
+        let mut own = Service { id: name.into(), runs_on_named: Some("SRV-09".into()), ..Service::new(name) };
+        if name != "Directory" {
+            own.needs = vec![Need::new(vec![Target::service("Directory".into())])];
+        }
+        doc.services.insert(own);
+    }
+    let design = Design::new(&doc);
+    let ask = Ask::new(&design, &[Key::Device("SRV-01".into())]).unwrap();
+    assert!(ask.open_words(&design).is_some(), "Lifelines says that it is not known");
+    let made = outline(&doc, "2027-01-01");
+    let summary = section(&made.sections, "Summary").unwrap().paragraphs.join(" ");
+    for denied in ["No device of yours", "No single point", "Nothing takes"] {
+        assert!(!summary.contains(denied) || summary.contains("not known"), "{summary}");
+    }
+}
