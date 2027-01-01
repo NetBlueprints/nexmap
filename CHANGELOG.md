@@ -44,6 +44,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Machines that are not in your design come along**, unless you untick them. A list of virtual machines from your
   hypervisor works too.
 - **The same table again doubles nothing.** Where it says something else than your design, you see both and decide.
+  "Active" in the table is a change too where your design has no status yet.
 - **Gear that waits for power says all it waits for.** Where one planned power strip is not enough, the others are named too.
   "No outlet is left" is said only where none is: gear you plugged in somewhere by hand keeps no second outlet for itself,
   and where a planned strip has room on that feed, it is named. A transfer switch without power says why as well.
