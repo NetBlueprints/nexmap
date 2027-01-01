@@ -8,6 +8,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         input::{Input as TextField, InputEvent, InputState},
         scroll::ScrollableElement as _,
+        tooltip::Tooltip,
     },
     prelude::FluentBuilder as _,
     *,
@@ -1770,7 +1771,8 @@ impl ImportWindow {
                 .child(nothing(picture, title, hint, cx).flex_1());
         }
         let warn = self.show == Show::Only(Group::Conflict);
-        let additions = review.rows.iter().any(|r| r.group == Group::Conflict && r.about.is_some());
+        let additions =
+            review.rows.iter().any(|r| r.group == Group::Conflict && r.about.is_some() && r.from.is_none());
         let this = cx.entity().downgrade();
         let lines = self.lines.clone();
         let list = uniform_list("import-rows", lines.len(), move |range, window, cx| {
@@ -2261,7 +2263,17 @@ fn render_line(
                 .child(change.label.clone()),
         )
         .child(value.when(!used, |el| el.opacity(0.65)))
-        .children(doubt.map(|text| quiet(text, cx).min_w_0().truncate().text_color(Tone::Warning.colour(cx))))
+        .children(doubt.clone().map(|text| {
+            // What was there and what comes are not pushed out by it.
+            quiet(text, cx)
+                .min_w_0()
+                .when(change.from.is_some(), |el| el.max_w(relative(0.3)))
+                .truncate()
+                .text_color(Tone::Warning.colour(cx))
+        }))
+        .when_some(doubt, |el, text| {
+            el.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+        })
         .children(
             change
                 .source

@@ -201,7 +201,10 @@ impl RackDesigner {
         let whole = self.scope().scope() == Scope::All;
         let mut said: Vec<String> = Vec::new();
         let mut buttons = Vec::new();
-        let newest = self.stock.versions.first().cloned();
+        let bought = self.bought();
+        let lacking = bought.map(|list| list.to_estimate).filter(|n| *n > 0);
+        // One thing at a time: what is there already can wait, and is in its own list too.
+        let newest = self.stock.versions.first().filter(|_| lacking.is_none()).cloned();
         match (&self.session.read(cx).there, newest) {
             _ if !whole => {
                 said.push("Stock and what to order are kept for all racks together.".into());
@@ -217,9 +220,9 @@ impl RackDesigner {
             _ => {}
         }
         // A list to order from without lengths is of little use, and one press fills them in.
-        if let Some(count) = self.bought().map(|list| list.to_estimate).filter(|n| *n > 0) {
+        if let Some(count) = lacking {
             let have = if count == 1 { "cable has" } else { "cables have" };
-            said.insert(0, format!("{count} {have} no length yet. NexMap can estimate it."));
+            said.insert(0, format!("{count} {have} no length yet."));
             let fill = cx.listener(|this, _, _, cx| this.estimate_lengths(cx));
             buttons.insert(0, Button::new("rack-buy-lengths").label("Estimate lengths").on_click(fill));
         }
