@@ -708,6 +708,15 @@ fn pages(document: &Document, options: &PlanOptions) -> Vec<Drawing> {
         let rows: Vec<Vec<Cell>> =
             list(document).into_iter().map(|r| r.into_iter().map(Cell::from).collect()).collect();
         flow.table(&columns, &rows);
+        let (back, about) = after_a_power_cut(document);
+        if back.len() > 1 {
+            let words = "What others wait for comes first, and nothing before what it needs.";
+            let about = about.map_or(words.to_owned(), |about| format!("{words} {about}"));
+            flow.section("What to start first after a power cut", &about);
+            let rows: Vec<Vec<Cell>> =
+                back.into_iter().map(|r| r.into_iter().map(Cell::from).collect()).collect();
+            flow.table(&[Column::mono("Order"), Column::text("Start"), Column::text("On")], &rows);
+        }
         out.extend(flow.pages);
     }
     let stamp = Stamp {
@@ -1206,6 +1215,24 @@ mod tests {
             let text = pdf(&document, &options);
             assert_eq!(text.file_name, "Services.pdf");
         }
+    }
+
+    /// Whoever stands in front of dark machines has the order on paper, and not only in the program.
+    #[test]
+    fn the_plan_on_paper_says_what_to_start_first() {
+        let document = examples::home();
+        let (back, _) = after_a_power_cut(&document);
+        assert!(back.len() > 2);
+        let all: Vec<String> = pages(&document, &PlanOptions::default()).iter().flat_map(words).collect();
+        let title =
+            all.iter().position(|w| w == "What to start first after a power cut").expect("it is there");
+        let mut after = all[title..].iter();
+        for row in back.iter().take(3) {
+            assert!(after.any(|w| *w == row[1]), "{row:?}");
+        }
+        let bare = PlanOptions { names: false, ..PlanOptions::default() };
+        let all: Vec<String> = pages(&document, &bare).iter().flat_map(words).collect();
+        assert!(!all.iter().any(|w| w.contains("start first")));
     }
 
     #[test]

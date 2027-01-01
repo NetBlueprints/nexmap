@@ -1704,7 +1704,7 @@ fn says(name: &str, design: &Document, choices: &Choices) -> String {
             "{}: drawing, install packet, cables, power and parts",
             count(design.racks.len(), "rack", "racks")
         ),
-        "validation-report" => "Every issue NexMap found".into(),
+        "validation-report" => "What the checks of the diagram found".into(),
         _ => String::new(),
     }
 }

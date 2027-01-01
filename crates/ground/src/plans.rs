@@ -168,9 +168,20 @@ pub const FIRST: (f64, f64) = (20., 15.);
 pub const FIRST_IN_FEET: (f64, f64) = (60. * 0.3048, 50. * 0.3048);
 
 /// Begins an empty floor at once: of the first floor of the design that has no plan, or else
-/// of a new one. Which floor it is and how large can be said afterwards.
+/// of a new one. Which floor it is and how large can be said afterwards. In a building that has a
+/// plan with a scale it is as large as that one, and else as large as is said here.
 pub fn begin(doc: &mut Document, (width, height): (f64, f64)) -> Result<Id, Refusal> {
-    begin_with(doc, Start::Sized { width, height })
+    let id = begin_with(doc, Start::Sized { width, height })?;
+    let within = |p: &FloorPlan| building(doc, p).map(|l| l.id.clone());
+    let own = doc.floor_plans.get(id.as_str()).and_then(within);
+    let mut others = in_order(doc).into_iter().filter(|p| p.id != id && within(p) == own);
+    let size = others.find_map(|p| metre(p).map(|m| (p.width / m, p.height / m)));
+    if let Some((width, height)) = size.filter(|(w, h)| LIKELY.contains(w) && LIKELY.contains(h)) {
+        doc.floor_plans.update(id.as_str(), |p| {
+            (p.width, p.height) = (width * PER_METRE, height * PER_METRE);
+        });
+    }
+    Ok(id)
 }
 
 /// The same with a picture of the floor under it.

@@ -707,7 +707,7 @@ fn undoing_gear_put_on_the_diagram_takes_its_note_along(cx: &mut TestAppContext)
     assert!(said(cx).is_some());
     bench.session(cx).update(cx, |session, cx| session.undo(cx));
     settle(cx);
-    assert_eq!(said(cx), None);
+    assert_eq!(said(cx).as_deref(), Some("Taken back: Put on the diagram."));
 }
 
 // ---------- standing alone ----------

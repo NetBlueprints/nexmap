@@ -42,15 +42,15 @@ The documentation and the handoff package are made of lists, which have the addr
 
 ### Rack drawing
 
-Every rack from the front and the back, as PDF, PNG or SVG. **The back**, **Patch cables** and **Names** can be left out. A key names the [kinds of cable](rack-cabling.md#kinds-of-cable) that are drawn. Notes, title blocks and legends come along. A cable that goes from the front of one device to the back of another is on both sides, and ends in a ring where it goes through. Cables between racks are left out of the drawing. They are in the cable list. Racks on a wall hang at their height when there are several, and one drawn alone hangs nearer the floor, so that it is larger. Racks in rooms come [room by room](rack-areas.md#print-it). **Include** takes one room or one rack only.
+Every rack from the front and the back, as PDF, PNG or SVG. **The back**, **Patch cables** and **Names** can be left out. A key names the [kinds of cable](rack-cabling.md#kinds-of-cable) that are drawn. Notes, title blocks and legends come along. A cable that goes from the front of one device to the back of another is on both sides, and ends in a ring where it goes through. Cables between racks are only in the cable list. Racks on a wall hang at their height when there are several, and one drawn alone hangs nearer the floor, so that it is larger. Racks in rooms come [room by room](rack-areas.md#print-it). **Include** takes one room or one rack only.
 
 ### Lifelines
 
-What runs on your machines, once you have [written it down](services.md). It is offered only then.
+What runs on your machines, once you have [written it down](services.md).
 
 | Choice | Values |
 | --- | --- |
-| **File type** | PDF, PNG or SVG. A PDF of a large design has everything on the first page, then pages for each place that can be read, then a list of the services. |
+| **File type** | PDF, PNG or SVG. A PDF of a large design has everything on the first page, then pages for each place that can be read, then a list of the services, and what to start first after a power cut. |
 | **Arranged** | [By machine or by need](services.md#by-machine-or-by-need) |
 | **Background** | White, Dark or None, for a picture |
 | **Names** | Off, each thing says only what kind it is. Names of machines, services and people, addresses, ports, places, your own pictures and your logo are left out, and so is the list. |

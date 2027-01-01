@@ -1106,5 +1106,6 @@ fn a_rack_moved_beside_the_diagram_says_which_lengths_went(cx: &mut TestAppConte
     );
     session.update(cx, |s, cx| s.undo(cx));
     settle(cx);
-    assert_eq!(workbench.read_with(cx, |w, _| w.notice_words()), None);
+    let said = workbench.read_with(cx, |w, _| w.notice_words());
+    assert_eq!(said.as_deref(), Some("Taken back: Move rack."));
 }

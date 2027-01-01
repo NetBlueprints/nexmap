@@ -19,6 +19,8 @@ NexMap makes labels for cables, devices and patch panels from what your design s
 > [!WARNING]
 > Print at 100%, not "fit to page". Otherwise the labels do not line up. Try it on plain paper first, and hold it against a sheet.
 
+A label says only what somebody has said. The colour stays off while every cable has the one that NexMap uses for its kind, and the kind stays off until you choose it for the cable. An estimated length has **about** before it.
+
 ## Number the cables
 
 A label is only as good as the number on it. NexMap can give one to many cables at once, by a pattern:

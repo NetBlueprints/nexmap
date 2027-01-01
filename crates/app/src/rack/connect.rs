@@ -838,10 +838,43 @@ impl RackDesigner {
             input.update(cx, |input, cx| input.set_value(next, window, cx));
         }
         let next = self.run.as_ref().and_then(|r| r.next.first().cloned());
+        let last = self.run.as_ref().map(|r| r.last.clone());
+        let mut hidden = Vec::new();
         if let Some(Dialog::Ports(dialog)) = &mut self.dialog {
-            let (a, b) = next.unzip();
-            (dialog.ends[0].chosen, dialog.ends[1].chosen) = (a, b);
+            let next = match (next, last) {
+                (Some((a, b)), _) => [Some(a), Some(b)],
+                // After a phone it is the next phone.
+                (None, Some((a, b))) => {
+                    let kinds = |id: &Id| {
+                        self.session
+                            .read(cx)
+                            .document()
+                            .devices
+                            .get(id.as_str())
+                            .map(|d| d.device_type.clone())
+                    };
+                    let own = [&a, &b];
+                    own.map(|port| next_alike(&dialog.all, port, own, &kinds))
+                }
+                (None, None) => [None, None],
+            };
+            for (end, port) in next.into_iter().enumerate() {
+                let own = &mut dialog.ends[end];
+                // What was typed to find the last one may leave the next one out. It goes then, and not
+                // the port that is ready.
+                let text = own.input.read(cx).value().to_lowercase();
+                let line = port.as_ref().and_then(|port| dialog.all.iter().find(|l| l.port == *port));
+                if line.is_some_and(|l| !text.split_whitespace().all(|w| l.text.contains(w))) {
+                    hidden.push(own.input.clone());
+                }
+                own.chosen = port;
+            }
         }
+        for input in hidden {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        self.search_ports(0, cx);
+        self.search_ports(1, cx);
         let words = if made == 1 { "1 cable".into() } else { format!("{made} cables") };
         self.say_done(format!("Added {words}."), cx);
     }
@@ -1113,6 +1146,34 @@ pub(super) struct PortLine {
     outside: bool,
     /// The front of a panel, where the patches go.
     patch: bool,
+}
+
+/// The port that comes after one in the list: the next of its like on the same device, or else the
+/// first on another device of its kind, as the next phone in a row of them.
+fn next_alike(
+    all: &[PortLine],
+    port: &PortRef,
+    taken: [&PortRef; 2],
+    kind: &dyn Fn(&Id) -> Option<DeviceType>,
+) -> Option<PortRef> {
+    let at = all.iter().position(|l| l.port == *port)?;
+    let own = &all[at];
+    let is_free = |l: &&PortLine| !l.used && !taken.contains(&&l.port) && l.takes == own.takes;
+    let on_it = |l: &&PortLine| l.port.device_id == port.device_id;
+    // The other ports of a phone are for something else.
+    let same = all[at..].iter().filter(is_free).find(|l| !own.outside && on_it(l));
+    let of_kind = |l: &&PortLine| {
+        let id = &l.port.device_id;
+        l.outside == own.outside && !on_it(l) && !is_joined(all, id) && kind(id) == kind(&port.device_id)
+    };
+    let found = same
+        .or_else(|| all[at..].iter().chain(&all[..at]).filter(is_free).find(|l| own.outside && of_kind(l)));
+    found.map(|l| l.port.clone())
+}
+
+/// Whether a cable is in one of the ports of a device already.
+fn is_joined(all: &[PortLine], device: &Id) -> bool {
+    all.iter().any(|l| l.used && l.port.device_id == *device)
 }
 
 struct End {

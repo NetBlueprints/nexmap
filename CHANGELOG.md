@@ -29,7 +29,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **A priority that does not fit the others is asked about**, such as "1" among High, Medium and Low. Whatever else of a table
   cannot be read is named, in each column, and "Everything in it was read" stands only where it is so.
 - **What to start first after a power cut is one press away**, from Lifelines and the command palette: the whole order, before
-  the rest of the answer.
+  the rest of the answer. The PDF of the plan has it too, after the list of services.
 - **A phone, an access point or a camera on a port without PoE has no power in Lifelines either**, and it says why. Until now
   it stood there as plugged into the switch. Where nothing says whether the switch gives PoE, it says "if it gives PoE".
 - **Wall sockets** under **Plugged into** works for what has its power from a switch. Until now nothing happened.
@@ -95,8 +95,9 @@ Move cables without surprises, order what is missing, and bring in the list of s
   which is the first column of both now. Choose one rack, and the list says that it is only of that one.
 - **The foot of a printed floor plan says how many things are planned.**
 - **Paper says what is a guess.** An estimated length has "about" before it in the install packet and on labels, and the
-  list of materials says which are estimated. Labels leave out a colour that nobody chose, and a cabinet on the wall has
-  "height not set" until you type it.
+  list of materials says which are estimated. Labels leave out a colour, its stripe and a kind of cable that nobody chose. A
+  cabinet on the wall has "height not set" until you type it, on paper and on the screen.
+- **Connect ports has the next pair ready**, also with words in the search, and after a phone it is the next phone.
 - **Change all on a floor takes what is in a chosen cabinet along**, for the status and the owner, and says for how many.
 - **A device without a status says so**: **Not set**, where it said "Active" before. In the documentation, the CSV
   file and the web page its status is empty. It counts as in use everywhere, also in the list of materials.
@@ -129,8 +130,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
   for each switch without PoE that has to power phones, access points or cameras.
 - **Where nothing is joined yet, it says that what fails together is not known.**
 - **A switch with one thing on it and nothing else** is no longer among those without a cable on the sheet.
-- **The table of rooms has the cables to other rooms and the cables to devices outside the racks apart.** A cabinet with eight
-  phones on it had "Cables out 0".
+- **The table of rooms has the cables to other rooms and the cables to devices outside the racks in columns of their own.** A
+  cabinet with eight phones on it had "Cables out 0". A phone in another room counts in both.
 
 ### Whereabouts
 
@@ -147,6 +148,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Rooms say how large they are in the new unit at once** when you change from feet to metres or back.
 - **Drawing a room says what to click next**, also after the first corner.
 - **It is another floor** is called **This plan shows another floor** now.
+- **An empty floor begins as large as the others of its building**, and not always with 20 by 15 m.
 
 ### Present
 
@@ -170,6 +172,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
 
 ### And more
 
+- **Undo and Redo say what they took back or put back**, such as "Taken back: Connect ports".
 - **Devices that have a cable and no link on the diagram are one finding**, with what draws them all, and no longer one each.
 - **A safe copy leaves out a few passwords more** that NexMap did not see in notes before.
 - **A trunk is no longer said to have no VLANs** when one of its ports names them, as after you paste what a switch prints.

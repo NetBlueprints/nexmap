@@ -89,7 +89,7 @@ fn a_line_is_done_in_one_step_and_the_next_best_comes_up(cx: &mut TestAppContext
     assert_eq!(said(cx).unwrap(), "Done: a second link from ACC-2 to CORE-2.");
     session.update(cx, |s, cx| assert!(s.undo(cx)));
     settle(cx);
-    assert_eq!(said(cx), None);
+    assert_eq!(said(cx).as_deref(), Some("Taken back: Add a second link."));
     session.update(cx, |s, cx| assert!(s.redo(cx)));
     settle(cx);
     assert!(shown(cx, "help-1") && !shown(cx, "help-2"), "it is not said again");
@@ -144,7 +144,7 @@ fn the_racks_have_the_same_for_their_power(cx: &mut TestAppContext) {
     assert!(said(cx).unwrap().starts_with("Done: "));
     session.update(cx, |s, cx| assert!(s.undo(cx)));
     settle(cx);
-    assert_eq!((dark(cx), said(cx)), (1, None));
+    assert_eq!((dark(cx), said(cx).as_deref()), (1, Some("Taken back: Plug in the second supplies.")));
     session.update(cx, |s, cx| assert!(s.redo(cx)));
     settle(cx);
     assert!(shown(cx, "helps-list") && !shown(cx, "help-0"), "and says that nothing is left to do");

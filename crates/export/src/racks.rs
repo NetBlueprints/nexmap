@@ -659,8 +659,9 @@ fn wall(rack: &Rack, gap: f64, seen: bool, letters: f64) -> Vec<Item> {
             ));
         }
     }
-    let high = mounting::lift_said(rack).map_or("height not set".into(), millimetres);
-    let words = Text::new(x + 18., middle + letters * 0.36, letters, high).font(Font::Mono).colour(BODY);
+    let words = Text::new(x + 18., middle + letters * 0.36, letters, mounting::lift_words(rack))
+        .font(Font::Mono)
+        .colour(BODY);
     items.push(Item::Text(words));
     items
 }

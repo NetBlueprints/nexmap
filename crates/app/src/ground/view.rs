@@ -602,7 +602,8 @@ impl Floors {
         self.panel_open = Some(true);
         let floor = self.open_plan().and_then(|p| plans::floor(&self.doc, p));
         let name = floor.map_or("The floor", |l| l.name.trim());
-        let size = [first.0, first.1].map(|n| units::show(n, unit)).join(" by ");
+        let real = self.open_plan().and_then(plans::size_of).unwrap_or(first);
+        let size = [real.0, real.1].map(|n| units::show(n, unit)).join(" by ");
         self.say_done(format!("{name} is {size} to begin with. Press R to draw a room."), cx);
     }
 

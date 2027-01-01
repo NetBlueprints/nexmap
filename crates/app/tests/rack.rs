@@ -837,6 +837,53 @@ fn ports_are_joined_from_lists_with_labels_that_count_up(cx: &mut TestAppContext
     let _ = view;
 }
 
+/// What was typed to find the first pair does not hide the next one, and after a phone comes the next
+/// phone: the window says that the next pair is ready, and it is.
+#[gpui_kit::test]
+fn the_next_pair_is_ready_whatever_was_typed(cx: &mut TestAppContext) {
+    let mut document = design();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for i in 1..=3 {
+        let id = format!("phone{i}");
+        document.devices.insert(Device {
+            id: id.as_str().into(),
+            name: format!("Phone {i}"),
+            interfaces: vec![
+                nexmap_model::Interface {
+                    id: format!("{id}-lan").into(),
+                    ..nexmap_model::Interface::new("LAN")
+                },
+                nexmap_model::Interface {
+                    id: format!("{id}-pc").into(),
+                    ..nexmap_model::Interface::new("PC")
+                },
+            ],
+            ..Device::new(DeviceType::IpPhone, 0., 0., layer.clone())
+        });
+    }
+    let first = document.devices.get("sw").unwrap().interfaces[0].name.to_lowercase();
+    let (session, _, _, cx) = open(document, cx);
+    cx.simulate_keystrokes("p");
+    settle(cx);
+    cx.simulate_input(&format!("sw {first}"));
+    settle(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("phone 1 lan");
+    settle(cx);
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    for i in 0..3 {
+        button(cx, "rack-ports-join");
+        settle(cx);
+        let all = cables(&session, cx);
+        assert_eq!(all.len(), i + 1, "the next pair was ready");
+        assert_eq!(all[i].0, port("sw", i));
+        assert_eq!(all[i].1.iface_id.as_str(), format!("phone{}-lan", i + 1));
+    }
+    button(cx, "rack-ports-join");
+    assert_eq!(cables(&session, cx).len(), 3, "no phone is left");
+}
+
 /// The keys go on working after a click on the tab of a rack, and not only after one on the drawing.
 #[gpui_kit::test]
 fn what_is_copied_is_pasted_right_after_a_click_on_a_tab(cx: &mut TestAppContext) {

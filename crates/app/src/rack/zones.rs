@@ -10,7 +10,7 @@ use nexmap_model::{Point, Rect};
 use nexmap_rack::{
     areas,
     layout::Zone,
-    mounting::{bracket, is_open, lift, millimetres, on_wall},
+    mounting::{bracket, is_open, lift, lift_words, on_wall},
     power::kilowatts,
 };
 
@@ -591,7 +591,7 @@ fn height(pen: &mut Pen, floor: &Floor, look: &Look, index: usize, c: &Palette) 
         most: (place.width * pen.view.scale) as f32,
         ..style(10., ink)
     };
-    pen.text(&millimetres(lift(rack)), point(from.x, from.y + px(long / 2.)), words);
+    pen.text(&lift_words(rack), point(from.x, from.y + px(long / 2.)), words);
 }
 
 /// A rack in the hand, and where it or an area would go.

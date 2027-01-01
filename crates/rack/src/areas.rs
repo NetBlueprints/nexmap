@@ -319,7 +319,8 @@ pub struct AreaRow {
     /// Cables to other areas, and how many of those have no length.
     pub runs: usize,
     pub unmeasured: usize,
-    /// Cables to devices in the same room that stand in no rack, such as a phone.
+    /// Cables to devices that stand in no rack, such as a phone, in this room or in another. One to
+    /// another room is among those above as well.
     pub beside: usize,
 }
 
@@ -356,7 +357,7 @@ pub fn area_rows(document: &Document) -> Vec<AreaRow> {
     for cable in document.rack_cables.iter() {
         let is_apart = rooms.are_apart(&cable.a_end.device_id, &cable.b_end.device_id);
         let in_rack = |end: &PortRef| fleet.device(&end.device_id).is_some_and(|d| d.rack_id.is_some());
-        let is_beside = !is_apart && in_rack(&cable.a_end) != in_rack(&cable.b_end);
+        let is_beside = in_rack(&cable.a_end) != in_rack(&cable.b_end);
         if !is_apart && !is_beside {
             continue;
         }
@@ -364,12 +365,9 @@ pub fn area_rows(document: &Document) -> Vec<AreaRow> {
             let rack = fleet.device(&end.device_id).and_then(|d| d.rack_id.as_ref());
             let area = rack.and_then(|r| fleet.area_at(fleet.place_of(r.as_str())?));
             if let Some(row) = area.and_then(|i| rows.get_mut(i)) {
-                if is_beside {
-                    row.beside += 1;
-                    continue;
-                }
-                row.runs += 1;
-                row.unmeasured += usize::from(cable.length_ft.is_none());
+                row.beside += usize::from(is_beside);
+                row.runs += usize::from(is_apart);
+                row.unmeasured += usize::from(is_apart && cable.length_ft.is_none());
             }
         }
     }
@@ -1012,6 +1010,8 @@ mod tests {
             let port = format!("{id}-0");
             doc.rack_cables.insert(cable(&format!("to-{id}"), ("sa", &format!("sa-{i}")), (id, &port)));
         }
+        let beside: Vec<_> = area_rows(&doc).iter().map(|r| r.beside).collect();
+        assert_eq!(beside.iter().sum::<usize>(), 4, "each ends at a phone, wherever that stands: {beside:?}");
         // Only that to the desk: one is beside the rack, and of two nobody knows the room.
         let runs = |doc: &Document| -> Vec<_> { area_rows(doc).iter().map(|r| r.runs).collect() };
         assert_eq!(runs(&doc), [2, 2, 1]);

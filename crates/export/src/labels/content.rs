@@ -5,7 +5,11 @@
 use std::collections::{HashMap, HashSet};
 
 use nexmap_art::Rgb;
-use nexmap_engine::{LengthUnit, topology::display_name};
+use nexmap_engine::{
+    LengthUnit,
+    fit::cable::{Facts, Family},
+    topology::display_name,
+};
 use nexmap_model::{Device, DeviceType, Document, Id, Mount, PortRef, RackCable};
 use nexmap_rack::{Side, areas::area_of, racks_in_order, schedules::device_path, trace::wired_through};
 
@@ -241,7 +245,11 @@ fn cables(index: &Index, scope: &LabelScope, f: Fields, near_only: bool) -> Vec<
         if f.colour && is_coloured {
             facts.push(colour::name(hue).to_owned());
         }
-        let known = nexmap_rack::joining::facts(index.document, c).filter(|_| f.kind);
+        // The same of its kind: where nobody chose one, it is the usual one for its ports, and only
+        // that of a power cord or of a breakout cable is certain by those.
+        let is_certain =
+            |k: &Facts| c.kind.is_some() || matches!(k.family(), Family::Power | Family::Breakout);
+        let known = nexmap_rack::joining::facts(index.document, c).filter(|k| f.kind && is_certain(k));
         facts.extend(known.filter(|k| k.kind.is_some()).map(|k| k.words()));
         if let Some(feet) = c.length_ft.filter(|l| f.length && l.is_finite()) {
             let length = f.unit.text(feet);
@@ -286,7 +294,7 @@ fn cables(index: &Index, scope: &LabelScope, f: Fields, near_only: bool) -> Vec<
             }
             out.push(Label {
                 lines,
-                colour: f.colour.then_some(hue),
+                colour: (f.colour && is_coloured).then_some(hue),
                 qr: f.qr.then(|| index.path(d, &d_port)),
             });
         };
@@ -409,6 +417,7 @@ mod tests {
             RackCable {
                 label: Some("X-1".into()),
                 length_ft: Some(10.),
+                kind: Some(nexmap_model::CableKind::Cat6),
                 ..cable("c1", end("b1", "p1"), end("a1", "p2"), "#2563eb")
             },
             cable("c2", end("pp", "f1"), end("a1", "p1"), "#ffffff"),
@@ -463,11 +472,19 @@ mod tests {
             let own = all.iter().map(text).find(|t| t[0] == "X-1").unwrap();
             own[3].clone()
         };
+        let stripes = |d: &Document| {
+            let all = labels(d, Kind::Cables, &LabelScope::All, Fields::default(), false);
+            all.iter().filter(|l| l.colour.is_some()).count()
+        };
         assert_eq!(facts(&d), "Blue  Cat 6  3.05 m", "others have a colour of their own, so this is meant");
+        assert_eq!(stripes(&d), 6);
         for id in ["c1", "c2", "c3"] {
             d.rack_cables.update(id, |c| (c.estimated_ft, c.color) = (c.length_ft, "#2563eb".into()));
         }
         assert_eq!(facts(&d), "Cat 6  about 3.05 m, estimated");
+        assert_eq!(stripes(&d), 0, "no stripe of a colour that nobody has said");
+        d.rack_cables.update("c1", |c| c.kind = None);
+        assert_eq!(facts(&d), "about 3.05 m, estimated", "nobody has said the kind either");
     }
 
     #[test]

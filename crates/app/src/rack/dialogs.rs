@@ -576,7 +576,7 @@ impl RackDesigner {
                 let tall = (f32::from(size.height) - 380.).clamp(120., 300.);
                 (
                     "Connect ports",
-                    "Pick a port on each side. The next pair is then ready to connect.".to_owned(),
+                    "Pick a port on each side. The next pair is then ready to connect, as long as there is one.".to_owned(),
                     820.,
                     self.render_ports_dialog(dialog, tall, cx).into_any_element(),
                     Some(self.ports_actions(dialog, cx).into_any_element()),

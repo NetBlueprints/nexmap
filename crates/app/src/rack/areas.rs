@@ -21,7 +21,7 @@ use nexmap_rack::{
     areas::{self, AreaRow, NOWHERE},
     budget::{power_words, weight_words},
     layout::{AISLE_MM, Shown, cabinet_size},
-    mounting::{self, Facing, millimetres, on_wall},
+    mounting::{self, Facing, on_wall},
     power::kilowatts,
     schedules::Scope,
 };
@@ -1011,7 +1011,7 @@ impl RackDesigner {
                     )
                 })
                 .child(div().flex().gap_2().children(self.field(Field::Lift, "Above the floor, mm", cx)))
-                .child(fact("Top edge", millimetres(mounting::lift(rack) + mounting::tall(rack)), cx))
+                .child(fact("Top edge", mounting::top_words(rack), cx))
                 .child(fact("Hangs on the wall", format!("about {whole:.0} kg, rack and gear"), cx));
         }
         out

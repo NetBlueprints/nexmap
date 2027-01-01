@@ -147,6 +147,17 @@ pub fn lift_said(rack: &Rack) -> Option<f64> {
     rack.floor_mm.filter(|mm| mm.is_finite() && *mm >= 0. && on_wall(rack)).map(|_| lift(rack))
 }
 
+/// How high a rack hangs, as words beside its drawing. It is drawn at a usual height where nobody
+/// has said one, and that is not said as if somebody had.
+pub fn lift_words(rack: &Rack) -> String {
+    lift_said(rack).map_or("height not set".into(), millimetres)
+}
+
+/// The same for its top edge.
+pub fn top_words(rack: &Rack) -> String {
+    lift_said(rack).map_or("height not set".into(), |mm| millimetres(mm + tall(rack)))
+}
+
 /// "On the wall, 1,300 mm above the floor", or where it stands.
 pub fn standing(rack: &Rack) -> String {
     if on_wall(rack) {
@@ -331,6 +342,10 @@ mod tests {
         );
         // It is drawn at the usual height, which is no reason to drill there.
         assert_eq!(standing(&wall(6)), "On the wall, its height above the floor is not set");
+        assert_eq!([lift_words(&wall(6)), top_words(&wall(6))], ["height not set"; 2]);
+        let said = Rack { floor_mm: Some(1300.), ..wall(6) };
+        assert_eq!(lift_words(&said), "1,300 mm");
+        assert_eq!(top_words(&said), millimetres(1300. + tall(&said)));
     }
 
     #[test]
