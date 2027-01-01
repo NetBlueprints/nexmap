@@ -17,6 +17,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Bring in a table of services**: from Excel, as CSV, or copied and pasted. NexMap finds the columns for the name, what
   it runs on, what it needs, who looks after it, its address and notes, in five languages and by what stands in them, and
   each can be chosen by hand. Several needs in one cell are read the way people write them.
+- **The same table again** changes a priority and the order to start in together, and knows from the first time which end
+  of your numbers comes first.
 - **It asks where a name is not clear**, once for the whole table, with what it could be a press away. Nothing waits for the
   answers, and nothing that is only near is taken by itself. Names you leave open are kept, and Lifelines lists them for
   later.

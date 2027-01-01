@@ -1215,8 +1215,9 @@ impl Reader<'_, '_> {
         let own = "scale".to_owned();
         let is_clear = matches!(scale, Scale::Clear(_));
         let said = self.table.services.answers.get(&own).cloned();
-        // Words say it themselves. That can still be changed.
-        let answer = said.or_else(|| is_clear.then_some(Meant::LowFirst));
+        // Words say it themselves, and so does what a table before made of its numbers. That can still
+        // be changed.
+        let answer = said.or_else(|| is_clear.then_some(Meant::LowFirst)).or_else(|| self.as_before(&scale));
         let offer = |meant, first: &str, last: &str| Offer {
             meant,
             name: format!("{first} comes first"),
@@ -1248,6 +1249,21 @@ impl Reader<'_, '_> {
             _ => return,
         };
         self.take_steps(&scale, is_turned, Field::Priority, |row| row.own.priority.as_ref());
+    }
+
+    /// Which end of the numbers came first when they came in before: the one that the services of the
+    /// design go by, if they go by one alone.
+    fn as_before(&self, scale: &Scale) -> Option<Meant> {
+        let there = self.document.services.iter();
+        let said: Vec<_> =
+            there.filter_map(|s| Some((s.priority.as_ref()?, s.start_order.as_ref()?))).collect();
+        let fits =
+            |is_turned| said.iter().any(|(text, step)| scale.order(text, is_turned).as_ref() == Some(*step));
+        match (fits(false), fits(true)) {
+            (true, false) => Some(Meant::LowFirst),
+            (false, true) => Some(Meant::HighFirst),
+            _ => None,
+        }
     }
 
     /// Gives each row its step. A word that does not say it as the others do is asked about.
@@ -1607,9 +1623,20 @@ impl Reader<'_, '_> {
             let words = order_words(&now).to_owned();
             out.push(("order", "start again", before, words, ServiceValue::StartOrder(now)));
         }
+        let is_open = self.questions.iter().any(|q| q.asked == Asked::Scale && q.answer.is_none());
         if let Some(now) = differs(&own.priority, &there.priority) {
             let before = there.priority.clone();
-            out.push(("priority", "priority", before, now.clone(), ServiceValue::Priority(now)));
+            if is_open && there.start_order.is_some() {
+                // The word alone would say something else than the order it stands beside.
+                self.plan.left_out.add(format!(
+                    "The priority of {} in row {} is \"{}\" now. Until you say which end comes first, it stays as it is.",
+                    there.name,
+                    row.n,
+                    tidy(&now, 60)
+                ));
+            } else {
+                out.push(("priority", "priority", before, now.clone(), ServiceValue::Priority(now)));
+            }
         }
         if let Some(now) = own.status.clone().filter(|s| there.status.as_ref() != Some(s)) {
             let before = there.status.as_ref().map_or("active", Lifecycle::as_str).to_owned();

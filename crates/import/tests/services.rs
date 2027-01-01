@@ -640,6 +640,35 @@ fn a_priority_that_is_not_like_the_others_is_asked_about() {
     assert_eq!(all_said(&preview), "");
 }
 
+/// The word and the order to start in go together, also when the table comes a second time.
+#[test]
+fn a_priority_that_changed_takes_the_order_along() {
+    let list = |dns: u8, rest: &str| format!("Service;Runs on;Priority\nDNS;pi;{dns}\n{rest}");
+    let rest = "Mail;pi;2\nWiki;pi;3\n";
+    for (meant, before, after) in [(Meant::LowFirst, "first", "later"), (Meant::HighFirst, "later", "first")]
+    {
+        let mut preview = read(list(1, rest).as_bytes(), Some("services.csv"), &empty()).unwrap();
+        answer(&mut preview, &empty(), "1, 2, 3", meant);
+        let doc = applied(&preview, &empty());
+        let dns = |d: &Document| {
+            let own = d.services.iter().find(|s| s.name == "DNS").unwrap();
+            (own.priority.clone().unwrap(), own.start_order.clone().unwrap().to_string())
+        };
+        assert_eq!(dns(&doc), ("1".into(), before.into()));
+        let all_on = |text: String| {
+            let mut preview = read(text.as_bytes(), Some("services.csv"), &doc).unwrap();
+            preview.changes.iter_mut().for_each(|c| c.on = true);
+            (dns(&applied(&preview, &doc)), all_said(&preview))
+        };
+        // It is known from the first time which end comes first.
+        assert_eq!(all_on(list(3, rest)).0, ("3".into(), after.into()));
+        // Nothing in the table tells, so the two stay as they are together, and it is said.
+        let (now, said) = all_on(list(7, "Mail;pi;8\n"));
+        assert_eq!(now, ("1".into(), before.into()));
+        assert!(said.contains("The priority of DNS in row 2 is \"7\" now."), "{said}");
+    }
+}
+
 /// A cell is in the design, asked about, or named as left out, whichever column it is in.
 #[test]
 fn no_cell_is_lost_without_a_word() {
