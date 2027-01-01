@@ -90,6 +90,8 @@ pub(crate) fn read(archive: Archive<'_>) -> Result<Table, ImportError> {
 /// get it as well. One across is a title or a wide text, and stays where it is.
 fn fill_merged(page: &Node, numbers: &[usize], rows: &mut [Vec<String>]) -> HashSet<(usize, usize)> {
     let mut filled = HashSet::new();
+    // No cell needs to be looked at twice, and a file can name the same ones without end.
+    let mut left = numbers.len().saturating_mul(limits::MAX_COLUMNS);
     let ranges = page.descendants_named("mergeCell").filter_map(|m| m.attr("ref")?.split_once(':'));
     for (from, to) in ranges {
         let row =
@@ -103,7 +105,8 @@ fn fill_merged(page: &Node, numbers: &[usize], rows: &mut [Vec<String>]) -> Hash
         }
         for (at, number) in numbers.iter().enumerate().skip(top + 1).take_while(|(_, n)| **n <= last) {
             // They cannot overlap in a sheet that a program wrote.
-            if filled.len() >= csv::MOST_READ {
+            left = left.saturating_sub(1);
+            if left == 0 || filled.len() >= csv::MOST_READ {
                 return filled;
             }
             if rows[at].len() <= column {

@@ -873,7 +873,14 @@ impl Reader<'_, '_> {
                 "Rows {} and {} are both about {}, so they are taken together.",
                 to.n, row.n, to.own.name
             ));
-            gone.insert(row.id().clone(), to.id().clone());
+            // The one that says where it runs is the one that the design was found to have.
+            if to.same.is_none() && row.same.is_some() {
+                let was = to.id().clone();
+                to.same.clone_from(&row.same);
+                gone.insert(was, to.id().clone());
+            } else {
+                gone.insert(row.id().clone(), to.id().clone());
+            }
             add_lines(&mut to.needs, &row.needs);
             add_lines(&mut to.better, &row.better);
             to.is_bare &= row.is_bare;
