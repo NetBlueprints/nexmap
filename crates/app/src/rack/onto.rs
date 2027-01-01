@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 use nexmap_model::{Document, Id, Point, Rect};
-use nexmap_rack::onto_diagram::{DiagramPlan, plan};
+use nexmap_rack::onto_diagram::{DiagramPlan, Moved, plan};
 
 use super::bits::tool;
 use crate::{
@@ -220,7 +220,7 @@ impl AddToDiagram {
             } else {
                 plan.places.iter().map(|(id, _)| id.clone()).collect()
             };
-            self.session.update(cx, |session, cx| session.notice(DiagramPlan::summary(came), cx));
+            self.session.update(cx, |session, cx| session.notice(plan.summary(came), cx));
             cx.emit(Added(ids));
         } else {
             cx.emit(Dismissed);
@@ -254,6 +254,34 @@ impl AddToDiagram {
                         })),
                 )
             })
+            .when(!plan.moves.is_empty(), |el| {
+                let goes = |m: &Moved| {
+                    let link = self.document.links.get(m.link.as_str())?;
+                    let old = link.far_end(&m.stays.device_id)?;
+                    Some(format!(
+                        "{}: from {} to {}",
+                        name(&m.stays.device_id),
+                        name(old),
+                        name(&m.to.device_id)
+                    ))
+                };
+                el.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(eyebrow(
+                            format!("Links that move with their cables · {}", plan.moves.len()),
+                            cx,
+                        ))
+                        .children(
+                            plan.moves
+                                .iter()
+                                .take(MOST)
+                                .filter_map(goes)
+                                .map(|words| line().text_xs().child(div().min_w_0().truncate().child(words))),
+                        ),
+                )
+            })
             .when(!plan.links.is_empty(), |el| {
                 el.child(
                     div()
@@ -269,6 +297,18 @@ impl AddToDiagram {
                         })),
                 )
             })
+    }
+}
+
+/// What the button does: "Add 1 device and move 5 links".
+pub fn to_do(plan: &DiagramPlan) -> String {
+    let (devices, links) = (plan.places.len(), plan.links.len() + plan.between.len());
+    let added = format!("Add {}", both(devices, links));
+    match plan.moves.len() {
+        0 => added,
+        moves if devices + links == 0 => format!("Move {}", count(moves, "link")),
+        moves if devices > 0 && links > 0 => format!("{added}, and move {moves}"),
+        moves => format!("{added} and move {}", count(moves, "link")),
     }
 }
 
@@ -294,8 +334,12 @@ impl Sketch {
         let line = |link: &nexmap_model::Link, new: bool| {
             Some((area(&link.source_id)?.center(), area(&link.target_id)?.center(), new))
         };
-        let old = document.links.iter().filter_map(|l| line(l, false));
+        let goes = |l: &&nexmap_model::Link| plan.moves.iter().any(|m| m.link == l.id);
+        let old = document.links.iter().filter(|l| !goes(l)).filter_map(|l| line(l, false));
         let added = plan.links.iter().chain(&plan.between).filter_map(|l| line(l, true));
+        let along = plan.moves.iter().filter_map(|m| {
+            Some((area(&m.stays.device_id)?.center(), area(&m.to.device_id)?.center(), true))
+        });
         let (mut drawn, mut new) = (Vec::new(), Vec::new());
         for device in document.devices.iter() {
             let Some(area) = area(&device.id) else { continue };
@@ -306,7 +350,7 @@ impl Sketch {
             }
         }
         // Past this many, a small picture holds no more.
-        Self { drawn, new, lines: old.chain(added).take(6000).collect() }
+        Self { drawn, new, lines: old.chain(added).chain(along).take(6000).collect() }
     }
 
     fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
@@ -452,9 +496,7 @@ impl Render for AddToDiagram {
             }
         };
         let words = match &plan {
-            Some(plan) if !nothing => {
-                format!("Add {}", both(plan.places.len(), plan.links.len() + plan.between.len()))
-            }
+            Some(plan) if !nothing => to_do(plan),
             _ => "Add".into(),
         };
         let tall = (f32::from(overlay::space(window, cx).height) - 32.).min(620.);
@@ -484,7 +526,7 @@ impl Render for AddToDiagram {
                                     .child("Add rack gear to the diagram"),
                             )
                             .child(div().text_sm().text_color(muted).child(
-                                "Joined the way it is cabled. Nothing already drawn moves. Power strips, patch panels and cable managers stay in the rack.",
+                                "Joined the way it is cabled. No device already drawn moves. Power strips, patch panels and cable managers stay in the rack.",
                             )),
                     )
                     .child(

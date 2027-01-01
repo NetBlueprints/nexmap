@@ -96,14 +96,16 @@ The diagram says what should be joined. The cables say what is. Choose **Drawn a
 | **Agrees** | Drawn and patched alike | Nothing |
 | **Not patched** | Drawn, with no cable | **Patch**, or **Remove link** |
 | **Other ports** | The cable is in other ports than the link says | **Use these ports** |
+| **Other device** | The cable goes to another device than the link | **Use this device**, or **Remove link** |
+| **Port in use** | The cable in the port of this link has another link already | **Remove link**, or **Join the two** |
 | **Not drawn** | Patched, and missing from the diagram | **Draw**, or **Remove cable** |
 | **Goes nowhere** | The cable does not reach a device at both ends | **Remove cable**, or finish the run |
 | **Not in a rack** | One end is not in a rack, so there is no cabling to compare | Nothing |
 | **Power** | A power cord, which a diagram does not show | Nothing |
 | **Console or USB** | A cable for setting up or for a keyboard, which it does not show either | Nothing |
 
-If a cable takes [something in between](rack-cabling.md#something-in-between), **Patch** asks what. **Settle all** adds what is missing on either side, or corrects the ports. It never removes anything. If two lines want one port, it leaves the second for you.
+If a cable takes [something in between](rack-cabling.md#something-in-between), **Patch** asks what. **Settle all** adds what is missing on either side, or takes links to where their cables are. It never removes anything. If two lines want one port, it leaves the second for you.
 
-When you [move a cable](rack-moves.md), its link goes along. In a project from before 0.9.0 they may be apart: **3 links are drawn on other ports than their cables** stands among the suggestions then, **Show them** opens this list, and **Settle all** puts them right.
+When you [move a cable](rack-moves.md), its link goes along. In a project from before 0.9.0 they may be apart: **3 links are drawn on other ports than their cables**, or **go to other devices than their cables**, stands among the suggestions then. **Show them** opens this list, and **Settle all** puts them right. Two links for one cable it leaves to you: **Join the two** keeps one, with what both of them say.
 
 Gear that is not on the diagram at all has to go there first: see [Put rack gear on the diagram](rack-designer.md#put-rack-gear-on-the-diagram).

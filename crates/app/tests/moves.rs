@@ -218,6 +218,78 @@ fn the_link_on_the_diagram_goes_along(cx: &mut TestAppContext) {
     assert_eq!(linked(&document(&session, cx)), ["2", "1", "3"]);
 }
 
+/// A second switch comes in and takes two cables. Their links wait for it, and then go along: the diagram
+/// has as many as before, and all of it can be undone and redone.
+#[gpui_kit::test]
+fn links_go_along_to_a_switch_that_comes_onto_the_diagram(cx: &mut TestAppContext) {
+    let (session, _, cx) = open(cx);
+    let edit = |cx: &mut VisualTestContext, change: &dyn Fn(&mut Document)| {
+        assert!(session.update(cx, |session, cx| session.edit("Change", cx, |doc| change(doc))));
+    };
+    edit(cx, &|doc| {
+        let layer = doc.layers.at(0).unwrap().id.clone();
+        let sw = doc.devices.get("sw").unwrap().clone();
+        let ports = (1..=6).map(|i| Interface {
+            id: format!("two-{i}").as_str().into(),
+            kind: Some("RJ45".into()),
+            ..Interface::new(i.to_string())
+        });
+        doc.devices.insert(Device {
+            id: "two".into(),
+            name: "two".into(),
+            ru: Some(7),
+            interfaces: ports.collect(),
+            ..sw
+        });
+        doc.devices.update("sw", |d| (d.x, d.y) = (0., 0.));
+        doc.rack_cables = Default::default();
+        for n in 1..=3 {
+            let id = format!("pc-{n}");
+            let port = Interface { id: format!("{id}-1").as_str().into(), ..Interface::new("eth0") };
+            doc.devices.insert(Device {
+                id: id.as_str().into(),
+                name: id.clone(),
+                interfaces: vec![port],
+                ..Device::new(DeviceType::Camera, 200. * n as f64, 300., layer.clone())
+            });
+            let (a, b) = (self::port("sw", n), self::port(&id, 1));
+            doc.rack_cables
+                .insert(RackCable { id: id.as_str().into(), ..RackCable::new(a.clone(), b.clone(), "#000") });
+            doc.links.insert(nexmap_model::Link {
+                source_iface_id: Some(a.iface_id),
+                target_iface_id: Some(b.iface_id),
+                ..nexmap_model::Link::new(a.device_id, b.device_id, layer.clone())
+            });
+        }
+    });
+    let start = document(&session, cx);
+    edit(cx, &|doc| {
+        let to =
+            |n: usize| (format!("pc-{n}").as_str().into(), nexmap_rack::cabling::Plug::A, port("two", n));
+        moves::move_all(doc, &[to(1), to(2)], Default::default()).unwrap();
+    });
+    let moved = document(&session, cx);
+    assert_eq!(moved.links, start.links, "they wait");
+    let plan = nexmap_rack::onto_diagram::plan(&moved);
+    assert_eq!(nexmap_app::rack::to_do(&plan), "Add 1 device and move 2 links");
+    let (shared, all) = (session.clone(), moved.links.len());
+    let dialog = cx.update(|_, cx| cx.new(|cx| nexmap_app::rack::AddToDiagram::new(shared, cx)));
+    cx.run_until_parked();
+    dialog.update(cx, |dialog, cx| dialog.add(cx));
+    let done = document(&session, cx);
+    assert_eq!(done.links.len(), all);
+    let on = |id: &str| done.links.iter().filter(|l| l.touches(&id.into())).count();
+    assert_eq!((on("sw"), on("two")), (1, 2));
+    for (step, want) in [&moved, &start].into_iter().enumerate() {
+        session.update(cx, |session, cx| session.undo(cx));
+        assert_eq!(document(&session, cx).links, want.links, "{step} back");
+    }
+    for want in [&moved, &done] {
+        session.update(cx, |session, cx| session.redo(cx));
+        assert_eq!(document(&session, cx).links, want.links);
+    }
+}
+
 /// A real switch has two rows of ports, and the cable of an upper port hangs across the lower one. What
 /// is dragged from there is the cable in the lower port, and its line on the diagram goes along.
 #[gpui_kit::test]

@@ -176,7 +176,7 @@ fn links_and_cables_agree_after_any_row_of_moves() {
 }
 
 #[test]
-fn a_link_without_a_port_or_to_another_device_is_left_alone() {
+fn a_link_without_a_port_stays_without_one() {
     let mut doc = office();
     doc.links.update("l4", |l| (l.source_iface_id, l.target_iface_id) = (None, None));
     doc.links.update("l5", |l| (l.source_iface_id, l.source_interface) = (None, Some("by the door".into())));
@@ -188,10 +188,14 @@ fn a_link_without_a_port_or_to_another_device_is_left_alone() {
     assert_eq!((&own("l4").source_iface_id, own("l4").source_interface.as_deref()), (&None, Some("Gi8")));
     assert_eq!(own("l5").source_interface.as_deref(), Some("by the door"));
     assert!(compare_with_diagram(&doc).matches());
-    // To another switch: the line on the diagram is somebody's to draw.
+    // To another switch, and still without a port.
     let (before, mut next) = (doc.clone(), doc.clone());
     move_all(&mut next, &[("c4".into(), Plug::A, at("sw2", 8))], LengthUnit::default()).unwrap();
-    assert_eq!(keep_links(&before, &mut next), 0);
+    assert_eq!(keep_links(&before, &mut next), 1);
+    let own = next.links.get("l4").unwrap();
+    assert!(own.touches(&"sw2".into()) && !own.touches(&"sw1".into()));
+    assert_eq!((&own.source_iface_id, &own.target_iface_id), (&None, &None));
+    assert_eq!(own.source_interface.as_deref(), Some("Gi8"));
     // Ports that somebody gives a link in the same edit stay as they are.
     let (before, mut next) = (office(), office());
     move_all(&mut next, &[("c0".into(), Plug::A, at("sw1", 8))], LengthUnit::default()).unwrap();

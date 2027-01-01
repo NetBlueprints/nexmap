@@ -9,10 +9,13 @@ use nexmap_model::{Document, Id, Link, PortRef};
 use crate::{
     Fleet,
     cabling::{ConnectError, Plug, connect},
-    gear::{belongs_on_diagram, home_layer, is_parked},
+    gear::{belongs_on_diagram, home_layer, is_parked, passes_through},
     patching::plan_patches,
     schedules::Scope,
-    trace::{Carries, Circuit, Comparison, Missing, Wiring, compare_with_diagram},
+    trace::{
+        Carries, Circuit, Comparison, Missing, Wiring, both_ends, compare_with_diagram, in_order,
+        joined_panels, one_for_each,
+    },
 };
 
 /// How the drawing and the cabling stand to each other on one line.
@@ -22,6 +25,10 @@ pub enum State {
     NotPatched,
     /// Drawn on other ports than the ones the cable is in.
     OtherPorts,
+    /// Drawn to another device than the one its cable goes to.
+    OtherDevice,
+    /// Drawn on a port that is in use for another link.
+    PortInUse,
     /// Cabled, and missing from the diagram.
     NotDrawn,
     /// A cable that does not reach a device at both ends.
@@ -42,6 +49,8 @@ impl State {
         match self {
             Self::NotPatched => "Not patched",
             Self::OtherPorts => "Other ports",
+            Self::OtherDevice => "Other device",
+            Self::PortInUse => "Port in use",
             Self::NotDrawn => "Not drawn",
             Self::Loose => "Goes nowhere",
             Self::Agrees => "Agrees",
@@ -54,7 +63,15 @@ impl State {
 
     /// Whether somebody has something to decide.
     pub fn is_open(self) -> bool {
-        matches!(self, Self::NotPatched | Self::OtherPorts | Self::NotDrawn | Self::Loose)
+        matches!(
+            self,
+            Self::NotPatched
+                | Self::OtherPorts
+                | Self::OtherDevice
+                | Self::PortInUse
+                | Self::NotDrawn
+                | Self::Loose
+        )
     }
 }
 
@@ -75,6 +92,17 @@ pub enum Settle {
         source: PortRef,
         target: PortRef,
     },
+    /// Take the link along to where its cable goes: one end stays, and the other goes to this port.
+    GoAlong {
+        link: Id,
+        stays: PortRef,
+        to: PortRef,
+    },
+    /// Make one link of two: the second stays, with what only the first one says.
+    Join {
+        link: Id,
+        into: Id,
+    },
     RemoveLink(Id),
     RemoveCable(Id),
 }
@@ -85,6 +113,8 @@ impl Settle {
             Self::Patch { .. } => "Patch",
             Self::Draw(_) => "Draw",
             Self::UsePorts { .. } => "Use these ports",
+            Self::GoAlong { .. } => "Use this device",
+            Self::Join { .. } => "Join the two",
             Self::RemoveLink(_) => "Remove link",
             Self::RemoveCable(_) => "Remove cable",
         }
@@ -127,6 +157,19 @@ impl Settle {
                     })
                     .ok_or(SettleError::Gone)
             }
+            Self::GoAlong { link, stays, to } => {
+                fit::check_ports(document, stays, to).map_err(ConnectError::from)?;
+                take_along(document, link, stays, to).then_some(()).ok_or(SettleError::Gone)
+            }
+            Self::Join { link, into } => {
+                let first = document.links.get(link.as_str()).filter(|_| link != into).cloned();
+                let first = first.ok_or(SettleError::Gone)?;
+                document
+                    .links
+                    .update(into.as_str(), |l| add_what_is_not_said(l, first))
+                    .ok_or(SettleError::Gone)?;
+                document.links.remove(link.as_str()).map(|_| ()).ok_or(SettleError::Gone)
+            }
             Self::RemoveLink(id) => document.links.remove(id.as_str()).map(|_| ()).ok_or(SettleError::Gone),
             Self::RemoveCable(id) => {
                 document.rack_cables.remove(id.as_str()).map(|_| ()).ok_or(SettleError::Gone)
@@ -143,10 +186,58 @@ pub enum SettleError {
     Ports(#[from] ConnectError),
 }
 
+/// Puts one end of a link in a port of another device, or in another port. The end at `stays` keeps its
+/// device, and nothing changes in what the link says: its name, its VLANs. A link without a port stays without.
+pub(crate) fn take_along(document: &mut Document, link: &Id, stays: &PortRef, to: &PortRef) -> bool {
+    let named = |at: &PortRef| {
+        let device = document.devices.get(at.device_id.as_str())?;
+        Some(device.interface(at.iface_id.as_str())?.name.clone())
+    };
+    let (Some(name), own_name) = (named(to), named(stays)) else { return false };
+    let Some(own) = document.links.get(link.as_str()) else { return false };
+    let mut next = own.clone();
+    let source = (&mut next.source_id, &mut next.source_iface_id, &mut next.source_interface);
+    let target = (&mut next.target_id, &mut next.target_iface_id, &mut next.target_interface);
+    let ((_, own_port, own_label), (device, port, label)) = if own.source_id == stays.device_id {
+        (source, target)
+    } else if own.target_id == stays.device_id {
+        (target, source)
+    } else {
+        return false;
+    };
+    if stays.device_id == to.device_id {
+        return false;
+    }
+    *device = to.device_id.clone();
+    *port = port.as_ref().map(|_| to.iface_id.clone());
+    *label = label.as_ref().map(|_| name);
+    if own_port.as_ref().is_some_and(|port| *port != stays.iface_id) {
+        (*own_port, *own_label) = (Some(stays.iface_id.clone()), own_name);
+    }
+    // The bends led to where it was.
+    next.waypoints = None;
+    document.links.update(link.as_str(), |l| *l = next).is_some()
+}
+
+/// Fills in what a link doesn't say from another one.
+fn add_what_is_not_said(link: &mut Link, from: Link) {
+    let Link { name, link_type, bandwidth, mode, vlan, native_vlan, lacp, circuit_id, poe, color, .. } = from;
+    link.name = link.name.take().or(name);
+    link.link_type = link.link_type.take().or(link_type);
+    link.bandwidth = link.bandwidth.take().or(bandwidth);
+    link.mode = link.mode.take().or(mode);
+    link.vlan = link.vlan.take().or(vlan);
+    link.native_vlan = link.native_vlan.take().or(native_vlan);
+    link.lacp = link.lacp.take().or(lacp);
+    link.circuit_id = link.circuit_id.take().or(circuit_id);
+    link.poe = link.poe.or(poe);
+    link.color = link.color.take().or(color);
+}
+
 /// After an edit, whatever it was: where the end of a cable went to another port, its link on the
-/// diagram goes along. Only what the two agreed on before is kept in step. A link without a port stays
-/// without one, and where a cable now joins two other devices its link is left to the person. Returns
-/// how many links it changed.
+/// diagram goes along, to another device too if that is on the diagram. Only what the two agreed on
+/// before is kept in step, and a link without a port stays without one. Returns how many links it
+/// changed.
 pub fn keep_links(before: &Document, after: &mut Document) -> usize {
     if before.rack_cables == after.rack_cables || after.links.iter().next().is_none() {
         return 0;
@@ -173,7 +264,12 @@ pub fn keep_links(before: &Document, after: &mut Document) -> usize {
         let now = |at: &PortRef, cable: Option<&Id>| {
             let id = cable?.as_str();
             let old = before.rack_cables.get(id)?;
-            let plug = if old.a_end == *at { Plug::A } else { Plug::B };
+            let plug = match (old.a_end == *at, old.b_end == *at) {
+                (true, _) => Plug::A,
+                (_, true) => Plug::B,
+                // The front of an outlet, whose cable is behind it.
+                _ => return Some((at.clone(), at.clone())),
+            };
             let new = plug.of(after.rack_cables.get(id)?).0;
             (new.device_id == at.device_id).then(|| (at.clone(), new.clone()))
         };
@@ -194,6 +290,9 @@ pub fn keep_links(before: &Document, after: &mut Document) -> usize {
         let Some(link) = before.links.get(id.as_str()) else { continue };
         let joins = |l: &Link| l.touches(&link.source_id) && l.touches(&link.target_id);
         let old = was.cabled.iter().find(|(own, _)| own == id).map(|(_, run)| run);
+        if is_for_another(&was, id, run) {
+            continue;
+        }
         // Of several lines between two devices nobody can tell which one a new cable is for.
         let is_sure = old.is_some()
             || [&run.a, &run.b].iter().any(|at| {
@@ -212,7 +311,90 @@ pub fn keep_links(before: &Document, after: &mut Document) -> usize {
             count += usize::from(use_ports(after, id, &ends.into()));
         }
     }
-    count
+    count + follow(before, after, &was, is_moved)
+}
+
+/// Whether a link has waited for a device that its own cable goes to, and this is another cable.
+fn is_for_another(was: &Comparison, link: &Id, run: &Circuit) -> bool {
+    let own = was.elsewhere.iter().find(|(id, _)| id == link);
+    own.is_some_and(|(_, old)| !old.cables.iter().any(|c| run.cables.contains(c)))
+}
+
+/// The links whose cable goes to another device now.
+fn follow(
+    before: &Document,
+    after: &mut Document,
+    was: &Comparison,
+    is_moved: impl Fn(&Id, &Document) -> bool,
+) -> usize {
+    let now = compare_with_diagram(after);
+    let moved = now.moved.iter().filter(|(id, run)| !is_for_another(was, id, run));
+    let (has_cable, drawn): (HashSet<&Id>, HashSet<_>) =
+        now.cabled.iter().chain(moved).map(|(id, run)| (id, both_ends(run))).unzip();
+    let (wiring, joined) = (Wiring::new(after), joined_panels(after));
+    let is_drawn = |at: &PortRef| after.devices.get(at.device_id.as_str()).is_some_and(|d| !is_parked(d));
+    let mut go: Vec<(Id, Vec<Way>)> = Vec::new();
+    for (id, old) in was.cabled.iter().chain(&was.elsewhere).chain(&was.moved) {
+        let (own, next) = (before.links.get(id.as_str()), after.links.get(id.as_str()));
+        let Some(link) = next.filter(|_| own == next && !has_cable.contains(id)) else { continue };
+        // Where its own cables go now, seen from the end that is still in its port.
+        let mut ways = Vec::new();
+        for at in [&old.a, &old.b] {
+            for line in wiring.lines_at(at, &joined) {
+                let own = line.cables.iter().filter(|c| old.cables.contains(c));
+                let moved = own.clone().filter(|c| is_moved(c, after)).count();
+                // Another cable in the same port has taken its place, if its own is in none.
+                let is_own = own.count() > 0;
+                if !line.cables.iter().any(|c| is_moved(c, after)) || !is_drawn(&line.b) {
+                    continue;
+                }
+                let stays = match link.touches(&at.device_id) {
+                    true => Some(line.a.clone()),
+                    // The link waits for this device, and the cable has left the one that it did name.
+                    false if !is_drawn(at) => link.far_end(&old.a.device_id).map(|far| {
+                        let port = if *far == link.source_id {
+                            &link.source_iface_id
+                        } else {
+                            &link.target_iface_id
+                        };
+                        let port = port.as_ref().unwrap_or(&old.a.iface_id);
+                        let far = PortRef { device_id: far.clone(), iface_id: port.clone() };
+                        // No link goes from a device to itself, and none where another is.
+                        let is_free = far.device_id != line.b.device_id
+                            && !drawn.contains(&in_order(far.clone(), line.b.clone()));
+                        if is_free { far } else { old.a.clone() }
+                    }),
+                    false => None,
+                };
+                // A run that ends at a panel is not complete, unless the diagram has its links end there.
+                let is_end = joined.contains(&line.b)
+                    || after
+                        .devices
+                        .get(line.b.device_id.as_str())
+                        .is_none_or(|d| !passes_through(&d.device_type));
+                if !is_end {
+                    continue;
+                }
+                let run = both_ends(&line);
+                if let Some(stays) = stays.filter(|_| !drawn.contains(&run)) {
+                    ways.push((std::cmp::Reverse((is_own, moved)), Way { stays, to: line.b, run }));
+                }
+            }
+        }
+        ways.sort_by_key(|(moved, _)| *moved);
+        go.push((id.clone(), ways.into_iter().map(|(_, way)| way).collect()));
+    }
+    let runs: Vec<Vec<_>> = go.iter().map(|(_, ways)| ways.iter().map(|w| &w.run).collect()).collect();
+    let chosen = one_for_each(&runs);
+    let along = go.iter().zip(chosen).filter_map(|((id, ways), at)| Some((id, &ways[at?])));
+    along.filter(|(id, way)| take_along(after, id, &way.stays, &way.to)).count()
+}
+
+/// Where a link can go along to. Only the device counts of the end that stays.
+struct Way {
+    stays: PortRef,
+    to: PortRef,
+    run: (PortRef, PortRef),
 }
 
 /// Puts the ends of a link that are in one port in another. One that only has the name of the port in
@@ -320,7 +502,8 @@ pub fn lines(document: &Document, scope: Scope) -> Vec<Line> {
     };
 
     let mut out = Vec::new();
-    let Comparison { cabled, moved, not_cabled, not_drawn, power, unplugged, .. } = &found;
+    let Comparison { cabled, moved, elsewhere, left_over, not_cabled, not_drawn, power, unplugged, .. } =
+        &found;
     for (id, run) in moved {
         let Some(link) = document.links.get(id.as_str()) else { continue };
         if !in_scope(&[&link.source_id, &link.target_id]) {
@@ -341,6 +524,59 @@ pub fn lines(document: &Document, scope: Scope) -> Vec<Line> {
                 Settle::UsePorts { link, source: source_port, target: target_port },
                 Settle::RemoveLink(id.clone()),
             ],
+        });
+    }
+
+    for (id, run) in elsewhere {
+        let Some(link) = document.links.get(id.as_str()) else { continue };
+        if !in_scope(&[&link.source_id, &link.target_id, &run.b.device_id]) {
+            continue;
+        }
+        let (from, to) = ends(link);
+        let mut detail = format!("The cable in {} goes to {}.", port(&run.a), port(&run.b));
+        let mut ways = vec![Settle::RemoveLink(id.clone())];
+        match document.devices.get(run.b.device_id.as_str()) {
+            Some(device) if !is_parked(device) => {
+                ways.insert(0, Settle::GoAlong { link: id.clone(), stays: run.a.clone(), to: run.b.clone() });
+            }
+            Some(device) if belongs_on_diagram(device) => {
+                detail += &format!(
+                    " {} is not on the diagram yet. When you add it, this link goes along.",
+                    device.name
+                );
+            }
+            _ => detail += &format!(" {} stays in the rack, so it is not drawn.", name(&run.b.device_id)),
+        }
+        out.push(Line {
+            state: State::OtherDevice,
+            from,
+            to,
+            detail,
+            link: Some(id.clone()),
+            cables: run.cables.clone(),
+            ways,
+        });
+    }
+
+    for (id, by) in left_over {
+        let (Some(link), Some(other)) = (document.links.get(id.as_str()), document.links.get(by.as_str()))
+        else {
+            continue;
+        };
+        if !in_scope(&[&link.source_id, &link.target_id]) {
+            continue;
+        }
+        let ((from, to), (a, b)) = (ends(link), ends(other));
+        out.push(Line {
+            state: State::PortInUse,
+            from,
+            to,
+            detail: format!(
+                "No cable joins these two. The one in that port has a link of its own: {a} to {b}."
+            ),
+            link: Some(id.clone()),
+            cables: Vec::new(),
+            ways: vec![Settle::RemoveLink(id.clone()), Settle::Join { link: id.clone(), into: by.clone() }],
         });
     }
 
@@ -421,7 +657,14 @@ pub fn lines(document: &Document, scope: Scope) -> Vec<Line> {
         });
     }
 
-    let runs = cabled.iter().chain(moved).map(|(_, run)| run).chain(not_drawn).chain(power).chain(unplugged);
+    let runs = cabled
+        .iter()
+        .chain(moved)
+        .chain(elsewhere)
+        .map(|(_, run)| run)
+        .chain(not_drawn)
+        .chain(power)
+        .chain(unplugged);
     let in_a_run: HashSet<&Id> = runs.flat_map(|run| &run.cables).collect();
     let wiring = Wiring::new(document);
     for cable in document.rack_cables.iter().filter(|c| !in_a_run.contains(&c.id)) {
@@ -468,8 +711,9 @@ pub fn lines(document: &Document, scope: Scope) -> Vec<Line> {
         }
     }
     let racked = |id: &Id| fleet.device(id).is_some_and(|d| fleet.is_mounted(d));
-    let told: HashSet<&Id> =
-        cabled.iter().chain(moved).map(|(id, _)| id).chain(not_cabled.iter().map(|(id, _)| id)).collect();
+    let with_cable = cabled.iter().chain(moved).chain(elsewhere).map(|(id, _)| id);
+    let without = not_cabled.iter().map(|(id, _)| id).chain(left_over.iter().map(|(id, _)| id));
+    let told: HashSet<&Id> = with_cable.chain(without).collect();
     let away = |l: &&Link| !(racked(&l.source_id) && racked(&l.target_id)) && !told.contains(&l.id);
     for link in document.links.iter().filter(away) {
         // One rack's list holds only what touches it.
@@ -606,7 +850,10 @@ mod tests {
         let taken = named(link("l", "a", "c"), "a-0", "c-0");
         doc.links.insert(taken);
         let line = &lines(&doc, Scope::All)[0];
-        assert_eq!(line.detail, "a port a-0 is already used by another cable.");
+        assert_eq!(
+            line.detail,
+            "The cable in a a-0 goes to b b-0. b is not on the diagram yet. When you add it, this link goes along."
+        );
         assert_eq!(line.ways, [Settle::RemoveLink("l".into())]);
         assert_eq!(
             Settle::RemoveLink("gone".into()).apply(&mut doc, "", LengthUnit::Feet),

@@ -223,6 +223,8 @@ fn check(before: &Document, after: &Document, said: &str) -> usize {
             target_iface_id: old.target_iface_id.clone(),
             source_interface: old.source_interface.clone(),
             target_interface: old.target_interface.clone(),
+            source_id: old.source_id.clone(),
+            target_id: old.target_id.clone(),
             ..new.clone()
         };
         assert_eq!(bare, *old, "{said}: more than its ports has changed");

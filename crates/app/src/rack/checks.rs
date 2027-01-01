@@ -260,7 +260,7 @@ impl RackDesigner {
     fn way_on(&self, i: usize, id: &str, cx: &mut Context<Self>) -> Option<Button> {
         let patch = match id {
             suggestions::UNCABLED => true,
-            suggestions::LOOSE | suggestions::OTHER_PORTS => false,
+            suggestions::LOOSE | suggestions::OTHER_PORTS | suggestions::OTHER_DEVICES => false,
             _ => return None,
         };
         let button = Button::new(("rack-way-on", i)).xsmall().outline();

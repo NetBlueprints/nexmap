@@ -7,12 +7,12 @@ use nexmap_engine::{
     fit::{self, Connector, bare_connector, connector, fits_directly},
     topology::Belongs,
 };
-use nexmap_model::{Device, DeviceType, Document, Face, Id, Interface, PortRef, RackCable};
+use nexmap_model::{Device, DeviceType, Document, Face, Id, Interface, Link, PortRef, RackCable};
 
 use crate::{
     Fleet,
     cabling::ConnectError,
-    gear::{Side, is_power_port, passes_through},
+    gear::{Side, is_parked, is_power_port, passes_through},
 };
 
 /// The most ports a trace visits. Real runs use 2 to 6, so a longer one is a
@@ -271,21 +271,53 @@ impl<'a> Wiring<'a> {
             let Some(far) = trace.far_end().cloned() else { continue };
             found.insert(start.clone());
             found.insert(far.clone());
-            let ends = [self.port(start), self.port(&far)];
-            let power = ends.iter().flatten().any(|(d, i)| is_power_port(d, i));
-            let plug = |(d, i): &(&Device, &Interface)| match bare_connector(d, i) {
-                Connector::Stack(_) => Some(Carries::Stack),
-                Connector::Console(_) | Connector::Usb => Some(Carries::Console),
-                _ => None,
-            };
-            let carries = match power {
-                true => Carries::Power,
-                false => ends.iter().flatten().find_map(plug).unwrap_or(Carries::Frames),
-            };
+            let carries = self.carries(start, &far);
             let cables = trace.cables().cloned().collect();
             out.push(Circuit { a: start.clone(), b: far, cables, hops: trace.hops.len(), carries });
         }
         out
+    }
+
+    fn carries(&self, a: &PortRef, b: &PortRef) -> Carries {
+        let ends = [self.port(a), self.port(b)];
+        let plug = |(d, i): &(&Device, &Interface)| match bare_connector(d, i) {
+            Connector::Stack(_) => Some(Carries::Stack),
+            Connector::Console(_) | Connector::Usb => Some(Carries::Console),
+            _ => None,
+        };
+        match ends.iter().flatten().any(|(d, i)| is_power_port(d, i)) {
+            true => Carries::Power,
+            false => ends.iter().flatten().find_map(plug).unwrap_or(Carries::Frames),
+        }
+    }
+
+    /// The lines a diagram can have that end in this port, which is `a` of each: the run to the
+    /// device at the far end, or as far as a panel that is on the diagram where there is none. Where
+    /// links end at a panel already, in `joined`, it is as far as there. A port of a panel can have
+    /// one on either side.
+    pub(crate) fn lines_at(&self, port: &PortRef, joined: &HashSet<PortRef>) -> Vec<Circuit> {
+        let Some((device, own)) = self.port(port) else { return Vec::new() };
+        let is_panel = passes_through(&device.device_type);
+        let behind = self.partner(device, own).filter(|_| is_panel).map(|at| self.trace(&at));
+        let line = |trace: Trace| {
+            let stop = trace.hops.iter().skip(1).position(|hop| joined.contains(&hop.port));
+            let last = match trace.end {
+                _ if !is_panel && stop.is_some() => stop? + 1,
+                TraceEnd::Reached => trace.hops.len() - 1,
+                _ if is_panel => return None,
+                _ => trace.hops.iter().enumerate().skip(1).rev().find_map(|(i, hop)| {
+                    let (panel, _) = self.port(&hop.port).filter(|_| matches!(hop.via, Via::Cable(_)))?;
+                    (passes_through(&panel.device_type) && !is_parked(panel)).then_some(i)
+                })?,
+            };
+            let b = trace.hops[last].port.clone();
+            let hops = trace.hops[..=last].to_vec();
+            let cables = Trace { hops, end: trace.end }.cables().cloned().collect();
+            let carries = self.carries(port, &b);
+            let is_line = carries.is_network() && b.device_id != port.device_id;
+            is_line.then(|| Circuit { a: port.clone(), b, cables, hops: last + 1, carries })
+        };
+        [Some(self.trace(port)), behind].into_iter().flatten().filter_map(line).collect()
     }
 
     fn is_outlet(&self, port: &PortRef) -> bool {
@@ -404,6 +436,11 @@ pub struct Comparison {
     pub cabled: Vec<(Id, Circuit)>,
     /// Links drawn on other ports than the cable between the same two devices is in, with its run.
     pub moved: Vec<(Id, Circuit)>,
+    /// Links whose cable goes to another device than the diagram says, with the line it is now: `a` is
+    /// the end that is still right. The other device may be waiting to be put on the diagram.
+    pub elsewhere: Vec<(Id, Circuit)>,
+    /// Links without a cable whose port is in use for another link, with that one.
+    pub left_over: Vec<(Id, Id)>,
     pub not_cabled: Vec<(Id, Missing)>,
     /// Runs the diagram does not show.
     pub not_drawn: Vec<Circuit>,
@@ -420,7 +457,11 @@ pub struct Comparison {
 
 impl Comparison {
     pub fn matches(&self) -> bool {
-        self.moved.is_empty() && self.not_cabled.is_empty() && self.not_drawn.is_empty()
+        self.moved.is_empty()
+            && self.not_cabled.is_empty()
+            && self.not_drawn.is_empty()
+            && self.elsewhere.is_empty()
+            && self.left_over.is_empty()
     }
 }
 
@@ -447,16 +488,16 @@ pub(crate) fn compare(fleet: &Fleet, circuits: Vec<Circuit>) -> Comparison {
         document.rack_cables.iter().flat_map(|c| [&c.a_end.device_id, &c.b_end.device_id]).collect();
 
     let mounted = |id: &Id| fleet.device(id).is_some_and(|d| fleet.is_mounted(d));
-    let racked = |l: &nexmap_model::Link| mounted(&l.source_id) && mounted(&l.target_id);
-    let has_run = |l: &nexmap_model::Link| by_pair.contains_key(&pair(&l.source_id, &l.target_id));
+    let racked = |l: &Link| mounted(&l.source_id) && mounted(&l.target_id);
+    let has_run = |l: &Link| by_pair.contains_key(&pair(&l.source_id, &l.target_id));
     let is_panel = |id: &Id| fleet.device(id).is_some_and(|d| passes_through(&d.device_type));
-    let to_panel = |l: &nexmap_model::Link| is_panel(&l.source_id) || is_panel(&l.target_id);
+    let to_panel = |l: &Link| is_panel(&l.source_id) || is_panel(&l.target_id);
     let links: Vec<_> = document.links.iter().filter(|l| racked(l) || has_run(l) || to_panel(l)).collect();
     out.not_racked = document.links.len() - links.len();
 
     let mut used = vec![false; circuits.len()];
     let mut matched: Vec<Option<usize>> = vec![None; links.len()];
-    let exact = |link: &nexmap_model::Link| {
+    let exact = |link: &Link| {
         let end = |device: &Id, port: &Option<Id>| {
             Some(PortRef { device_id: device.clone(), iface_id: port.clone()? })
         };
@@ -485,8 +526,10 @@ pub(crate) fn compare(fleet: &Fleet, circuits: Vec<Circuit>) -> Comparison {
     }
     let wiring = Wiring::new(document);
     // A line that ends at a panel has the part of the run up to there.
-    let as_far = |link: &nexmap_model::Link| {
+    let as_far = |link: &Link| {
         let (a, b) = exact(link).filter(|_| to_panel(link))?;
+        // From the gear, since a panel leads on to both sides.
+        let (a, b) = if is_panel(&a.device_id) { (b, a) } else { (a, b) };
         let trace = wiring.trace(&a);
         let hops = trace.hops.iter().position(|h| h.port == b).filter(|at| *at > 0)? + 1;
         let cables = Trace { hops: trace.hops[..hops].to_vec(), end: trace.end }.cables().cloned().collect();
@@ -494,7 +537,7 @@ pub(crate) fn compare(fleet: &Fleet, circuits: Vec<Circuit>) -> Comparison {
     };
     let unused = circuits.iter().zip(&used).filter(|(c, used)| !**used && c.carries.is_network());
     let left: HashSet<_> = unused.map(|(c, _)| pair(&c.a.device_id, &c.b.device_id)).collect();
-    let is_left = |l: &nexmap_model::Link| left.contains(&pair(&l.source_id, &l.target_id));
+    let is_left = |l: &Link| left.contains(&pair(&l.source_id, &l.target_id));
     let mut in_parts: HashSet<Id> = HashSet::new();
     for (slot, link) in matched.iter().zip(&links) {
         if slot.is_none()
@@ -524,6 +567,7 @@ pub(crate) fn compare(fleet: &Fleet, circuits: Vec<Circuit>) -> Comparison {
         }
     }
     out.find_moved(document);
+    out.find_elsewhere(fleet, &wiring);
     out
 }
 
@@ -536,7 +580,14 @@ impl Comparison {
         }
         let pair = |a: &Id, b: &Id| if a <= b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) };
         let mut waiting: HashMap<(Id, Id), Vec<usize>> = HashMap::new();
-        for (i, run) in self.not_drawn.iter().enumerate() {
+        // One that is drawn in part goes on from the outlet, and is no line of its own.
+        let in_parts: HashSet<&Id> = self.cabled.iter().flat_map(|(_, run)| &run.cables).collect();
+        let whole = self
+            .not_drawn
+            .iter()
+            .enumerate()
+            .filter(|(_, run)| !run.cables.iter().any(|c| in_parts.contains(c)));
+        for (i, run) in whole {
             waiting.entry(pair(&run.a.device_id, &run.b.device_id)).or_default().push(i);
         }
         let mut found: HashMap<Id, usize> = HashMap::new();
@@ -566,6 +617,165 @@ impl Comparison {
         let mut i = 0;
         self.not_drawn.retain(|_| (!taken.contains(&i), i += 1).0);
     }
+}
+
+/// The two ends of a line, whichever way round it is read.
+pub(crate) fn both_ends(run: &Circuit) -> (PortRef, PortRef) {
+    in_order(run.a.clone(), run.b.clone())
+}
+
+pub(crate) fn in_order(a: PortRef, b: PortRef) -> (PortRef, PortRef) {
+    let is_first = (&a.device_id, &a.iface_id) <= (&b.device_id, &b.iface_id);
+    if is_first { (a, b) } else { (b, a) }
+}
+
+/// Whether a link stands for a cable: one over the air does not, nor one that is only a guess.
+pub(crate) fn is_a_cable(link: &Link) -> bool {
+    let said = link.link_type.as_deref().unwrap_or_default().to_lowercase();
+    link.inferred != Some(true)
+        && !["wi-fi", "wifi", "wireless", "wlan", "802.11"].iter().any(|w| said.contains(w))
+}
+
+impl Comparison {
+    /// What is left may name a port that has a cable to another device by now. It is the link of that
+    /// cable, unless the cable has one.
+    fn find_elsewhere(&mut self, fleet: &Fleet, wiring: &Wiring) {
+        let with_cable = || self.cabled.iter().chain(&self.moved);
+        let has_cable: HashSet<&Id> = with_cable().map(|(id, _)| id).collect();
+        let mut drawn: HashMap<(PortRef, PortRef), Id> =
+            with_cable().map(|(id, run)| (both_ends(run), id.clone())).collect();
+        let in_parts: HashSet<Id> = with_cable().flat_map(|(_, run)| run.cables.clone()).collect();
+        let (mut open, mut elsewhere, mut left_over) = (Vec::new(), Vec::new(), Vec::new());
+        let left = fleet
+            .document
+            .links
+            .iter()
+            .filter(|l| !has_cable.contains(&l.id) && l.source_id != l.target_id && is_a_cable(l));
+        let joined = joined_panels(fleet.document);
+        for link in left {
+            let (mut lines, mut others, mut taken) = (Vec::new(), Vec::new(), None);
+            for (own, port, far) in [
+                (&link.source_id, &link.source_iface_id, &link.target_id),
+                (&link.target_id, &link.target_iface_id, &link.source_id),
+            ] {
+                let (Some(device), Some(far)) = (fleet.device(own), fleet.device(far)) else { continue };
+                let is_panel = passes_through(&device.device_type);
+                let at = match port {
+                    Some(port) => Some(port.clone()),
+                    // Without a port it is clear only where there is one for it.
+                    None if is_panel => None,
+                    None => only_port(device),
+                };
+                let Some(iface_id) = at else { continue };
+                let all = wiring.lines_at(&PortRef { device_id: own.clone(), iface_id }, &joined);
+                // A panel has a switch on one side and a computer on the other. Where one of the two
+                // has its link, this one is for the other.
+                let one_has = is_panel && all.iter().any(|line| drawn.contains_key(&both_ends(line)));
+                for line in all {
+                    let other = fleet.device(&line.b.device_id);
+                    let same = other.is_some_and(|d| fleet.is_mounted(d) == fleet.is_mounted(far));
+                    match drawn.get(&both_ends(&line)) {
+                        Some(by) if same || !is_panel => taken = taken.or(Some(by.clone())),
+                        Some(_) => {}
+                        None if line.cables.iter().all(|c| in_parts.contains(c)) => {}
+                        None if same || !is_panel || one_has => {
+                            lines.push((!same, device.interfaces.len(), line))
+                        }
+                        None => others.push((true, device.interfaces.len(), line)),
+                    }
+                }
+            }
+            // Its other end is in use for another link, so the cable in this one is the one it has.
+            if lines.is_empty() && taken.is_some() {
+                lines = others;
+            }
+            // The gear at the end of a line keeps it: what moves about is the other end, at the switch.
+            lines.sort_by_key(|(other, ports, _)| (*other, *ports));
+            let lines: Vec<Circuit> = lines.into_iter().map(|(.., line)| line).collect();
+            open.push((link.id.clone(), lines, taken));
+        }
+        let runs: Vec<Vec<_>> =
+            open.iter().map(|(_, lines, _)| lines.iter().map(both_ends).collect()).collect();
+        let chosen = one_for_each(&runs);
+        for ((id, ..), (at, runs)) in open.iter().zip(chosen.iter().zip(&runs)) {
+            if let Some(at) = at {
+                drawn.insert(runs[*at].clone(), id.clone());
+            }
+        }
+        for (((id, mut lines, taken), at), runs) in open.into_iter().zip(chosen).zip(runs) {
+            match (at, taken.or_else(|| drawn.get(runs.first()?).cloned())) {
+                (Some(at), _) => elsewhere.push((id, lines.swap_remove(at))),
+                (None, Some(by)) => left_over.push((id, by)),
+                (None, None) => {}
+            }
+        }
+        if elsewhere.is_empty() && left_over.is_empty() {
+            return;
+        }
+        let gone: HashSet<&Id> =
+            elsewhere.iter().map(|(id, _)| id).chain(left_over.iter().map(|(id, _)| id)).collect();
+        let before = self.not_cabled.len();
+        self.not_cabled.retain(|(id, _)| !gone.contains(id));
+        self.not_racked = self.not_racked.saturating_sub(gone.len() - (before - self.not_cabled.len()));
+        // All of a run is on the diagram too where one link goes to the outlet and one on from there.
+        let has_link: HashSet<&Id> =
+            in_parts.iter().chain(elsewhere.iter().flat_map(|(_, run)| &run.cables)).collect();
+        self.not_drawn.retain(|run| !run.cables.iter().all(|c| has_link.contains(c)));
+        (self.elsewhere, self.left_over) = (elsewhere, left_over);
+    }
+}
+
+/// Which of its ways each one takes, the first it can, so that no two take the same and as many as
+/// possible have one.
+pub(crate) fn one_for_each<T: Eq + std::hash::Hash>(ways: &[Vec<T>]) -> Vec<Option<usize>> {
+    fn find<'a, T: Eq + std::hash::Hash>(
+        own: usize,
+        ways: &'a [Vec<T>],
+        seen: &mut HashSet<&'a T>,
+        taken: &mut HashMap<&'a T, usize>,
+        out: &mut [Option<usize>],
+    ) -> bool {
+        for (at, way) in ways[own].iter().enumerate() {
+            if !seen.insert(way) {
+                continue;
+            }
+            let by = taken.get(way).copied();
+            if by.is_none_or(|by| find(by, ways, seen, taken, out)) {
+                taken.insert(way, own);
+                out[own] = Some(at);
+                return true;
+            }
+        }
+        false
+    }
+    let (mut taken, mut out) = (HashMap::new(), vec![None; ways.len()]);
+    for own in 0..ways.len() {
+        find(own, ways, &mut HashSet::new(), &mut taken, &mut out);
+    }
+    out
+}
+
+/// The ports of panels and outlets on the diagram that links end at.
+pub(crate) fn joined_panels(document: &Document) -> HashSet<PortRef> {
+    let ends = document.links.iter().flat_map(|l| {
+        [(&l.source_id, l.source_iface_id.as_ref()), (&l.target_id, l.target_iface_id.as_ref())]
+    });
+    let is_panel = |id: &Id| {
+        document.devices.get(id.as_str()).is_some_and(|d| passes_through(&d.device_type) && !is_parked(d))
+    };
+    ends.filter(|(id, _)| is_panel(id))
+        .filter_map(|(id, port)| Some(PortRef { device_id: id.clone(), iface_id: port?.clone() }))
+        .collect()
+}
+
+/// The one port for the network that a device has.
+fn only_port(device: &Device) -> Option<Id> {
+    let mut all = device.interfaces.iter().filter(|p| {
+        let plug = bare_connector(device, p);
+        !is_power_port(device, p) && !plug.is_service()
+    });
+    let first = all.next()?;
+    all.next().is_none().then(|| first.id.clone())
 }
 
 /// Compares the network diagram with the cabling.

@@ -14,7 +14,8 @@ use nexmap_model::{Device, DeviceType, Document, Id, Interface, Link, Point, Por
 
 use crate::{
     gear::{belongs_on_diagram, home_layer, is_parked, is_power_port, passes_through, plural},
-    trace::{TraceEnd, Via, Wiring, compare_with_diagram},
+    reconcile::take_along,
+    trace::{TraceEnd, Via, Wiring, both_ends, compare_with_diagram, in_order, wired_through},
 };
 
 const GRID: f64 = 16.;
@@ -37,6 +38,16 @@ pub struct DiagramPlan {
     pub links: Vec<Link>,
     /// Runs between devices that are both drawn already, and not joined there.
     pub between: Vec<Link>,
+    /// Links that go along to where their cable is now.
+    pub moves: Vec<Moved>,
+}
+
+/// A link that keeps one end, and has the other at another device from then on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Moved {
+    pub link: Id,
+    pub stays: PortRef,
+    pub to: PortRef,
 }
 
 /// Plans the addition with a simple layout: the edge of the network on top and
@@ -58,7 +69,8 @@ pub fn plan_with(
 /// one that would be only in its rack belongs to both from then on.
 pub fn plan_these(document: &Document, ids: &HashSet<Id>) -> DiagramPlan {
     let chosen = document.devices.iter().filter(|d| is_parked(d) && ids.contains(&d.id)).collect();
-    let plan = plan_from(document, chosen, arrange);
+    let mut plan = plan_from(document, chosen, arrange);
+    plan.moves.retain(|m| ids.contains(&m.to.device_id));
     DiagramPlan { between: Vec::new(), ..plan }
 }
 
@@ -66,6 +78,7 @@ pub fn plan_these(document: &Document, ids: &HashSet<Id>) -> DiagramPlan {
 pub fn plan_lines(document: &Document, id: &Id) -> DiagramPlan {
     let mut plan = plan_from(document, Vec::new(), arrange);
     plan.between.retain(|link| link.touches(id));
+    plan.moves.clear();
     plan
 }
 
@@ -80,6 +93,11 @@ fn plan_from(
 
     let (mut links, mut between) = (Vec::new(), Vec::new());
     let found = compare_with_diagram(document);
+    let is_there = |at: &PortRef| on_diagram(&at.device_id).is_some();
+    let along = found.elsewhere.iter().filter(|(_, run)| is_there(&run.a) && is_there(&run.b));
+    let moves: Vec<Moved> =
+        along.map(|(id, run)| Moved { link: id.clone(), stays: run.a.clone(), to: run.b.clone() }).collect();
+    let gone_along: HashSet<_> = found.elsewhere.iter().map(|(_, run)| both_ends(run)).collect();
     for run in found.not_drawn {
         let (Some(a), Some(b)) = (on_diagram(&run.a.device_id), on_diagram(&run.b.device_id)) else {
             continue;
@@ -110,7 +128,12 @@ fn plan_from(
         .map(|l| pair(&l.source_id, &l.target_id))
         .collect();
     for (from, to) in to_panels(document, &on_diagram) {
-        if on_other_ports.contains(&pair(&from.0.id, &to.0.id)) {
+        let at = |(device, port): End| PortRef { device_id: device.id.clone(), iface_id: port.id.clone() };
+        if on_other_ports.contains(&pair(&from.0.id, &to.0.id))
+            || gone_along.contains(&in_order(at(from), at(to)))
+            || wired_through(to.0, to.1)
+                .is_some_and(|p| gone_along.contains(&in_order(at(from), at((to.0, p)))))
+        {
             continue;
         }
         let new = index.contains_key(&from.0.id) || index.contains_key(&to.0.id);
@@ -125,9 +148,13 @@ fn plan_from(
     }
 
     if waiting.is_empty() {
-        return DiagramPlan { between, ..DiagramPlan::default() };
+        return DiagramPlan { between, moves, ..DiagramPlan::default() };
     }
-    let ends = document.links.iter().chain(&links).map(|l| (l, &l.source_id, &l.target_id));
+    let after: HashMap<&Id, &Moved> = moves.iter().map(|m| (&m.link, m)).collect();
+    let ends = document.links.iter().chain(&links).map(|l| match after.get(&l.id) {
+        Some(moved) => (l, &moved.stays.device_id, &moved.to.device_id),
+        None => (l, &l.source_id, &l.target_id),
+    });
     let joined: Vec<(usize, usize, bool)> = ends
         .filter_map(|(link, a, b)| Some((*index.get(a)?, *index.get(b)?, is_stack_link(document, link))))
         .filter(|(a, b, _)| a != b)
@@ -150,7 +177,7 @@ fn plan_from(
         .zip(&points)
         .map(|(d, p)| (d.id.clone(), Point { x: snap(p.x - left + origin.x), y: snap(p.y - top + origin.y) }))
         .collect();
-    DiagramPlan { places, links, between }
+    DiagramPlan { places, links, between, moves }
 }
 
 type End<'a> = (&'a Device, &'a Interface);
@@ -180,7 +207,12 @@ fn to_panels<'a>(
         let Some(far) = far else { continue };
         let drawn = document.links.iter().any(|l| {
             let names = |own: &Id, port: &Interface, id: &Id, at: &Option<Id>| {
-                id == own && at.as_ref().is_none_or(|at| *at == port.id)
+                // A panel has the same run in its port in the room and in the one behind it.
+                let is_behind = |at: &Id| {
+                    let own = on_diagram(id).filter(|d| passes_through(&d.device_type));
+                    own.and_then(|d| wired_through(d, port)).is_some_and(|p| p.id == *at)
+                };
+                id == own && at.as_ref().is_none_or(|at| *at == port.id || is_behind(at))
             };
             names(&device.id, port, &l.source_id, &l.source_iface_id)
                 && names(&far.0.id, far.1, &l.target_id, &l.target_iface_id)
@@ -197,7 +229,7 @@ fn to_panels<'a>(
 impl DiagramPlan {
     /// Whether the diagram has everything it should.
     pub fn is_empty(&self) -> bool {
-        self.places.is_empty() && self.links.is_empty() && self.between.is_empty()
+        self.places.is_empty() && self.links.is_empty() && self.between.is_empty() && self.moves.is_empty()
     }
 
     /// Makes the change. Returns how many devices and links the diagram has gained.
@@ -213,6 +245,9 @@ impl DiagramPlan {
             });
             count += usize::from(found.is_some());
         }
+        for Moved { link, stays, to } in &self.moves {
+            take_along(document, link, stays, to);
+        }
         let before = document.links.len();
         let links = self.links.iter().chain(&self.between);
         document.links.extend(links.map(|l| Link { layer_id: layer.clone(), ..l.clone() }));
@@ -220,9 +255,16 @@ impl DiagramPlan {
     }
 
     /// What was added, by what [`Self::apply`] returned.
-    pub fn summary((added, joined): (usize, usize)) -> String {
+    pub fn summary(&self, (added, joined): (usize, usize)) -> String {
         let (devices, links) = (plural(added, "device"), plural(joined, "connection"));
+        let moved = plural(self.moves.len(), "connection");
         match (added, joined) {
+            (0, 0) if !self.moves.is_empty() => format!("Moved {moved} to where the cable goes."),
+            (_, 0) if !self.moves.is_empty() => format!("Added {devices} and moved {moved}."),
+            (0, _) if !self.moves.is_empty() => format!("Added {links} and moved {}.", self.moves.len()),
+            _ if !self.moves.is_empty() => {
+                format!("Added {devices} and {links}, and moved {}.", self.moves.len())
+            }
             (0, 0) => "Everything in your racks that belongs on the diagram is on it.".into(),
             (_, 0) => format!("Added {devices}."),
             (0, _) => format!("Added {links}."),
@@ -431,7 +473,7 @@ mod tests {
         let plan = plan(&doc);
         let came = plan.apply(&mut doc);
         assert_eq!((came, doc.links.len()), ((2, 1), 1));
-        assert_eq!(DiagramPlan::summary(came), "Added 2 devices and 1 connection.");
+        assert_eq!(plan.summary(came), "Added 2 devices and 1 connection.");
         let l = doc.links.at(0).unwrap();
         assert_eq!(
             (l.source_interface.as_deref(), l.target_interface.as_deref()),
@@ -468,7 +510,7 @@ mod tests {
         doc.rack_cables.insert(cable("1", ("fw", "fw-0"), ("sw", "sw-1")));
         let plan = plan(&doc);
         assert_eq!((plan.places.len(), plan.links.len(), plan.between.len()), (0, 0, 1));
-        assert_eq!(DiagramPlan::summary(plan.apply(&mut doc)), "Added 1 connection.");
+        assert_eq!(plan.summary(plan.apply(&mut doc)), "Added 1 connection.");
         assert!(super::plan(&doc).is_empty() && doc.links.len() == 1);
     }
 

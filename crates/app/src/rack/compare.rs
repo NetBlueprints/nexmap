@@ -18,7 +18,12 @@ use crate::{
 
 pub fn tone(state: State) -> Tone {
     match state {
-        State::NotPatched | State::OtherPorts | State::NotDrawn | State::Loose => Tone::Warning,
+        State::NotPatched
+        | State::OtherPorts
+        | State::OtherDevice
+        | State::PortInUse
+        | State::NotDrawn
+        | State::Loose => Tone::Warning,
         State::Agrees => Tone::Good,
         State::Unplugged | State::NotRacked | State::Power | State::Console => Tone::Neutral,
     }
@@ -50,6 +55,8 @@ impl RackDesigner {
                 Settle::Patch { .. } => (Sound::Connect, "Added the cable."),
                 Settle::Draw(_) => (Sound::Connect, "Drawn on the diagram."),
                 Settle::UsePorts { .. } => (Sound::Snap, "The link names the ports its cable is in."),
+                Settle::GoAlong { .. } => (Sound::Snap, "The link goes to the device its cable goes to."),
+                Settle::Join { .. } => (Sound::Snap, "One link is left, with what both of them said."),
                 Settle::RemoveLink(_) => (Sound::Disconnect, "Removed the link from the diagram."),
                 Settle::RemoveCable(_) => (Sound::Disconnect, "Removed the cable."),
             };
@@ -97,7 +104,9 @@ impl RackDesigner {
 /// The first way of each open line, where that adds something or puts it right.
 /// Removing is never done to several at once.
 pub fn additions(lines: &[Line]) -> Vec<Settle> {
-    let adds = |w: &&Settle| matches!(w, Settle::Patch { .. } | Settle::Draw(_) | Settle::UsePorts { .. });
+    let adds = |w: &&Settle| {
+        matches!(w, Settle::Patch { .. } | Settle::Draw(_) | Settle::UsePorts { .. } | Settle::GoAlong { .. })
+    };
     lines.iter().filter_map(|l| l.ways.first()).filter(adds).cloned().collect()
 }
 

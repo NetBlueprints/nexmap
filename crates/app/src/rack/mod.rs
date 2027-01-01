@@ -52,7 +52,7 @@ pub use commands::*;
 pub use kind_shots::diagram as diagram_of_kinds;
 pub use kinds::Shown;
 pub(crate) use library::words as gear_words;
-pub use onto::{AddToDiagram, Added, Offer};
+pub use onto::{AddToDiagram, Added, Offer, to_do};
 pub(crate) use palette::hex;
 pub(crate) use space::letters;
 

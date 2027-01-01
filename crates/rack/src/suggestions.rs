@@ -36,6 +36,8 @@ pub enum Severity {
 pub const UNCABLED: &str = "links-not-cabled";
 /// The one about links that name other ports than the ones their cable is in.
 pub const OTHER_PORTS: &str = "links-on-other-ports";
+/// The one about links whose cable goes to another device, or that are a second one for a cable.
+pub const OTHER_DEVICES: &str = "links-to-other-devices";
 /// The one about cables that reach no device at one of their ends.
 pub const LOOSE: &str = "loose-cables";
 
@@ -1080,11 +1082,45 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         s.count = count;
         s.objects = link.map(|l| vec![l.source_id.clone(), l.target_id.clone()]).unwrap_or_default();
     }
-    if let Some((_, run)) = comparison.moved.first() {
-        let port = |at: &nexmap_model::PortRef| {
-            let port = fleet.device(&at.device_id).and_then(|d| d.interface(at.iface_id.as_str()));
-            format!("{} {}", fleet.name(&at.device_id), port.map_or("", |p| &p.name))
+    let port = |at: &nexmap_model::PortRef| {
+        let port = fleet.device(&at.device_id).and_then(|d| d.interface(at.iface_id.as_str()));
+        format!("{} {}", fleet.name(&at.device_id), port.map_or("", |p| &p.name))
+    };
+    let (elsewhere, left_over) = (&comparison.elsewhere, &comparison.left_over);
+    let count = elsewhere.len() + left_over.len();
+    if count > 0 {
+        let (title, to_do) = match count {
+            1 => {
+                ("1 link goes to another device than its cable".to_owned(), "Settle where 1 link goes".into())
+            }
+            n => (
+                format!("{n} links go to other devices than their cables"),
+                format!("Settle where {n} links go"),
+            ),
         };
+        let what = match elsewhere.first() {
+            Some((_, run)) => format!("The cable in {} goes to {}.", port(&run.a), port(&run.b)),
+            None => "The cable in its port has another link already, so one of the two is too many.".into(),
+        };
+        let waits = elsewhere
+            .iter()
+            .find(|(_, run)| fleet.device(&run.b.device_id).is_some_and(crate::gear::is_parked));
+        let how = match waits {
+            Some((_, run)) => format!(
+                " {} is not on the diagram yet. When you add it, the link goes along.",
+                fleet.name(&run.b.device_id)
+            ),
+            None => " The list says for each of them what to do.".into(),
+        };
+        let s = list.add(Warn, Cabling, OTHER_DEVICES.into(), title, what + &how, to_do);
+        s.count = count;
+        s.objects = elsewhere.iter().flat_map(|(_, run)| run.cables.clone()).collect();
+        for (link, _) in left_over {
+            let link = fleet.document.links.get(link.as_str());
+            s.objects.extend(link.into_iter().flat_map(|l| [l.source_id.clone(), l.target_id.clone()]));
+        }
+    }
+    if let Some((_, run)) = comparison.moved.first() {
         let count = comparison.moved.len();
         let (title, to_do) = match count {
             1 => (

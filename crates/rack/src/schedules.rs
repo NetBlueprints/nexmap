@@ -11,7 +11,7 @@ use nexmap_engine::{
         connector,
     },
 };
-use nexmap_model::{Device, DeviceType, Document, Id, Interface, Link, PortRef, PowerFeed, Rack, RackCable};
+use nexmap_model::{Device, DeviceType, Document, Id, Interface, PortRef, PowerFeed, Rack, RackCable};
 
 use crate::{
     Fleet,
@@ -25,7 +25,7 @@ use crate::{
         BOTH_FEEDS, Load, LoadState, NotInUse, Plug, PowerCord, RackPower, StripLoad, is_outlet, kilowatts,
         leads,
     },
-    trace::{Wiring, compare_with_diagram},
+    trace::{Wiring, compare_with_diagram, is_a_cable},
 };
 
 /// What a list covers.
@@ -611,13 +611,11 @@ pub fn strip_cords_words(strips: usize) -> Option<String> {
 /// Links that somebody drew, that stand for a cable, and that have none.
 fn uncabled(document: &Document, covered: impl Fn(&Device) -> bool) -> usize {
     let found = compare_with_diagram(document);
-    let cabled: HashSet<&Id> = found.cabled.iter().chain(&found.moved).map(|(link, _)| link).collect();
-    let is_wireless = |link: &Link| {
-        let said = link.link_type.as_deref().unwrap_or_default().to_lowercase();
-        ["wi-fi", "wifi", "wireless", "wlan", "802.11"].iter().any(|w| said.contains(w))
-    };
+    let with = found.cabled.iter().chain(&found.moved).chain(&found.elsewhere).map(|(link, _)| link);
+    // One beside the link of a cable is a second line for that cable, and no cable to buy.
+    let cabled: HashSet<&Id> = with.chain(found.left_over.iter().map(|(link, _)| link)).collect();
     let is_here = |id: &Id| document.devices.get(id.as_str()).is_some_and(&covered);
-    let all = document.links.iter().filter(|l| l.inferred != Some(true) && !is_wireless(l));
+    let all = document.links.iter().filter(|l| is_a_cable(l));
     all.filter(|l| !cabled.contains(&l.id) && (is_here(&l.source_id) || is_here(&l.target_id))).count()
 }
 
@@ -686,7 +684,7 @@ pub fn bill_of_materials(document: &Document, scope: Scope, unit: LengthUnit) ->
 
 #[cfg(test)]
 mod tests {
-    use nexmap_model::{DeviceType::*, Location, LocationKind, PowerFeed, Rack};
+    use nexmap_model::{DeviceType::*, Link, Location, LocationKind, PowerFeed, Rack};
 
     use super::*;
     use crate::testing::*;

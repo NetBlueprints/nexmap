@@ -66,9 +66,12 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Phones, access points and cameras on a switch without PoE are named**: when you connect them, in Suggestions, in the
   install packet and in the documentation. Where your design does not say whether the switch gives power, you read that it is
   not known.
-- **The link on the diagram goes along with its cable**, so both name the same port. Where a cable was moved in an earlier
-  version, NexMap no longer calls it missing and no longer draws it a second time: Suggestions names these links, and
-  **Settle all** puts their ports right.
+- **The link on the diagram goes along with its cable**, to another port and to another switch, and keeps its name and its
+  VLANs. Is the new switch not on the diagram yet, the link waits, and **Add rack gear to the diagram** moves it there
+  instead of drawing a second one.
+- **Cables that were moved in an earlier version are found.** Suggestions names the links on old ports and those to another
+  device, and **Settle all** takes them along. Where a cable has two links by now, the list offers to remove one or to join
+  them, and does not say that all agree.
 - **The note of a port, such as "Till 1", goes with its cable**, and is in the list of cables, the install packet, on labels
   and in Find. A cable has a note of its own too.
 - **In a port you get that port and the cable in it**, also where the cable of the port above hangs across: for what it says,
