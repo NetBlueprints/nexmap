@@ -14,7 +14,7 @@ use std::ops::Range;
 
 pub use design::{Found, Place, clear, secrets_in};
 use glued::Kind;
-use names::{Name, is_harmless_value, is_odd, is_shape, name_of, says_where};
+use names::{Name, begins_shape, is_harmless_value, is_odd, name_of, says_where};
 
 /// How closely it is looked at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -500,7 +500,7 @@ impl<'a> Reader<'a> {
             }
         }
         let end = at + line.len();
-        let config = names::is_config(line);
+        let mut config = names::is_config(line);
         let indented = line.starts_with([' ', '\t']);
         // The words since anything that parts a line, as "Password for the NAS:" has several.
         let mut since = 0;
@@ -515,7 +515,7 @@ impl<'a> Reader<'a> {
                 i += 1;
                 continue;
             }
-            if let Some(begins) = is_shape(word.core()) {
+            if let Some(begins) = begins_shape(word.core()) {
                 let start = self.start_of(&all[since..i], word.at, done);
                 // It goes whole, whatever signs are in it, up to a space or a quote.
                 let rest = &line[word.at - at..];
@@ -533,7 +533,13 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let hit = self.at_word(&all, since, i, end, (config, indented));
-            match hit.or_else(|| self.glued(&mut all, i, &line[word.at - at..], end)) {
+            let hit = hit.or_else(|| {
+                let (hit, is_config) = self.glued(&mut all, i, &line[word.at - at..], end)?;
+                // A command may have a second one: "auth sha x priv aes 128 y".
+                config |= is_config;
+                Some(hit)
+            });
+            match hit {
                 Some(hit) => {
                     let start = hit.from.max(done);
                     self.add(n, start..hit.to, hit.begins);
@@ -550,7 +556,7 @@ impl<'a> Reader<'a> {
                     since = i;
                 }
                 None => {
-                    if word.text.ends_with([',', ';', '|', '.', ':', '=']) || word.text == "#" {
+                    if word.text.ends_with([',', ';', '|', '.', ':', '=', '!', '?']) || word.text == "#" {
                         since = i + 1;
                     }
                     i += 1;
@@ -561,25 +567,26 @@ impl<'a> Reader<'a> {
 
     /// What a word at the end of another one announces, as "Old onepw: x" has it. What stands
     /// before it stays.
-    fn glued(&self, all: &mut [Word<'a>], i: usize, rest: &'a str, end: usize) -> Option<Hit> {
+    fn glued(&self, all: &mut [Word<'a>], i: usize, rest: &'a str, end: usize) -> Option<(Hit, bool)> {
         let whole = all[i];
         let hit = glued::joints(whole.text, rest).into_iter().find_map(|glued::Joint { at, kind }| {
             let own = Word { at: whole.at + at, text: &whole.text[at..] };
             if kind == Kind::Shape {
                 let to = own.text.find(['"', '\'', '`', '<']).unwrap_or(own.text.len());
-                let begins = is_shape(own.core())?;
-                return Some(Hit::word(own.at, own.at + to, begins.into()));
+                let begins = begins_shape(own.core())?;
+                return Some((Hit::word(own.at, own.at + to, begins.into()), false));
             }
             all[i] = own;
             // A command has what it announces a few words on: "username robin password x".
-            let (config, many) = (kind == Kind::Config, if kind == Kind::Config { 8 } else { 3 });
+            let config = kind == Kind::Config;
             let of = (config, kind == Kind::Key);
             let own = &all[i..];
-            (0..many.min(own.len())).find_map(|n| self.at_word(own, 0, n, end, of))
+            let hit = (0..own.len().min(10)).find_map(|n| self.at_word(own, 0, n, end, of))?;
+            Some((hit, config))
         });
         all[i] = whole;
         // It begins where the other word ends, whatever was found.
-        hit.filter(|h| h.from > whole.at)
+        hit.filter(|(h, _)| h.from > whole.at)
     }
 
     /// Where the words begin that announce a secret of this form, such as "login with".
@@ -980,6 +987,10 @@ impl<'a> Reader<'a> {
         }
         let parted = first.ends_with([',', ';'])
             || rest.first().is_some_and(|w| w.text.starts_with(['(', '#', '-', '|', '/', '·']));
+        // "password: zebrafinchUplink: Gi1/0/48" has lost a line break after it.
+        if name != Name::Weak && names::before_label(first).is_some_and(|v| !is_harmless_value(v)) {
+            return true;
+        }
         // `PGPASSWORD=x psql` goes on with a command.
         let alone = !more || parted || setting;
         let quoted = first.starts_with(['"', '\'']);
@@ -1033,7 +1044,9 @@ impl<'a> Reader<'a> {
         }
         // "Password for the NAS upstairs: x" has its colon later, and is read there.
         for (n, word) in all[i + 1..].iter().take(8).enumerate() {
-            let core = word.core().trim_start_matches(['-', '–', '→', '/', '>']);
+            let label = names::before_label(word.text);
+            let core = label.unwrap_or(word.text).trim_matches(is_mark);
+            let core = core.trim_start_matches(['-', '–', '→', '/', '>']);
             let own = clipped(core).to_lowercase();
             let is_step = own.is_empty()
                 || own.len() == 1 && own.chars().all(|c| c.is_ascii_digit())
@@ -1044,7 +1057,9 @@ impl<'a> Reader<'a> {
                 continue;
             }
             // One that says it better has its own turn.
-            if word.text.ends_with(':') || config && names::KEYWORDS.contains(&own.as_str()) {
+            if word.text.ends_with(':') && label.is_none()
+                || config && names::KEYWORDS.contains(&own.as_str())
+            {
                 return None;
             }
             if (is_odd(core) || names::is_mixed(core) || config && n < 6 && !names::is_config_word(&own))

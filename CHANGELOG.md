@@ -250,7 +250,7 @@ And this is new:
 - **Racks could take the line breaks out of your notes.** In 0.7.x too, opening Racks and saving was enough: the line
   breaks in the note of the device, rack or room that was chosen were gone from the file, and its lines ran into
   each other. Now nothing is saved that you did not change, in Racks and everywhere else, and notes in Racks have several
-  lines. **Line breaks that are already lost do not come back.** If you had notes of several lines, look through them, above
+  lines. Tab goes from a note to the next field, on the diagram too, and no longer writes spaces into it. **Line breaks that are already lost do not come back.** If you had notes of several lines, look through them, above
   all before you share a file or an export: two lines that ran together can hide a password.
 - **A line that looks like a password is found after a lost line break too**, such as "Old onepw: …" or
   "Sparesnmp-server community …". Exports and safe copies leave it out unless you keep it. Not every one can be

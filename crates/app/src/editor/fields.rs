@@ -31,7 +31,7 @@ use super::{
 use crate::{
     secrets,
     theme::{MONO, Signal},
-    ui::eyebrow,
+    ui::{eyebrow, tab_leaves},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -1005,7 +1005,7 @@ impl Render for FieldInput {
                 let area = Textarea::new(state).h(TALL).aria_label(name).text_sm();
                 // It goes in as it is, and is looked at when the field is left.
                 let paste = cx.listener(|_, _: &keys_of::Paste, _, cx| secrets::pasted(cx));
-                div().capture_action(paste).child(area).into_any_element()
+                tab_leaves(area).capture_action(paste).into_any_element()
             }
         };
         match self.frame {

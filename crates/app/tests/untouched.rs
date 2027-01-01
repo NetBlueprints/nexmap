@@ -387,7 +387,7 @@ fn a_note_of_several_lines_survives_a_look_at_its_device_in_the_racks(cx: &mut T
     bench.is_untouched(&was, "a click into its note", cx);
     // What is typed there is kept, and the lines round it are too.
     click_field(cx, "Notes");
-    press(cx, "secondary-home");
+    press(cx, if cfg!(target_os = "macos") { "cmd-up" } else { "ctrl-home" });
     cx.simulate_input("Mind the step.");
     press(cx, "enter");
     press(cx, "secondary-s");
@@ -598,11 +598,56 @@ fn a_letter_typed_takes_no_line_break_away(cx: &mut TestAppContext) {
     session.update(cx, |s, cx| s.choose_only([id.clone()].into(), cx));
     settle(cx);
     assert!(click_field(cx, "Role"));
-    press(cx, "secondary-end");
+    press(cx, if cfg!(target_os = "macos") { "cmd-down" } else { "ctrl-end" });
     cx.simulate_input("3");
     settle(cx);
     let role = session.read_with(cx, |s, _| s.document().devices.get(id.as_str()).unwrap().role.clone());
     assert_eq!(role.as_deref(), Some("Net team\nExtension 123"));
+}
+
+/// Tab goes from a note to the next field, and Shift+Tab to the one before. Neither writes into it.
+fn tab_leaves_the_note(name: &str, cx: &mut VisualTestContext) {
+    let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
+    assert!(click_field(cx, name), "{name}");
+    let note = focused(cx);
+    assert!(note.is_some());
+    press(cx, "tab");
+    assert!(focused(cx).is_some() && focused(cx) != note, "Tab stays in {name}");
+    press(cx, "shift-tab");
+    assert!(focused(cx) == note, "Shift+Tab does not come back to {name}");
+    press(cx, "shift-tab");
+    assert!(focused(cx).is_some() && focused(cx) != note, "Shift+Tab stays in {name}");
+}
+
+#[gpui_kit::test]
+fn tab_leaves_every_note_and_writes_nothing_into_it(cx: &mut TestAppContext) {
+    let note = "Key at the desk.\n\n\t- Ring first\n    twice\n";
+    let mut design = maximal::maximal("Harbour office");
+    let device = design.devices.iter().find(|d| d.rack_id.is_some()).unwrap().id.clone();
+    let (rack, room) = (design.racks.at(0).unwrap().id.clone(), design.locations.at(0).unwrap().id.clone());
+    design.devices.update(device.as_str(), |d| d.notes = Some(note.into()));
+    design.racks.update(rack.as_str(), |r| r.notes = Some(note.into()));
+    design.locations.update(room.as_str(), |l| l.notes = Some(note.into()));
+    let (bench, was, cx) = with_design(cx, design, Side::Racks);
+    let racks = bench.shell.read_with(cx, |s, _| s.racks()).unwrap();
+    let session = bench.session(cx);
+    racks.update(cx, |r, cx| r.reveal(&device, cx));
+    session.update(cx, |s, cx| s.choose_only([device.clone()].into(), cx));
+    settle(cx);
+    tab_leaves_the_note("Notes", cx);
+    racks.update(cx, |r, cx| r.show_rack(rack, cx));
+    settle(cx);
+    tab_leaves_the_note("Notes", cx);
+    racks.update(cx, |r, cx| r.choose_area(Some(room), cx));
+    settle(cx);
+    tab_leaves_the_note("Note: key, hours, the way there", cx);
+    bench.is_untouched(&was, "Tab in the racks", cx);
+    cx.update(|window, cx| bench.shell.update(cx, |s, cx| s.turn_to(Side::Diagram, window, cx)));
+    settle(cx);
+    session.update(cx, |s, cx| s.choose_only([device].into(), cx));
+    settle(cx);
+    tab_leaves_the_note("Notes", cx);
+    bench.is_untouched(&was, "Tab on the diagram", cx);
 }
 
 // ---------- the floors and the library ----------
@@ -671,6 +716,7 @@ fn the_details_of_a_project_stay_as_they_are(cx: &mut TestAppContext) {
         assert!(click_field(cx, field), "{field}");
     }
     press(cx, "enter");
+    tab_leaves_the_note("Notes", cx);
     assert_eq!(read(cx), was);
     show(home::Tab::Tasks, cx);
     let selector: &'static str = Box::leak(format!("task-{}", was.3[0]).into_boxed_str());

@@ -41,7 +41,7 @@ use crate::{
     notes, secrets,
     store::{Changed, Store},
     theme::Signal,
-    ui::{Held, Tone, badge, eyebrow},
+    ui::{Held, Tone, badge, eyebrow, tab_leaves},
     watch,
 };
 
@@ -963,7 +963,9 @@ impl Drawer {
                             div()
                                 .debug_selector(|| "field-Notes".into())
                                 .capture_action(|_: &keys_of::Paste, _, cx| secrets::pasted(cx))
-                                .child(Textarea::new(&self.notes).h(px(104.)).aria_label("Notes")),
+                                .child(tab_leaves(
+                                    Textarea::new(&self.notes).h(px(104.)).aria_label("Notes"),
+                                )),
                         )
                         .children(self.notes_hint(window, cx)),
                 )
