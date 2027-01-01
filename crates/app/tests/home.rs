@@ -310,6 +310,16 @@ fn the_drawer_adds_ticks_and_reorders_tasks(cx: &mut TestAppContext) {
     let states: Vec<TaskState> = tasks(&bench, cx).into_iter().map(|t| t.state).collect();
     assert_eq!(states, [TaskState::ToDo, TaskState::Done]);
 
+    // Escape leaves a name that is being changed as it was, and the panel open.
+    let row = bounds(cx, "task-Order parts");
+    cx.simulate_click(point(row.left() + px(120.), row.center().y), Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_input("Wrong");
+    press(cx, "escape");
+    assert!(on_screen(cx, "drawer") && on_screen(cx, "task-Order parts"));
+    let names: Vec<String> = tasks(&bench, cx).into_iter().map(|t| t.title).collect();
+    assert_eq!(names, ["Label cables", "Order parts"]);
+
     // Escape closes it and gives the keyboard back to the list.
     press(cx, "escape");
     assert!(!on_screen(cx, "drawer"));

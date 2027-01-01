@@ -92,6 +92,11 @@ Move cables without surprises, order what is missing, and bring in the list of s
   rooms**, and the list of cables names the room of the phone. Until now only cables from rack to rack did.
 - **A safe copy says when the last one had the floor plans** and this one does not, and what a floor without rooms shows.
 - **The interactive page finds ports in its drawing too**, and not only on its sheet.
+- **Esc gives a field in Racks its old value back.** Until now it kept what was typed. A note of several lines stays as
+  typed. Esc in the name of a task no longer closes the whole panel.
+- **A number that cannot be leaves the old one**: whoever typed 5000 for a VLAN was left with 500. The end of a warranty in
+  Racks has to be a day there is.
+- **F2 with several things chosen** on the diagram no longer opens the name of one of them, which may be out of sight.
 - **Without names, a picture on your drawing is plain pixels** of what is seen in it, in every file that has the drawing. An
   SVG had its hidden words and the names of its layers in there too. The project file in a handoff package has it as it is.
 - **Names that you switch off for an export stay off** for this project until you close NexMap, and the window says so. Before,

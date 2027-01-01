@@ -43,7 +43,7 @@ use super::{
 use crate::{
     assets::icon,
     audio::{self, Sound},
-    editor::fields::{TALL, TextField},
+    editor::fields::{TALL, TextField, is_date},
     theme::MONO,
     ui::{Held, Tone, eyebrow, name_field, put_name},
     watch,
@@ -151,6 +151,8 @@ struct Entry {
     /// What the field held then, or when it was last stored. Nothing is typed until it holds
     /// something else.
     shown: Held,
+    /// What the document said when somebody came to the field, for Esc.
+    before: String,
     _events: Subscription,
 }
 
@@ -380,6 +382,7 @@ impl RackDesigner {
                     {
                         InputEvent::PressEnter { .. } if several => {}
                         InputEvent::Blur | InputEvent::PressEnter { .. } => this.keep_fields(cx),
+                        InputEvent::Focus => this.came_to(field),
                         InputEvent::Change if field.is_words() => this.keep_soon(cx),
                         _ => {}
                     };
@@ -397,7 +400,7 @@ impl RackDesigner {
                         (TextField::Line(line), events)
                     };
                     let shown = Held::new(input.value(cx));
-                    Entry { field, input, known, shown, _events: events }
+                    Entry { field, input, before: known.clone(), known, shown, _events: events }
                 })
                 .collect();
             self.fields = Fields { target, entries };
@@ -488,6 +491,42 @@ impl RackDesigner {
                 }
             });
         });
+    }
+
+    fn came_to(&mut self, field: Field) {
+        let now = self.stored(&self.fields.target, field);
+        if let Some(entry) = self.fields.entries.iter_mut().find(|e| e.field == field) {
+            entry.before = now;
+        }
+    }
+
+    /// Gives the field that somebody types in what it said before. A note of several lines keeps what
+    /// was typed, which would be much to lose for one key.
+    pub(super) fn put_back_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let entries = &self.fields.entries;
+        let Some(i) = entries.iter().position(|e| e.input.focus_handle(cx).is_focused(window)) else {
+            return false;
+        };
+        let entry = &self.fields.entries[i];
+        let (field, before, target) = (entry.field, entry.before.clone(), self.fields.target.clone());
+        if matches!(entry.input, TextField::Area(_))
+            || entry.shown.changed(entry.input.value(cx)).is_none() && self.stored(&target, field) == before
+        {
+            return true;
+        }
+        self.pausing = Task::ready(());
+        // A pause in typing may have stored some of it.
+        if self.stored(&target, field) != before {
+            let _ = self.store(&target, field, &before, cx);
+        }
+        let now = self.stored(&target, field);
+        let entry = &mut self.fields.entries[i];
+        match &entry.input {
+            TextField::Line(input) if target.names(field) => put_name(input, now.clone(), window, cx),
+            input => input.set(now.clone(), window, cx),
+        }
+        (entry.known, entry.shown) = (now, Held::new(entry.input.value(cx)));
+        true
     }
 
     /// Stores what has been typed since the fields were filled in.
@@ -628,6 +667,9 @@ impl RackDesigner {
                 };
                 if field == Field::Name && value.trim().is_empty() {
                     return Err("A device needs a name. The old one is kept.".into());
+                }
+                if field == Field::Warranty && !value.trim().is_empty() && !is_date(value.trim()) {
+                    return Err("Write the date as 2027-03-31. The old one is kept.".into());
                 }
                 if field == Field::Span {
                     let span = number.map_or(0, |n| n as i32);

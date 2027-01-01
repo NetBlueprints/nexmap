@@ -669,6 +669,20 @@ impl Field {
         }
     }
 
+    /// Whether it takes a number only, so that what cannot be one is never written.
+    fn is_figure(&self) -> bool {
+        matches!(
+            self,
+            Self::Watts
+                | Self::Battery
+                | Self::PersonSize
+                | Self::PortVlan(_)
+                | Self::SubnetVlan
+                | Self::VlanNumber
+                | Self::ServicePort(_)
+        )
+    }
+
     /// What is wrong with the text, in words, or `None` when it is fine.
     pub fn complaint(&self, document: &Document, id: &Id, text: &str) -> Option<String> {
         let text = text.trim();
@@ -730,20 +744,7 @@ impl Field {
                 let good = text.parse::<u16>().is_ok_and(|v| (1..=4094).contains(&v));
                 (!good).then(|| "VLANs are numbered from 1 to 4094.".into())
             }
-            Self::Warranty => {
-                let digits = |r: std::ops::Range<usize>| {
-                    text.get(r).is_some_and(|t| t.bytes().all(|b| b.is_ascii_digit()))
-                };
-                let month = text.get(5..7).and_then(|m| m.parse::<u8>().ok());
-                let day = text.get(8..10).and_then(|d| d.parse::<u8>().ok());
-                let good = text.len() == 10
-                    && digits(0..4)
-                    && text.get(4..5) == Some("-")
-                    && text.get(7..8) == Some("-")
-                    && month.is_some_and(|m| (1..=12).contains(&m))
-                    && day.is_some_and(|d| (1..=31).contains(&d));
-                (!good).then(|| "Write the date as 2027-03-31.".into())
-            }
+            Self::Warranty => (!is_date(text)).then(|| "Write the date as 2027-03-31.".into()),
             Self::RackUnit => {
                 let good = text.parse::<i32>().is_ok_and(|n| (1..=1000).contains(&n));
                 (!good).then(|| "Write a rack unit, counting from 1 at the bottom.".into())
@@ -758,6 +759,20 @@ impl Field {
         let first = values.next()?;
         values.all(|v| v == first).then_some(first)
     }
+}
+
+/// Whether this is a day there is, written as 2027-03-31.
+pub(crate) fn is_date(text: &str) -> bool {
+    let figures = text
+        .bytes()
+        .enumerate()
+        .all(|(i, b)| if [4, 7].contains(&i) { b == b'-' } else { b.is_ascii_digit() });
+    let part = |r| text.get(r).and_then(|p: &str| p.parse::<u16>().ok()).unwrap_or_default();
+    let (year, month, day) = (part(0..4), part(5..7) as u8, part(8..10) as u8);
+    let month = time::Month::try_from(month);
+    text.len() == 10
+        && figures
+        && month.is_ok_and(|m| time::Date::from_calendar_date(year.into(), m, day).is_ok())
 }
 
 /// How high a field of several lines is.
@@ -818,6 +833,8 @@ pub struct FieldInput {
     input: TextField,
     frame: Frame,
     differs: bool,
+    /// What it said before somebody began to type, for each of them.
+    before: Option<Vec<String>>,
     typing: Subscription,
     _edits: Subscription,
 }
@@ -842,7 +859,7 @@ impl FieldInput {
                 this.reload(false, window, cx);
             }
         });
-        Self { session, field, ids, key, input, frame, differs, typing, _edits: edits }
+        Self { session, field, ids, key, input, frame, differs, before: None, typing, _edits: edits }
     }
 
     /// A new field with this in it.
@@ -872,6 +889,7 @@ impl FieldInput {
             InputEvent::PressEnter { .. } if matches!(self.input, TextField::Area(_)) => {}
             InputEvent::Blur | InputEvent::PressEnter { .. } => {
                 self.session.update(cx, |session, cx| session.finish_typing(cx));
+                self.before = None;
                 secrets::left_field(&self.input.value(cx), cx);
                 self.reload(true, window, cx);
             }
@@ -907,10 +925,17 @@ impl FieldInput {
         }
         let text = self.input.value(cx);
         let (field, ids) = (self.field.clone(), self.ids.clone());
+        let document = self.session.read(cx).document();
+        let before = self.before.get_or_insert_with(|| {
+            ids.iter().map(|id| field.read(document, id).unwrap_or_default()).collect()
+        });
+        // 500 on the way to 5000 is a number too, but nobody meant it.
+        let undone =
+            field.is_figure() && ids.first().is_some_and(|id| field.complaint(document, id, &text).is_some());
         self.session.update(cx, |session, cx| {
             session.type_in(&self.key, field.label(), cx, |document| {
-                for id in &ids {
-                    field.write(document, id, &text);
+                for (id, before) in ids.iter().zip(before.iter()) {
+                    field.write(document, id, if undone { before } else { &text });
                 }
             });
         });
@@ -1321,6 +1346,7 @@ mod tests {
         let wrong = |text: &str| Field::Warranty.complaint(&document, &Id::new(), text).is_some();
         assert!(!wrong("2027-03-31") && !wrong(""));
         assert!(wrong("31/03/2027") && wrong("2027-13-01") && wrong("2027-3-1") && wrong("ééééé"));
+        assert!(wrong("2027-02-29") && !wrong("2028-02-29") && wrong("2027-04-31") && wrong("2027-04-30-1"));
     }
 
     /// A VPN has no VLAN to say it for. A line of its own has only a name.

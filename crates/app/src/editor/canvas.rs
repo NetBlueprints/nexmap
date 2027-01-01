@@ -1884,9 +1884,14 @@ impl Render for Canvas {
             .on_action(cx.listener(|this, _: &NextDevice, window, cx| this.step(1, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousDevice, window, cx| this.step(-1, window, cx)))
             .on_action(cx.listener(|this, _: &Rename, window, cx| {
-                let only = this.session.read(cx).selection().iter().next().cloned();
-                if let Some(id) = only {
-                    this.edit_text(&id, window, cx);
+                let chosen: Vec<Id> = this.session.read(cx).selection().iter().take(2).cloned().collect();
+                match chosen.as_slice() {
+                    [only] => this.edit_text(only, window, cx),
+                    [] => {}
+                    // The one it would name may be out of sight.
+                    _ => this.session.update(cx, |session, cx| {
+                        session.notice("Choose one thing only to change its name.", cx)
+                    }),
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenMenu, window, cx| {

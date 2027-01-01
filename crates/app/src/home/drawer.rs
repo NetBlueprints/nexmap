@@ -476,6 +476,15 @@ impl Drawer {
         cx.notify();
     }
 
+    /// Leaves a task its old name, if somebody is changing it.
+    pub fn stop_renaming(&mut self, cx: &mut Context<Self>) -> bool {
+        let stopped = self.renaming.take().is_some();
+        if stopped {
+            cx.notify();
+        }
+        stopped
+    }
+
     fn rename_task(&mut self, task: Task, window: &mut Window, cx: &mut Context<Self>) {
         secrets::came_to(&task.title, cx);
         let input = cx.new(|cx| InputState::new(window, cx).default_value(task.title.clone()));

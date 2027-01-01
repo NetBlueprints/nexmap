@@ -10,7 +10,7 @@ use gpui_kit::{
 use nexmap_app::editor::{Plane, Session, Tab, Workbench};
 use nexmap_model::{
     Align, Block, CanvasObject, Device, DeviceType, Document, Interface, Location, LocationKind, Mark,
-    ObjectContent, Point, Rack, Rect, ShapeKind, Span,
+    ObjectContent, Point, Rack, Rect, ShapeKind, Span, Vlan,
 };
 
 fn bench(
@@ -450,4 +450,53 @@ fn a_finding_opens_the_field_it_is_about(cx: &mut TestAppContext) {
         let port = &s.document().devices.get("sw").unwrap().interfaces[11];
         assert_eq!(port.ip.as_deref(), Some("10.0.0.9"));
     });
+}
+
+/// 500 on the way to 5000 is a number too, but nobody meant it.
+#[gpui_kit::test]
+fn a_number_that_cannot_be_leaves_the_old_one(cx: &mut TestAppContext) {
+    let mut document = noted();
+    for name in ["Voice", "Cameras"] {
+        document.vlans.insert(Vlan::new(727, name));
+    }
+    let (bench, session, cx) = bench(document, cx);
+    bench.update(cx, |b, cx| b.open_tab(Tab::Checks, cx));
+    settle(cx);
+    // That two VLANs have one number is the worst there is here.
+    let row = at(cx, "finding-0");
+    click(cx, row);
+    let numbers = |cx: &mut VisualTestContext| {
+        let mut all: Vec<i64> =
+            session.read_with(cx, |s, _| s.document().vlans.iter().map(|v| v.vlan_id).collect());
+        all.sort_unstable();
+        all
+    };
+    press(cx, "secondary-a");
+    cx.simulate_input("5000");
+    assert_eq!(numbers(cx), [727, 727]);
+    press(cx, "tab");
+    assert_eq!(numbers(cx), [727, 727]);
+    press(cx, "shift-tab secondary-a");
+    cx.simulate_input("500");
+    press(cx, "tab");
+    assert_eq!(numbers(cx), [500, 727]);
+}
+
+/// What is typed would go to one of them, which may be out of sight.
+#[gpui_kit::test]
+fn f2_with_several_chosen_names_none_of_them(cx: &mut TestAppContext) {
+    let mut document = noted();
+    let other =
+        Device { id: "other".into(), name: "SW-2".into(), ..document.devices.get("sw").unwrap().clone() };
+    document.devices.insert(other);
+    let (bench, session, cx) = bench(document, cx);
+    let names = |cx: &mut VisualTestContext| -> Vec<String> {
+        session.read_with(cx, |s, _| s.document().devices.iter().map(|d| d.name.clone()).collect())
+    };
+    press(cx, "secondary-a f2");
+    cx.simulate_input("Edge");
+    press(cx, "enter");
+    assert_eq!(names(cx), ["SW-1", "SW-2"]);
+    let said = bench.read_with(cx, |b, _| b.notice_words()).unwrap_or_default();
+    assert!(said.contains("one thing"), "{said}");
 }

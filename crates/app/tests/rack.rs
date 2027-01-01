@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::{cell::RefCell, collections::HashSet, rc::Rc};
+use std::{cell::RefCell, collections::HashSet, rc::Rc, time::Duration};
 
 use gpui_kit::{
     AppContext as _, ClipboardItem, Entity, Focusable as _, Modifiers, MouseButton, Pixels,
@@ -1930,4 +1930,67 @@ fn several_cables_are_chosen_in_the_list_and_changed_together(cx: &mut TestAppCo
     cx.update(|window, cx| view.update(cx, |v, cx| v.open_numbers(window, cx)));
     settle(cx);
     assert_eq!(view.read_with(cx, |v, _| v.many_words()).len(), 4);
+}
+
+fn field(cx: &mut VisualTestContext, name: &'static str) {
+    let at = cx.debug_bounds(name).unwrap();
+    cx.simulate_click(point(at.center().x, at.bottom() - px(14.)), Modifiers::default());
+    settle(cx);
+    cx.simulate_keystrokes("secondary-a");
+}
+
+/// Esc gives a field what it said when somebody came to it, also after a pause has stored some of
+/// what was typed.
+#[gpui_kit::test]
+fn escape_puts_back_what_a_field_said(cx: &mut TestAppContext) {
+    let mut document = design();
+    document.devices.update("srv", |d| d.owner = Some("IT".into()));
+    let (session, _, _, cx) = open(document, cx);
+    cx.simulate_resize(size(px(1440.), px(2400.)));
+    session.update(cx, |s, cx| s.select(["srv".into()].into(), false, cx));
+    settle(cx);
+    let owner = |cx: &mut VisualTestContext| {
+        session.read_with(cx, |s, _| s.document().devices.get("srv").unwrap().owner.clone())
+    };
+    for (wait, stored) in [(0, "IT"), (2, "Wrong")] {
+        field(cx, "field-Owner");
+        cx.simulate_input("Wrong");
+        cx.executor().advance_clock(Duration::from_secs(wait));
+        settle(cx);
+        assert_eq!(owner(cx).as_deref(), Some(stored));
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        assert_eq!(owner(cx).as_deref(), Some("IT"));
+        // The field says so too: a letter more is added to that.
+        field(cx, "field-Owner");
+        cx.simulate_keystrokes("end");
+        cx.simulate_input("X");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert_eq!(owner(cx).as_deref(), Some("ITX"));
+        session.update(cx, |s, cx| s.undo(cx));
+        settle(cx);
+    }
+}
+
+#[gpui_kit::test]
+fn a_warranty_ends_on_a_day_there_is(cx: &mut TestAppContext) {
+    let (session, _, _, cx) = open(design(), cx);
+    cx.simulate_resize(size(px(1440.), px(2400.)));
+    session.update(cx, |s, cx| s.select(["srv".into()].into(), false, cx));
+    settle(cx);
+    let ends = |cx: &mut VisualTestContext| {
+        session.read_with(cx, |s, _| s.document().devices.get("srv").unwrap().warranty_expiry.clone())
+    };
+    for (typed, kept) in [("2027-03-31", Some("2027-03-31")), ("2027-13-45", Some("2027-03-31")), ("", None)]
+    {
+        field(cx, "field-Warranty until");
+        if typed.is_empty() {
+            cx.simulate_keystrokes("delete");
+        }
+        cx.simulate_input(typed);
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert_eq!(ends(cx).as_deref(), kept);
+    }
 }

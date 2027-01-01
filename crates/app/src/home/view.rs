@@ -827,6 +827,9 @@ impl Home {
             self.close_dialog(window, cx);
         } else if self.palette.is_some() {
             self.close_palette(window, cx);
+        } else if self.drawer.clone().is_some_and(|d| d.update(cx, |d, cx| d.stop_renaming(cx))) {
+            // The keyboard was in the field that is gone.
+            self.list.focus(window, cx);
         } else if self.drawer.is_some() {
             self.close_drawer(window, cx);
         } else if self.toast.is_some() {
