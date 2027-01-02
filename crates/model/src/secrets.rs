@@ -585,8 +585,8 @@ impl<'a> Reader<'a> {
                 config |= is_config;
                 Some(hit)
             });
-            let hit = hit
-                .or_else(|| self.in_sentence(&all, since, i, end, &mut cue, (in_question[i], has_postal[i])));
+            let hit =
+                hit.or_else(|| self.in_sentence(&all, i, end, &mut cue, (in_question[i], has_postal[i])));
             match hit {
                 Some(hit) => {
                     let start = hit.from.max(done);
@@ -661,7 +661,7 @@ impl<'a> Reader<'a> {
                 || {
                     let mut cue = None;
                     for n in 0..max_n {
-                        if let Some(h) = self.in_sentence(own, 0, n, end, &mut cue, (false, false)) {
+                        if let Some(h) = self.in_sentence(own, n, end, &mut cue, (false, false)) {
                             return Some(h);
                         }
                         if own[n].text.ends_with(['.', '!', '?', '。', '！', '？', ';', '；', ',', '，'])
@@ -784,7 +784,6 @@ impl<'a> Reader<'a> {
     fn in_sentence(
         &self,
         all: &[Word<'a>],
-        since: usize,
         i: usize,
         end: usize,
         cue: &mut Option<ActiveCue>,
@@ -870,7 +869,12 @@ impl<'a> Reader<'a> {
                 return None;
             }
             let matches_value = if self.is_strict() {
-                cue_matches_value(&active, word, &all[i + 1..], self.is_strict(), has_postal)
+                let beside = i == active.cue_word + 1;
+                let counts =
+                    |w| !names::is_numbered(w) || active.kind == Cue::Password && (beside || active.explicit);
+                cue_matches_value(&active, word, &all[i + 1..], self.is_strict(), has_postal) && counts(core)
+                    // "guest psk Xyabcq"
+                    || active.kind == Cue::Password && beside && names::is_mixed(core) && !is_harmless_value(core)
             } else {
                 // Care::Plain: only explicit Password with a clearly made-up token right next.
                 active.kind == Cue::Password
@@ -900,13 +904,8 @@ impl<'a> Reader<'a> {
             if !self.is_strict() && kind != Cue::Password {
                 return None;
             }
-            let start = if i > since && i - since <= 2 && !all[since..i].iter().any(|w| is_odd(w.core())) {
-                // Keep device/room noun with label ("Wi-Fi password", "SIM PIN") unless it's a verb/prose.
-                if prev.is_some_and(names::is_about) { word.at } else { all[since].at }
-            } else {
-                word.at
-            };
-            *cue = Some(ActiveCue { kind, from: start, cue_word: i, explicit: false, only_made_up: false });
+            // What stands before it, as in "guest psk x", stays.
+            *cue = Some(ActiveCue { kind, from: word.at, cue_word: i, explicit: false, only_made_up: false });
         }
         None
     }
@@ -1173,7 +1172,7 @@ impl<'a> Reader<'a> {
         let in_command =
             sign == '=' && i > 0 && !matches!(all[0].text, "export" | "ENV" | "set" | "env" | "-");
         let check_cue = |val: &str, rest: &[Word]| -> bool {
-            match head_cue {
+            match head_cue.filter(|_| name != Name::Setting) {
                 Some(Cue::GuestWifi) => names::is_guest_key(val),
                 Some(Cue::Door) => {
                     val.len() >= 4
