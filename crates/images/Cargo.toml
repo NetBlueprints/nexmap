@@ -10,13 +10,13 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 hayro = "0.10"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 image-webp = "0.2.5"
-moxcms = "0.8"
+moxcms = "0.9"
 nexmap-picture.workspace = true
-resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 sha2 = "0.11"
 thiserror = "2"
 
