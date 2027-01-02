@@ -1754,10 +1754,7 @@ pub fn is_odd(word: &str) -> bool {
         return false;
     }
     // MAC address ("1a:2b:3c:4d:5e:6f")
-    if word.split([':', '-']).all(|p| p.len() == 2) && word.len() >= 14 {
-        return false;
-    }
-    true
+    word.split([':', '-']).any(|p| p.len() != 2) || word.len() < 14
 }
 
 /// What a word says about signing in.
