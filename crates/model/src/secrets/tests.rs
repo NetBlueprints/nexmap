@@ -57,17 +57,10 @@ fn ordinary_notes_and_ambiguous_settings() {
     assert!(all.lines().count() > 380);
     for care in [Care::Plain, Care::Strict] {
         let held: Vec<_> = all.lines().filter(|line| !secrets(line, care).is_empty()).collect();
-        // An export treats a name as a possible password and an underscore as part of
-        // a setting. Keep track of exactly which ordinary notes that costs.
+        // An export treats a name as a possible password. Only those two lines should go.
         let expected: &[&str] = match care {
             Care::Plain => &[],
-            Care::Strict => &[
-                "Password: Robin",
-                "primary_key: id",
-                "foreign_key: site_id",
-                "key_length: 4096",
-                "Admin password: Dan, 555-0100",
-            ],
+            Care::Strict => &["Password: Robin", "Admin password: Dan, 555-0100"],
         };
         assert_eq!(held, expected, "{care:?}");
         // The same lines, and only those, in a note of several hundred lines.
