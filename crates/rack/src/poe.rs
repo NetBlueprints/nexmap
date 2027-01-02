@@ -33,20 +33,91 @@ pub struct Unfed {
 }
 
 /// What arrives of a port with PoE of this kind, in watts, where its words say which kind it is.
+/// Watts that are written count over the class; of several standards, the highest counts.
 fn watts_of(kind: &str) -> Option<f64> {
-    let kind = kind.to_lowercase();
-    let has = |all: &[&str]| all.iter().any(|w| kind.contains(w));
-    // "10GBT" is the speed of a port, and no standard of power.
-    let is_bt = kind.split(|c: char| !c.is_alphanumeric()).any(|w| w == "bt" || w == "3bt");
-    if has(&["type 4", "type-4", "type4", "upoe+"]) {
-        Some(71.3)
-    } else if is_bt || has(&["poe++", "upoe"]) {
-        Some(51.)
-    } else if has(&["poe+", "802.3at"]) {
-        Some(25.5)
-    } else {
-        has(&["802.3af"]).then_some(12.95)
+    let lower = kind.to_lowercase();
+    if let Some(written) = written_watts(&lower) {
+        return Some(written);
     }
+    let has = |all: &[&str]| all.iter().any(|w| lower.contains(w));
+    let parts: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let has_pair = |a: &str, b: &str| parts.windows(2).any(|w| w[0] == a && w[1] == b);
+    let mut std_watts = ieee_802_3_watts(&lower);
+    let mut take = |w: f64| std_watts = Some(std_watts.map_or(w, |cur| cur.max(w)));
+    if has(&["type 4", "type-4", "type4", "upoe+", "class 8", "class-8", "class8"])
+        || (has(&["type 3/4", "type-3/4"]) || has_pair("type", "3") && parts.contains(&"4"))
+    {
+        take(71.3);
+    } else if has(&["class 7", "class-7", "class7"]) {
+        take(62.);
+    } else if parts.iter().any(|w| *w == "bt" || *w == "3bt")
+        || has(&["poe++", "upoe", "type 3", "type-3", "type3", "class 6", "class-6", "class6"])
+    {
+        take(51.);
+    } else if has(&["class 5", "class-5", "class5"]) {
+        take(40.);
+    } else if has(&["poe+", "802.3at", "type 2", "type-2", "type2", "class 4", "class-4", "class4"]) {
+        take(25.5);
+    } else if has(&["802.3af", "type 1", "type-1", "type1"])
+        || (0..=3).any(|n| has_pair("class", &n.to_string()))
+    {
+        take(12.95);
+    }
+    std_watts
+}
+
+fn written_watts(lower: &str) -> Option<f64> {
+    let tokens: Vec<&str> =
+        lower.split(|c: char| !c.is_alphanumeric() && c != '.').filter(|w| !w.is_empty()).collect();
+    let mut best: Option<f64> = None;
+    for (i, tok) in tokens.iter().enumerate() {
+        let num = if let Some(n) =
+            tok.strip_suffix("watts").or_else(|| tok.strip_suffix("watt")).or_else(|| tok.strip_suffix('w'))
+        {
+            Some(n)
+        } else if tokens.get(i + 1).is_some_and(|next| matches!(*next, "w" | "watt" | "watts")) {
+            Some(*tok)
+        } else {
+            None
+        };
+        if let Some(w) = num.and_then(|n| n.parse::<f64>().ok()).filter(|w| *w > 0.) {
+            best = Some(best.map_or(w, |cur| cur.max(w)));
+        }
+    }
+    best
+}
+
+fn ieee_802_3_watts(lower: &str) -> Option<f64> {
+    let chunks: Vec<&str> = lower
+        .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | ';'))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut best: Option<f64> = None;
+    let mut check = |tail: &str| {
+        for sub in tail.split(['/', '-']) {
+            let w = match sub {
+                "bt" | "3bt" => Some(51.),
+                "at" | "3at" => Some(25.5),
+                "af" | "3af" => Some(12.95),
+                _ => None,
+            };
+            if let Some(w) = w {
+                best = Some(best.map_or(w, |cur| cur.max(w)));
+            }
+        }
+    };
+    for (i, chunk) in chunks.iter().enumerate() {
+        if let Some(tail) = chunk.strip_prefix("802.3") {
+            if tail.is_empty() {
+                if let Some(next) = chunks.get(i + 1) {
+                    check(next);
+                }
+            } else {
+                check(tail);
+            }
+        }
+    }
+    best
 }
 
 /// Each line from something that lives on the power of its cable to what could give it, and what
