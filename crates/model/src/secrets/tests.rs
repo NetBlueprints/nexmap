@@ -52,12 +52,23 @@ fn bulk_is_looked_at_closely() {
 }
 
 #[test]
-fn what_people_write_about_passwords_is_none() {
+fn ordinary_notes_and_ambiguous_settings() {
     let all = samples("ordinary");
     assert!(all.lines().count() > 380);
     for care in [Care::Plain, Care::Strict] {
         let held: Vec<_> = all.lines().filter(|line| !secrets(line, care).is_empty()).collect();
-        let expected: &[&str] = &[];
+        // An export treats a name as a possible password and an underscore as part of
+        // a setting. Keep track of exactly which ordinary notes that costs.
+        let expected: &[&str] = match care {
+            Care::Plain => &[],
+            Care::Strict => &[
+                "Password: Robin",
+                "primary_key: id",
+                "foreign_key: site_id",
+                "key_length: 4096",
+                "Admin password: Dan, 555-0100",
+            ],
+        };
         assert_eq!(held, expected, "{care:?}");
         // The same lines, and only those, in a note of several hundred lines.
         let lines: Vec<_> = all.lines().collect();
@@ -290,7 +301,6 @@ fn more_ways_to_write_one_down() {
         assert!(!holds(&left) && left.contains(keeps), "{text:?} left {left:?}");
     }
     for text in [
-        "Password: LDAP",
         "Rotate the Wi-Fi password: Q3/2026",
         "パスワード: 金庫の中",
         "密码：在保险箱里",
@@ -737,7 +747,6 @@ fn what_is_glued_behind_a_password_does_not_keep_it() {
         "Go online vty",
         "Reset password tomorrow",
         "Passwords in KeePass",
-        "8pin: 4711",
     ] {
         assert_eq!(secrets(line, Care::Strict), [], "{line}");
     }
@@ -783,9 +792,7 @@ fn plain_words_that_end_like_one_are_none() {
             }
         }
     }
-    // Nearly all of these are none. "AtticPassword: Dan knows" is written like the name of a setting,
-    // and has been taken for one before words were looked for at the end of others: 204 of them. Those
-    // since then are a few that count by themselves too, such as "pw: paderborn" and "web pass: friday".
+    // A joined note can look like a setting or a one-word password, as in "web pass: friday".
     println!("Held {} of {seen}", wrong.len());
     assert!(seen > 2_500 && wrong.len() <= 225, "{seen} {} {wrong:#?}", wrong.len());
 }
@@ -836,6 +843,11 @@ fn any_word_may_stand_before_pass_pin_or_code() {
         // What stands behind a comma stays where it is known for what it is.
         assert!(!text.contains(',') || own.contains("VLAN 20"), "{own}");
     }
+    // These are ambiguous while typing. On export, err on the side of leaving them out.
+    for line in ["8 pin: 4711", "Password: Robin, attic", "Password: Robin", "Password: LDAP"] {
+        assert_eq!(secrets(line, Care::Plain), [], "{line}");
+        assert_eq!(left(line, Care::Strict), "", "{line}");
+    }
     for line in [
         "First pass: Zq7mark",
         "Parking pass: 4417",
@@ -851,17 +863,39 @@ fn any_word_may_stand_before_pass_pin_or_code() {
         "Product code: CRS326",
         "Colour code: T568B",
         "Hinge pin: 4711",
-        "8 pin: 4711",
         "Relay pin: GPIO17",
         "Code: 4711",
         "Guest pass: ask Robin",
         "Guest pass: Robin",
         "Guest pass: at reception",
         "Cameras pass: none",
-        "Password: Robin, attic",
         "Password: safe, envelope 3",
         "Password: KeePass, VLAN 20",
     ] {
         assert_eq!(secrets(line, Care::Strict), [], "{line}");
+    }
+}
+
+#[test]
+fn a_setting_can_have_a_word_after_pass_and_an_ordinary_value() {
+    for name in
+        ["TEST_PASS", "cable_pass", "TEST_PASS_ALT", "QA_PIN1", "KEY_VALUE", "NEXT_SECRET", "PWD_COPY"]
+    {
+        assert!(is_secret_name(name), "{name}");
+        for sign in ["=", ": ", " = ", " : "] {
+            for word in ["secret", "x", "Rose", "藤"] {
+                let line = format!("{name}{sign}{word}");
+                assert_eq!(left(&line, Care::Strict), "", "{line}");
+            }
+        }
+    }
+    // When a PIN runs into an earlier number, only the PIN belongs to the cut.
+    assert_eq!(left("8pin: 4711", Care::Plain), "8pin: 4711");
+    assert_eq!(left("8pin: 4711", Care::Strict), "8");
+    for text in ["--test-pass=Zq7mark", "Lobby pass: Zq7mark", "SIM2pin: 4711", "Change TEST_PASS: Zq7mark"] {
+        assert!(!holds(&left(text, Care::Strict)), "{text}");
+    }
+    for text in ["8pin", "24-pin plug", "Password: in the safe", "Password: 薔薇 is a flower"] {
+        assert_eq!(left(text, Care::Strict), text);
     }
 }

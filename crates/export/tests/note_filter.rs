@@ -78,7 +78,14 @@ fn a_password_can_be_a_word_in_the_writers_language() {
 
 #[test]
 fn ordinary_inventory_notes_stay() {
-    for note in ["Asset code: A478", "Foutcode: 4711", "Inspection pass: complete"] {
+    for note in [
+        "Asset code: A478",
+        "Foutcode: 4711",
+        "Inspection pass: complete",
+        "QA pass: complete",
+        "Visitor pass: 5274",
+        "Atticbus pass: robin",
+    ] {
         assert!(inventory(note).contains(note), "{note}");
     }
 }

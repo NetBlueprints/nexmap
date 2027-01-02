@@ -26,63 +26,19 @@ const CODES: &[&str] =
     &["code", "pin", "pincode", "código", "codigo", "codice", "kod", "kód", "koodi", "geheimzahl", "код"];
 /// The words before "code", or glued to it, and before "pin" that make it one that nobody hides.
 const OPEN_CODES: &[&str] = &[
-    "zip",
-    "post",
-    "postal",
-    "area",
-    "country",
-    "city",
-    "dial",
-    "dialling",
-    "dialing",
-    "error",
-    "fault",
-    "exit",
-    "return",
-    "status",
-    "reason",
-    "event",
-    "blink",
-    "beep",
-    "led",
-    "colour",
-    "color",
-    "bar",
-    "qr",
-    "matrix",
-    "source",
-    "byte",
-    "op",
-    "machine",
-    "boot",
-    "product",
-    "article",
-    "part",
-    "item",
-    "order",
-    "model",
-    "vendor",
-    "type",
-    "serial",
-    "date",
-    "batch",
-    "cable",
-    "wire",
-    "location",
-    "site",
-    "room",
-    "building",
-    "airport",
-    "function",
-    "option",
-    "class",
-    "sku",
-    "short",
-    "de",
-    "en",
-    "uni",
-    "trans",
-    "geo",
+    "zip", "post", "postal", "area", "country", "city", "dial", "dialling", "dialing", "error", "fault",
+    "exit", "return", "status", "reason", "event", "blink", "beep", "led", "colour", "color", "bar", "qr",
+    "matrix", "source", "byte", "op", "machine", "boot", "product", "article", "part", "item", "order",
+    "model", "vendor", "type", "serial", "date", "batch", "cable", "wire", "location", "site", "room",
+    "building", "airport", "function", "option", "class", "sku", "short", "de", "en", "uni", "trans", "geo",
+    "vs", "time", "fehler", "stör", "quell", "farb", "strich", "länder", "produkt", "artikel", "bestell",
+    "orts", "postale", "hinge", "dowel", "shear", "locking", "xlr", "rj45", "molex", "atx", "power",
+    "signal", "data", "clock", "ground", "clip", "gpio", "header", "jumper", "relay", "sensor", "button",
+    "input", "output", "tx", "rx", "sda", "scl",
+];
+
+/// Inventory labels, including compounds such as "Foutcode".
+const LABELS: &[&str] = &[
     "asset",
     "inventory",
     "inventar",
@@ -93,9 +49,6 @@ const OPEN_CODES: &[&str] = &[
     "land",
     "lands",
     "kleur",
-    "herkomst",
-    "artikelnummer",
-    "barcode",
     "störung",
     "laender",
     "landes",
@@ -133,45 +86,6 @@ const OPEN_CODES: &[&str] = &[
     "цветовой",
     "ошибки",
     "страны",
-    "vs",
-    "time",
-    "fehler",
-    "stör",
-    "quell",
-    "farb",
-    "strich",
-    "länder",
-    "produkt",
-    "artikel",
-    "bestell",
-    "orts",
-    "postale",
-    "hinge",
-    "dowel",
-    "shear",
-    "locking",
-    "xlr",
-    "rj45",
-    "molex",
-    "atx",
-    "power",
-    "signal",
-    "data",
-    "clock",
-    "ground",
-    "clip",
-    "gpio",
-    "header",
-    "jumper",
-    "relay",
-    "sensor",
-    "button",
-    "input",
-    "output",
-    "tx",
-    "rx",
-    "sda",
-    "scl",
 ];
 
 /// Access codes whose purpose comes after the word for code.
@@ -638,6 +552,7 @@ pub fn may_announce(name: &str) -> bool {
 /// A setting can have more words after the one that names the secret, as in TEST_PASS_2.
 pub fn secret_setting(name: &str, assigned: bool) -> bool {
     (assigned || name.contains('_'))
+        && !name.contains([':', '=', '：'])
         && !name.contains(char::is_whitespace)
         && may_announce(name)
         && words(name).iter().any(|part| {
@@ -683,28 +598,9 @@ fn judge(name: &str) -> Option<Name> {
         && (name.contains(['_', '-', '.'])
             || name.chars().any(char::is_lowercase) && name.chars().skip(1).any(char::is_uppercase));
     let mut all = words(name);
-    if (1..=9).contains(&all.len())
-        && matches!(
-            all[0].as_str(),
-            "code"
-                | "código"
-                | "codigo"
-                | "codice"
-                | "код"
-                | "пин"
-                | "geheimzahl"
-                | "pincode"
-                | "toegangscode"
-                | "deurcode"
-                | "türcode"
-                | "tuercode"
-                | "zugangscode"
-                | "zutrittscode"
-                | "door"
-                | "access"
-                | "pin"
-        )
-    {
+    // Split at apostrophes too, so d’accès and d'accès have the same spelling here.
+    // Only a known purpose makes "code" a password when the description follows.
+    if all.len() <= 9 {
         let phrase = all.join(" ");
         if ACCESS
             .iter()
@@ -794,7 +690,8 @@ fn judge(name: &str) -> Option<Name> {
             "inspection" | "qa" | "visitor" => None,
             _ if PASSES.iter().any(|p| {
                 before.trim_start_matches(|c: char| c.is_ascii_digit()) == *p
-                    || (p.len() > 4 || matches!(*p, "low" | "by" | "bus")) && before.ends_with(p)
+                    || (p.len() > 4 || *p == "bus" || matches!(*p, "low" | "by") && lower.ends_with("-pass"))
+                        && before.ends_with(p)
             }) || name.split_whitespace().next_back().is_some_and(is_keeper) =>
             {
                 None
@@ -809,7 +706,8 @@ fn judge(name: &str) -> Option<Name> {
         // "LobbyPIN" is a word that another ran into, and is parted elsewhere.
         let is_open = setting && !name.contains(['-', '_', '.'])
             || of.is_empty() && last != "pin"
-            || OPEN_CODES.contains(&of);
+            || OPEN_CODES.contains(&of)
+            || last != "pin" && LABELS.contains(&of);
         return (!is_open).then_some(Name::Weak);
     }
     if matches!(last, "key" | "keys") && last == "key" {
@@ -1253,12 +1151,18 @@ pub fn is_harmless_value(value: &str) -> bool {
     bare.is_empty()
         || bare.chars().all(|c| matches!(c, '*' | '•' | '…' | '.' | 'x' | 'X' | '?' | '-' | '_'))
         || NOTHING.contains(&bare.to_lowercase().as_str())
-        || value.contains("${")
+        || is_reference_value(value)
+}
+
+/// A reference to a value kept somewhere else, rather than the value itself.
+pub fn is_reference_value(value: &str) -> bool {
+    let bare = value.trim_matches(['"', '\'']);
+    value.contains("${")
         || value.contains("{{")
-        || value.trim_matches(['"', '\'']).starts_with('$')
+        || bare.starts_with('$')
             && value.trim_matches(['"', '\'', '$']).chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             && !value.trim_matches(['"', '\'', '$']).is_empty()
-        || value.trim_matches(['"', '\'']).starts_with('!')
+        || bare.starts_with('!')
             && value.trim_start_matches(['"', '\'', '!']).chars().all(|c| c.is_ascii_lowercase())
         || value.trim().starts_with('<') && value.trim().ends_with('>')
         || bare.starts_with("/run/")

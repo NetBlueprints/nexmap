@@ -53,7 +53,7 @@ fn search(text: &str, care: Care) -> Vec<Secret> {
 
 /// Whether a column or a field with this name holds secrets.
 pub fn is_secret_name(name: &str) -> bool {
-    name_of(name).is_some_and(|n| n != Name::Weak) || is_sign_in(name)
+    names::secret_setting(name, false) || name_of(name).is_some_and(|n| n != Name::Weak) || is_sign_in(name)
 }
 
 /// The text without these, and without lines that then say nothing.
@@ -419,7 +419,8 @@ impl<'a> Reader<'a> {
         let named = bare.strip_prefix("key:").map(|n| (n, true));
         if let Some((name, any)) = named.or_else(|| bare.strip_prefix("name:").map(|n| (n, false)))
             && self.is_strict()
-            && name_of(name).is_some_and(|n| n == Name::Setting || any && n != Name::Weak)
+            && (names::secret_setting(name.trim(), false)
+                || name_of(name).is_some_and(|n| n == Name::Setting || any && n != Name::Weak))
         {
             let name = name.trim();
             self.pending = Pending::Pair(clip(name));
@@ -440,7 +441,8 @@ impl<'a> Reader<'a> {
         let name = name.trim_matches(['"', '\'', '*', '`', ' ']);
         let many = name.to_lowercase();
         let many = matches!(many.as_str(), "passwords" | "passwörter" | "credentials" | "secrets" | "logins");
-        let good = name_of(name).is_some_and(|n| n != Name::Weak);
+        let good = name_of(name).is_some_and(|n| n != Name::Weak)
+            || self.is_strict() && names::secret_setting(name, false);
         if !(good || many && self.is_strict()) {
             return false;
         }
@@ -649,8 +651,9 @@ impl<'a> Reader<'a> {
                 let begins = format!("--{}={}=…", clip(name), clip(own));
                 return (!self.is_nothing(value)).then(|| Hit::word(word.at, word.end(), begins));
             }
-            let known =
-                name_of(name).is_some() || matches!(name, "requirepass" | "masterauth" | "password-command");
+            let known = name_of(name).is_some()
+                || self.is_strict() && names::secret_setting(name, value.is_some())
+                || matches!(name, "requirepass" | "masterauth" | "password-command");
             if !known {
                 return None;
             }
@@ -1013,6 +1016,10 @@ impl<'a> Reader<'a> {
         more: bool,
     ) -> bool {
         let bare = first.trim_matches(['"', '\'', '`', ',', ';', '(', ')', '*', '.', '}', ']']);
+        // In a setting even "secret" or "x" can be the literal value.
+        if self.is_strict() && name == Name::Setting {
+            return !names::is_reference_value(first);
+        }
         if is_harmless_value(first) || is_harmless_value(bare) || says_where(bare) && more {
             return false;
         }
@@ -1026,7 +1033,10 @@ impl<'a> Reader<'a> {
             if name == Name::Password
                 && (!more || comma)
                 && !names::is_keeper(bare)
-                && !bare.eq_ignore_ascii_case("safe")
+                && !(comma && bare.eq_ignore_ascii_case("safe"))
+                // "In the safe" can be a phrase without spaces.
+                && !bare.ends_with("の中")
+                && !(bare.starts_with('在') && bare.ends_with(['里', '裡']))
                 && bare.chars().any(char::is_alphabetic)
                 && !bare.contains([':', '='])
             {

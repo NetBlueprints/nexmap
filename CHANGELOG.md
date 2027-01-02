@@ -195,8 +195,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
 
 - **Undo and Redo say what they took back or put back**, such as "Taken back: Connect ports".
 - **Devices that have a cable and no link on the diagram are one finding**, with what draws them all, and no longer one each.
-- **A safe copy leaves out passwords more often** in notes: whatever word stands before "pass", "password", "PIN" or "code",
-  as in "Guest pass:" or "Camera-PIN:", and also a plain word that something else follows, as in "password: tulip, VLAN 20".
+- **Exports find more passwords in device notes**, including `TEST_PASS` and numbered PINs. This helps in the
+  device CSV, typed list, sheet, HTML documentation and handoff package.
 - **A trunk is no longer said to have no VLANs** when one of its ports names them, as after you paste what a switch prints.
 - **The project you had open is there again after an update**, on the same page. This works from the next update on, as it is
   the version you update from that has to remember it.

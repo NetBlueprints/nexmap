@@ -25,6 +25,8 @@ Two ways to keep a design to yourself: lock the file with a password, or give aw
 - **Older copies.** If you sent the file to someone before, or have it in a backup, that copy is as it was.
 - **An open project.** While you have it open, whoever sits at your computer can see it.
 
+A [safe copy](#save-a-safe-copy) leaves out device and port notes. Other exports can include them. NexMap can [miss a password in a note](privacy.md#passwords-in-a-design). Look through the files before you share them.
+
 If an earlier project list is still on the computer, NexMap says **Older copies are not protected**, and offers **Delete the old list**.
 
 ### Change or remove the password
