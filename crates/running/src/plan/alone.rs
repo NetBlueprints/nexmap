@@ -134,7 +134,7 @@ impl Alones {
         out.of = ours.count() + document.services.len();
         let services = weights.open_words(design);
         out.is_service_open = services.is_some();
-        out.open.extend(services.into_iter().chain(behind(document, design.net.planned == Planned::All)));
+        out.open.extend(services.into_iter().chain(behind(document)));
         Some(out)
     }
 
@@ -225,10 +225,9 @@ fn as_if_there(document: &Document) -> Document {
 const HIGH: u8 = 80;
 
 /// "What is behind 7 wall sockets is not written down."
-fn behind(document: &Document, all_planned: bool) -> Option<String> {
-    let is_used = |d: &Device| {
-        d.status != Some(Lifecycle::Decommissioned) && (all_planned || d.status != Some(Lifecycle::Planned))
-    };
+fn behind(document: &Document) -> Option<String> {
+    // What is planned and has its cable counts in Health as well.
+    let is_used = |d: &Device| d.status != Some(Lifecycle::Decommissioned);
     let mut sockets = 0;
     let mut panels: Vec<(&Device, usize)> = Vec::new();
     for end in Wiring::new(document).open_ends(is_used) {
