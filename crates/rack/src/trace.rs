@@ -539,13 +539,26 @@ pub(crate) fn compare(fleet: &Fleet, circuits: Vec<Circuit>) -> Comparison {
             *slot = Some(i);
         }
     }
+    // A cable that left one port of a link and is still in the other is that link's, and waits for it.
+    let mut claimed: HashSet<usize> = HashSet::new();
+    for (_, link) in matched.iter().zip(&links).filter(|(slot, _)| slot.is_none()) {
+        let Some((source, target)) = exact(link) else { continue };
+        let pair = pair(&link.source_id, &link.target_id);
+        let own = [source, target].into_iter().filter_map(|at| by_port.get(&at).copied()).find(|i| {
+            let run = (&circuits[*i].a.device_id, &circuits[*i].b.device_id);
+            !used[*i]
+                && !claimed.contains(i)
+                && (pair == (run.0.clone(), run.1.clone()) || pair == (run.1.clone(), run.0.clone()))
+        });
+        claimed.extend(own);
+    }
     for (slot, link) in matched.iter_mut().zip(&links) {
         if link.source_iface_id.is_some() || link.target_iface_id.is_some() {
             continue;
         }
         let Some(waiting) = by_pair.get_mut(&pair(&link.source_id, &link.target_id)) else { continue };
         while let Some(i) = waiting.pop_front() {
-            if !used[i] {
+            if !used[i] && !claimed.contains(&i) {
                 used[i] = true;
                 *slot = Some(i);
                 break;

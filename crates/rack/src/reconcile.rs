@@ -305,10 +305,11 @@ pub fn keep_links(before: &Document, after: &mut Document) -> usize {
             let new = if run.a.device_id == *device { &run.a } else { &run.b };
             Some((PortRef { device_id: device.clone(), iface_id: iface.clone()? }, new.clone()))
         };
-        let ends =
-            end(&link.source_id, &link.source_iface_id).zip(end(&link.target_id, &link.target_iface_id));
-        if let Some(ends) = ends.filter(|_| is_sure) {
-            count += usize::from(use_ports(after, id, &ends.into()));
+        // An end with any port has none to change.
+        let ends = [end(&link.source_id, &link.source_iface_id), end(&link.target_id, &link.target_iface_id)];
+        if is_sure {
+            let ends: Vec<_> = ends.into_iter().flatten().collect();
+            count += usize::from(use_ports(after, id, &ends));
         }
     }
     count + follow(before, after, &was, is_moved)
@@ -336,8 +337,16 @@ fn follow(
 ) -> usize {
     let now = compare_with_diagram(after);
     let moved = now.moved.iter().filter(|(id, run)| !is_for_another(was, id, run));
+    // A planned link that leaves a port open fits many a cable, also one that has just been moved.
+    let is_open = |id: &Id| {
+        before
+            .links
+            .get(id.as_str())
+            .is_some_and(|l| l.source_iface_id.is_none() || l.target_iface_id.is_none())
+    };
+    let cabled = now.cabled.iter().filter(|(id, run)| !is_open(id) || !is_for_another(was, id, run));
     let (has_cable, drawn): (HashSet<&Id>, HashSet<_>) =
-        now.cabled.iter().chain(moved).map(|(id, run)| (id, both_ends(run))).unzip();
+        cabled.chain(moved).map(|(id, run)| (id, both_ends(run))).unzip();
     let (wiring, joined) = (Wiring::new(after), joined_panels(after));
     let is_drawn = |at: &PortRef| after.devices.get(at.device_id.as_str()).is_some_and(|d| !is_parked(d));
     let mut go: Vec<(Id, Vec<Way>)> = Vec::new();
@@ -406,7 +415,7 @@ struct Way {
 
 /// Puts the ends of a link that are in one port in another. One that only has the name of the port in
 /// words gets the other name.
-fn use_ports(document: &mut Document, link: &Id, ends: &[(PortRef, PortRef); 2]) -> bool {
+fn use_ports(document: &mut Document, link: &Id, ends: &[(PortRef, PortRef)]) -> bool {
     let name = |at: &PortRef| {
         let device = document.devices.get(at.device_id.as_str())?;
         Some(device.interface(at.iface_id.as_str())?.name.clone())

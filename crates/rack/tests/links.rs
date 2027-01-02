@@ -329,3 +329,36 @@ fn parallel_links_keep_their_known_ports_and_leave_any_port_open() {
         assert!(editor.undo().is_none());
     }
 }
+
+#[test]
+fn any_port_link_follows_a_replaced_cable() {
+    let mut doc = office();
+    doc.links.update("l2", |l| (l.target_iface_id, l.target_interface) = (None, None));
+    let before = doc.clone();
+    doc.rack_cables.remove("c2").unwrap();
+    connect(&mut doc, at("sw1", 8), at("srv", 0), "#000", LengthUnit::default()).unwrap();
+    keep_links(&before, &mut doc);
+    let l2 = doc.links.get("l2").unwrap();
+    assert_eq!(l2.source_iface_id, Some("sw1-8".into()));
+    assert_eq!(l2.target_iface_id, None);
+    assert!(compare_with_diagram(&doc).matches());
+}
+
+#[test]
+fn parallel_any_port_does_not_steal_moved_cable_from_named_port() {
+    let mut doc = office();
+    doc.links.retain(|l| l.id.as_str() == "l0");
+    doc.rack_cables.retain(|c| c.id.as_str() == "c0");
+    // l0 is sw1-0 <-> sw2-0, c0 moved at sw1 to sw1-5 (still in sw2-0).
+    doc.rack_cables.update("c0", |c| c.a_end = at("sw1", 5));
+    // l1 is a planned parallel link with Any port <-> Any port.
+    doc.links.insert(Link {
+        id: "l1".into(),
+        ..Link::new("sw1".into(), "sw2".into(), doc.layers.at(0).unwrap().id.clone())
+    });
+    let found = compare_with_diagram(&doc);
+    assert!(
+        found.moved.iter().any(|(id, _)| id.as_str() == "l0"),
+        "l0 lost its cable in sw2-0 to an Any port link: {found:?}"
+    );
+}
