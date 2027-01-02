@@ -8,7 +8,7 @@ A rack usually has two power feeds, A and B. Gear with two power supplies takes 
 
 Choose **A** or **B** beside **If a feed fails** at the top. The commands are **Fail power feed A** (<kbd>A</kbd>) and **Fail power feed B** (<kbd>B</kbd>).
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/power-dark.webp"><img src="images/power-light.webp" alt="Feed A has failed. Ten devices with one power cord are marked as dark in three racks, and the others stay up"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/power-dark.webp"><img src="images/power-light.webp" alt="Feed A has failed. Six units with one cord and three with all cords on feed A lose power. Sixteen stay up"></picture>
 
 What goes dark is marked, and the line at the top counts it, with the reasons. **Restore** brings the feed back. Nothing in the design changes.
 
@@ -44,7 +44,7 @@ A device can have [power supplies as parts](rack-ports.md#power-supplies), each 
 - Each supply has a cord and an outlet of its own. **Power cords** lists them one by one.
 - The device's draw is shared by the supplies that have power.
 - If a feed fails, the device stays up as long as enough supplies are left: one less with **N+1**, half with **N+N**. If the ones that are left cannot carry its draw, it goes dark, and NexMap says so.
-- A cable you draw from an outlet to an inlet decides which strip and feed that supply is on. The others follow the plan: on a device set to **A and B**, a supply without a cord counts on the feed that the drawn cords do not use yet, unless you chose a **Feed** for that supply. Each supply says whether its cord is drawn. If not, it says in which outlet it counts as plugged in, that no outlet is left for it, or that the feed has no strip. The details, the lists, the export and the cable tool all name the same outlet.
+- A cable you draw from an outlet to an inlet decides which strip and feed that supply is on. The others follow the plan. On a device set to **A and B**, each supply with neither a drawn cord nor its own **Feed** goes on the feed with fewer supplies, taking turns if both have the same number. Each supply says whether its cord is drawn. If not, it says in which outlet it counts as plugged in, that no outlet is left for it, or that the feed has no strip. The details, the lists, the export and the cable tool all name the same outlet.
 - After the first cord, NexMap offers the next supply an outlet on the other feed, and never one where other gear is planned. If none is free there, it says so and offers nothing, as two cords on one strip go dark together. You can still draw a cord to any free outlet yourself, and the plan makes room.
 
 ## Power strips
@@ -57,7 +57,7 @@ NexMap then shows **Load now**, **If the other feed fails** and how many **Outle
 
 A **Transfer switch** from the library has two inputs, one on feed A and one on feed B, and gives power from whichever is there. So gear with one power supply stays on in it when a feed fails. It has no feed to choose. Each input needs an outlet on a strip of its feed, like a power supply. If none is free, the details, the lists and the score say so.
 
-As long as you draw no cord to it, NexMap counts both inputs as plugged in where the rack has a strip or a UPS on that feed. Draw a cord to one input, and only what you drew counts. If a single input has power, or both hang on the same feed, the switch is as good as a strip on that feed: the score, the feed test and the suggestions say so. What it gives goes on through a UPS or a power strip that is plugged into it, and its load counts on the strips that feed it.
+As long as you draw no cord to it, NexMap counts both inputs as plugged in where the rack has a strip or a UPS on that feed. Draw a cord to one input, and only what you drew counts. If a single input has power, or both hang on the same feed, the switch is as good as a strip on that feed: the score, the feed test and the suggestions say so. It can pass power on through a UPS or strip plugged into it. The load counts on the strips feeding the transfer switch.
 
 A switch from the library has both inlets on its back. One you added with 0.7.1 or before has a single one: add a **Power inlet, built in** to its back under [Ports and parts](rack-ports.md#add-parts) to draw its other cord. With the [cable tool](rack-cabling.md#cable-two-ports), drag from a strip to the switch for its inputs, and from the switch to a device for its outlets.
 

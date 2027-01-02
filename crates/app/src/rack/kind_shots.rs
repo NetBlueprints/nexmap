@@ -213,6 +213,14 @@ pub(super) fn shots() -> Vec<Shot> {
             this.connect(a, b, cx);
         });
     }
+    // For the website: what 0.9.0 is about in one picture.
+    add("work", 1440., 900., shop, |this, _, cx| {
+        this.show_single(true, cx);
+        this.every_rack = true;
+        super::shots::with_an_earlier_version(this, cx);
+        this.show_schedule(Some(super::Schedule::Materials), cx);
+        move_end(this, 1, 3, cx);
+    });
     for (size, width, height) in SIZES {
         add(&format!("used{size}"), width, height, shop, |this, _, cx| move_end(this, 1, 3, cx));
         add(&format!("vlan{size}"), width, height, shop, |this, _, cx| move_end(this, 3, 12, cx));

@@ -34,7 +34,7 @@ Things on hidden layers are left out of every drawing. If there are some, the wi
 
 #### Addresses on a drawing
 
-**Addresses** is there for everything that draws the diagram: pictures, PDF, blueprint, the interactive page, the documentation and the handoff package. The first time it is as [the screen](settings.md) is. After that NexMap remembers what you chose, on this computer. It goes with **Names and labels**, and is not offered if no device has an address. If you switch names off, they stay off for this project until you close NexMap.
+**Addresses** is there for everything that draws the diagram: pictures, PDF, blueprint, the interactive page, the documentation and the handoff package. At first it matches [the screen](settings.md). NexMap remembers your choice on this computer. It goes with **Names and labels**, and is not offered if no device has an address. If you switch names off, they stay off for this project until you close NexMap.
 
 Switched off, no address is in the file. In an interactive page an address within a name or a text becomes "[address]".
 
@@ -114,17 +114,17 @@ The page also has the [sheet](sheet.md) in one column, and shows it first on a p
 
 ### Documentation
 
-The design in writing: the [sheet](#sheet) as a drawing, inventory, what runs here, what stops the most and into which parts the network falls, in which order to start it after a power cut, addresses, ports, racks, rules and findings. The inventory goes by where a device stands on its [floor](whereabouts.md), else by the place that was set, else by its words. The document is called as-built once no device is planned any more. As a web page, which also prints well, or as Markdown for a wiki. Your notes are in it.
+The design in writing, with the [sheet](#sheet), inventory, services, outages, restart order, addresses, ports, racks, rules, findings and notes. Inventory goes by the [floor](whereabouts.md), the set place or the words on the device, in that order. The room table lists cables to other rooms and cables to devices outside the racks in separate columns. The document is called as-built once no device is planned. Save it as a printable web page or Markdown.
 
 ### Install packet
 
-For the person at the rack: the drawing of each rack, room by room if you use [rooms](rack-areas.md#print-it), then every cable, power cord and part, with a box to tick. As PDF or PNG. Several pages of PNG come in a ZIP.
+Each rack drawing, by [room](rack-areas.md#print-it), then cables, power cords and parts with tick boxes. It follows [Materials](rack-handoff.md#drawings-to-print) for what to bring, what is in stock and what is there. Set **There already** in the export window. Save as PDF or PNG. Several PNG pages come in a ZIP.
 
 ## Data
 
 ### Lines that look like passwords
 
-If your design holds lines that look like passwords, the export window says how many, and where, and can show all of them. They are left out of the file, whatever you export, unless you switch **Keep them in this export** on. Your project stays as it is. What somebody noted about a device is not in a picture, a parts list or on labels, so the window does not speak of it there. What you write in the export window itself, such as what to do if something goes wrong, is looked at while you type, and everything once more before a file is written. If that finds something new, NexMap shows it first, and nothing is saved yet. Look at it, then save again. It looks as closely as for an import, so an ordinary line may be among them. If the project has a password of its own, the project file in a package goes along whole, with those lines in it. NexMap [cannot recognise every one](privacy.md#passwords-in-a-design), so look a page over before you share it.
+If your design holds lines that look like passwords, the export window says how many, and where, and can show all of them. They are left out of the file, whatever you export, unless you switch **Keep them in this export** on. Your project stays as it is. Pictures, parts lists and labels leave out device notes, so the window says nothing about them there. What you write in the export window itself, such as what to do if something goes wrong, is looked at while you type, and everything once more before a file is written. If that finds something new, NexMap shows it first, and nothing is saved yet. Look at it, then save again. It looks as closely as for an import, so an ordinary line may be among them. If the project has a password of its own, the project file in a package goes along whole, with those lines in it. NexMap [cannot recognise every one](privacy.md#passwords-in-a-design), so look a page over before you share it.
 
 ### Lists for a spreadsheet
 
@@ -159,7 +159,7 @@ A cell that a spreadsheet would run as a formula gets a quote mark in front, so 
 
 ### Handoff package
 
-Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the [sheet](#sheet) as PDF, the documentation, the lists, and a report of the checks. If something runs on your machines, it adds the plan as SVG and PDF and the list of services. Without **Names and labels** the sheet is left out. For racks it adds the drawing, the install packet, the rack lists and the [rooms](rack-areas.md). If things stand on [floors](whereabouts.md), it adds a PDF of all floors, and the project file has only the part of each page that a floor shows. What is covered or hidden on that part can be brought back from the project file. **Starter configs** can be left out. **Prices, stock and buying notes** go along only if you switch them on. [Lines you added](rack-handoff.md#stock-spares-and-lines-of-your-own) to the parts list stay.
+Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the [sheet](#sheet) as PDF, the documentation, the lists, and a report of the checks. If something runs on your machines, it adds the plan as SVG and PDF and the list of services. Without **Names and labels** the sheet is left out. For racks it adds the drawing, the install packet, the rack lists and the [rooms](rack-areas.md). If things stand on [floors](whereabouts.md), it adds a PDF of all floors, and the project file has only the part of each page that a floor shows. What is covered or hidden on that part can be brought back from the project file. **Starter configs** can be left out. **Prices, stock and buying notes** go along only if you switch them on. [Lines you added](rack-handoff.md#stock-spares-and-lines-of-your-own) stay, with their notes only if buying notes go along.
 
 > [!WARNING]
 > Anyone with the package can open everything in it. If your project has a password, only the project file in it stays protected. That one goes along as it is, with prices, stock, buying notes and the whole page under each floor, also what you cropped away. The window says so, and that notes and cameras go along. **Make a safe copy instead** is beside it.

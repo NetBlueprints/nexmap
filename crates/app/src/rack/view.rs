@@ -1402,13 +1402,13 @@ impl RackDesigner {
     pub(super) fn unmount_selection(&mut self, cx: &mut Context<Self>) {
         let chosen: Vec<Id> = self.chosen(cx).iter().map(|d| d.id.clone()).collect();
         let mut count = 0;
-        if self.edit("Unmount", cx, |d| count = unmount(d, &chosen)) {
+        if self.edit("Take out of the rack", cx, |d| count = unmount(d, &chosen)) {
             audio::play(Sound::Disconnect, cx);
             self.say_done(
                 if count == 1 {
-                    "Unmounted 1 device. It is under Unplaced gear.".into()
+                    "Took out 1 device. It is under Unplaced gear.".into()
                 } else {
-                    format!("Unmounted {count} devices. They are under Unplaced gear.")
+                    format!("Took out {count} devices. They are under Unplaced gear.")
                 },
                 cx,
             );

@@ -25,8 +25,8 @@ A label says only what somebody has said. The colour stays off while every cable
 
 A label is only as good as the number on it. NexMap can give one to many cables at once, by a pattern:
 
-1. Open the list of cables below the racks. To number only some, choose them there with <kbd>Ctrl</kbd> or <kbd>Shift</kbd> held (<kbd>Cmd</kbd> on a Mac).
-2. Choose **Change all**, then **Number them**. The command is **Number the cables**.
+1. For all cables, open the list below the racks. For some, choose them in the list or on the racks with <kbd>Ctrl</kbd> or <kbd>Shift</kbd> held (<kbd>Cmd</kbd> on a Mac).
+2. On the list choose **Change all**, then **Number them**. On the racks, right-click a selected cable and choose **Number them…**. The command is **Number the cables**.
 3. Take one of the examples, or type your own pattern. Words in braces are filled in for each cable.
 4. Look through the list, and choose **Write**. One **Undo** takes it all back.
 

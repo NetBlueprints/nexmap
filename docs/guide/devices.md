@@ -55,7 +55,7 @@ Select it. The inspector shows what NexMap knows, in sections. Click a section's
 | Place | **Place**, **Location in words** | Where it stands: see [Places](places.md). |
 | Description and notes | **Description**, **Notes** | Formatted text, and plain text. |
 
-At the top are two buttons, **Starter config** and **Labels**. Below them stand the findings about this device. Click one to go to the field it is about. **Rules** says which rules it breaks and which depend on it.
+At the top are **Starter config** and **Labels**. **Whereabouts** is there too when that view is available. Below them stand the findings about this device. Click one to go to the field it is about. **Rules** says which rules it breaks and which depend on it.
 
 If the notes plainly say something that has a field of its own, such as `16 GB`, the section offers it. **Keep** moves it there. Nothing is taken by itself.
 

@@ -66,7 +66,6 @@ fn a_list_that_says_active_is_taken_at_its_word() {
 }
 
 #[test]
-#[ignore = "An unread Start again column splits the two changes derived from Priority"]
 fn an_unread_column_cannot_separate_a_priority_from_its_step() {
     let mut doc = Document::new("Site");
     let mut first = read_text(&table(&["1", "2", "3"]), &doc).unwrap();
@@ -91,7 +90,6 @@ fn an_unread_column_cannot_separate_a_priority_from_its_step() {
 }
 
 #[test]
-#[ignore = "When every priority becomes the same number it can still keep three different steps"]
 fn a_repeated_table_with_one_level_does_not_leave_the_old_order_unexplained() {
     let mut doc = Document::new("Site");
     let mut first = read_text(&table(&["1", "2", "3"]), &doc).unwrap();
@@ -107,7 +105,6 @@ fn a_repeated_table_with_one_level_does_not_leave_the_old_order_unexplained() {
 }
 
 #[test]
-#[ignore = "An explicit Active on a second import is called identical to Not set"]
 fn not_set_and_active_are_different_in_a_returning_table() {
     let mut doc = Document::new("Site");
     let table = "Service\tRuns on\tStatus\nFiles\tsrv\t\nMail\tsrv\tActive\n";

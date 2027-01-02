@@ -77,7 +77,7 @@ Choose **Delete room** in its details or its menu, or click its name and press <
 - **Move them to another room**, each in the row it was in
 - **Delete them too**, with their gear. It says how many racks, devices and cables that is, and how many of the devices are on the diagram as well.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/roomdelete-dark.webp"><img src="images/roomdelete-light.webp" alt="The question before a room with three racks is deleted: leave them without a room, move them to another room, or delete them too, with 25 devices and their cables"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/roomdelete-dark.webp"><img src="images/roomdelete-light.webp" alt="The question before a room with three racks is deleted: leave them without a room, move them to another room, or delete them too, with 28 devices and 62 cables"></picture>
 
 It also names whatever else is in the room, such as devices on the diagram. Those move out and are not deleted. One undo brings all of it back.
 
@@ -101,13 +101,13 @@ In 3D, rooms stand side by side with their names on the floor. Click the floor f
 
 A cable to another room leaves one and enters the other, dashed in between. Each room says where its cables go: *2 to Science, Science block*.
 
-NexMap cannot tell how far one room is from another. So it does not estimate the length of such a cable, and says **not known** until you type it. If you move a rack to another room, estimated lengths that no longer hold are taken out. NexMap says how many, and undo brings them back. Lengths you typed stay. For cables from before NexMap 0.8, one that is just what NexMap would have estimated goes too.
+NexMap cannot tell how far one room is from another. So it does not estimate the length of such a cable, and says **not known** until you type it. If you move a rack to another room, estimated lengths that no longer hold are taken out. NexMap says how many, and undo brings them back. Lengths you typed stay. For cables from before NexMap 0.8, a length that matches an estimate NexMap could have made is cleared too.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/areasbetween-dark.webp"><img src="images/areasbetween-light.webp" alt="The list Between rooms: six cables, with the room, rack and port at both ends, and their lengths. One is not known"></picture>
 
 | List | Command | What it holds |
 | --- | --- | --- |
-| **Rooms** | Show the rooms | Racks, units, power, weight, cables to other rooms and the note |
+| **Rooms** | Show the rooms | Racks, units, power, weight, **To other rooms** and the note |
 | **Between rooms** | Show the cables between rooms | Every cable that leaves one room for another, with both ends and its length. One to a phone or a camera too, if you said where that is |
 
 All lists go by the room that is set for a rack. If one stands in another room on a [floor plan](whereabouts.md), a line under the list names it.
@@ -152,7 +152,7 @@ The ports of such gear are on an edge that you cannot see from the front. So Nex
 | The upper one | The fronts, turned towards you, so that you can read and cable them. The hatched line is the wall. The height above it is how far the gear stands out into the room. |
 | The lower one | The gear as it hangs, seen from the room, with an arrow for the way its ports face. How far it reaches along the wall is the depth of the gear. A dashed edge is a depth that nobody has typed, so NexMap draws a usual one. |
 
-**Row**, **Single**, the overview, exports and paper all show it like that. **Rear** turns the backs of the gear towards you. In [3D](rack-3d.md) the bracket hangs as in life: tilt the view to look down on ports that face up. Those that face down are easier to cable in the flat view. Gear whose ports face up has its cover to the room, so port 1 is on your right as you face the wall.
+**Row**, **Single**, the overview, exports and paper all show it like that. **Rear** turns the backs of the gear towards you. In [3D](rack-3d.md) the bracket hangs as in life: tilt the view to look down on ports that face up. Those that face down are easier to cable in the flat view. When the ports face up, the top cover faces the room, so port 1 is on your right as you face the wall.
 
 ### Work with it
 

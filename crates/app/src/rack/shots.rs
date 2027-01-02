@@ -52,7 +52,7 @@ pub(super) fn build(
 }
 
 /// As if a version were kept before the last things came, with some of the cables in stock.
-fn with_an_earlier_version(this: &mut RackDesigner, cx: &mut Context<RackDesigner>) {
+pub(super) fn with_an_earlier_version(this: &mut RackDesigner, cx: &mut Context<RackDesigner>) {
     let mut before = this.document().clone();
     let skipped = before.devices.len().saturating_sub(3);
     let late: Vec<Id> = before.devices.ids().skip(skipped).cloned().collect();

@@ -29,9 +29,9 @@ You can also drag a service from the library onto a machine. It can run on anoth
 
 ### Which outlet it is in
 
-Choose a machine and press **Plugged into** to say which UPS or power strip it is on. If the ports of that UPS are written down as outlets, NexMap asks which one. You can leave that open with <kbd>Esc</kbd>. A machine with two power supplies has two cords: press **Another cord** and say where that one goes. Each cord has its own line then, and moving one leaves the others where they are.
+Choose a machine and press **Plugged into** to pick a UPS, a power strip or **Wall sockets**. If the UPS or strip has outlets, **Which outlet?** offers the free ones and any already used by that machine. <kbd>Esc</kbd> closes the list without choosing an outlet. A machine with two power supplies has two cords: press **Another cord** and say where that one goes. Each cord has its own line then, and moving one leaves the others where they are.
 
-A device with a link of the type `PoE` takes its power from the switch at the other end, and stops with it. Access points, cameras and telephones do so without being told.
+A link of type `PoE` makes the device depend on the switch for power. Lifelines also assumes an access point, camera or IP phone takes power from its switch. If Racks says a port gives no PoE, that cable gives no power unless its diagram link says PoE. Without another supply, the device is off. When the cabling in Racks leaves PoE in doubt, **Plugged into** adds “if it gives PoE”.
 
 ### Where it runs
 
@@ -134,13 +134,13 @@ NexMap shows what it found before anything is added. Untick what you do not want
 - **Folders on a file server** become needs. If a volume is on `192.0.2.20`, the service needs the share of that name on the device with that address. If there is no such device, NexMap says so and joins them once you add it.
 - **A folder such as `/mnt/nas/films`** may be on your NAS, but the file does not say so. NexMap asks: *jellyfin uses /mnt/nas/films. Is that on vault?* Tick it, and the service needs the share of that name, or the NAS. With several file servers it asks about the one that is called like the folder.
 - **The same file again** doubles nothing. What is new in it is added, and where a port or a version is another one, NexMap says so and yours stays.
-- **Two of one name**, such as the `db` of two stacks or a proxy on each server, are two. NexMap tells them apart by the machine, and by the names of project and container that the file gives. These are in the details of a service, where you can change or clear them. If it cannot know, the box is yours to tick, and the line says what that does.
+- **Two of one name**, such as the `db` of two stacks or a proxy on each server, are two. NexMap tells them apart by the machine, and by the names of project and container that the file gives. These are in the details of a service, where you can change or clear them. If NexMap cannot tell, the line beside the box says what ticking or unticking it does.
 - Once a file is added, the window opens empty the next time.
 - A part of a file is enough, also with other words before it or with its spaces gone. Pasted into [Type in what there is](typing.md), it opens here.
 
 ## Pictures of your own
 
-NexMap has a symbol of its own for every kind of service. The logos of the makers are not in it, as they belong to them. Press the symbol in the details to put a picture from your computer there: PNG, JPG, WebP or SVG. It is kept in this project and goes nowhere else. Use one you have the right to use.
+NexMap has a symbol of its own for every kind of service. The logos of the makers are not in it, as they belong to them. Select the service and press its symbol at the top of the details on the right. In **Picture**, choose a PNG, JPG, WebP or SVG from your computer. It is kept in this project and goes nowhere else. Use one you have the right to use.
 
 ## Delete something
 

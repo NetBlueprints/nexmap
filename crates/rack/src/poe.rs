@@ -38,7 +38,7 @@ fn watts_of(kind: &str) -> Option<f64> {
     let has = |all: &[&str]| all.iter().any(|w| kind.contains(w));
     // "10GBT" is the speed of a port, and no standard of power.
     let is_bt = kind.split(|c: char| !c.is_alphanumeric()).any(|w| w == "bt" || w == "3bt");
-    if has(&["type 4", "upoe+"]) {
+    if has(&["type 4", "type-4", "type4", "upoe+"]) {
         Some(71.3)
     } else if is_bt || has(&["poe++", "upoe"]) {
         Some(51.)

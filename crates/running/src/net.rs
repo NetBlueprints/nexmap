@@ -177,7 +177,13 @@ pub fn planned_in_health(document: &Document) -> Option<String> {
         .filter(|l| !carries_power(l))
         .flat_map(|l| [&l.source_id, &l.target_id])
         // By its cord it hangs on a UPS, which counts it too.
-        .chain(document.plugs.iter().filter(|p| p.into_id.is_some()).map(|p| &p.device_id))
+        .chain(
+            document
+                .plugs
+                .iter()
+                .filter(|p| p.into_id.is_some())
+                .flat_map(|p| std::iter::once(&p.device_id).chain(p.into_id.as_ref())),
+        )
         .chain(document.rack_cables.iter().flat_map(|c| [&c.a_end.device_id, &c.b_end.device_id]))
         .collect();
     match of(Status::Planned).filter(|d| linked.contains(&d.id)).count() {

@@ -368,11 +368,9 @@ fn undrawn(power: &RackPower) -> Option<String> {
 fn cabling(of: Cables) -> (f64, String) {
     let Cables { findings, cables, unmeasured, links, uncabled } = of;
     let missing = uncabled as f64 / links.max(1) as f64;
-    let without = || {
-        format!(
-            "{} no cabling",
-            if uncabled == 1 { "1 link has".into() } else { format!("{uncabled} links have") }
-        )
+    let without = || match uncabled {
+        1 => "1 link on this rack has no cabling".into(),
+        n => format!("{n} links on this rack have no cabling"),
     };
     if findings > 0 {
         let more = if uncabled > 0 { format!(", and {}", without()) } else { String::new() };
@@ -767,9 +765,12 @@ mod tests {
         let score = |findings, links, uncabled| {
             cabling(Cables { findings, cables: 0, unmeasured: 0, links, uncabled })
         };
-        assert_eq!(score(0, 5, 5), (0., "5 links have no cabling.".into()));
-        assert_eq!(score(0, 4, 1), (0.75, "1 link has no cabling.".into()));
-        assert_eq!(score(1, 4, 2), (0.25, "1 cabling issue to review, and 2 links have no cabling.".into()));
+        assert_eq!(score(0, 5, 5), (0., "5 links on this rack have no cabling.".into()));
+        assert_eq!(score(0, 4, 1), (0.75, "1 link on this rack has no cabling.".into()));
+        assert_eq!(
+            score(1, 4, 2),
+            (0.25, "1 cabling issue to review, and 2 links on this rack have no cabling.".into())
+        );
         assert_eq!(score(0, 5, 0), (1., "Cabling is clean.".into()));
     }
 

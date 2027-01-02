@@ -23,7 +23,7 @@ You can leave levels out. A site with only rooms is fine. If the order is unusua
 
 ## Put things in a place
 
-- **Devices**: select them on the drawing, choose the place, then **Put the selected device here**. Or choose the place under **Place** in the inspector.
+- For **devices**, choose the place and select the devices on the drawing. Press **Put the selected device here** or, for example, **Put 3 selected devices here**. With nothing selected the button says **Put devices here**. Or choose the place under **Place** in the inspector.
 - **Racks**: choose the place, then **Bring a rack here**. What is in the rack is there too, unless a device has a place of its own.
 
 The rack designer shows your [rooms](rack-areas.md) with their racks. You can make rooms there, drag racks from one to another, and delete or merge rooms. A room in which only devices of the diagram stand does not show there.

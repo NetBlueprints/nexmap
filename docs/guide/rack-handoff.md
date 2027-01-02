@@ -62,7 +62,7 @@ A list of one rack or room says how many things of your project stand outside it
 
 - **Nothing**: everything is to order. It stays like this until you choose something else.
 - **What a version had**: choose one of the [versions](versions.md) that have a name, such as *As found*. NexMap offers the newest one.
-- **What is not planned**: every device but those whose **Status** is **Planned**. One without a status shows **Not set** and counts as there, and the list says how many those are. **Mark as planned** beside it puts them on the list to order. A rack is there unless all that is in it is planned. A cable is there if both its ends are. **There already** in the details of a cable says otherwise.
+- **What is not planned**: every device but those whose **Status** is **Planned**. One without a status shows **Not set** and counts as there, and the list says how many those are. **Mark as planned** beside it puts them on the list to order. A rack counts as there unless all its gear is planned. An empty rack goes by the whole design. A cable counts as there if both its ends do. **There already** in the details of a cable says otherwise.
 
 The line beside it says how many pieces on how many lines count as there, and why. What is there in full comes last in the list, with **0** to order. If the version had a cable of the same sort in another place, it counts too, and NexMap says how many of those there are. Do you want new cables instead? Choose **Nothing**.
 

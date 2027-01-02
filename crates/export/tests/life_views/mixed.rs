@@ -421,7 +421,7 @@ fn health(p: &Plan, doc: &Document, html: &str, paper: &str, out: &mut Found) {
             let name = |at: &PortRef| doc.devices.get(at.device_id.as_str()).map(|own| own.name.clone());
             [&c.a_end, &c.b_end].into_iter().any(|end| name(end).as_deref() == Some(format!("d{d}").as_str()))
         });
-        let has_cord = p.plugs.iter().any(|(own, into)| *own == d && into.is_some());
+        let has_cord = p.plugs.iter().any(|(own, into)| (*own == d && into.is_some()) || *into == Some(d));
         has_cable
             || has_cord
             || p.links.iter().any(|(a, b, poe, how)| {

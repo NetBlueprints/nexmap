@@ -106,7 +106,7 @@ NexMap shows what it understands before anything goes in. **Not used** below an 
 | **Paste into the rack** | <kbd>Ctrl</kbd>+<kbd>V</kbd>, also into another project |
 | **Duplicate gear or the rack** | <kbd>Ctrl</kbd>+<kbd>D</kbd> |
 | **Clone this rack** | Another rack like it, with its gear, cables and notes |
-| **Take out of the rack** | <kbd>U</kbd>. It waits under **Unplaced gear** |
+| **Take out of the rack** (**Take out** in the details) | <kbd>U</kbd>. It waits under **Unplaced gear** |
 | Delete it | <kbd>Delete</kbd> |
 
 A copy gets new names. Addresses, serial numbers and asset tags stay with the original. With nothing selected, copying and duplicating take the whole rack.
@@ -119,7 +119,7 @@ The bin beside a device there deletes the device itself. If it is on the diagram
 
 ## Replace gear
 
-The switch is too small, or gives no PoE? Choose it, and press **Replace** at the end of its details. Take another from the list, and NexMap says what happens before anything changes:
+The switch is too small, or gives no PoE? Choose it and press **Replace…** at the end of its details. Take another from the list, and NexMap says what happens before anything changes:
 
 - The name, the place, the cables, the links, the VLANs, the notes and the status stay.
 - Ports of the same name stay the same ones. The others go to the next port that fits, and you see their new names.

@@ -2,7 +2,7 @@
 
 Take the Excel workbook as it is (`.xlsx`), save any other sheet as CSV, or copy the rows and paste them. One of the first lines has to name the columns. A title, a date or an empty line above it is passed over. Then choose **Import**: see [Import](import.md). An empty drawing has a button for it: **Bring in a spreadsheet**.
 
-From a workbook, NexMap reads the first sheet that holds such a table. If there are others, choose another under **The sheet**. An older `.xls`, or a workbook with a password, has to be saved as CSV in Excel first.
+From a workbook, NexMap reads the first sheet that holds such a table. If there are others, choose another under **The sheet**. A cell that spans several rows can supply a value to each of them. For devices named in a shared cell, NexMap reads one device. Save an older `.xls` or a workbook with a password as CSV in Excel first.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/importtable-dark.webp"><img src="images/importtable-light.webp" alt="A table being imported: which column holds what on the left, and the devices it would add on the right"></picture>
 
@@ -44,7 +44,7 @@ yard-1,camera,Example,V2,cctv,Yard,10.20.30.11,Faces the gate,dome
 | **Status** | status, state, lifecycle. `Planned`, `Active`, `Maintenance` and `Decommissioned` are read. |
 | **Serial number** | serial, serial number, serial no, s/n, service tag |
 | **Asset tag** | asset tag, asset, asset number, inventory number |
-| **Owner** | owner, owned by, used by, user, assigned to, checked out to, person. Beside a column such as **Password** or **Login**, or if one of them is `admin`, a user is taken for a name to sign in with, and left out. |
+| **Owner** | owner, owned by, used by, user, assigned to, checked out to, person. NexMap leaves **User** out if the table has a column like **Password** or **Login**, or if **User** has a name like `admin`. |
 | **Warranty ends** | warranty expiry, warranty ends, warranty |
 | **Quantity** | qty, quantity, count, amount, pcs, pieces |
 
@@ -147,6 +147,7 @@ core-1,Te1/1/1,fw-1,Te0/1,OM4,3 m,C-0002,
 | **Length** | length, cable length, length m, length ft. `3 m`, `50 cm` and `10 ft` are read. A plain number goes by the heading, or else is in metres. |
 | **Unit of length** | length unit, unit. `m` or `ft`. |
 | **Colour** | colour, color, cable colour. A name such as `blue`, or `#2563eb`. If blank, the cable gets the colour of its kind. |
+| **Notes** | notes, note, comment, comments, remark, remarks |
 
 An end may also be in one column, such as `core-1:Gi1/0/1`. The **Cables** list that NexMap exports is written like that, and can be read again.
 
@@ -176,7 +177,7 @@ VLAN ID,Name,Notes
 
 ## Words for types
 
-The **Type** column takes the name of a type, such as `Access point`, `Patch panel` or `camera`, in any case and with or without spaces. You can put the look in with it: `dome camera`. Shorthands such as `fw`, `sw`, `srv` and `nvr` work too, and so do the words that [Paste a parts list](rack-designer.md) knows, such as `Core switch` or `Rack server`. A `Tablet` is a smartphone with the look of a tablet, and `every tablet` in a [rule](rules.md) finds it.
+The **Type** column takes the name of a type, such as `Access point`, `Power strip` or `Transfer switch`, in any case and with or without spaces. You can put the look in with it: `dome camera`. Shorthands such as `fw`, `sw`, `srv` and `nvr` work too, and so do the words that [Paste a parts list](rack-designer.md) knows, such as `Core switch` or `Rack server`. In the library on the diagram or a floor, search for “strip”, “PDU” or “transfer” to add that gear. A `Tablet` is a smartphone with the look of a tablet, and `every tablet` in a [rule](rules.md) finds it.
 
 Every name you see on the screen is understood, and so is every name in an export, although a few differ: a **Desktop** is a `PC` in files, an **Internet provider** is an `ISP`, and a plain **Device** is a `Node`.
 

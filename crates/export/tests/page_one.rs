@@ -3,9 +3,12 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-use nexmap_export::document::{Section, outline};
+use nexmap_export::{
+    document::{Section, outline},
+    onesheet::{Facts, Stops, Tolls},
+};
 use nexmap_model::*;
 use nexmap_running::plan::{Ask, Design, Key};
 
@@ -395,7 +398,6 @@ fn just_switches() -> Document {
 }
 
 #[test]
-#[ignore = "With only switches the service without a place is missed and Health gives 100"]
 fn an_unplaced_service_is_open_before_the_first_server_is_drawn() {
     let all = outline(&just_switches(), "2027-01-01").sections;
     let health = section(&all, "Health and risks").unwrap();
@@ -404,7 +406,6 @@ fn an_unplaced_service_is_open_before_the_first_server_is_drawn() {
 }
 
 #[test]
-#[ignore = "A power cut that stops only switches leaves an unplaced service out without a word"]
 fn the_start_order_says_what_has_no_place_even_before_a_server_is_drawn() {
     let all = outline(&just_switches(), "2027-01-01").sections;
     let list = section(&all, "After a power cut").unwrap();
@@ -412,7 +413,6 @@ fn the_start_order_says_what_has_no_place_even_before_a_server_is_drawn() {
 }
 
 #[test]
-#[ignore = "As soon as a failure is known, page one drops what is not known"]
 fn page_one_does_not_forget_an_open_service_beside_a_known_risk() {
     let mut doc = just_switches();
     let layer = doc.layers.at(0).unwrap().id.clone();
@@ -431,7 +431,6 @@ fn page_one_does_not_forget_an_open_service_beside_a_known_risk() {
 }
 
 #[test]
-#[ignore = "The planned device at the supply end of a plug is left out of the count of planned devices"]
 fn a_planned_ups_in_the_list_is_said_to_be_planned() {
     let mut doc = Document::new("Office");
     let layer = doc.layers.at(0).unwrap().id.clone();
@@ -455,7 +454,6 @@ fn a_planned_ups_in_the_list_is_said_to_be_planned() {
 }
 
 #[test]
-#[ignore = "An entirely planned design counts as in use but its open wall sockets do not"]
 fn the_open_end_of_a_planned_network_is_open_too() {
     let mut doc = Document::new("Office");
     let layer = doc.layers.at(0).unwrap().id.clone();
@@ -486,4 +484,202 @@ fn the_open_end_of_a_planned_network_is_open_too() {
     }
     assert!(words(&doc).contains("wall socket"));
     assert!(planned.contains("wall socket"), "{planned}");
+}
+
+#[test]
+fn only_switches_with_an_unplaced_service_agree_everywhere() {
+    let doc = just_switches();
+    let all = outline(&doc, "2027-01-01").sections;
+    let summary = section(&all, "Summary").unwrap().paragraphs.join(" ");
+    let health = section(&all, "Health and risks").unwrap();
+    let order = section(&all, "After a power cut").unwrap();
+    let expected =
+        "Whether Files goes on when a device fails is not known: nobody has said where Files runs.";
+    assert!(summary.contains("as far as is written down") && summary.contains(expected), "{summary}");
+    assert_eq!(health.figures[0], ("Not known".into(), "Topology score".into()));
+    assert_eq!(health.figures[1], ("None known".into(), "Single points of failure".into()));
+    assert!(health.bullets.iter().any(|b| b == expected), "{:?}", health.bullets);
+    assert!(
+        order.intro.contains("Not in this order, as it is not known whether it stops: Files."),
+        "{}",
+        order.intro
+    );
+    let facts = Facts::read(&doc);
+    let tolls = Tolls::new(&facts);
+    assert_eq!(
+        tolls.alone_words().as_deref(),
+        Some("As far as is known, no single device takes more than one other with it.")
+    );
+    let stops = Stops::new(&facts, &[Key::Device("East".into())]).unwrap().words(&facts).1;
+    assert!(
+        stops.contains("Whether Files goes on is not known: nobody has said where Files runs."),
+        "{stops}"
+    );
+    let design = Design::new(&doc);
+    let ask = Ask::new(&design, &[Key::Device("East".into())]).unwrap();
+    assert_eq!(
+        ask.open_answer(&design),
+        Some((1, "Whether Files goes on is not known: nobody has said where Files runs.".into()))
+    );
+}
+
+#[test]
+fn a_design_with_a_server_keeps_an_open_service_when_only_a_switch_fails_and_is_certain_once_placed() {
+    let mut doc = Document::new("Office");
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    for (id, kind) in
+        [("East", DeviceType::Switch), ("Backup", DeviceType::Ups), ("SRV-01", DeviceType::Server)]
+    {
+        doc.devices.insert(Device {
+            id: id.into(),
+            name: id.into(),
+            ..Device::new(kind, 0., 0., layer.clone())
+        });
+    }
+    doc.plugs.insert(Plug::new("SRV-01".into(), Some("Backup".into())));
+    doc.links.insert(Link::new("East".into(), "SRV-01".into(), layer));
+    doc.services.insert(Service { runs_on_named: Some("missing".into()), ..Service::new("Files") });
+
+    let design = Design::new(&doc);
+    let ask = Ask::new(&design, &[Key::Device("East".into())]).unwrap();
+    assert_eq!(
+        ask.open_answer(&design),
+        Some((1, "Whether Files goes on is not known: nobody has said where Files runs.".into()))
+    );
+    let all = outline(&doc, "2027-01-01").sections;
+    let health = section(&all, "Health and risks").unwrap();
+    assert_eq!(health.figures[0].0, "Not known");
+    assert!(
+        section(&all, "After a power cut").unwrap().intro.contains("whether it stops: Files."),
+        "{}",
+        section(&all, "After a power cut").unwrap().intro
+    );
+    let facts = Facts::read(&doc);
+    assert_eq!(
+        Tolls::new(&facts).alone_words().as_deref(),
+        Some("As far as is known, no single device takes more than one other with it.")
+    );
+
+    let files = doc.services.iter().find(|s| s.name == "Files").unwrap().id.clone();
+    doc.services.update(files.as_str(), |s| {
+        s.runs_on = vec![Target::device("SRV-01".into())];
+        s.runs_on_named = None;
+    });
+    let all = outline(&doc, "2027-01-01").sections;
+    let summary = section(&all, "Summary").unwrap().paragraphs.join(" ");
+    let health = section(&all, "Health and risks").unwrap();
+    assert!(!summary.contains("not known") && !summary.contains("as far as is written down"), "{summary}");
+    // The UPS takes the server and the service on it along, and that is certain.
+    assert!(health.figures[0].0.ends_with("/ 100") && health.figures[0].0 != "100 / 100");
+    assert_ne!(health.figures[1].0, "0");
+    assert!(summary.contains("If Backup stops, 1 service stops with it."), "{summary}");
+    assert!(!section(&all, "After a power cut").unwrap().intro.contains("Not in this order"));
+    assert_eq!(Tolls::new(&Facts::read(&doc)).alone_words(), None);
+}
+
+#[test]
+fn everything_planned_with_an_unplaced_service_and_ups_says_both_everywhere() {
+    let mut doc = just_switches();
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    for (id, kind) in [("Backup", DeviceType::Ups), ("SRV-01", DeviceType::Server)] {
+        doc.devices.insert(Device {
+            id: id.into(),
+            name: id.into(),
+            ..Device::new(kind, 0., 0., layer.clone())
+        });
+    }
+    doc.plugs.insert(Plug::new("SRV-01".into(), Some("Backup".into())));
+    doc.links.insert(Link::new("East".into(), "SRV-01".into(), layer.clone()));
+    doc.links.insert(Link::new("West".into(), "SRV-01".into(), layer));
+    for id in doc.devices.ids().cloned().collect::<Vec<_>>() {
+        doc.devices.update(id.as_str(), |d| d.status = Some(Lifecycle::Planned));
+    }
+    for id in doc.services.ids().cloned().collect::<Vec<_>>() {
+        doc.services.update(id.as_str(), |s| s.status = Some(Lifecycle::Planned));
+    }
+    let all = outline(&doc, "2027-01-01").sections;
+    let summary = section(&all, "Summary").unwrap().paragraphs.join(" ");
+    let health = section(&all, "Health and risks").unwrap();
+    assert!(summary.contains("Whether Files goes on when a device fails is not known"), "{summary}");
+    assert_eq!(health.figures[0].0, "Not known");
+    assert_eq!(health.figures[1].0, "None known");
+    assert!(!health.bullets.iter().any(|b| b.contains("planned device")), "{:?}", health.bullets);
+    assert!(section(&all, "After a power cut").unwrap().intro.contains("whether it stops: Files."));
+    let facts = Facts::read(&doc);
+    let tolls = Tolls::new(&facts);
+    assert_eq!(
+        tolls.planned.as_deref(),
+        Some("No device here is in use yet. This is how it will be once all that is planned is built.")
+    );
+    assert_eq!(
+        tolls.alone_words().as_deref(),
+        Some("As far as is known, no single device takes more than one other with it.")
+    );
+}
+
+#[test]
+fn a_service_goes_with_its_only_machine_and_leaves_nothing_open() {
+    let mut doc = just_switches();
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    doc.devices.insert(Device {
+        id: "SRV-01".into(),
+        name: "SRV-01".into(),
+        ..Device::new(DeviceType::Server, 0., 0., layer.clone())
+    });
+    for id in ["East", "West"] {
+        doc.links.insert(Link::new(id.into(), "SRV-01".into(), layer.clone()));
+    }
+    doc.services.insert(Service { runs_on: vec![Target::device("SRV-01".into())], ..Service::new("Mail") });
+    let words = |doc: &Document| {
+        let all = outline(doc, "2027-01-01").sections;
+        section(&all, "Summary").unwrap().paragraphs.join(" ")
+    };
+    assert!(words(&doc).contains("Files") && !words(&doc).contains("Mail"), "{}", words(&doc));
+
+    doc.remove_devices(&HashSet::from(["SRV-01".into()]));
+    // Files never had a machine, so it is as open as before.
+    assert_eq!(doc.services.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Files"]);
+    assert!(words(&doc).contains("Files") && !words(&doc).contains("Mail"), "{}", words(&doc));
+}
+
+#[test]
+fn a_design_with_no_services_at_all_stays_quiet_when_nothing_is_open() {
+    let mut doc = just_switches();
+    for id in doc.services.ids().cloned().collect::<Vec<_>>() {
+        doc.services.remove(id.as_str());
+    }
+    let all = outline(&doc, "2027-01-01").sections;
+    let summary = section(&all, "Summary").unwrap().paragraphs.join(" ");
+    let health = section(&all, "Health and risks").unwrap();
+    assert_eq!(
+        summary,
+        "2 devices. No device takes more than one other with it when it fails. Validation found nothing to review."
+    );
+    assert_eq!(health.figures[0].0, "100 / 100");
+    assert_eq!(health.figures[1].0, "0");
+    assert!(section(&all, "After a power cut").is_none());
+    let facts = Facts::read(&doc);
+    assert_eq!(
+        Tolls::new(&facts).alone_words().as_deref(),
+        Some("No single device takes more than one other with it.")
+    );
+
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    for id in ["One", "Two"] {
+        doc.devices.insert(Device {
+            id: id.into(),
+            name: id.into(),
+            ..Device::new(DeviceType::Server, 0., 0., layer.clone())
+        });
+        doc.links.insert(Link::new("East".into(), id.into(), layer.clone()));
+    }
+    let all = outline(&doc, "2027-01-01").sections;
+    let summary = section(&all, "Summary").unwrap().paragraphs.join(" ");
+    let health = section(&all, "Health and risks").unwrap();
+    assert_eq!(summary, "4 devices. 1 single point of failure. Validation found nothing to review.");
+    assert_ne!(health.figures[0].0, "Not known");
+    assert_eq!(health.figures[1].0, "1");
+    let tolls = Tolls::new(&Facts::read(&doc));
+    assert_eq!(tolls.alone_words(), None);
+    assert_eq!(tolls.all[0].open, 0);
 }

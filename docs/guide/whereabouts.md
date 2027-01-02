@@ -19,7 +19,7 @@ There are two ways to begin:
 
 An empty floor gets a size to begin with, which you change at the right under **Width** and **Depth**. Type lengths as you say them: `18 m`, `350 cm` or `60 ft 6 in`. The plus above the list of floors begins the next one, with a plan or with **Add an empty floor**.
 
-If your project has [places](places.md), the lowest floor without a plan is taken. At the right, **This plan shows another floor** changes that.
+If your project has [places](places.md), the lowest floor without a plan is taken. At the right, choose **Say which floor it is** or **This plan shows another floor**.
 
 > If you never want to see this side, switch off **Whereabouts: where everything stands** in the [settings](settings.md#canvas). Nothing you have made is lost: a project that has a floor plan keeps it, and shows it.
 
@@ -36,9 +36,9 @@ A plan can be a PDF or a picture. How to give it its size, straighten it, keep a
 
 What stands within the walls already is written into the room in the same step. If something of it is said to be in another room, NexMap asks once, for all of that.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/whereaboutsroom-dark.webp"><img src="images/whereaboutsroom-light.webp" alt="Drawing a room: three walls with their lengths beside them, and the fourth on its way to the pointer"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/whereaboutsroom-dark.webp"><img src="images/whereaboutsroom-light.webp" alt="A selected room on the floor plan, with wall lengths and room controls on the right"></picture>
 
-To change a room, choose it. Drag a corner or a wall, click a wall twice for one more corner, and press <kbd>Backspace</kbd> with the pointer on a corner to take that away. **It is another room**, <kbd>F2</kbd> or a double-click on its name opens the list again. **Delete the drawn walls** leaves the room and all that is in it in your project.
+To change a room, choose it. Drag a corner or a wall, click a wall twice for one more corner, and press <kbd>Backspace</kbd> with the pointer on a corner to take that away. **Say which room it is**, **It is another room**, <kbd>F2</kbd> or a double-click on the name opens the list. **Delete the drawn walls** leaves the room and all that is in it in your project.
 
 A room may be drawn in two parts, also on two floors. They belong together.
 
@@ -52,7 +52,7 @@ Or double-click on the plan where it stands, or choose **Add a device here** in 
 
 For a **Rack**, NexMap asks how high it is, with the usual one on top, in units (1U is about 4.4 cm) and in metres or feet. It is a real rack, in [Racks](rack-designer.md) as well, in the room where you put it, or else on that floor.
 
-With a rack chosen, **Put something in it** at the right lists what waits for a rack, then every kind of gear. Heavy gear goes to the bottom, the rest to the top, and you move it in Racks. **Another** puts in one more.
+Select a rack and choose **Put something in it** at the right. Pick gear to put it in the rack. Gear waiting for a rack comes first. Heavy gear goes low, the rest high, where there is room. Move it in Racks. For new gear, **Another** in the message adds one more of the same kind.
 
 It gets a name, which you change with a double-click, and belongs to the room it stands in. It is on the diagram too.
 

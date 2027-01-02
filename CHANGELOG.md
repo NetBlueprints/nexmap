@@ -44,6 +44,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Machines that are not in your design come along**, unless you untick them. A list of virtual machines from your
   hypervisor works too.
 - **The same table again doubles nothing.** Where it says something else than your design, you see both and decide.
+  "Active" in the table is a change too where your design has no status yet.
 - **Gear that waits for power says all it waits for.** Where one planned power strip is not enough, the others are named too.
   "No outlet is left" is said only where none is: gear you plugged in somewhere by hand keeps no second outlet for itself,
   and where a planned strip has room on that feed, it is named. A transfer switch without power says why as well.
@@ -58,9 +59,11 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **The sheet and Rooms go by where a device stands on a floor plan**, as the plan does.
 - **A power strip on the rail of a rack looks like one** in Lifelines, and no longer like a UPS.
 - **Health and the first page of the documentation say what is not known**: services without a machine that Lifelines
-  finds, and what is behind wall sockets and panels where nobody has written it down. There is no score of 100 then where
+  finds, even where a design has only switches or already has a single point of failure, and what is behind wall sockets
+  and panels where nobody has written it down (also when everything is planned). There is no score of 100 then where
   services are open.
-- **Planned devices count by one rule** in the list of single points of failure: on a switch and on a UPS alike.
+- **Planned devices count by one rule** in the list of single points of failure: on a switch and on a UPS alike. That
+  holds for a planned UPS too that devices in use are already plugged into.
 
 ### Racks
 
@@ -73,6 +76,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
   design says so. If it does not, you read that it is not known.
 - **A pasted list of gear is taken at its word**: "24-port PoE switch" is the one with PoE, and "UPS 5 kVA" the one of that
   size. Where the library has nothing that fits, you get the nearest, marked as a guess.
+  "3 kVA UPS" and "12 disk NAS" are one each.
 - **Phones, access points and cameras on a switch without PoE are named**: when you connect them, in Suggestions, in the
   install packet and in the documentation. Where your design does not say whether the switch gives power, you read that it is
   not known. What settles it is a press away: say that the switch gives PoE, say that they have a power supply of their own,
@@ -83,7 +87,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
   VLANs. Is the new switch not on the diagram yet, the link waits, and **Add rack gear to the diagram** moves it there
   instead of drawing a second one.
 - **Cables that were moved in an earlier version are found.** Suggestions names the links on old ports and those to another
-  device, and **Settle all** takes them along. Where a cable has two links by now, the list offers to remove one or to join
+  device, and **Settle all** takes them along. Even one named port is checked, and **Any port** stays open.
+  Where a cable has two links by now, the list offers to remove one or to join
   them, and does not say that all agree. Until that is done, the sheet, the documentation and the CSV of the links say so.
 - **The note of a port, such as "Till 1", goes with its cable**, and is in the list of cables, the install packet, on labels
   and in Find. A cable has a note of its own too.
@@ -92,6 +97,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
   has the menu of the cable, and the way to its gear.
 - **The ends of a chosen cable are easier to take**, and a drag on the middle of a cable says where to take it.
 - **The power of a port is read as people write it**, also as 802.3af, at or bt, and "no LLDP" beside "PoE+" denies nothing.
+  "802.3at off" gives none.
 - **"12 bay NAS" in a pasted list is one NAS**, and the size of a UPS that was taken is no longer listed as not used.
 - **Labels and the amounts to order are no longer cut off** in the lists between the two panels. What matters less gives way.
 - **F2 renames the chosen device**, and labels the chosen cable.
@@ -120,7 +126,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **It says how many cables have no length yet**, and **Estimate lengths** is right there.
 - **Cable in the wall** is one line for each kind, with the length of all runs together.
 - **The list of rooms says when a rack stands elsewhere** on the floor plan than in the room that is set for it. Racks and
-  **Cables out** still go by the set room.
+  **To other rooms** still go by the set room.
 - **A run that is lit up says when a length in it is not known.** Until now the sum left that cable out without a word.
 - **Number many cables at once** by a pattern such as `{panel}-{port}`. You see every label before it is written, and which
   would be there twice. Cables that have a label keep it, unless you tick them.
@@ -202,14 +208,14 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Give a VLAN another number**, and NexMap says what still uses the old one: "3 links and 2 ports still use 20". **Take
   them along** changes links, ports, Wi-Fi networks and subnets in one step. **Leave them** keeps them as they are. Until
   now they stayed behind without a word. Ranges keep the VLANs they had, however they are written, and a text that can't be
-  read for certain is left alone and named.
+  read for certain is left alone and named. The number of a port, a rack, a speed or a circuit beside it stays.
 - **A range of VLANs on a link may be written as people do**: "20-22", "20 - 22", "20 to 22".
 - **Gear you add to a design that is all planned is planned too**, and NexMap says so once. Until now it counted as in use,
   and Lifelines answered for that one thing alone. What you read from your devices stays in use, as it is there.
 - **A phone that you connect to a patch panel is not on the network yet**, and NexMap says which panel port to join to the
   switch next. A panel port with a patch in front says that its back is free for the phone. That gear got its usual ports is
   said once for each kind.
-- **A cable to a phone in another room counts as one that leaves the room**, in **Cables out** and in the list **Between
+- **A cable to a phone in another room counts as one that leaves the room**, under **To other rooms** and in the list **Between
   rooms**, and the list of cables names the room of the phone. Until now only cables from rack to rack did.
 - **A safe copy says when the last one had the floor plans** and this one does not, and what a floor without rooms shows.
 - **The interactive page finds ports in its drawing too**, and not only on its sheet.

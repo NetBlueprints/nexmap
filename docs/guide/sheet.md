@@ -28,7 +28,7 @@ If the sheet lacks something, add it to the design. The details of a machine hav
 
 ## If something goes wrong
 
-At the left the sheet says **If something goes wrong**: what the notes of your router and of the battery (UPS) say to do. If they say nothing, an empty line asks for it. Click it and write what to do and whom to call, such as "Restart the box, wait five minutes, then call the shop on the corner". What you have written is always on the first page, whole and in your own lines, however many pages there are: the notes from the line on that says what to do. A long text takes the room of other things, which then move to the next page. Only one that is longer than a page continues on page 2, and the first page says so. The empty line is left out where the page has no room for it. You can write it in the export window too, beside the sheet, before you print it. What stands in that field counts without <kbd>Enter</kbd>: it is taken over when you save the file, and also when you close the window. **Undo** takes it back.
+At the left the sheet says **If something goes wrong**: what the notes of your router and of the battery (UPS) say to do. If they say nothing, an empty line asks for it. Click it and write what to do and whom to call, such as "Restart the box, wait five minutes, then call the shop on the corner". What you have written is always on the first page, whole and in your own lines, however many pages there are: the notes from the line on that says what to do. A long text takes the room of other things, which then move to the next page. Only text longer than a full page continues onto page 2. Page 1 says so. The empty line is left out where the page has no room for it. You can write it in the export window too, beside the sheet, before you print it. What stands in that field counts without <kbd>Enter</kbd>: it is taken over when you save the file, and also when you close the window. **Undo** takes it back.
 
 ## A design from a template
 
@@ -51,7 +51,7 @@ A home with a handful of devices fills the page with large type. The more there 
 - Hold <kbd>Ctrl</kbd> and scroll to go closer, or press <kbd>+</kbd> and <kbd>-</kbd>. <kbd>F</kbd> makes it as wide as the window.
 - **What stops without it?** (<kbd>W</kbd>) marks it on the same page. What stops is red and struck through. What still runs but cannot be reached is red only. The line on top says it in words, also if the network [falls into parts](what-stops.md#cut-off-without-internet-and-in-parts). **Put it back**, or <kbd>Esc</kbd>, ends it.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/sheetstops-dark.webp"><img src="images/sheetstops-light.webp" alt="The same sheet without the file server: it and nine services are red and struck through, and a line on top says what to start first afterwards"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/sheetstops-dark.webp"><img src="images/sheetstops-light.webp" alt="The file server and ten entries, including shares, are red and struck through. The line at the top says what to start first afterwards"></picture>
 
 To change something, press **Change it in the plan**. The sheet follows at once.
 

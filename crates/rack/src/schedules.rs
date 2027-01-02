@@ -25,8 +25,36 @@ use crate::{
         BOTH_FEEDS, Load, LoadState, NotInUse, Plug, PowerCord, RackPower, StripLoad, is_outlet, kilowatts,
         leads,
     },
+    reconcile::{Settle, SettleError},
     trace::{Wiring, compare_with_diagram, is_a_cable},
 };
+
+/// Settle a difference without assigning a port or changing free text at an "Any port" end.
+pub fn settle_line(
+    document: &mut Document,
+    way: &Settle,
+    colour: &str,
+    unit: LengthUnit,
+) -> Result<(), SettleError> {
+    let Settle::UsePorts { link, .. } = way else {
+        return way.apply(document, colour, unit);
+    };
+    let old = document.links.get(link.as_str()).ok_or(SettleError::Gone)?;
+    let source = old.source_iface_id.is_none().then(|| old.source_interface.clone());
+    let target = old.target_iface_id.is_none().then(|| old.target_interface.clone());
+    way.apply(document, colour, unit)?;
+    if source.is_some() || target.is_some() {
+        document.links.update(link.as_str(), |l| {
+            if let Some(label) = source {
+                (l.source_iface_id, l.source_interface) = (None, label);
+            }
+            if let Some(label) = target {
+                (l.target_iface_id, l.target_interface) = (None, label);
+            }
+        });
+    }
+    Ok(())
+}
 
 /// What a list covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

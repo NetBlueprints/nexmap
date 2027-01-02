@@ -240,3 +240,92 @@ fn a_link_on_old_ports_is_neither_missing_nor_drawn_twice() {
     }
     assert!(compare_with_diagram(&doc).matches());
 }
+
+/// As in an old file, move just the cables. Some links name one port, some both, some neither.
+#[test]
+fn parallel_links_keep_their_known_ports_and_leave_any_port_open() {
+    for seed in 1..=500u64 {
+        let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let mut doc = office();
+        doc.links = Default::default();
+        doc.rack_cables = Default::default();
+        let mut ports: Vec<_> = (0..12).collect();
+        let count = 3 + dice.roll(6);
+        for i in 0..count {
+            let (mut a, mut b) = (at("sw1", i), at("sw2", i));
+            if dice.roll(2) == 0 {
+                std::mem::swap(&mut a, &mut b);
+            }
+            let mut l = link(&doc, &format!("l{i}"), &a, &b);
+            l.vlan = Some(format!("{} voice", i + 1));
+            l.name = Some(format!("line {i}"));
+            let mask = if seed % 5 == 0 { 0 } else { dice.roll(4) };
+            if mask & 1 != 0 {
+                (l.source_iface_id, l.source_interface) = (None, None);
+            }
+            if mask & 2 != 0 {
+                (l.target_iface_id, l.target_interface) = (None, Some("at the door".into()));
+            }
+            doc.links.insert(l);
+            let new = ports.remove(dice.roll(ports.len()));
+            doc.rack_cables.insert(RackCable {
+                id: format!("c{i}").into(),
+                ..RackCable::new(at("sw1", new), at("sw2", i), "#000")
+            });
+        }
+        let check = |d: &Document| {
+            let found = compare_with_diagram(d);
+            let mut seen = std::collections::HashSet::new();
+            for (id, run) in found.cabled.iter().chain(&found.moved) {
+                assert!(seen.insert(&run.cables[0]), "seed {seed}");
+                let l = d.links.get(id.as_str()).unwrap();
+                let (a, b) = if l.source_id == run.a.device_id { (&run.a, &run.b) } else { (&run.b, &run.a) };
+                let agrees = l.source_iface_id.as_ref().is_none_or(|p| *p == a.iface_id)
+                    && l.target_iface_id.as_ref().is_none_or(|p| *p == b.iface_id);
+                assert_eq!(agrees, found.cabled.iter().any(|(i, _)| i == id), "seed {seed}, {id}");
+            }
+            assert_eq!(seen.len(), count);
+            found
+        };
+        let before = check(&doc);
+        if before.matches() {
+            continue;
+        }
+        let all = lines(&doc, Scope::All);
+        let mut expected = doc.clone();
+        for (id, run) in &before.moved {
+            expected.links.update(id.as_str(), |l| {
+                for (device, port, label) in [
+                    (&l.source_id, &mut l.source_iface_id, &mut l.source_interface),
+                    (&l.target_id, &mut l.target_iface_id, &mut l.target_interface),
+                ] {
+                    if port.is_some() {
+                        let end = if *device == run.a.device_id { &run.a } else { &run.b };
+                        *port = Some(end.iface_id.clone());
+                        *label = Some(
+                            doc.devices
+                                .get(device.as_str())
+                                .unwrap()
+                                .interface(end.iface_id.as_str())
+                                .unwrap()
+                                .name
+                                .clone(),
+                        );
+                    }
+                }
+            });
+        }
+        let mut editor = nexmap_model::Editor::new(doc.clone());
+        assert!(editor.edit("Settle all", |d| {
+            for line in all.iter().filter(|l| l.state.is_open()) {
+                assert_eq!(line.state, State::OtherPorts);
+                nexmap_rack::schedules::settle_line(d, &line.ways[0], "#000", LengthUnit::default()).unwrap();
+            }
+        }));
+        assert!(check(editor.document()).matches(), "seed {seed}");
+        assert_eq!(editor.document(), &expected, "seed {seed}");
+        assert!(editor.undo().is_some());
+        assert_eq!(editor.document(), &doc);
+        assert!(editor.undo().is_none());
+    }
+}

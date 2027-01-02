@@ -312,6 +312,32 @@ fn the_keyboard_alone_can_choose_move_and_unmount(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn taking_gear_out_names_the_change_and_can_be_undone(cx: &mut TestAppContext) {
+    for (keys, count, expected) in [
+        ("down", 1, "Took out 1 device. It is under Unplaced gear."),
+        ("down shift-down", 2, "Took out 2 devices. They are under Unplaced gear."),
+    ] {
+        let mut document = design();
+        document.devices.update("sw", |d| d.interfaces.clear());
+        let (session, view, _, cx) = open(document, cx);
+        cx.simulate_resize(size(px(1440.), px(1800.)));
+        cx.simulate_keystrokes(keys);
+        assert_eq!(selected(&session, cx).len(), count);
+        settle(cx);
+        let take_out = cx.debug_bounds("Take out").expect("the Take out button");
+        cx.simulate_click(take_out.center(), Modifiers::default());
+        session.read_with(cx, |s, _| {
+            assert_eq!(s.editor().undo_label(), Some("Take out of the rack"));
+            assert_eq!(unplaced(s.document()).len(), count);
+        });
+        view.read_with(cx, |v, _| assert_eq!(v.notice_words().as_deref(), Some(expected)));
+        settle(cx);
+        cx.update(|window, cx| window.click("rack-notice-undo", cx));
+        session.read_with(cx, |s, _| assert!(unplaced(s.document()).is_empty()));
+    }
+}
+
+#[gpui_kit::test]
 fn the_keyboard_alone_can_place_gear(cx: &mut TestAppContext) {
     let (session, view, _, cx) = open(design(), cx);
     view.update(cx, |v, cx| v.pick_gear("sw-8", cx));

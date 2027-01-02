@@ -10,7 +10,7 @@ Cable port to port, as it will be in life. NexMap draws each cable along the cab
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/cable-dark.webp"><img src="images/cable-light.webp" alt="A cable being drawn from a switch port, with a line at the top that says to choose the port at the other end"></picture>
 
-Ports in use have a lit ring. Point at a port to see what it is and whether it is free, and at a cable to see its kind, length, ends and modules. In a port you get that port and its cable, whatever hangs across. Elsewhere you get the cable in front. While you hold a cable, ports it does not fit are faded. If you try one, NexMap says why, and what would work.
+A lit ring marks a port in use. Point at a port for its details, or a cable for its kind, length, ends and modules. In a port you get its own cable first. Right-click there for **Delete cable** or **Choose** followed by the device name. Elsewhere you get the front cable. Drag a cable’s middle and NexMap tells you to drag from its port. Ports that do not fit fade, and NexMap says why if you try one.
 
 **Cable tool** (<kbd>W</kbd>) saves you from hitting small ports. While it is on, drag from one device to another, and each takes its first free port that fits. A power cord takes the nearest free outlet, unless the [lists](rack-handoff.md) plan another one for it. Drag from a strip or a transfer switch to a device, or the other way.
 
@@ -48,7 +48,7 @@ After you connect two ports, NexMap offers the pair that follows: port 2 to port
 | Coax | The same connector. Two that differ take a lead with both plugs. |
 | Console, USB | Each other, and RJ45, with a warning if that is a network port |
 
-NexMap goes by the port's [**Media**](devices.md#ports), then by its name, then by the device. So `PSU-A`, `Pwr1`, `AC in` and `C14` are power inlets, `C13-1` on a power strip is an outlet, and `Power management` is a network port. So if it takes a port for something else, fill in **Media**. If NexMap cannot tell what a port is, it lets you join it to anything.
+NexMap goes by **Connector** in **Ports and parts** ([**Media**](devices.md#ports) on the diagram), then the port name, then the device. `PSU-A`, `Pwr1`, `AC in` and `C14` are inlets, `C13-1` on a strip is an outlet, and `Power management` is a network port. Fill in the connector if NexMap guesses wrong. If NexMap cannot tell what a port is, it lets you join it to anything.
 
 ## Something in between
 
@@ -155,13 +155,13 @@ In the diagram's inspector, **Where it leads** on a port says the same.
 
 ## Cable managers
 
-Put a horizontal manager within three units of the gear, and cords go through it. A vertical one carries them up and down. A cable between two ports right above each other goes straight from one to the other, and counts in no manager. So it is between units next to each other, between units that share a manager above or below both, and, where no manager is near, up to three units apart. If a manager holds more than it has room for, or a busy switch has none near, the [suggestions](rack-checks.md) say so.
+Put a horizontal manager within three units of the gear, and cords go through it. A vertical one carries them up and down. Nearly aligned ports can join straight, through no manager, on the same face of a rack. This can happen on neighbouring units, with a shared manager above or below both, or up to three units apart with no manager near. If a manager holds more than it has room for, or a busy switch has none near, the [suggestions](rack-checks.md) say so.
 
 ## Lengths
 
 **Estimate cable lengths** fills in every cable that has none. It measures the way from port to port as the cable is drawn in 3D. It allows 30 cm for slack, and rounds up to lengths that are sold: 0.5, 1, 1.5, 2, 3, 5 metres and so on, or 1, 2, 3, 5, 7, 10 feet. It never changes a length that is there already.
 
-**Estimate many cable lengths anew** does that after you have moved things. It is also under **Change all** over the list of cables. You see every new length first, and those that somebody typed stay unless you tick them. For only some, choose them in the list with <kbd>Ctrl</kbd> or <kbd>Shift</kbd> held.
+**Estimate many cable lengths anew** does that after you have moved things. It is also under **Change all** over the list of cables. You see every new length first, and those that somebody typed stay unless you tick them. For only some, <kbd>Ctrl</kbd>- or <kbd>Shift</kbd>-click them in the racks or list. The menu on the racks has **Estimate the lengths anew…**, **Number them…** and **Delete cables**.
 
 Lengths are in metres, or in feet where people use feet. **Cable lengths** in the [settings](settings.md#canvas) changes that. A length keeps its real size when you do: 10 ft becomes 3.05 m. You can also type the unit, such as `10 ft` or `3 m`, whichever you use.
 

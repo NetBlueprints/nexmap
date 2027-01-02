@@ -475,22 +475,25 @@ impl Comparison {
     }
 }
 
-/// Pairs each link with one run. Links that name both ports go first and want
-/// those very ports; the rest take any run between their two devices.
+/// Reserve runs for links naming both ports first, then for those naming one.
+/// Only links with neither port named can take any remaining run of the pair.
 pub(crate) fn compare(fleet: &Fleet, circuits: Vec<Circuit>) -> Comparison {
     let document = fleet.document;
     let mut out = Comparison::default();
     let pair = |a: &Id, b: &Id| if a <= b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) };
     let mut by_port: HashMap<&PortRef, usize> = HashMap::new();
     let mut by_pair: HashMap<(Id, Id), std::collections::VecDeque<usize>> = HashMap::new();
-    for (i, circuit) in circuits.iter().enumerate() {
-        by_port.insert(&circuit.a, i);
-        by_port.insert(&circuit.b, i);
+    let eligible = |circuit: &Circuit| {
         // A power cord is no answer to a link of the network, such as that of a UPS with an
         // address. For gear that is only in the rack, a link can mean nothing else.
         let only_in_rack =
             |at: &PortRef| fleet.device(&at.device_id).is_some_and(|d| Belongs::of(d) == Belongs::Rack);
-        if circuit.carries.is_network() || only_in_rack(&circuit.a) || only_in_rack(&circuit.b) {
+        circuit.carries.is_network() || only_in_rack(&circuit.a) || only_in_rack(&circuit.b)
+    };
+    for (i, circuit) in circuits.iter().enumerate() {
+        by_port.insert(&circuit.a, i);
+        by_port.insert(&circuit.b, i);
+        if eligible(circuit) {
             by_pair.entry(pair(&circuit.a.device_id, &circuit.b.device_id)).or_default().push_back(i);
         }
     }
@@ -522,7 +525,22 @@ pub(crate) fn compare(fleet: &Fleet, circuits: Vec<Circuit>) -> Comparison {
         }
     }
     for (slot, link) in matched.iter_mut().zip(&links) {
-        if exact(link).is_some() {
+        let (device, port, far) = match (&link.source_iface_id, &link.target_iface_id) {
+            (Some(port), None) => (&link.source_id, port, &link.target_id),
+            (None, Some(port)) => (&link.target_id, port, &link.source_id),
+            _ => continue,
+        };
+        let at = PortRef { device_id: device.clone(), iface_id: port.clone() };
+        let Some(&i) = by_port.get(&at) else { continue };
+        let run = &circuits[i];
+        let other = if run.a == at { &run.b } else { &run.a };
+        if !used[i] && other.device_id == *far && eligible(run) {
+            used[i] = true;
+            *slot = Some(i);
+        }
+    }
+    for (slot, link) in matched.iter_mut().zip(&links) {
+        if link.source_iface_id.is_some() || link.target_iface_id.is_some() {
             continue;
         }
         let Some(waiting) = by_pair.get_mut(&pair(&link.source_id, &link.target_id)) else { continue };

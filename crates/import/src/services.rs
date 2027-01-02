@@ -1208,15 +1208,20 @@ impl Reader<'_, '_> {
                 Field::StartOrder.label(),
                 in_rows(&unread)
             ));
+            // Left out is left out: the step of a row comes from its priority then, and goes with it.
+            self.rows.iter_mut().for_each(|r| r.order.clear());
         }
         let all = self.rows.iter().filter_map(|r| Some((r.n, r.own.priority.clone()?)));
         let all: Vec<(usize, String)> = all.collect();
         let scale = order::scale(all.iter().map(|(_, text)| text.as_str()));
         let Some((first, last)) = scale.ends() else {
             if !all.is_empty() {
-                self.plan.notes.add(
-                    "What stands in \"Priority\" comes in as it is written. It says no order to start in.",
-                );
+                let is_set = self.document.services.iter().any(|s| s.start_order.is_some());
+                self.plan.notes.add(if is_set {
+                    "What stands in \"Priority\" comes in as it is written. It says no order to start in, so the order your design has stays as it is."
+                } else {
+                    "What stands in \"Priority\" comes in as it is written. It says no order to start in."
+                });
             }
             return;
         };
@@ -1669,9 +1674,9 @@ impl Reader<'_, '_> {
                 out.push(("priority", "priority", before, now.clone(), ServiceValue::Priority(now)));
             }
         }
-        // One that nobody has set counts as in use, so "active" changes nothing there.
+        // One that nobody has set counts as in use, but "active" says that somebody knows it: that is a change.
         let before = there.status.as_ref();
-        if let Some(now) = own.status.clone().filter(|s| *before.unwrap_or(&Lifecycle::Active) != *s) {
+        if let Some(now) = own.status.clone().filter(|s| before != Some(s)) {
             let before = before.map_or("not set", Lifecycle::as_str).to_owned();
             out.push(("status", "status", Some(before), now.as_str().to_owned(), ServiceValue::Status(now)));
         }
