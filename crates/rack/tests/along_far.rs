@@ -539,3 +539,24 @@ fn a_planned_link_can_take_a_new_cable_on_other_ports() {
     assert_eq!(check(&before, &doc, "new cable"), 1);
     assert!(compare_with_diagram(&doc).matches());
 }
+
+#[test]
+#[ignore = "A planned link with Any port takes another link's moved cable instead of letting it follow"]
+fn a_planned_any_port_link_does_not_take_a_moved_cable() {
+    for (source_port, target_port) in [(None::<&str>, None::<&str>), (None, Some("two-1"))] {
+        let mut doc = before_move(true);
+        doc.links.update("backup", |l| {
+            l.source_iface_id = source_port.map(Into::into);
+            l.target_iface_id = target_port.map(Into::into);
+            (l.source_interface, l.target_interface) = (None, None);
+        });
+        let before = doc.clone();
+        move_all(&mut doc, &[("c".into(), Plug::A, port("srv", 2))], LengthUnit::default()).unwrap();
+        keep_links(&before, &mut doc);
+        assert_eq!(doc.links.get("backup"), before.links.get("backup"));
+        assert_eq!(
+            ends(doc.links.get("uplink").unwrap()),
+            Some((key(&port("srv", 2)), key(&port("two", 1))))
+        );
+    }
+}

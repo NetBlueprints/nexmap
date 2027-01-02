@@ -71,3 +71,110 @@ fn the_height_on_the_line_agrees_with_the_space_taken() {
     assert_eq!((line.quantity, line.span), (1, 2));
     assert!(!line.label.contains("1U"), "{}", line.label);
 }
+
+#[test]
+fn fifty_offer_port_power_lines_that_hold() {
+    let cases: &[(&str, f64, Option<Why>)] = &[
+        ("RJ45 PoE", 5., None),
+        ("RJ45 PoE+", 20., None),
+        ("RJ45 PoE+", 30., Some(Why::TooLittle)),
+        ("RJ45 PoE++", 45., None),
+        ("RJ45 PoE++", 60., Some(Why::TooLittle)),
+        ("RJ45 802.3af", 10., None),
+        ("RJ45 802.3af", 20., Some(Why::TooLittle)),
+        ("RJ45 802.3at", 20., None),
+        ("RJ45 802.3at", 30., Some(Why::TooLittle)),
+        ("RJ45 802.3bt", 45., None),
+        ("RJ45 802.3bt Type 3", 45., None),
+        ("RJ45 802.3bt Type 4", 60., None),
+        ("RJ45 802.3bt Type-4", 60., None),
+        ("RJ45 802.3bt Type4", 60., None),
+        ("1G/2.5G/5G/10GBASE-T PoE++ (802.3bt Type 4)", 60., None),
+        ("10/100/1000BASE-T IEEE 802.3af/at/bt", 45., None),
+        ("RJ45 60W PoE", 5., None),
+        ("RJ45 90W PoE", 5., None),
+        ("RJ45 Power over Ethernet (802.3at)", 20., None),
+        ("RJ45 PoE+ (30W)", 20., None),
+        ("1000BASE-T PoE+ (up to 30W)", 20., None),
+        ("RJ45 802.3at, no LLDP", 5., None),
+        ("RJ45 PoE+, no 802.1X", 5., None),
+        ("RJ45 passive PoE 24V", 5., None),
+        ("2.5G mGig PoE+", 20., None),
+        ("10GBASE-T PoE++", 45., None),
+        ("RJ45, PoE: yes", 5., None),
+        ("RJ45 PoE / 1 Gbps", 5., None),
+        ("RJ45 (PoE+ enabled)", 20., None),
+        ("RJ45 IEEE 802.3at Type 2", 20., None),
+        ("RJ45 PoE off", 5., Some(Why::None)),
+        ("RJ45 PoE: no", 5., Some(Why::None)),
+        ("RJ45 PoE: no, 1 Gbps", 5., Some(Why::None)),
+        ("RJ45, PoE disabled", 5., Some(Why::None)),
+        ("RJ45, non-PoE", 5., Some(Why::None)),
+        ("RJ45, without PoE", 5., Some(Why::None)),
+        ("RJ45, 802.3at off", 5., Some(Why::None)),
+        ("RJ45, Power over Ethernet: off", 5., Some(Why::None)),
+    ];
+    for &(kind, watts, want) in cases {
+        assert_eq!(warning(kind, watts), want, "{kind} @ {watts}W");
+    }
+}
+
+#[test]
+#[ignore = "PoE: no followed by a word, false/N/A/0W/not supported, or off after Type 4/watts is read as giving power"]
+fn disabled_or_non_poe_offer_lines_give_no_power() {
+    let mut bad = Vec::new();
+    for kind in [
+        "RJ45, PoE: no, copper",
+        "RJ45, PoE: no, Gigabit",
+        "RJ45, PoE: no, uplink",
+        "RJ45, PoE: false",
+        "RJ45, PoE: N/A",
+        "RJ45, PoE: 0W",
+        "RJ45, PoE not supported",
+        "RJ45, 802.3bt Type 4 off",
+        "RJ45, PoE (30W) disabled",
+    ] {
+        let got = warning(kind, 5.);
+        if got != Some(Why::None) {
+            bad.push(format!("{kind:?}: got {got:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+#[ignore = "UPOE, spaced 802.3 standards, and PoE+ with 'no 10G' are misread by gives_power"]
+fn upoe_spaced_standards_and_no_speed_give_power() {
+    let mut bad = Vec::new();
+    for (kind, watts) in [
+        ("RJ45 UPOE", 45.),
+        ("RJ45 UPOE+", 60.),
+        ("RJ45 Cisco UPOE", 45.),
+        ("RJ45 PoE+, no 10G", 5.),
+        ("RJ45 802.3 at", 20.),
+        ("RJ45 802.3 bt Type 4", 60.),
+    ] {
+        let got = warning(kind, watts);
+        if got.is_some() {
+            bad.push(format!("{kind:?} @ {watts}W: got {got:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+#[ignore = "802.3af/at gets 12.95 W and 90W or Class 8 802.3bt gets 51 W"]
+fn multi_standard_and_90w_offer_lines_give_full_watts() {
+    let mut bad = Vec::new();
+    for (kind, watts) in [
+        ("RJ45 802.3af/at", 20.),
+        ("2.5GbE RJ45 802.3bt 90W PoE++", 60.),
+        ("RJ45 802.3bt Class 8 (90W)", 60.),
+    ] {
+        let got = warning(kind, watts);
+        if got.is_some() {
+            bad.push(format!("{kind:?} @ {watts}W: got {got:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
