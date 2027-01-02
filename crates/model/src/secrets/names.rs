@@ -140,6 +140,11 @@ const OPEN_CODES: &[&str] = &[
 /// Inventory labels, including compounds such as "Foutcode".
 const LABELS: &[&str] = &[
     "asset",
+    "project",
+    "projekt",
+    "projet",
+    "proyecto",
+    "progetto",
     "inventory",
     "inventar",
     "inventaris",
@@ -680,6 +685,19 @@ fn goes_over(word: &str) -> bool {
     PASSES.iter().any(|p| word == *p || (p.len() > 2 || *p == "by") && *p != "all" && word.ends_with(p))
 }
 
+/// A code to get in again, as it is given out: figures in groups of the same length.
+pub fn is_recovery_code(label: &str, value: &str) -> bool {
+    let groups: Vec<&str> = value.trim_matches(['"', '\'', '`', '.', ',', ';']).split('-').collect();
+    ["recovery", "backup code", "wiederherstell", "récupération", "recuperación"]
+        .iter()
+        .any(|w| label.to_lowercase().contains(w))
+        && groups.len() > 1
+        && groups.iter().all(|g| {
+            (3..=6).contains(&g.len()) && g.len() == groups[0].len() && g.bytes().all(|b| b.is_ascii_digit())
+        })
+        && !groups.iter().all(|g| is_year(g))
+}
+
 /// A word with one figure at its end, as "Floor2" and "hunter2". Only right after a word for a
 /// password does it count.
 pub fn is_numbered(word: &str) -> bool {
@@ -792,6 +810,10 @@ const ACCESS_WORDS: &[&str] = &[
     "दरवाजे",
     "दरवाज़े",
     "दरवाजा",
+    "दरवाज\u{93c}ा",
+    "दरवाज\u{95b}ा",
+    "master",
+    "recovery",
     "प्रवेश",
     "गेट",
     "डोर",
@@ -841,6 +863,8 @@ const KEY_QUALIFIERS: &[&str] = &[
     "borg",
     "bitlocker",
     "recovery",
+    "unlock",
+    "master",
     "license",
     "licence",
     "webhook",
@@ -1031,6 +1055,9 @@ pub fn cue_of(
         && !word_c.eq_ignore_ascii_case("clave")
         && !word_c.eq_ignore_ascii_case("llave")
         && !word_c.eq_ignore_ascii_case("root")
+        && !["compartido", "condiviso", "partage", "secreto", "segreto", "geheimnis"]
+            .iter()
+            .any(|w| word_c.eq_ignore_ascii_case(w))
         && !maybe_typo
     {
         return None;
@@ -1062,6 +1089,12 @@ pub fn cue_of(
     // Non-Latin cues (not glued behind unrelated Latin words like `Attic密码`).
     if ["密码", "密碼", "口令", "पासवर्ड"].iter().any(|w| has_cjk_prefix_ok(w)) {
         return Some(Cue::Password);
+    }
+    if has_colon && lower == "टोकन" {
+        return Some(Cue::Password);
+    }
+    if lower == "कोड" && !has_postal && ACCESS_WORDS.contains(&prev_l.as_str()) {
+        return Some(Cue::PinCode);
     }
     if strict && has_cjk_prefix_ok("पासवड") {
         return Some(Cue::Typo);
@@ -1203,6 +1236,14 @@ pub fn cue_of(
         return Some(Cue::Password);
     }
     if matches!(last_part, "token" | "secret") && !matches!(prev_l.as_str(), "hardware" | "rsa" | "security")
+    {
+        return Some(Cue::Password);
+    }
+    // "Secreto compartido: …"
+    if has_colon
+        && (matches!(last_part, "secreto" | "segreto" | "geheimnis")
+            || matches!(last_part, "compartido" | "condiviso" | "partagé" | "partage")
+                && matches!(prev_l.as_str(), "secreto" | "segreto" | "secret"))
     {
         return Some(Cue::Password);
     }
