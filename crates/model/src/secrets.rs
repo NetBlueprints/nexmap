@@ -19,9 +19,9 @@ use names::{Name, begins_shape, is_harmless_value, is_odd, name_of, says_where};
 /// How closely it is looked at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Care {
-    /// For what comes in bulk and is looked over before it is added. A doubt counts against it.
+    /// For imports and exports. A doubt counts against it.
     Strict,
-    /// For what somebody typed, and for what leaves the house. Only what plainly is one.
+    /// For what somebody typed. Only what plainly is one.
     Plain,
 }
 
@@ -53,7 +53,7 @@ fn search(text: &str, care: Care) -> Vec<Secret> {
 
 /// Whether a column or a field with this name holds secrets.
 pub fn is_secret_name(name: &str) -> bool {
-    matches!(name_of(name), Some(Name::Strong | Name::Setting)) || is_sign_in(name)
+    names::secret_setting(name, false) || name_of(name).is_some_and(|n| n != Name::Weak) || is_sign_in(name)
 }
 
 /// The text without these, and without lines that then say nothing.
@@ -170,7 +170,9 @@ pub fn left_out(count: usize) -> String {
 fn is_sign_in(name: &str) -> bool {
     let name = name.trim().to_lowercase();
     matches!(name.as_str(), "login" | "logins" | "sign-in" | "signin" | "anmeldung" | "zugangsdaten")
-        || name.split(['/', '+', '&']).any(|p| matches!(name_of(p), Some(Name::Strong | Name::Weak)))
+        || name
+            .split(['/', '+', '&'])
+            .any(|p| matches!(name_of(p), Some(Name::Strong | Name::Password | Name::Weak)))
 }
 
 fn is_mark(c: char) -> bool {
@@ -417,13 +419,14 @@ impl<'a> Reader<'a> {
         let named = bare.strip_prefix("key:").map(|n| (n, true));
         if let Some((name, any)) = named.or_else(|| bare.strip_prefix("name:").map(|n| (n, false)))
             && self.is_strict()
-            && name_of(name).is_some_and(|n| n == Name::Setting || any && n == Name::Strong)
+            && (names::secret_setting(name.trim(), false)
+                || name_of(name).is_some_and(|n| n == Name::Setting || any && n != Name::Weak))
         {
             let name = name.trim();
             self.pending = Pending::Pair(clip(name));
             return true;
         }
-        let (name, rest) = match bare.split_once([':', '=']) {
+        let (name, rest) = match bare.split_once([':', '=', '：']) {
             Some((name, rest)) => (name.trim_end(), rest.trim()),
             None => (bare, ""),
         };
@@ -438,7 +441,8 @@ impl<'a> Reader<'a> {
         let name = name.trim_matches(['"', '\'', '*', '`', ' ']);
         let many = name.to_lowercase();
         let many = matches!(many.as_str(), "passwords" | "passwörter" | "credentials" | "secrets" | "logins");
-        let good = matches!(name_of(name), Some(Name::Strong | Name::Setting));
+        let good = name_of(name).is_some_and(|n| n != Name::Weak)
+            || self.is_strict() && names::secret_setting(name, false);
         if !(good || many && self.is_strict()) {
             return false;
         }
@@ -642,12 +646,13 @@ impl<'a> Reader<'a> {
             let name = name.trim_matches(['"', '\'', ',']);
             // `--from-literal=password=x` has a name within.
             if let Some((own, value)) = value.and_then(|v| v.split_once('='))
-                && matches!(name_of(own), Some(Name::Strong | Name::Setting | Name::Weak))
+                && name_of(own).is_some()
             {
                 let begins = format!("--{}={}=…", clip(name), clip(own));
                 return (!self.is_nothing(value)).then(|| Hit::word(word.at, word.end(), begins));
             }
-            let known = matches!(name_of(name), Some(Name::Strong | Name::Setting | Name::Weak))
+            let known = name_of(name).is_some()
+                || self.is_strict() && names::secret_setting(name, value.is_some())
                 || matches!(name, "requirepass" | "masterauth" | "password-command");
             if !known {
                 return None;
@@ -737,8 +742,7 @@ impl<'a> Reader<'a> {
             Verb if from > i => joined != (sign == ':'),
             Field | Verb => joined || sign == ':',
         };
-        let is_secret =
-            |w: &Word| matches!(name_of(w.core()), Some(Name::Strong | Name::Setting | Name::Weak));
+        let is_secret = |w: &Word| name_of(w.core()).is_some();
         if !names::is_told(value, sure) || sure && all[at + 1..].iter().take(FAR).any(is_secret) {
             return None;
         }
@@ -756,7 +760,7 @@ impl<'a> Reader<'a> {
         let word = all[i];
         let mut at = i + 1;
         let mut next = all.get(at)?;
-        let secret = |name: &str| matches!(name_of(name), Some(Name::Strong | Name::Setting));
+        let secret = |name: &str| name_of(name).is_some_and(|n| n != Name::Weak);
         let (name, value) = if let Some((_, name)) = word.text.split_once("define(") {
             // With a space after the bracket the name is the next word.
             let name = if names::has_words(name) { name } else { next.text };
@@ -789,7 +793,7 @@ impl<'a> Reader<'a> {
     fn told(&self, all: &[Word<'a>], i: usize, end: usize) -> Option<Hit> {
         let is = |w: &Word, what: &[&str]| what.iter().any(|t| w.text.eq_ignore_ascii_case(t));
         if !is(all.get(i + 1)?, &["for", "of", "für", "to", "voor", "de", "del", "di", "do", "da"])
-            || !matches!(name_of(all[i].core()), Some(Name::Strong | Name::Setting | Name::Weak))
+            || name_of(all[i].core()).is_none()
         {
             return None;
         }
@@ -858,17 +862,23 @@ impl<'a> Reader<'a> {
         if at > 0 && text.len() > after && sign == ':' && text[after..].starts_with("//") {
             return None;
         }
-        // "Rotate the Wi-Fi password: in March"
-        if sign != '=' && all[since.max(i.saturating_sub(NEAR))..i].iter().any(|w| names::is_about(w.core()))
+        let head = text[..at].trim_matches(['"', '\'', '`', '*', '{', '(', '[', '-', '<']);
+        let mut from = i;
+        let label = if head.is_empty() && i > since { all[i - 1].core() } else { head };
+        let setting = self.is_strict() && names::secret_setting(label, sign == '=');
+        // A setting still has a value in "Change TEST_PASS: …".
+        if !setting
+            && sign != '='
+            && all[since.max(i.saturating_sub(NEAR))..i].iter().any(|w| names::is_about(w.core()))
         {
             return None;
         }
-        let head = text[..at].trim_matches(['"', '\'', '`', '*', '{', '(', '[', '-', '<']);
-        let mut from = i;
-        let mut name = None;
-        if !head.is_empty() {
-            name = name_of(head).filter(|n| *n != Name::Weak || sign == '=');
-        }
+        let mut name = if setting {
+            from -= usize::from(head.is_empty());
+            Some(Name::Setting)
+        } else {
+            name_of(head).filter(|n| *n != Name::Weak || sign == '=')
+        };
         // Up to nine words before it may belong to the name.
         let phrase_from = since.max(i.saturating_sub(9));
         if name.is_none() && phrase_from <= i {
@@ -1006,15 +1016,38 @@ impl<'a> Reader<'a> {
         more: bool,
     ) -> bool {
         let bare = first.trim_matches(['"', '\'', '`', ',', ';', '(', ')', '*', '.', '}', ']']);
+        // In a setting even "secret" or "x" can be the literal value.
+        if self.is_strict() && name == Name::Setting {
+            return !names::is_reference_value(first);
+        }
         if is_harmless_value(first) || is_harmless_value(bare) || says_where(bare) && more {
             return false;
+        }
+        let comma = first.ends_with([',', ';']);
+        if self.is_strict() {
+            if setting {
+                return true;
+            }
+            // A single word may be a name, or the password itself. Keep sentences and
+            // references to a password manager, but take the word when the label is clear.
+            if name == Name::Password
+                && (!more || comma)
+                && !names::is_keeper(bare)
+                && !(comma && bare.eq_ignore_ascii_case("safe"))
+                // "In the safe" can be a phrase without spaces.
+                && !bare.ends_with("の中")
+                && !(bare.starts_with('在') && bare.ends_with(['里', '裡']))
+                && bare.chars().any(char::is_alphabetic)
+                && !bare.contains([':', '='])
+            {
+                return true;
+            }
         }
         // A word in a script without capitals and spaces says something, as 金庫の中 does.
         if !bare.chars().any(|c| c.is_ascii_alphanumeric()) && bare.chars().any(names::is_other_script) {
             return false;
         }
         // "password: tulip, VLAN 20": what follows is no more about it.
-        let comma = first.ends_with([',', ';']);
         let is_ended = bare.chars().count() > 3
             && is_fact(rest)
             && (comma || !rest.first().is_some_and(|w| w.text.contains([':', '='])));
@@ -1035,10 +1068,8 @@ impl<'a> Reader<'a> {
         }
         match name {
             Name::Setting => true,
-            _ if setting => true,
-            Name::Strong if names::is_keeper(bare) => false,
-            Name::Strong => {
-                // "Password: Robin" says who has it, and "password: sunflower" is one.
+            Name::Strong | Name::Password if names::is_keeper(bare) => false,
+            Name::Strong | Name::Password => {
                 is_odd(bare)
                     || quoted
                     // "Password: safe, envelope 3" says where it is.
@@ -1057,7 +1088,8 @@ impl<'a> Reader<'a> {
                 // In "compass: north" it is the end of another word.
                 let at = first_name.as_ptr() as usize - self.text.as_ptr() as usize;
                 let is_word = || !self.text[..at].ends_with(char::is_alphanumeric);
-                is_odd(bare) || first_name == "pass" && !more && names::is_lone(bare) && is_word()
+                is_odd(bare)
+                    || first_name.eq_ignore_ascii_case("pass") && !more && names::is_lone(bare) && is_word()
             }
         }
     }
@@ -1081,7 +1113,7 @@ impl<'a> Reader<'a> {
                     lower.as_str(),
                     "md5" | "sha" | "sha1" | "aes" | "priv" | "auth" | "phash" | "2c"
                 )
-            || lower.contains(['-', '_']) && matches!(name_of(&lower), Some(Name::Strong | Name::Setting));
+            || lower.contains(['-', '_']) && name_of(&lower).is_some_and(|n| n != Name::Weak);
         if !first || all[i].text.ends_with([',', ';', '.', ':', '=']) {
             return None;
         }
@@ -1180,8 +1212,7 @@ impl<'a> Reader<'a> {
         let mut at = query + 1;
         for part in tail[query + 1..].split('&') {
             if let Some((name, value)) = part.split_once('=')
-                && (matches!(name_of(name), Some(Name::Strong | Name::Setting | Name::Weak))
-                    || matches!(name, "auth" | "sig" | "signature"))
+                && (name_of(name).is_some() || matches!(name, "auth" | "sig" | "signature"))
                 && is_odd(value)
             {
                 return Some((
@@ -1208,7 +1239,7 @@ fn keeps(line: &str) -> Option<String> {
                 && !c.contains([':', '='])
                 // "API key for weather, free tier" is a sentence.
                 && !(mark == ',' && c.contains(" for "))
-                && matches!(name_of(c), Some(Name::Strong | Name::Setting))
+                && name_of(c).is_some_and(|n| n != Name::Weak)
         }) else {
             continue;
         };
@@ -1267,6 +1298,9 @@ fn is_fact(rest: &[Word]) -> bool {
         || own.starts_with("https://")
         || matches!(own, "->" | "→" | "<->" | "to" | "vlan" | "VLAN" | "port" | "ports")
     {
+        return true;
+    }
+    if own.eq_ignore_ascii_case("rack") && rest.get(1).is_some_and(|w| w.core().parse::<u32>().is_ok()) {
         return true;
     }
     // "4x 1G", "24 ports", "443/tcp", "10G"
@@ -1448,8 +1482,7 @@ fn in_page(text: &str, care: Care) -> Vec<Secret> {
                     if tag.starts_with('/') {
                         plain.push('\t');
                     }
-                } else if !tag.starts_with('/') && matches!(name_of(name), Some(Name::Strong | Name::Setting))
-                {
+                } else if !tag.starts_with('/') && name_of(name).is_some_and(|n| n != Name::Weak) {
                     plain.push_str(name);
                     plain.push('=');
                 }

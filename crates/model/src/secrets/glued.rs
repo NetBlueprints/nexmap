@@ -294,9 +294,14 @@ fn begins(before: &str, last: char, own: &str, rest: &str) -> Option<Kind> {
             .rfind(|c: char| !c.is_alphabetic())
             .map_or(0, |at| at + before[at..].chars().next().map_or(1, char::len_utf8));
         let whole = format!("{}{}", &before[from..], &own[..len]).to_lowercase();
-        // "8pin" is a plug.
+        // "8pin" is a plug, but a number after "8pin:" might open a door.
+        let pin_value = || {
+            rest[len..]
+                .strip_prefix([':', '=', '：'])
+                .is_some_and(|after| after.trim_start().starts_with(char::is_numeric))
+        };
         all.iter().any(|w| whole == *w || whole.ends_with("spin") && word == "pin")
-            || word == "pin" && last.is_ascii_digit() && !first.is_uppercase()
+            || word == "pin" && last.is_ascii_digit() && !first.is_uppercase() && !pin_value()
     };
     let has = |(word, way): &Known| {
         let Some(len) = starts(rest, word) else { return false };

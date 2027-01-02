@@ -222,6 +222,10 @@ struct Row {
     better: String,
     /// The names in it, as they are looked for.
     named: HashSet<String>,
+    /// The names it runs on, in the same way.
+    places: HashSet<String>,
+    /// A cell of it was not understood, so the table says something else than the design.
+    is_odd: bool,
     owner: String,
     /// What says when it is started again.
     order: String,
@@ -400,15 +404,17 @@ impl Reader<'_, '_> {
                 own.suggested = guess.filter(|_| !is_vms).map(|_| "kind".to_owned()).into_iter().collect();
             }
             self.address(&mut own, &text(Field::Address));
-            let (all, odd) = ports(&text(Field::ServicePorts));
+            let (all, odd_ports) = ports(&text(Field::ServicePorts));
             own.ports = all;
-            if !odd.is_empty() {
-                let is = if odd.len() == 1 { "is not a port" } else { "are not ports" };
-                let odd = tidy(&odd.join(" "), 80);
+            if !odd_ports.is_empty() {
+                let is = if odd_ports.len() == 1 { "is not a port" } else { "are not ports" };
+                let odd = tidy(&odd_ports.join(" "), 80);
                 self.plan.left_out.add(format!("Row {n}: \"{odd}\" {is}, and left out."));
             }
             self.say_cut(n, row);
-            own.status = self.status(&text(Field::Status), n);
+            let status = text(Field::Status);
+            own.status = self.status(&status, n);
+            let is_odd = !odd_ports.is_empty() || own.status.is_none() && !status.is_empty();
             own.notes = long(&text(Field::Notes));
             own.priority = short(&text(Field::Priority)).filter(|t| !words::is_nothing(t) && !is_open(t));
             let filled = row.iter().filter(|c| !c.trim().is_empty()).count();
@@ -420,6 +426,8 @@ impl Reader<'_, '_> {
                 needs: text(Field::Needs),
                 better: text(Field::Better),
                 named: HashSet::new(),
+                places: HashSet::new(),
+                is_odd,
                 owner: text(Field::Owner),
                 order: text(Field::StartOrder),
                 is_bare: filled < 2,
@@ -486,9 +494,9 @@ impl Reader<'_, '_> {
                 let known = Lifecycle::ALL.iter().find(|s| same_text(s.as_str(), text));
                 if known.is_none() {
                     let text = tidy(text, 60);
-                    self.plan.notes.add(format!(
-                        "Row {n}: \"{text}\" is not a status NexMap knows, so it counts as in use."
-                    ));
+                    self.plan
+                        .notes
+                        .add(format!("Row {n}: \"{text}\" is not a status NexMap knows, so it is left out."));
                 }
                 known?.clone()
             }
@@ -654,6 +662,7 @@ impl Reader<'_, '_> {
             found.insert(own, meant);
         }
         for (i, spots) in all.into_iter().enumerate() {
+            self.rows[i].places = spots.iter().map(|s| key(&s.name)).collect();
             let known = |spot: &Spot| place_of(&spot.name, &spot.way, &index, &found);
             // Where it moves to is not where it runs, so that waits for the first.
             let is_open = spots.first().is_some_and(|s| known(s).is_none());
@@ -1316,13 +1325,14 @@ impl Reader<'_, '_> {
             };
             if answer.is_none() {
                 self.plan.left_out.add(format!(
-                    "\"{}\" in {} ({}) does not say when it is started, as the others there do. Until you say it, no order is set.",
+                    "\"{}\" in {} ({}) does not say when it is started, as the others there do. Until you say it, no order comes from it.",
                     tidy(&text, 60),
                     field.label(),
                     in_rows(&rows)
                 ));
             }
             for row in self.rows.iter_mut().filter(|r| rows.contains(&r.n)) {
+                row.is_odd |= order.is_none();
                 row.own.start_order.clone_from(&order);
             }
             if self.questions.len() >= limits::MAX_QUESTIONS {
@@ -1502,11 +1512,15 @@ impl Reader<'_, '_> {
         let mut out: Vec<(&str, &str, Option<String>, String, ServiceValue)> = Vec::new();
         let on = |all: &[Target]| all.iter().map(|t| name_of(t, names)).collect::<Vec<_>>().join(", then ");
         let was = |text: String| Some(text).filter(|t| !t.is_empty());
+        // A name that is still open is what the design says, unless the table has that name too and it has
+        // an answer now.
+        let open = there.open_place().filter(|name| !row.places.contains(&key(name)));
+        let open = open.map(|name| format!("“{name}”, not known yet"));
         if let Some(name) = own.open_place().filter(|_| there.runs_on.is_empty())
             && there.open_place() != Some(name)
         {
             let words = format!("“{name}”, not known yet");
-            out.push(("place", "runs on", None, words, ServiceValue::RunsOnNamed(name.to_owned())));
+            out.push(("place", "runs on", open.clone(), words, ServiceValue::RunsOnNamed(name.to_owned())));
         }
         if !own.runs_on.is_empty() && !same_all(&own.runs_on, &there.runs_on) {
             // One place says nothing against others that it can move to.
@@ -1516,7 +1530,7 @@ impl Reader<'_, '_> {
                 out.push((
                     "place",
                     "runs on",
-                    was(on(&there.runs_on)),
+                    was(on(&there.runs_on)).or(open),
                     on(&own.runs_on),
                     ServiceValue::RunsOn(own.runs_on.clone()),
                 ));
@@ -1680,15 +1694,41 @@ impl Reader<'_, '_> {
             let before = before.map_or("not set", Lifecycle::as_str).to_owned();
             out.push(("status", "status", Some(before), now.as_str().to_owned(), ServiceValue::Status(now)));
         }
-        let numbers = |all: &[ServicePort]| all.iter().map(port_in_words).collect::<Vec<_>>();
-        let (now, before) = (numbers(&own.ports), numbers(&there.ports));
-        if now.iter().any(|p| !before.contains(p)) {
+        let is_same = |a: &ServicePort, b: &ServicePort| port_in_words(a) == port_in_words(b);
+        // What a port is for stays where the table says nothing of it.
+        let now: Vec<ServicePort> = own
+            .ports
+            .iter()
+            .map(|own| match there.ports.iter().find(|p| is_same(p, own)) {
+                Some(p) => ServicePort { name: own.name.clone().or_else(|| p.name.clone()), ..p.clone() },
+                None => own.clone(),
+            })
+            .collect();
+        let in_words = |all: &[ServicePort]| {
+            let one = |p: &ServicePort| match &p.name {
+                Some(name) => format!("{} {name}", port_in_words(p)),
+                None => port_in_words(p),
+            };
+            all.iter().map(one).collect::<Vec<_>>().join(", ")
+        };
+        let is_new = |p: &ServicePort| !there.ports.iter().any(|t| is_same(t, p) && t.name == p.name);
+        let mut extra: Vec<ServicePort> = there.ports.to_vec();
+        extra.retain(|p| !now.iter().any(|n| is_same(n, p)));
+        if now.iter().any(is_new) {
             out.push((
                 "ports",
                 "ports",
-                was(before.join(", ")),
-                now.join(", "),
-                ServiceValue::Ports(own.ports.clone()),
+                was(in_words(&there.ports)),
+                in_words(&now),
+                ServiceValue::Ports(now),
+            ));
+        } else if !now.is_empty() && !extra.is_empty() {
+            waits = true;
+            self.plan.notes.add(format!(
+                "{} has more ports in your design than in row {}: {}. They stay.",
+                there.name,
+                row.n,
+                tidy(&in_words(&extra), 80)
             ));
         }
         if let Some(now) = differs(&own.notes, &there.notes) {
@@ -1700,7 +1740,7 @@ impl Reader<'_, '_> {
                 ServiceValue::Notes(now),
             ));
         }
-        if out.is_empty() && !waits {
+        if out.is_empty() && !waits && !row.is_odd {
             self.plan.known += 1;
         }
         for (what, words, from, to, value) in out {

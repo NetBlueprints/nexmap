@@ -606,6 +606,7 @@ impl Preview {
             })
             .collect();
         let mut made = vec![false; chosen.len()];
+        let there = document.clone();
         // How many ports each device had. What a paste adds goes in beside those it comes after.
         let mut had: HashMap<&Id, usize> = HashMap::new();
         let is_pasted = matches!(self.source, Source::Output(_));
@@ -643,7 +644,7 @@ impl Preview {
         for (device, settled) in had {
             document.devices.update(device.as_str(), |own| order_ports(own, settled));
         }
-        self.drop_left_out(document, &chosen);
+        self.drop_left_out(document, &there, &chosen);
         if let Some(before) = before {
             applied.lengths = measure_anew(&before, document, &sorted);
         }
@@ -653,7 +654,8 @@ impl Preview {
     }
 
     /// What comes in may run on, need or belong to something that somebody left out.
-    fn drop_left_out(&self, document: &mut Document, chosen: &[&Change]) {
+    /// Where that leaves nothing, what was there before stays.
+    fn drop_left_out(&self, document: &mut Document, there: &Document, chosen: &[&Change]) {
         let added = |edit: &Edit| match edit {
             Edit::AddDevice(own) => Some(own.id.clone()),
             Edit::AddService(own) => Some(own.id.clone()),
@@ -673,7 +675,9 @@ impl Preview {
         });
         let is_here = |t: &Target| t.id.as_ref().is_none_or(|id| !gone.contains(id));
         for id in touched {
+            let there = there.services.get(id.as_str());
             document.services.update(id.as_str(), |own| {
+                let had = (!own.runs_on.is_empty(), !own.keepers.is_empty(), !own.needs.is_empty());
                 own.runs_on.retain(is_here);
                 own.keepers.retain(|id| !gone.contains(id));
                 own.needs.retain_mut(|need| {
@@ -681,6 +685,17 @@ impl Preview {
                     need.any_of.retain(is_here);
                     !was_filled || !need.any_of.is_empty()
                 });
+                let Some(there) = there else { return };
+                if had.0 && own.runs_on.is_empty() {
+                    own.runs_on.clone_from(&there.runs_on);
+                    own.runs_on_named.clone_from(&there.runs_on_named);
+                }
+                if had.1 && own.keepers.is_empty() {
+                    own.keepers.clone_from(&there.keepers);
+                }
+                if had.2 && own.needs.is_empty() {
+                    own.needs.clone_from(&there.needs);
+                }
             });
         }
     }

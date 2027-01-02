@@ -58,6 +58,7 @@ fn print_missed() {
     let all = notes();
     let known: Vec<String> = lines(include_str!("secrets/lines.txt"));
     let mut by: std::collections::BTreeMap<String, usize> = Default::default();
+    let singles = known.iter().filter(|l| holds(l)).count();
     let (mut alone, mut n) = (0, 0);
     for line in known.iter().filter(|l| holds(l)) {
         if holds(&left(line)) {
@@ -85,6 +86,7 @@ fn print_missed() {
             }
         }
     }
+    println!("Single missed {} of {singles}", singles - alone);
     println!("{alone} lines, {n} joined, missed {}", by.values().sum::<usize>());
     for (l, c) in by {
         println!("  {c:3} {l}");
@@ -193,7 +195,6 @@ fn both_of_two_that_ran_together_are_found() {
 }
 
 #[test]
-#[ignore = "Some of the extra false alarms allowed by the new limit are passes that have nothing to hide"]
 fn the_end_of_a_word_can_still_mean_a_filter_or_a_bus_pass() {
     for text in [
         "Atticlow-pass: fitted",

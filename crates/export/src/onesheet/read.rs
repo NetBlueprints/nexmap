@@ -56,6 +56,8 @@ pub struct Port {
     pub nets: Vec<usize>,
     /// It takes a module.
     pub cage: bool,
+    /// The panel or wall socket its cable ends at, where nobody has written down what is behind that.
+    pub open: Option<String>,
 }
 
 /// A connection of the network between two pieces of gear.
@@ -572,6 +574,7 @@ impl Facts {
                         connector,
                         Connector::Cage(_) | Connector::WideCage(_) | Connector::Fibre(_)
                     ),
+                    open: None,
                 });
             }
             for (i, port) in ports.iter().enumerate() {
@@ -583,7 +586,7 @@ impl Facts {
                 let name = names::short(name, 24);
                 let next = ports.len();
                 if *name_at.entry((at, name.to_lowercase())).or_insert(next) == next {
-                    ports.push(Port { name, nets: Vec::new(), cage: false });
+                    ports.push(Port { name, nets: Vec::new(), cage: false, open: None });
                 }
             }
             let mut own = tagged(view.devices.get(&device.id));
@@ -659,6 +662,9 @@ impl Facts {
         }
 
         let wires = wires(document, &gear, &by_id, &port_at, &name_at, &|id| tagged(view.links.get(id)));
+        for ((at, port), end) in cabled_to(document, &by_id, &port_at) {
+            gear[at].ports[port].open = Some(end);
+        }
         for (i, wire) in wires.iter().enumerate() {
             for (at, _) in wire.ends {
                 gear[at].wires.push(i);
@@ -1218,6 +1224,29 @@ fn ends_in_words(link: &nexmap_model::Link) -> [(&Id, Option<&Id>, Option<&str>)
 
 fn said(text: &Option<String>) -> Option<&str> {
     text.as_deref().map(str::trim).filter(|t| !t.is_empty())
+}
+
+/// The ports with a cable that leads to no other device, and the name of what it ends at.
+fn cabled_to(
+    document: &Document,
+    by_id: &HashMap<Id, usize>,
+    port_at: &HashMap<(usize, &str), usize>,
+) -> Vec<((usize, usize), String)> {
+    let wiring = Wiring::new(document);
+    let mut out = Vec::new();
+    for end in document.rack_cables.iter().flat_map(|c| [&c.a_end, &c.b_end]) {
+        let Some(at) = by_id.get(&end.device_id) else { continue };
+        let Some(port) = port_at.get(&(*at, end.iface_id.as_str())) else { continue };
+        if wiring.leads_on(end).is_some() {
+            continue;
+        }
+        let trace = wiring.trace(end);
+        let last = trace.hops.last().and_then(|h| document.devices.get(h.port.device_id.as_str()));
+        if let Some(last) = last.filter(|d| d.id != end.device_id) {
+            out.push(((*at, *port), names::short(nexmap_engine::topology::display_name(last), 24)));
+        }
+    }
+    out
 }
 
 fn wires(

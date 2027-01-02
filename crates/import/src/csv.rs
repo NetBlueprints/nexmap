@@ -1059,7 +1059,7 @@ impl Table {
                 };
                 if status.is_none() {
                     plan.notes.add(format!(
-                        "Row {n}: \"{}\" is not a status NexMap knows, so {name} counts as in use.",
+                        "Row {n}: \"{}\" is not a status NexMap knows, so it is left out of {name}.",
                         tidy(text, 60)
                     ));
                 }
