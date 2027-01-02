@@ -109,26 +109,30 @@ fn is_set_up(device: &Device) -> bool {
 /// Whether a port gives power over the cable, as far as the words with it say so.
 pub(crate) fn gives_power(device: &Device, port: &Interface) -> Option<bool> {
     let says = |text: &str| {
-        let text = text.to_lowercase();
-        let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-        let at = words.iter().position(|w| *w == "poe");
-        let at = at.or_else(|| words.windows(3).position(|w| w == ["power", "over", "ethernet"]));
-        // "802.3af" says it too.
-        let is_standard = |w: &[&str]| w[0] == "802" && ["3af", "3at", "3bt"].contains(&w[1]);
-        let at = at.or_else(|| words.windows(2).position(is_standard))?;
-        let before = at.checked_sub(1).is_some_and(|at| ["no", "non", "without"].contains(&words[at]));
-        const NAMES: [&str; 8] = ["poe", "power", "over", "ethernet", "802", "3af", "3at", "3bt"];
-        let mut after = words[at..].iter().skip_while(|w| NAMES.contains(w));
-        let is_off = match (after.next(), after.next()) {
-            // "PoE+ / no LLDP" and "PoE+, no 802.1X" deny something else, "PoE: no, 1 Gbps" does not.
-            (Some(&"no"), next) => next.is_none_or(|w| {
-                ["poe", "power", "longer"].contains(w)
-                    || *w != "802" && w.starts_with(|c: char| c.is_ascii_digit())
-            }),
-            (Some(w), _) => ["off", "none", "disabled"].contains(w),
-            _ => false,
+        let lower = text.to_lowercase();
+        let tokens = word_spans(&lower);
+        let words: Vec<&str> = tokens.iter().map(|(_, _, w)| *w).collect();
+        let poe_len = |i: usize| -> usize {
+            match words.get(i..) {
+                Some(["poe" | "upoe", ..]) => 1,
+                Some(["power", "over", "ethernet", ..]) => 3,
+                Some(["802", "3af" | "3at" | "3bt", ..]) => 2,
+                Some(["802", "3", "af" | "at" | "bt", ..]) => 3,
+                _ => 0,
+            }
         };
-        Some(!before && !is_off)
+        let mut any = false;
+        let mut denied = false;
+        for i in 0..words.len() {
+            let len = poe_len(i);
+            if len == 0 {
+                continue;
+            }
+            any = true;
+            denied |= i > 0 && ["no", "non", "without"].contains(&words[i - 1])
+                || clause_denies(&lower, &tokens[i + len..], tokens[i + len - 1].1);
+        }
+        any.then_some(!denied)
     };
     let kind = port.kind.as_deref().unwrap_or_default().trim();
     if let Some(said) = says(kind) {
@@ -146,6 +150,96 @@ pub(crate) fn gives_power(device: &Device, port: &Interface) -> Option<bool> {
         return Some(false);
     }
     device.model.as_deref().and_then(says)
+}
+
+/// Byte spans `(start, end, word)` of alphanumeric runs in `text`.
+fn word_spans(text: &str) -> Vec<(usize, usize, &str)> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (i, c) in text.char_indices() {
+        match (start, c.is_alphanumeric()) {
+            (None, true) => start = Some(i),
+            (Some(s), false) => {
+                out.push((s, i, &text[s..i]));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        out.push((s, text.len(), &text[s..]));
+    }
+    out
+}
+
+/// Whether the rest of the same PoE clause clearly denies PoE ("off", "0W", "not supported",
+/// "PoE: no, copper"), while leaving denials of other features ("PoE+, no LLDP", "no 10G") alone.
+fn clause_denies(lower: &str, rest: &[(usize, usize, &str)], mut prev_end: usize) -> bool {
+    for (k, &(start, end, word)) in rest.iter().enumerate() {
+        let gap = &lower[prev_end..start];
+        if gap.contains([',', ';', '/']) {
+            break;
+        }
+        prev_end = end;
+        if matches!(
+            word,
+            "off"
+                | "none"
+                | "disabled"
+                | "disable"
+                | "false"
+                | "inactive"
+                | "unavailable"
+                | "unsupported"
+                | "absent"
+                | "less"
+        ) {
+            return true;
+        }
+        if word == "n"
+            && let Some(&(ns, _, "a")) = rest.get(k + 1)
+            && lower[end..ns].trim() == "/"
+        {
+            return true;
+        }
+        if word == "not" {
+            let next = rest.get(k + 1).filter(|(ns, ..)| !lower[end..*ns].contains([',', ';', '/']));
+            if next.is_none_or(|(_, _, w)| {
+                matches!(
+                    *w,
+                    "supported"
+                        | "available"
+                        | "enabled"
+                        | "active"
+                        | "present"
+                        | "capable"
+                        | "included"
+                        | "provided"
+                        | "offered"
+                        | "powered"
+                        | "poe"
+                )
+            }) {
+                return true;
+            }
+        }
+        if word == "0w"
+            || word == "0"
+                && rest.get(k + 1).is_none_or(|(_, _, w)| matches!(*w, "w" | "watt" | "watts" | "0w"))
+        {
+            return true;
+        }
+        if word == "no" {
+            let same_clause_next =
+                rest.get(k + 1).filter(|(ns, ..)| !lower[end..*ns].contains([',', ';', '/', '(', ')']));
+            if same_clause_next
+                .is_none_or(|(_, _, w)| matches!(*w, "poe" | "power" | "longer" | "support" | "output"))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Whether a thing usually lives on the power of its network cable: by what it is, or where only a

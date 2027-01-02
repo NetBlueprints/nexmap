@@ -64,7 +64,6 @@ fn change_only_the_vlans_and_report_the_rest_on_the_same_link() {
 }
 
 #[test]
-#[ignore = "Renumbering the start of a word-ranged VLAN beside prose turns it into a backwards range and loses the rest"]
 fn word_range_with_prose_does_not_become_backwards() {
     let mut bad = Vec::new();
     for (text, wanted) in [
@@ -87,7 +86,6 @@ fn word_range_with_prose_does_not_become_backwards() {
 }
 
 #[test]
-#[ignore = "Speeds after 'and' or numbers before singular units like GbE or rack change as VLANs"]
 fn non_vlan_numbers_beside_and_or_singular_units_stay() {
     let mut bad = Vec::new();
     for (text, wanted) in [
@@ -115,7 +113,6 @@ fn non_vlan_numbers_beside_and_or_singular_units_stay() {
 }
 
 #[test]
-#[ignore = "A defined VLAN inside a range of 16 or more stays behind without being named"]
 fn known_vlan_in_wider_range_is_named() {
     let mut d = Document::new("Site");
     let layer = d.layers.at(0).unwrap().id.clone();
@@ -125,4 +122,40 @@ fn known_vlan_in_wider_range_is_named() {
     assert!(view.groups.iter().any(|g| g.key == "vlan:20" && g.links == 1));
     let found = still_on(&d, 20);
     assert!(found.links > 0 || found.unclear > 0, "20-40 stayed behind without being named: {found:?}");
+}
+
+#[test]
+fn more_ranges_units_and_wide_trunks_in_prose() {
+    for (text, wanted, unclear) in [
+        ("20 to 25 (10.0.20.0/24)", "21-25, 30 (10.0.20.0/24)", true),
+        ("20 through 22, native 20", "21-22, 30, native 30", false),
+        ("18-20, 20 inches, 20 ft", "18-19, 30, 20 inches, 20 ft", true),
+        ("VLAN 10 and 20 V, 20 A", "VLAN 10 and 20 V, 20 A", true),
+        ("VLAN 10 and 20 m, 20 ft", "VLAN 10 and 20 m, 20 ft", true),
+        ("20 cabinets, 20 shelves, 20 blades", "20 cabinets, 20 shelves, 20 blades", true),
+        ("20 router, 20 firewall, 20 uplink", "20 router, 20 firewall, 20 uplink", true),
+        ("tagged 18 to 20 (voice)", "tagged 18-19, 30 (voice)", false),
+        ("VLAN 10 and 20 voice", "VLAN 10 and 30 voice", false),
+        ("19 to 21, 20 Mbps", "19, 21, 30, 20 Mbps", true),
+        ("ports 20 to 25", "ports 20 to 25", true),
+        ("20 to 25 Mbps", "20 to 25 Mbps", true),
+    ] {
+        let mut d = Document::new("Site");
+        let layer = d.layers.at(0).unwrap().id.clone();
+        d.links.insert(Link { vlan: Some(text.into()), ..Link::new("a".into(), "b".into(), layer) });
+        let found = still_on(&d, 20);
+        assert_eq!(found.can_go_along(), text != wanted, "{text}");
+        assert_eq!(found.unclear, usize::from(unclear), "{text}");
+        take_along(&mut d, 20, 30);
+        assert_eq!(d.links.at(0).unwrap().vlan.as_deref(), Some(wanted), "{text}");
+        assert_eq!(still_on(&d, 20).unclear, usize::from(unclear), "{text}");
+    }
+    for (text, expect_unclear) in [("1-4094", 0), ("1 to 4094", 0), ("10-200", 1), ("VLANs 15 to 45", 1)] {
+        let mut d = Document::new("Site");
+        let layer = d.layers.at(0).unwrap().id.clone();
+        d.vlans.insert(Vlan::new(20, "Voice"));
+        d.links.insert(Link { vlan: Some(text.into()), ..Link::new("a".into(), "b".into(), layer) });
+        let found = still_on(&d, 20);
+        assert_eq!(found.unclear, expect_unclear, "{text}: {found:?}");
+    }
 }

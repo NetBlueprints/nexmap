@@ -120,7 +120,6 @@ fn fifty_offer_port_power_lines_that_hold() {
 }
 
 #[test]
-#[ignore = "PoE: no followed by a word, false/N/A/0W/not supported, or off after Type 4/watts is read as giving power"]
 fn disabled_or_non_poe_offer_lines_give_no_power() {
     let mut bad = Vec::new();
     for kind in [
@@ -143,7 +142,6 @@ fn disabled_or_non_poe_offer_lines_give_no_power() {
 }
 
 #[test]
-#[ignore = "UPOE, spaced 802.3 standards, and PoE+ with 'no 10G' are misread by gives_power"]
 fn upoe_spaced_standards_and_no_speed_give_power() {
     let mut bad = Vec::new();
     for (kind, watts) in [
@@ -163,7 +161,6 @@ fn upoe_spaced_standards_and_no_speed_give_power() {
 }
 
 #[test]
-#[ignore = "802.3af/at gets 12.95 W and 90W or Class 8 802.3bt gets 51 W"]
 fn multi_standard_and_90w_offer_lines_give_full_watts() {
     let mut bad = Vec::new();
     for (kind, watts) in [
@@ -177,4 +174,27 @@ fn multi_standard_and_90w_offer_lines_give_full_watts() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn more_real_offer_power_lines() {
+    for (kind, watts, want) in [
+        ("2.5GBASE-T, PoE: off (802.3at)", 5., Some(Why::None)),
+        ("RJ45, 802.3bt Type 4, PoE not available", 5., Some(Why::None)),
+        ("RJ45, PoE+ (no PoE)", 5., Some(Why::None)),
+        ("RJ45, PoE: 0.0W", 5., Some(Why::None)),
+        ("RJ45, PoE: 0 watts", 5., Some(Why::None)),
+        ("RJ45, PoE: no, 2.5G uplink", 5., Some(Why::None)),
+        ("RJ45 PoE-less", 5., Some(Why::None)),
+        ("RJ45, PoE+, no 2.5G", 5., None),
+        ("RJ45, PoE (no LLDP)", 5., None),
+        ("RJ45 802.3at/bt", 45., None),
+        ("RJ45 802.3af/at/bt Type 4", 60., None),
+        ("RJ45 802.3af, PoE at 1 Gbps", 20., Some(Why::TooLittle)),
+        ("RJ45 PoE+ (15.4W)", 20., Some(Why::TooLittle)),
+        ("RJ45 802.3bt Class 7", 60., None),
+        ("RJ45 PoE (30 watts)", 28., None),
+    ] {
+        assert_eq!(warning(kind, watts), want, "{kind} @ {watts}W");
+    }
 }

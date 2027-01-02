@@ -56,8 +56,13 @@ impl StillOn {
 }
 
 pub fn still_on(document: &Document, number: u16) -> StillOn {
+    let known: BTreeSet<u16> = document
+        .vlans
+        .iter()
+        .filter_map(|v| u16::try_from(v.vlan_id).ok().filter(|n| (1..=4094).contains(n)))
+        .collect();
     let texts = |l: &nexmap_model::Link| [l.vlan.clone(), l.native_vlan.clone()].into_iter().flatten();
-    let is_odd = |l: &nexmap_model::Link| texts(l).any(|t| is_unclear(&t, number));
+    let is_odd = |l: &nexmap_model::Link| texts(l).any(|t| is_unclear_in(&t, number, &known));
     let has = |l: &nexmap_model::Link| texts(l).any(|t| trial(&t, number).is_some());
     let devices = || document.devices.iter();
     StillOn {
@@ -162,17 +167,33 @@ fn trial(text: &str, number: u16) -> Option<String> {
 }
 
 /// A number left behind may mean something else, even on a link that can go along.
+#[cfg_attr(not(test), allow(dead_code))]
 fn is_unclear(text: &str, number: u16) -> bool {
+    is_unclear_in(text, number, &BTreeSet::new())
+}
+
+/// Whether a number stays behind in `text`, counting any wide range that contains a known VLAN
+/// unless it is a full trunk such as "1-4094".
+fn is_unclear_in(text: &str, number: u16, known: &BTreeSet<u16>) -> bool {
     let next = trial(text, number);
     let text = with_plain_ranges(next.as_deref().unwrap_or(text));
     let digits = |t: &str| t.split(|c: char| !c.is_ascii_digit()).any(|d| d.parse() == Ok(number));
+    let in_known_range = |part: &str| !is_full_trunk(part) && parse_vlan_list(part, known).contains(&number);
     let is_wide = |part: &str| {
         part.split_once('-').is_some_and(|(a, b)| {
             let ends = a.parse::<u16>().ok().zip(b.parse::<u16>().ok());
             ends.is_some_and(|(a, b)| a < b && !names(part, number))
         })
     };
-    names(&text, number) || text.split(is_between).any(|part| digits(part) && !is_wide(part))
+    names(&text, number)
+        || text.split(is_between).any(|part| in_known_range(part) || digits(part) && !is_wide(part))
+}
+
+fn is_full_trunk(part: &str) -> bool {
+    let part = part.strip_prefix("vlans").or_else(|| part.strip_prefix("vlan")).unwrap_or(part);
+    part.split_once('-').is_some_and(|(a, b)| {
+        a.parse::<u16>().ok().zip(b.parse::<u16>().ok()).is_some_and(|(a, b)| a <= 1 && b >= 4094)
+    })
 }
 
 /// What stands between two parts of a list.
@@ -252,69 +273,58 @@ fn swapped(text: &str, from: u16, to: u16, list: bool) -> Option<String> {
         let mut after_vlan = false;
         let gap = |c: char| c.is_whitespace() || list && c == '/';
         while !rest.is_empty() {
+            let label = is_vlan_label(&before);
+            let joined = after_vlan && is_conjunction(&before);
+            if !list && let Some((range, after_range, chained)) = leading_range(rest) {
+                let word = range.to_ascii_lowercase();
+                let bare = strip_vlan_prefix(range);
+                let has_prefix = bare.len() != range.len();
+                let range_plain = with_plain_ranges(bare);
+                let qualified = label || joined || has_prefix;
+                let safe_after = starts_description(after_range.trim_start());
+                let valid =
+                    !chained && names(&range_plain, from) && safe_after && (qualified || before.is_empty());
+                if valid && let Some(new) = renumbered(bare, from, to) {
+                    out += &range[..range.len() - bare.len()];
+                    out += &new;
+                    after_vlan = true;
+                    before = new;
+                } else {
+                    out += range;
+                    after_vlan = false;
+                    before = word;
+                }
+                rest = after_range;
+                let between = &rest[..rest.find(|c| !gap(c)).unwrap_or(rest.len())];
+                out += between;
+                rest = &rest[between.len()..];
+                continue;
+            }
             let part = &rest[..rest.find(gap).unwrap_or(rest.len())];
             rest = &rest[part.len()..];
             let word = part.to_ascii_lowercase();
-            let digits = word.strip_prefix("vlans").or_else(|| word.strip_prefix("vlan")).unwrap_or(&word);
-            let label = matches!(
-                before.trim_end_matches(':'),
-                "vlan"
-                    | "vlans"
-                    | "vid"
-                    | "vids"
-                    | "pvid"
-                    | "untagged"
-                    | "tagged"
-                    | "native"
-                    | "access"
-                    | "trunk"
-                    | "allowed"
-            );
-            let joined = after_vlan
-                && matches!(
-                    before.as_str(),
-                    "and"
-                        | "or"
-                        | "plus"
-                        | "und"
-                        | "oder"
-                        | "et"
-                        | "ou"
-                        | "y"
-                        | "o"
-                        | "en"
-                        | "of"
-                        | "&"
-                        | "+"
-                );
+            let digits = strip_vlan_prefix(&word);
             let number = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
-            let qualified = label || joined || digits != word;
-            let leading = before.is_empty() && starts_description(rest.trim_start());
-            if number && digits.parse() == Ok(from) && (list || qualified || leading) {
+            let has_prefix = digits != word;
+            let safe_after = starts_description(rest.trim_start());
+            let allow = if list {
+                true
+            } else if label || has_prefix {
+                !starts_unit(rest.trim_start())
+            } else if joined {
+                safe_after
+            } else {
+                before.is_empty() && safe_after
+            };
+            if number && digits.parse() == Ok(from) && allow {
                 out += &part[..part.len() - digits.len()];
                 out += &to.to_string();
             } else {
                 out += part;
             }
             if !part.is_empty() {
-                if number
-                    || !matches!(
-                        word.as_str(),
-                        "and"
-                            | "or"
-                            | "plus"
-                            | "und"
-                            | "oder"
-                            | "et"
-                            | "ou"
-                            | "y"
-                            | "o"
-                            | "en"
-                            | "of"
-                            | "&"
-                            | "+"
-                    )
-                {
+                let qualified = (label || joined || has_prefix) && allow;
+                if number || !is_conjunction(&word) {
                     after_vlan = number && qualified;
                 }
                 // "VLAN ID 20" says the same as "VLAN 20".
@@ -331,68 +341,253 @@ fn swapped(text: &str, from: u16, to: u16, list: bool) -> Option<String> {
     (out != text).then_some(out)
 }
 
-/// "20 voice" and "20 (10.0.20.0/24)" name a VLAN. "20 Mbps" and "20 ports" give a size.
+fn strip_vlan_prefix(text: &str) -> &str {
+    let lower = text.as_bytes();
+    if lower.len() >= 5 && lower[..5].eq_ignore_ascii_case(b"vlans") {
+        &text[5..]
+    } else if lower.len() >= 4 && lower[..4].eq_ignore_ascii_case(b"vlan") {
+        &text[4..]
+    } else {
+        text
+    }
+}
+
+fn is_vlan_label(word: &str) -> bool {
+    matches!(
+        word.trim_end_matches(':'),
+        "vlan"
+            | "vlans"
+            | "vid"
+            | "vids"
+            | "pvid"
+            | "untagged"
+            | "tagged"
+            | "native"
+            | "access"
+            | "trunk"
+            | "allowed"
+    )
+}
+
+fn is_conjunction(word: &str) -> bool {
+    matches!(word, "and" | "or" | "plus" | "und" | "oder" | "et" | "ou" | "y" | "o" | "en" | "of" | "&" | "+")
+}
+
+/// If `rest` begins with a numeric range such as "20-25", "20 - 25" or "20 to 25", returns
+/// `(range, after, is_chained)` so a single endpoint is never rewritten on its own.
+fn leading_range(rest: &str) -> Option<(&str, &str, bool)> {
+    fn next_token(s: &str) -> (&str, &str) {
+        let len = s.find(char::is_whitespace).unwrap_or(s.len());
+        (&s[..len], &s[len..])
+    }
+    let is_num = |s: &str| (1..=4).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    let range_sep = |after: &str| -> Option<usize> {
+        let ws = after.len() - after.trim_start().len();
+        let s = &after[ws..];
+        let dash = ["...", "..", "-", "–", "—", "−", "‐", "‑"].into_iter().find(|d| s.starts_with(d));
+        if let Some(d) = dash {
+            let after_dash = &s[d.len()..];
+            let ws2 = after_dash.len() - after_dash.trim_start().len();
+            if d.starts_with('.') || (ws == 0 && ws2 == 0) || (ws > 0 && ws2 > 0) {
+                return Some(ws + d.len() + ws2);
+            }
+            return None;
+        }
+        if ws == 0 {
+            return None;
+        }
+        let (w, tail) = next_token(s);
+        let ws2 = tail.len() - tail.trim_start().len();
+        let is_word =
+            ["to", "through", "thru", "until", "bis", "t/m"].iter().any(|k| w.eq_ignore_ascii_case(k));
+        (ws2 > 0 && is_word).then_some(ws + w.len() + ws2)
+    };
+    let (first, tail) = next_token(rest);
+    if first.is_empty() {
+        return None;
+    }
+    let bare = strip_vlan_prefix(first);
+    let plain_first = with_plain_ranges(bare);
+    let mut end = if let Some((a, b)) = plain_first.split_once('-')
+        && is_num(a)
+        && is_num(b)
+    {
+        first.len()
+    } else if is_num(bare) {
+        let sep = range_sep(tail)?;
+        let after_sep = &tail[sep..];
+        let (second, _) = next_token(after_sep);
+        if !is_num(second) {
+            return None;
+        }
+        first.len() + sep + second.len()
+    } else {
+        return None;
+    };
+    let mut chained = false;
+    while let Some(sep) = range_sep(&rest[end..]) {
+        let after_sep = &rest[end + sep..];
+        let (more, _) = next_token(after_sep);
+        if !is_num(more) {
+            break;
+        }
+        chained = true;
+        end += sep + more.len();
+    }
+    Some((&rest[..end], &rest[end..], chained))
+}
+
+fn starts_unit(rest: &str) -> bool {
+    let Some(next) = rest.split_whitespace().next() else { return false };
+    let word = next.trim_end_matches(['.', ':', ',', ';']).to_ascii_lowercase();
+    matches!(
+        word.as_str(),
+        "m" | "cm"
+            | "mm"
+            | "km"
+            | "ft"
+            | "in"
+            | "yd"
+            | "mi"
+            | "feet"
+            | "foot"
+            | "inch"
+            | "inches"
+            | "meter"
+            | "meters"
+            | "metre"
+            | "metres"
+            | "u"
+            | "ru"
+            | "w"
+            | "kw"
+            | "mw"
+            | "watt"
+            | "watts"
+            | "v"
+            | "kv"
+            | "mv"
+            | "volt"
+            | "volts"
+            | "a"
+            | "ma"
+            | "amp"
+            | "amps"
+            | "va"
+            | "kva"
+            | "ms"
+            | "s"
+            | "sec"
+            | "min"
+            | "mins"
+            | "hr"
+            | "hrs"
+            | "hz"
+            | "khz"
+            | "mhz"
+            | "ghz"
+            | "bps"
+            | "kbps"
+            | "mbps"
+            | "gbps"
+            | "tbps"
+            | "mb/s"
+            | "gb/s"
+            | "mbit/s"
+            | "gbit/s"
+            | "mbit"
+            | "gbit"
+            | "kb"
+            | "mb"
+            | "gb"
+            | "tb"
+            | "gbe"
+            | "gige"
+            | "mbe"
+            | "g"
+            | "k"
+            | "x"
+            | "port"
+            | "ports"
+            | "rack"
+            | "racks"
+            | "bay"
+            | "bays"
+            | "slot"
+            | "slots"
+            | "unit"
+            | "units"
+    )
+}
+
+/// Whether `rest` after a bare number clearly starts a VLAN description, destination or note
+/// rather than a unit or count of things. In doubt, leaves the number alone as unclear.
 fn starts_description(rest: &str) -> bool {
     let Some(next) = rest.split_whitespace().next() else { return true };
-    let word = next.trim_end_matches(['.', ':']).to_ascii_lowercase();
-    (word.starts_with(char::is_alphabetic) || word.starts_with('('))
-        && !matches!(
-            word.as_str(),
-            "m" | "cm"
-                | "mm"
-                | "km"
-                | "ft"
-                | "feet"
-                | "meters"
-                | "metres"
-                | "u"
-                | "w"
-                | "kw"
-                | "mw"
-                | "v"
-                | "a"
-                | "va"
-                | "kva"
-                | "watts"
-                | "ms"
-                | "s"
-                | "min"
-                | "mhz"
-                | "ghz"
-                | "bps"
-                | "kbps"
-                | "mbps"
-                | "gbps"
-                | "tbps"
-                | "mb/s"
-                | "gb/s"
-                | "mbit/s"
-                | "gbit/s"
-                | "mbit"
-                | "gbit"
-                | "mb"
-                | "gb"
-                | "tb"
-                | "g"
-                | "k"
-                | "x"
-                | "port"
-                | "ports"
-                | "devices"
-                | "switches"
-                | "hosts"
-                | "users"
-                | "clients"
-                | "phones"
-                | "servers"
-                | "cables"
-                | "links"
-                | "racks"
-                | "units"
-                | "aps"
-                | "outlets"
-                | "vlans"
-        )
+    if next.starts_with('(') {
+        return true;
+    }
+    let word = next.trim_end_matches(['.', ':', ',', ';']).to_ascii_lowercase();
+    matches!(
+        word.as_str(),
+        "to" | "in"
+            | "on"
+            | "at"
+            | "for"
+            | "from"
+            | "via"
+            | "by"
+            | "with"
+            | "as"
+            | "only"
+            | "voice"
+            | "data"
+            | "mgmt"
+            | "management"
+            | "native"
+            | "tagged"
+            | "untagged"
+            | "trunk"
+            | "access"
+            | "guest"
+            | "guests"
+            | "staff"
+            | "corp"
+            | "corporate"
+            | "office"
+            | "iot"
+            | "dmz"
+            | "voip"
+            | "video"
+            | "wifi"
+            | "wlan"
+            | "wireless"
+            | "lan"
+            | "wan"
+            | "storage"
+            | "iscsi"
+            | "nfs"
+            | "backup"
+            | "vmotion"
+            | "prod"
+            | "production"
+            | "dev"
+            | "staging"
+            | "test"
+            | "lab"
+            | "public"
+            | "private"
+            | "internal"
+            | "external"
+            | "admin"
+            | "quarantine"
+            | "default"
+            | "pvid"
+            | "vid"
+            | "vlan"
+            | "vlans"
+            | "id"
+    )
 }
 
 /// Whether `from` is where a range begins or ends. Changing it there would change all between.
