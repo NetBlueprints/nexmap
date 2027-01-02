@@ -19,7 +19,6 @@ fn notes(p: &Preview) -> String {
 }
 
 #[test]
-#[ignore = "Adding a port silently removes the name of a port that stays"]
 fn adding_a_port_does_not_erase_what_another_one_is_for() {
     let text = "Service\tRuns on\tPorts\tNotes\nFiles\tBox\t443 Archive\tRed\nMail\tBox\t25\tBlue\n";
     let mut d = paste(text);
@@ -44,7 +43,6 @@ fn adding_a_port_does_not_erase_what_another_one_is_for() {
 }
 
 #[test]
-#[ignore = "The preview says a service counts as in use although it stays planned"]
 fn an_unknown_status_in_a_returning_table_does_not_put_a_planned_service_in_use() {
     let text = "Service\tRuns on\tStatus\nFiles\tBox\tPlanned\nMail\tBox\tActive\n";
     let mut d = paste(text);
@@ -55,7 +53,6 @@ fn an_unknown_status_in_a_returning_table_does_not_put_a_planned_service_in_use(
 }
 
 #[test]
-#[ignore = "The preview calls a changed port name an exact match"]
 fn a_change_to_a_port_name_is_a_change() {
     let text = "Service\tRuns on\tPorts\nFiles\tBox\t443 Archive\nMail\tBox\t25\n";
     let d = paste(text);
@@ -69,7 +66,6 @@ fn a_change_to_a_port_name_is_a_change() {
 }
 
 #[test]
-#[ignore = "The old machine name disappears in a change ticked by default"]
 fn an_open_machine_name_is_not_replaced_without_a_conflict() {
     let text = "Service\tRuns on\nFiles\tDocker\nMail\tBox\n";
     let mut d = paste(text);
@@ -89,7 +85,6 @@ fn an_open_machine_name_is_not_replaced_without_a_conflict() {
 }
 
 #[test]
-#[ignore = "The preview says no order is set although the service still starts first"]
 fn an_unreadable_step_does_not_claim_to_clear_an_existing_step() {
     let text = "Service\tRuns on\tPriority\tStart again\n\
                 Files\tBox\tHigh\tFirst\n\
@@ -109,7 +104,6 @@ fn an_unreadable_step_does_not_claim_to_clear_an_existing_step() {
 }
 
 #[test]
-#[ignore = "Leaving out the new machine erases the old name and leaves no place"]
 fn declining_the_new_machine_does_not_erase_an_open_name() {
     let text = "Service\tRuns on\nFiles\tDocker\nMail\tBox\n";
     let mut d = paste(text);
@@ -128,7 +122,6 @@ fn declining_the_new_machine_does_not_erase_an_open_name() {
 }
 
 #[test]
-#[ignore = "An unreadable protocol becomes TCP without a warning"]
 fn an_unreadable_protocol_is_not_silently_taken_for_tcp() {
     let text = "Service\tRuns on\tPorts\nFiles\tBox\t53/udp\nMail\tBox\t25\n";
     let d = paste(text);
@@ -138,7 +131,6 @@ fn an_unreadable_protocol_is_not_silently_taken_for_tcp() {
 }
 
 #[test]
-#[ignore = "The preview calls a list with one fewer port an exact match"]
 fn repeating_a_shorter_port_list_does_not_claim_a_match() {
     let text = "Service\tRuns on\tPorts\nFiles\tBox\t80, 443\nMail\tBox\t25\n";
     let d = paste(text);
@@ -149,4 +141,23 @@ fn repeating_a_shorter_port_list_does_not_claim_a_match() {
         "{}",
         notes(&p)
     );
+}
+
+/// The change is ticked, and the machine or the person it is about is not.
+#[test]
+fn what_was_there_stays_where_nothing_takes_its_place() {
+    let text = "Service\tRuns on\tOwner\nFiles\tDocker\tAnna\nMail\tBox\tAnna\n";
+    let mut d = paste(text);
+    let keepers = files(&d).keepers.clone();
+    assert_eq!(keepers.len(), 1);
+    let next = text.replace("Docker\tAnna", "Unit\tBea");
+    let mut p = read_text(&next, &d).unwrap();
+    for c in &mut p.changes {
+        c.on = !["Unit", "Bea"].contains(&c.label.as_str());
+    }
+    assert!(p.chosen().count() >= 2, "{:?}", p.changes);
+    p.apply(&mut d);
+    d.settle_names();
+    assert_eq!(files(&d).open_place(), Some("Docker"));
+    assert_eq!(files(&d).keepers, keepers);
 }

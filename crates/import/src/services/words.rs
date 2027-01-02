@@ -725,6 +725,13 @@ pub(super) fn ports(cell: &str) -> (Vec<ServicePort>, Vec<String>) {
             let (from, to) = number.split_once('-').unwrap_or((number, ""));
             let from = from.parse::<u16>().ok().filter(|n| *n > 0 && out.len() < 100);
             if let Some(from) = from {
+                // "53/udpp" is none that anybody knows, and no TCP either.
+                let is_typo = ["tc", "ud", "sct", "icm"].iter().any(|t| kind.starts_with(t));
+                let is_both = ["tcp/udp", "udp/tcp"].contains(&kind);
+                if is_typo && protocol(kind).is_none() && !is_both {
+                    odd.push(word.to_owned());
+                    continue;
+                }
                 let kind = protocol(kind).or(ahead.clone()).unwrap_or(Protocol::Tcp);
                 let end = to.parse::<u16>().ok().filter(|to| *to > from);
                 // "90-80" says something else than 90.
@@ -734,6 +741,9 @@ pub(super) fn ports(cell: &str) -> (Vec<ServicePort>, Vec<String>) {
                 }
                 let to = end;
                 out.push(ServicePort { to, ..ServicePort::new(from, kind) });
+                if is_both {
+                    out.push(ServicePort { to, ..ServicePort::new(from, Protocol::Udp) });
+                }
                 continue;
             }
             match (out[first..].last_mut(), protocol(&lower)) {
