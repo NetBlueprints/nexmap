@@ -155,6 +155,7 @@ pub enum Planned {
 /// Something in a rack that nothing could happen to, such as a shelf or a drawer, or a patch panel.
 fn cannot_stop(device: &Device) -> bool {
     device.device_type == DeviceType::PatchPanel
+        || device.device_type.is_wall_outlet()
         || device.rack_id.is_some()
             && device.device_type != DeviceType::Ups
             && !is_pdu(device)

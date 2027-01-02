@@ -414,7 +414,9 @@ impl Reader<'_, '_> {
             self.say_cut(n, row);
             let status = text(Field::Status);
             own.status = self.status(&status, n);
-            let is_odd = !odd_ports.is_empty() || own.status.is_none() && !status.is_empty();
+            let is_odd = !odd_ports.is_empty()
+                || own.status.is_none() && !status.is_empty()
+                || kind.is_none() && !text(Field::Type).is_empty();
             own.notes = long(&text(Field::Notes));
             own.priority = short(&text(Field::Priority)).filter(|t| !words::is_nothing(t) && !is_open(t));
             let filled = row.iter().filter(|c| !c.trim().is_empty()).count();

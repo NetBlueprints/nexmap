@@ -324,7 +324,8 @@ impl Page<'_> {
         if rows.is_empty() {
             return;
         }
-        let used = own.wires.len();
+        let open = (0..own.ports.len()).filter(|port| at(*port).is_none() && end(*port).is_some()).count();
+        let used = own.wires.len() + open;
         let open = if rows.len() <= 26 && f.bands.len() <= 5 { " open" } else { "" };
         let _ = write!(
             self.out,

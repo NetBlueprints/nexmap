@@ -654,7 +654,7 @@ impl Preview {
     }
 
     /// What comes in may run on, need or belong to something that somebody left out.
-    /// Where that leaves nothing, what was there before stays.
+    /// What was there in its place stays.
     fn drop_left_out(&self, document: &mut Document, there: &Document, chosen: &[&Change]) {
         let added = |edit: &Edit| match edit {
             Edit::AddDevice(own) => Some(own.id.clone()),
@@ -678,13 +678,16 @@ impl Preview {
             let there = there.services.get(id.as_str());
             document.services.update(id.as_str(), |own| {
                 let had = (!own.runs_on.is_empty(), !own.keepers.is_empty(), !own.needs.is_empty());
-                own.runs_on.retain(is_here);
-                own.keepers.retain(|id| !gone.contains(id));
-                own.needs.retain_mut(|need| {
-                    let was_filled = !need.any_of.is_empty();
+                let old = there.map_or(&[][..], |own| &own.runs_on);
+                put_back(&mut own.runs_on, old, is_here, |a, b| a.id == b.id);
+                let old = there.map_or(&[][..], |own| &own.keepers);
+                put_back(&mut own.keepers, old, |id| !gone.contains(id), |a, b| a == b);
+                let is_need = |need: &Need| need.any_of.is_empty() || need.any_of.iter().any(is_here);
+                let old = there.map_or(&[][..], |own| &own.needs);
+                put_back(&mut own.needs, old, is_need, |a, b| a.any_of == b.any_of);
+                for need in &mut own.needs {
                     need.any_of.retain(is_here);
-                    !was_filled || !need.any_of.is_empty()
-                });
+                }
                 let Some(there) = there else { return };
                 if had.0 && own.runs_on.is_empty() {
                     own.runs_on.clone_from(&there.runs_on);
@@ -713,6 +716,21 @@ impl Preview {
         document.layers.insert(layer);
         id
     }
+}
+
+/// Takes out what was declined. What stood in its place before stays there, unless it has another by now.
+fn put_back<T: Clone>(
+    own: &mut Vec<T>,
+    there: &[T],
+    is_here: impl Fn(&T) -> bool,
+    is_same: impl Fn(&T, &T) -> bool,
+) {
+    let old = |at: usize| there.get(at).filter(|old| !own.iter().any(|new| is_same(new, old)));
+    let next = own
+        .iter()
+        .enumerate()
+        .filter_map(|(at, new)| Some(new).filter(|new| is_here(new)).or_else(|| old(at)));
+    *own = next.cloned().collect();
 }
 
 /// The name of something new that is a password by its name, with that in another field.
