@@ -623,7 +623,9 @@ pub fn secret_setting(name: &str, assigned: bool) -> bool {
         return true;
     }
     let last = parts.last().map(|p| p.trim_end_matches(|c: char| c.is_ascii_digit())).unwrap_or_default();
-    if HARMLESS.contains(&last) && last != "hash" || matches!(last, "host" | "bits" | "bytes" | "number") {
+    if HARMLESS.contains(&last) && !matches!(last, "hash" | "name")
+        || matches!(last, "host" | "bits" | "bytes" | "number")
+    {
         return false;
     }
     let at = |i| parts.get(i).map(String::as_str).unwrap_or_default();
@@ -678,9 +680,17 @@ fn goes_over(word: &str) -> bool {
     PASSES.iter().any(|p| word == *p || (p.len() > 2 || *p == "by") && *p != "all" && word.ends_with(p))
 }
 
+/// A word with one figure at its end, as "Floor2" and "hunter2". Only right after a word for a
+/// password does it count.
+pub fn is_numbered(word: &str) -> bool {
+    let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+    word.strip_suffix(|c: char| c.is_ascii_digit()).is_some_and(|w| w.chars().all(char::is_alphabetic))
+}
+
 /// Whether what stands after a guest Wi-Fi is made up, and not its name, its band or its floor.
 pub fn is_guest_key(value: &str) -> bool {
     is_odd(value)
+        && !is_numbered(value)
         && value.chars().any(|c| c.is_alphabetic() && !is_other_script(c))
         && !value.to_lowercase().ends_with("ghz")
 }
@@ -1739,7 +1749,7 @@ pub fn is_odd(word: &str) -> bool {
     let tail = word.trim_end_matches(|c: char| c.is_ascii_digit());
     if let Some(name) = tail.strip_suffix(['-', '_'])
         && word.len() - tail.len() <= 3
-        && name.chars().all(|c| c.is_ascii_lowercase() || matches!(c, '-' | '_'))
+        && (name.chars().all(|c| !c.is_uppercase()) || name.chars().all(|c| !c.is_lowercase()))
     {
         return false;
     }
@@ -1747,13 +1757,7 @@ pub fn is_odd(word: &str) -> bool {
     if word.split([':', '-']).all(|p| p.len() == 2) && word.len() >= 14 {
         return false;
     }
-    // Letters with 2+ digits, or digit(s) in the middle followed by lowercase letters ("Zq7mark"),
-    // whereas "Floor2" / "Verdieping2" (1 trailing digit) is not made up.
-    if digits >= 2 {
-        return true;
-    }
-    let trimmed_end = word.trim_end_matches(|c: char| c.is_ascii_digit());
-    trimmed_end.len() == word.len() && trimmed_end.chars().any(char::is_lowercase)
+    true
 }
 
 /// What a word says about signing in.
