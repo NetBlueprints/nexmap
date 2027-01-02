@@ -75,7 +75,7 @@ Do not write passwords into a design. A project file is ordinary text, and it is
 
 Device notes can appear in the device CSV with **Notes** on, the typed list and the sheet, including the sheet in the HTML documentation. In a [handoff package](export.md#handoff-package), check the inventory, sheet, documentation and project file. A password-protected project in the package keeps all its notes. A [safe copy](passwords.md#save-a-safe-copy) leaves out device and port notes.
 
-NexMap may leave out an ordinary word, such as a name after `Password:`. It can also miss a password, especially a few words together, a number without a label or a plain word after `admin / …`. Look through each file before you share it.
+NexMap looks for settings such as `TEST_PASS`, PINs and sign-ins in several languages. It may leave out an ordinary word, such as a name after `Password:`. A plain word after `Guest Wi-Fi:` stays because it may be the network name. NexMap can also miss a password, especially a few words together, a number without a label or a plain word after `admin / …`. Look through each file before you share it.
 
 Versions before 0.8.0 could join the lines of a note when you opened Racks and saved, so a password may stand right after another word: NexMap finds most of those too, but not a short number or a plain word with another word right behind it, nor `aws` right after a small letter. Where two passwords ran together, it may find only the first. So look through notes that had several lines.
 

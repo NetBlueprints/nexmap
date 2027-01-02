@@ -508,6 +508,10 @@ pub fn may_announce(name: &str) -> bool {
                 | b"bea"
                 | b"cip"
                 | b"cla"
+                | b"cle"
+                | b"lla"
+                | b"sch"
+                | b"sle"
                 | b"cod"
                 | b"com"
                 | b"con"
@@ -551,16 +555,87 @@ pub fn may_announce(name: &str) -> bool {
 
 /// A setting can have more words after the one that names the secret, as in TEST_PASS_2.
 pub fn secret_setting(name: &str, assigned: bool) -> bool {
-    (assigned || name.contains('_'))
-        && !name.contains([':', '=', '：'])
-        && !name.contains(char::is_whitespace)
-        && may_announce(name)
-        && words(name).iter().any(|part| {
-            matches!(
-                part.trim_end_matches(|c: char| c.is_ascii_digit()),
-                "pass" | "password" | "pwd" | "pin" | "secret" | "key"
-            )
-        })
+    if !(assigned || name.contains('_'))
+        || name.contains([':', '=', '：'])
+        || name.contains(char::is_whitespace)
+    {
+        return false;
+    }
+    let parts = words(name);
+    if parts.windows(3).any(|part| part == ["mot", "de", "passe"]) {
+        return true;
+    }
+    let at = |i| parts.get(i).map(String::as_str).unwrap_or_default();
+    parts.iter().enumerate().any(|(i, part)| {
+        let previous = i.checked_sub(1).map(at).unwrap_or_default();
+        match part.trim_end_matches(|c: char| c.is_ascii_digit()) {
+            // The column a row is found by, or the number of bits, is not the key itself.
+            "key" => !database_key(previous) && !matches!(at(i + 1), "length" | "size" | "bits" | "bytes"),
+            "pass" | "password" | "pwd" | "pin" | "secret" | "passwort" | "kennwort" | "wachtwoord"
+            | "contraseña" | "contrasena" | "senha" | "mdp" => true,
+            word if key_word(word) => !matches!(at(i + 1), "length" | "size" | "bits" | "bytes"),
+            _ => false,
+        }
+    })
+}
+
+fn database_key(before: &str) -> bool {
+    matches!(before, "primary" | "foreign" | "sort" | "partition" | "row" | "unique" | "composite")
+}
+
+fn key_word(word: &str) -> bool {
+    matches!(word, "clave" | "llave" | "cle" | "clé" | "clef" | "sleutel" | "schlüssel" | "schluessel")
+}
+
+/// A description of a PIN or an access code. "Code postal" and "code d'erreur"
+/// put the words that make it public after the label.
+fn described_code(parts: &[String]) -> bool {
+    let Some((label, rest)) = parts.split_first() else { return false };
+    if rest.is_empty() || rest.len() > 5 || !CODES.contains(&label.as_str()) {
+        return false;
+    }
+    if matches!(label.as_str(), "pin" | "pincode" | "geheimzahl") {
+        return true;
+    }
+    let mut words = rest
+        .iter()
+        .map(String::as_str)
+        .filter(|w| !matches!(*w, "d" | "di" | "de" | "del" | "du" | "la" | "le" | "da"));
+    words.clone().next().is_some() && !words.any(|w| OPEN_CODES.contains(&w) || LABELS.contains(&w))
+}
+
+/// A door can have a number and a guest network can have a name. Only a PIN-sized
+/// number or a mixture of letters and numbers, respectively, suggests a secret.
+pub fn access_value(label: &str, value: &str) -> bool {
+    let label = label.to_lowercase();
+    if label.ends_with(" door") {
+        return (4..=8).contains(&value.len()) && value.bytes().all(|c| c.is_ascii_digit());
+    }
+    let mut parts = label.split([' ', '-']);
+    matches!(parts.next(), Some("guest" | "gast" | "gäste" | "gaeste" | "invité" | "invitados" | "गेस्ट"))
+        && matches!(parts.collect::<String>().as_str(), "wifi" | "wlan" | "वाईफाई")
+        && value.chars().any(char::is_alphabetic)
+        && value.chars().any(char::is_numeric)
+}
+
+pub fn sign_in_label(lower: &str) -> bool {
+    matches!(account(lower), Some(Account::Field | Account::Verb))
+        || matches!(
+            lower,
+            "connexion"
+                | "identifiant"
+                | "sesión"
+                | "inlog"
+                | "acceso"
+                | "账号"
+                | "帳號"
+                | "登录"
+                | "登入"
+                | "用户"
+                | "लॉगिन"
+                | "यूजर"
+                | "उपयोगकर्ता"
+        )
 }
 
 /// What a name announces, if it announces a secret.
@@ -593,6 +668,36 @@ fn judge(name: &str) -> Option<Name> {
         let own = lower[..at].chars().next_back().is_none_or(|c| !c.is_alphanumeric() || is_other_script(c));
         return (own && more <= 6).then_some(Name::Password);
     }
+    // Preserve vowel marks in scripts where splitting at punctuation would lose them.
+    if lower.ends_with("密钥")
+        || lower.ends_with("密鑰")
+        || lower.ends_with("कुंजी")
+        || lower.ends_with("एपीआई की")
+    {
+        return Some(Name::Password);
+    }
+    if lower.ends_with("पिन")
+        || lower.ends_with("pin码")
+        || lower.ends_with("pin碼")
+        || lower.strip_suffix("कोड").is_some_and(|prefix| {
+            prefix.split_whitespace().any(|word| {
+                matches!(
+                    word,
+                    "दरवाजे"
+                        | "दरवाज़े"
+                        | "दरवाजा"
+                        | "प्रवेश"
+                        | "गेट"
+                        | "डोर"
+                        | "ताला"
+                        | "लॉक"
+                        | "अलार्म"
+                )
+            })
+        })
+    {
+        return Some(Name::Weak);
+    }
     let spaced = name.contains(char::is_whitespace);
     let setting = !spaced
         && (name.contains(['_', '-', '.'])
@@ -608,6 +713,9 @@ fn judge(name: &str) -> Option<Name> {
         {
             return Some(Name::Weak);
         }
+    }
+    if described_code(&all) {
+        return Some(Name::Weak);
     }
     // `DB_PASS1`, `password2` and `SESSION_SECRET_1`
     if all.len() > 1
@@ -648,6 +756,24 @@ fn judge(name: &str) -> Option<Name> {
         )
     {
         return None;
+    }
+    if matches!(last, "schlüsselsafe" | "schluesselsafe" | "sleutelkluis" | "keybox" | "keysafe") {
+        return Some(Name::Weak);
+    }
+    if (2..=6).contains(&all.len()) && (key_word(first) || key_word(last)) {
+        let technical = all.iter().any(|w| {
+            KEYS.contains(&w.as_str())
+                || matches!(
+                    w.as_str(),
+                    "privada" | "privée" | "geheime" | "geheim" | "acceso" | "entrada" | "raíz"
+                )
+        });
+        if technical || first == "clave" && !all.iter().any(|w| LABELS.contains(&w.as_str())) {
+            return Some(Name::Password);
+        }
+    }
+    if first == "secret" && matches!(last, "partagé" | "partage" | "compartido") {
+        return Some(Name::Strong);
     }
     if PASSWORD.contains(&last)
         || last.len() > 8
@@ -712,10 +838,7 @@ fn judge(name: &str) -> Option<Name> {
     }
     if matches!(last, "key" | "keys") && last == "key" {
         if upper {
-            let harmless = matches!(
-                before,
-                "primary" | "foreign" | "sort" | "public" | "host" | "partition" | "row" | "cache"
-            );
+            let harmless = database_key(before) || matches!(before, "public" | "host" | "cache");
             return (!harmless).then_some(Name::Setting);
         }
         if KEYS.contains(&before) {
@@ -1167,6 +1290,55 @@ pub fn is_reference_value(value: &str) -> bool {
         || value.trim().starts_with('<') && value.trim().ends_with('>')
         || bare.starts_with("/run/")
         || bare.starts_with("/etc/")
+}
+
+/// A short Hindi passphrase can be two words. A postposition usually tells where
+/// it is or whom to ask instead.
+pub fn hindi_pair(first: &str, second: &str) -> bool {
+    let word = |s: &str| !s.is_empty() && s.chars().all(|c| ('\u{0900}'..='\u{097f}').contains(&c));
+    word(first) && word(second) && !matches!(second, "में" | "से" | "पर" | "है" | "पूछें" | "देखें" | "करें")
+}
+
+/// Directions in scripts that often have no spaces. Chinese puts the action first,
+/// Japanese often ends with the action or with a particle saying where.
+pub fn directions(value: &str) -> bool {
+    let value = value.trim_start_matches(['请', '請']);
+    [
+        "放在",
+        "保存在",
+        "存放在",
+        "存在",
+        "写在",
+        "貼在",
+        "贴在",
+        "问",
+        "詢問",
+        "询问",
+        "找",
+        "见",
+        "見",
+        "参见",
+        "查看",
+        "咨询",
+        "联系",
+    ]
+    .iter()
+    .any(|verb| value.strip_prefix(verb).is_some_and(|rest| !rest.is_empty()))
+        || value.starts_with('在') && value.ends_with(['里', '裡', '中', '上', '内'])
+        || [
+            "の中",
+            "に保管",
+            "に保存",
+            "にあります",
+            "に聞く",
+            "に聞いて",
+            "に確認",
+            "を参照",
+            "に記載",
+            "に問い合わせ",
+        ]
+        .iter()
+        .any(|end| value.ends_with(end) || value.strip_suffix("ください").is_some_and(|s| s.ends_with(end)))
 }
 
 /// Whether what follows says where a secret is, who has it, or what is to be done.
