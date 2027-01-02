@@ -68,6 +68,7 @@ pub struct Line {
     pub rating: Option<Rating>,
     /// What a UPS supplies, in watts. A figure in VA is not this.
     pub output_watts: Option<f64>,
+    uncertain_watts: bool,
 }
 
 impl Line {
@@ -95,17 +96,21 @@ patterns! {
     DASH = r"^(\d{1,4})\s*[-:]\s+(.+)$";
     PARENS = r"^\((\d{1,4})\)\s*(.+)$";
     BARE = r"(?i)^(\d{1,3})\s+([a-z][a-z]*)(.*)$";
+    LEADING_COUNT = r#"(?i)^(\d{1,3})\s+(\d+(?:\.\d+)?(?:\s*-\s*[a-z]|[a-z"]|\s+(?:port|ports|u|ru|g|gb|gbe|gige|gbps|gbit|a|amp|amps|v|volt|volts|vac|vdc|va|kva|w|kw|bay|bays|disk|disks|drive|drives|outlet|outlets|socket|sockets|way|ways|channel|channels|ch|phase|phases|ph)\b).*)$"#;
+    THOUSANDS_MEASURE = r"(?i)^\d{3}(?:\s+\d{3})*\s*(?:k?va|k?w(?:atts?)?)\b";
     COMMA_TAIL = r"(?i)^(.*[a-z].*?)\s*,\s*(\d{1,2})\s*$";
     TAIL = r"(?i)^(.+?)\s+(?:[x×]\s*(\d{1,4})|\((\d{1,4})\)|qty[:\s]*(\d{1,4}))\s*$";
     COLON_TAIL = r"(?i)^(.*[a-z].*?)\s*:\s*(\d{1,2})$";
     BEFORE = r"^(?:\((\d{1,4})\)\s*|(?:qty[:\s]*)?(\d{1,4})(?:\s*(?:x|pcs?\.?|units?|ea\.?)\s+|\s*[-:]\s+|\s*[,;]\s*|\s+))$";
     AFTER = r"^(?:\s*[,;:]\s*(\d{1,4})|\s+(?:x\s*(\d{1,4})|\((\d{1,4})\)|qty[:\s]*(\d{1,4})))$";
-    PORTS = r"(?i)(\d{1,3})\s*-?\s*(?:port|p\b)";
+    PORTS = r"(?i)(\d{1,3})\s*-?\s*(?:ports?\b|p\b)";
     HEIGHT = r"(?i)\b(\d{1,2})\s*r?u\b";
     AMPS = r"(?i)\b(\d{1,3}(?:\.\d)?)\s*a(?:mps?)?\b";
     VOLTS = r"(?i)\b(\d{2,3})\s*v(?:olts?|ac)?\b";
     THREE_PHASE = r"(?i)\b(?:3|three)[\s-]*(?:phase|ph)\b";
-    WATTS = r"(?i)\b(\d{2,5})\s*w(?:atts?)?\b";
+    WATTS = r"(?i)(\d{1,3}(?:[ ,.]\d{3})+|\d+(?:[.,]\d+)?)\s*(k(?:ilo)?)?w(?:atts?)?\b";
+    WATT_MENTION = r"(?i)(?:(?:[~<>±]\s*)?\d+(?:[.,-]\d+| \d{3})*[.,~<>±-]*|\?)\s*(?:k(?:ilo)?)?w(?:atts?)?\b";
+    RANGE_BEFORE = r"(?i)(?:\d\s*(?:[-–—]|to)\s*|\b(?:approx\.?|about|ca\.?)\s*)$";
     MANAGER = r"(cable|wire)\s*(manag|mgr|mgmt|organi[sz])";
     LEADS = r"\b(patch|power|network|ethernet|fib(er|re)|cat\s*\d\w?|dac)\b.*\b(cords?|cables?|leads?|jumpers?)\b";
     EXTRAS = r"\brails\b|\brail\s*kit|\bbrackets?\b|\blicen[cs]es?\b|\bwarranty\b|\btransceivers?\b|\bcables?\b|\bcords?\b";
@@ -133,19 +138,49 @@ fn split_quantity(line: &str) -> (usize, &str) {
         }
     }
     if let Some(found) = BARE.captures(line) {
-        // "24 port switch", "10 GbE switch" and "3 kVA UPS" describe the item instead.
-        const UNITS: [&str; 15] = [
-            "bay", "bays", "port", "ports", "u", "ru", "g", "gb", "gbe", "gige", "tb", "va", "kva", "w", "kw",
+        // "24 port switch", "16 A PDU" and "3 kVA UPS" describe the item instead.
+        const UNITS: [&str; 37] = [
+            "bay", "bays", "port", "ports", "u", "ru", "slot", "slots", "g", "gb", "gbps", "gbe", "gige",
+            "gbit", "mb", "mbps", "tb", "pb", "va", "kva", "w", "kw", "wh", "kwh", "a", "amp", "amps", "v",
+            "volt", "volts", "vac", "vdc", "phase", "phases", "ph", "hz", "inch",
         ];
-        // And so does "12 disk NAS", where "3 disk shelves" are three.
-        const PARTS: [&str; 7] = ["disk", "disks", "drive", "drives", "outlet", "outlets", "way"];
-        const WHOLE: [&str; 6] = ["nas", "san", "server", "nvr", "recorder", "pdu"];
+        // Parts of a single unit are not a quantity of units.
+        const ALWAYS_PART: [&str; 9] =
+            ["outlet", "outlets", "socket", "sockets", "way", "ways", "channel", "channels", "ch"];
+        // "12 disk rackmount NAS" is one unit, while "3 disk shelves" are three.
+        const PARTS: [&str; 4] = ["disk", "disks", "drive", "drives"];
+        const WHOLE: [&str; 12] = [
+            "nas",
+            "san",
+            "server",
+            "array",
+            "storage",
+            "enclosure",
+            "jbod",
+            "nvr",
+            "dvr",
+            "recorder",
+            "pdu",
+            "appliance",
+        ];
         let word = found.get(2).map_or("", |m| m.as_str());
-        let next = found.get(3).and_then(|m| m.as_str().split_whitespace().next()).unwrap_or_default();
+        let tail = found.get(3).map_or("", |m| m.as_str());
         let is = |all: &[&str], word: &str| all.iter().any(|w| w.eq_ignore_ascii_case(word));
-        if !is(&UNITS, word) && !(is(&PARTS, word) && is(&WHOLE, next)) {
+        let has_shelf = tail
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| w.eq_ignore_ascii_case("shelf") || w.eq_ignore_ascii_case("shelves"));
+        let is_part_of_whole = !has_shelf
+            && is(&PARTS, word)
+            && tail.split(|c: char| !c.is_alphanumeric()).any(|w| is(&WHOLE, w));
+        if !is(&UNITS, word) && !is(&ALWAYS_PART, word) && !is_part_of_whole {
             let start = found.get(2).map_or(0, |m| m.start());
             return (number(found.get(1)), &line[start..]);
+        }
+    }
+    if let Some(found) = LEADING_COUNT.captures(line) {
+        let rest = found.get(2).map_or("", |m| m.as_str());
+        if !THOUSANDS_MEASURE.is_match(rest) {
+            return (number(found.get(1)), rest);
         }
     }
     let tail = |pattern: &Regex| {
@@ -353,10 +388,10 @@ fn kind_of(text: &str) -> Option<&'static str> {
     if word(&["tape", "lto"]) {
         return Some("tape");
     }
-    if word(&["nas"]) && height == Some(1) {
-        return Some("nas-1u");
+    if word(&["nas"]) {
+        return Some(if height == Some(2) { "nas-2u" } else { "nas-1u" });
     }
-    if word(&["nas", "san"]) || has(&["storage", "disk shelf", "disk array"]) {
+    if word(&["san"]) || has(&["storage", "disk shelf", "disk array"]) {
         return Some("storage");
     }
     if has(&["switch"]) {
@@ -382,6 +417,101 @@ fn kind_of(text: &str) -> Option<&'static str> {
         return Some(if height == Some(2) { "server-2u" } else { "server-1u" });
     }
     None
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Watts {
+    Known(f64),
+    Uncertain,
+    None,
+}
+
+fn valid_watt_match(text: &str, cap: &regex::Captures<'_>) -> Option<(std::ops::Range<usize>, f64)> {
+    let whole = cap.get(0)?;
+    let prefix = &text[..whole.start()];
+    let before = prefix.chars().next_back();
+    let invalid_before = match before {
+        Some(c) if c.is_ascii_alphanumeric() || matches!(c, '.' | '~' | '<' | '>' | '±' | '–' | '—') => {
+            true
+        }
+        Some('-') | Some(',') => {
+            prefix[..prefix.len() - 1].chars().next_back().is_some_and(|c| c.is_ascii_digit())
+        }
+        _ => RANGE_BEFORE.is_match(prefix),
+    };
+    if invalid_before {
+        return None;
+    }
+    let suffix = &text[whole.end()..];
+    let after = suffix.chars().next();
+    let invalid_after = match after {
+        Some(c) if c.is_ascii_alphanumeric() || matches!(c, '.' | '?' | '~' | '–' | '—') => true,
+        Some('-') => suffix[1..].chars().next().is_some_and(|c| c.is_ascii_digit()),
+        _ => false,
+    };
+    if invalid_after {
+        return None;
+    }
+    let num = &cap[1];
+    let kilo = cap.get(2).is_some();
+    let value = if kilo {
+        if num.contains(' ') {
+            return None;
+        }
+        if let Some(at) = num.find([',', '.'])
+            && num[at + 1..].len() == 3
+        {
+            return None;
+        }
+        num.replace(',', ".").parse::<f64>().ok()? * 1000.
+    } else if num.contains([' ', ',', '.']) {
+        let grouped = num.split([' ', ',', '.']).collect::<Vec<_>>();
+        if grouped.len() >= 2
+            && grouped[0].len() <= 3
+            && grouped[1..].iter().all(|g| g.len() == 3)
+            && num.chars().all(|c| c.is_ascii_digit() || matches!(c, ' ' | ',' | '.'))
+            && num.matches([',', '.']).count() < grouped.len()
+        {
+            let digits: String = num.chars().filter(char::is_ascii_digit).collect();
+            digits.parse::<f64>().ok()?
+        } else if num.contains('.') && !num.contains([',', ' ']) {
+            num.parse::<f64>().ok()?
+        } else {
+            return None;
+        }
+    } else {
+        num.parse::<f64>().ok()?
+    };
+    (10. ..=500_000.).contains(&value).then_some((whole.start()..whole.end(), value))
+}
+
+pub(super) fn watt_spans(text: &str) -> Vec<(std::ops::Range<usize>, f64)> {
+    WATTS.captures_iter(text).filter_map(|cap| valid_watt_match(text, &cap)).collect()
+}
+
+fn parse_watts(text: &str) -> Watts {
+    let valid = watt_spans(text);
+    let uncovered_mention = WATT_MENTION.find_iter(text).any(|mention| {
+        !valid.iter().any(|(span, _)| mention.start() >= span.start && mention.end() <= span.end)
+    });
+    if uncovered_mention {
+        return Watts::Uncertain;
+    }
+    let Some(first) = valid.first().map(|(_, v)| *v) else {
+        return Watts::None;
+    };
+    if valid.iter().all(|(_, value)| (*value - first).abs() < 1e-6) {
+        Watts::Known(first)
+    } else {
+        Watts::Uncertain
+    }
+}
+
+pub(super) fn stated_watts(text: &str) -> Option<f64> {
+    match parse_watts(text) {
+        Watts::Known(watts) => Some(watts),
+        Watts::Uncertain | Watts::None => None,
+    }
 }
 
 fn stated_height(text: &str) -> Option<i32> {
@@ -589,7 +719,16 @@ impl Read {
             (None, Some(g)) if g.rail => g.span,
             (None, g) => stated_height(&figures).unwrap_or(g.map_or(1, |g| g.span)),
         };
-        let watts = || WATTS.captures(&figures)?[1].parse::<f64>().ok().filter(|w| *w > 0.);
+        let (output_watts, uncertain_watts) =
+            if is_ups && found.is_some_and(|g| !g.rail) && is_rack_ups(&stand_in(false)) {
+                match parse_watts(&figures) {
+                    Watts::Known(w) => (Some(w), false),
+                    Watts::Uncertain => (None, true),
+                    Watts::None => (None, false),
+                }
+            } else {
+                (None, false)
+            };
         let (words, with) = rest.split_once(" with ").unwrap_or((rest, ""));
         let mut line = Line {
             number,
@@ -610,11 +749,8 @@ impl Read {
             rating: found
                 .filter(|g| is_ups && (g.rail || g.key.starts_with("pdu")) && is_pdu(&stand_in(g.rail)))
                 .and_then(|_| stated_rating(&figures)),
-            output_watts: if is_ups && found.is_some_and(|g| !g.rail) && is_rack_ups(&stand_in(false)) {
-                watts()
-            } else {
-                None
-            },
+            output_watts,
+            uncertain_watts,
         };
         let said = if model.is_some() { with } else { rest };
         if found.is_none() {
@@ -779,7 +915,7 @@ pub fn mount(document: &mut Document, rack: &str, lines: &[Line], plan: &MountPl
             device.rated_watts = model.output_watts;
         }
         // What a UPS of another size gives is not what this one does.
-        if line.output_watts.is_some() || line.is_guess {
+        if line.output_watts.is_some() || line.is_guess || line.uncertain_watts {
             device.rated_watts = line.output_watts;
         }
         if let Some(rating) = line.rating {
@@ -1089,7 +1225,7 @@ mod tests {
             ("UPS 3000VA", 1, ""),
             ("UPS 3kVA 2U", 1, ""),
             ("UPS 1.5kVA", 1, "A guess: the nearest in the library. Not used: 1.5kVA"),
-            ("12 bay NAS 2U", 1, "Not used: 12"),
+            ("12 bay NAS 2U", 1, "A guess: the nearest in the library. Not used: 12"),
             ("12 NAS 2U", 12, ""),
             ("UPS 1500VA", 1, "A guess: the nearest in the library. Not used: 1500VA"),
             ("Patch panel (48)\t48\t2", 1, "Not used: 48, 2"),

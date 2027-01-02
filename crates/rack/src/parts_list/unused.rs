@@ -1,16 +1,17 @@
 //! What a line says beyond what was made of it.
 
-use super::{AMPS, HEIGHT, Line, PORTS, THREE_PHASE, VOLTS, WATTS, cells, fitting, plain};
+use super::{AMPS, HEIGHT, Line, PORTS, THREE_PHASE, VOLTS, cells, fitting, plain, watt_spans};
 
 /// Words that say what kind of gear it is, or nothing more than that it is gear. In the singular.
 const KNOWN: &str = "a an the and or of for with in to by x item unit device rack rackmount rackmounted mount \
-    mounted port u ru slot automatic transfer switch ats finger wire duct lacing lacer bar external battery \
-    pack module rectifier breaker fuse panel fan tray packet broker media converter time server nvr dvr video \
-    recorder waf web application app firewall sd wan sdwan dslam olt cable manager management mgr mgmt organiser \
-    organizer horizontal vertical patch angled fibre fiber lc sc mpo vented blank blanking filler brush shelf \
-    shelve sliding pdu power strip distribution full half height ups uninterruptible supply psu kvm console \
-    terminal fw ngfw utm load balancer adc wireless lan controller wlc router gateway blade chassi tape lto nas \
-    san storage disk array core spine leaf 10g 25g 40g 100g 10gb 10gbe 10gbit gpu hypervisor compute node host";
+    mounted port u ru slot bay outlet socket way drive channel phase ph automatic transfer switch ats finger \
+    wire duct lacing lacer bar external battery pack module rectifier breaker fuse panel fan tray packet \
+    broker media converter time server nvr dvr video recorder waf web application app firewall sd wan sdwan \
+    dslam olt cable manager management mgr mgmt organiser organizer horizontal vertical patch angled fibre \
+    fiber lc sc mpo vented blank blanking filler brush shelf shelve sliding pdu power strip distribution full \
+    half height ups uninterruptible supply psu kvm console terminal fw ngfw utm load balancer adc wireless lan \
+    controller wlc router gateway blade chassi tape lto nas san storage disk array core spine leaf 10g 25g \
+    40g 100g 10gb 10gbe 10gbit gpu hypervisor compute node host";
 
 fn is_known(word: &str, label: &str) -> bool {
     let word = plain(word);
@@ -25,9 +26,10 @@ fn is_known(word: &str, label: &str) -> bool {
     }
     let mut parts = word.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty());
     parts.all(|part| {
-        let one = part.strip_suffix('s').unwrap_or(part);
-        KNOWN.split_whitespace().any(|k| k == part || k == one)
-            || label.split(|c: char| !c.is_alphanumeric()).any(|l| l == part || l == one)
+        let one = part.strip_suffix('s');
+        let one_es = part.strip_suffix("es");
+        let matches = |w: &str| w == part || one == Some(w) || one_es == Some(w);
+        KNOWN.split_whitespace().any(matches) || label.split(|c: char| !c.is_alphanumeric()).any(matches)
     })
 }
 
@@ -45,6 +47,30 @@ pub(super) fn words(name: &str, beside: &[String], line: &Line) -> Vec<String> {
                 c[0].to_owned()
             }
         });
+        if gear.key.starts_with("pdu") {
+            left = fitting::OUTLETS
+                .replace_all(&left, |c: &regex::Captures| {
+                    if c[1].parse().is_ok_and(|n| fitting::has_ports(gear, n)) {
+                        " ".to_owned()
+                    } else {
+                        c[0].to_owned()
+                    }
+                })
+                .into_owned()
+                .into();
+        }
+        if gear.key.starts_with("nas") {
+            left = fitting::BAYS
+                .replace_all(&left, |c: &regex::Captures| {
+                    if c[1].parse().is_ok_and(|n| fitting::has_bays(gear, n)) {
+                        " ".to_owned()
+                    } else {
+                        c[0].to_owned()
+                    }
+                })
+                .into_owned()
+                .into();
+        }
         let mut take = |pattern: &regex::Regex| left = pattern.replace_all(&left, " ").into_owned().into();
         if HEIGHT.captures(text).is_some_and(|c| c[1].parse() == Ok(line.span)) {
             take(&HEIGHT);
@@ -57,7 +83,11 @@ pub(super) fn words(name: &str, beside: &[String], line: &Line) -> Vec<String> {
             [&*THREE_PHASE, &*AMPS, &*VOLTS].into_iter().for_each(&mut take);
         }
         if line.output_watts.is_some() {
-            take(&WATTS);
+            let mut stripped = left.into_owned();
+            for (span, _) in watt_spans(&stripped).into_iter().rev() {
+                stripped.replace_range(span, " ");
+            }
+            left = stripped.into();
         }
         let words: Vec<&str> = left.split([' ', '\t', ';', '|']).filter(|w| !w.is_empty()).collect();
         // "Patch panel, 24" gives its ports. A cell with only a number in it does not.

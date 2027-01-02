@@ -103,6 +103,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **The power of a port is read as people write it**, also as 802.3af, at or bt, and "no LLDP" beside "PoE+" denies nothing.
   "802.3at off" gives none.
 - **"12 bay NAS" in a pasted list is one NAS**, and the size of a UPS that was taken is no longer listed as not used.
+- **A pasted offer keeps its watts, bays and ratings**: `2,700 W`, `2.7 kW` and `9 000 W` on a UPS set its output, ratings and parts like `16 A` or `24 outlet` do not multiply the unit, and a 12-bay NAS is marked as a guess.
 - **Labels and the amounts to order are no longer cut off** in the lists between the two panels. What matters less gives way.
 - **F2 renames the chosen device**, and labels the chosen cable.
 - **Racks and cabinets are in the list of materials and the install packet**, and the list says that their rails and screws
