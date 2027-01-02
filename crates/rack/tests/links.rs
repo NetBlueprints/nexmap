@@ -349,16 +349,14 @@ fn parallel_any_port_does_not_steal_moved_cable_from_named_port() {
     let mut doc = office();
     doc.links.retain(|l| l.id.as_str() == "l0");
     doc.rack_cables.retain(|c| c.id.as_str() == "c0");
-    // l0 is sw1-0 <-> sw2-0, c0 moved at sw1 to sw1-5 (still in sw2-0).
-    doc.rack_cables.update("c0", |c| c.a_end = at("sw1", 5));
-    // l1 is a planned parallel link with Any port <-> Any port.
     doc.links.insert(Link {
         id: "l1".into(),
         ..Link::new("sw1".into(), "sw2".into(), doc.layers.at(0).unwrap().id.clone())
     });
+    let before = doc.clone();
+    doc.rack_cables.update("c0", |c| c.a_end = at("sw1", 5));
+    keep_links(&before, &mut doc);
     let found = compare_with_diagram(&doc);
-    assert!(
-        found.moved.iter().any(|(id, _)| id.as_str() == "l0"),
-        "l0 lost its cable in sw2-0 to an Any port link: {found:?}"
-    );
+    assert!(found.cabled.iter().any(|(id, _)| id.as_str() == "l0"), "{found:?}");
+    assert_eq!(doc.links.get("l0").unwrap().source_iface_id, Some("sw1-5".into()));
 }

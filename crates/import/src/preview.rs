@@ -688,6 +688,13 @@ impl Preview {
                 for need in &mut own.needs {
                     need.any_of.retain(is_here);
                 }
+                // "Auth or DB" without DB is Auth, which may be there already.
+                let mut seen: Vec<Vec<Target>> = Vec::new();
+                own.needs.retain(|need| {
+                    let is_new = need.any_of.is_empty() || !seen.contains(&need.any_of);
+                    seen.push(need.any_of.clone());
+                    is_new
+                });
                 let Some(there) = there else { return };
                 if had.0 && own.runs_on.is_empty() {
                     own.runs_on.clone_from(&there.runs_on);

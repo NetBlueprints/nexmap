@@ -1226,7 +1226,7 @@ fn said(text: &Option<String>) -> Option<&str> {
     text.as_deref().map(str::trim).filter(|t| !t.is_empty())
 }
 
-/// The ports with a cable that leads to no other device, and the name of what it ends at.
+/// The ports with a cable or a link that leads to no other device, and the name of what it ends at.
 fn cabled_to(
     document: &Document,
     by_id: &HashMap<Id, usize>,
@@ -1244,6 +1244,18 @@ fn cabled_to(
         let last = trace.hops.last().and_then(|h| document.devices.get(h.port.device_id.as_str()));
         if let Some(last) = last.filter(|d| d.id != end.device_id) {
             out.push(((*at, *port), names::short(nexmap_engine::topology::display_name(last), 24)));
+        }
+    }
+    // A link that is drawn to a panel, before anybody has put in the cable.
+    for link in document.links.iter() {
+        let ends = [(&link.source_id, &link.source_iface_id), (&link.target_id, &link.target_iface_id)];
+        for ((device, port), (far, _)) in [(ends[0], ends[1]), (ends[1], ends[0])] {
+            let Some(port) = port else { continue };
+            let Some(at) = by_id.get(device).filter(|_| !by_id.contains_key(far)) else { continue };
+            let Some(port) = port_at.get(&(*at, port.as_str())) else { continue };
+            if let Some(far) = document.devices.get(far.as_str()) {
+                out.push(((*at, *port), names::short(nexmap_engine::topology::display_name(far), 24)));
+            }
         }
     }
     out

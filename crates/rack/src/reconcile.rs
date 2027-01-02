@@ -283,7 +283,8 @@ pub fn keep_links(before: &Document, after: &mut Document) -> usize {
     }
     // What is left may have got its cable by a swap at the far end, or as a new one.
     let now = compare_with_diagram(after);
-    for (id, run) in &now.moved {
+    let taken = taken_by_a_plan(before, &was, &now);
+    for (id, run) in now.moved.iter().chain(&taken) {
         if !is_as_it_was(id, after) || !run.cables.iter().any(|c| is_moved(c, after)) {
             continue;
         }
@@ -315,6 +316,32 @@ pub fn keep_links(before: &Document, after: &mut Document) -> usize {
     count + follow(before, after, &was, is_moved)
 }
 
+/// A new cable in a port where a link just lost its own is for that link, and not for a planned one
+/// beside it that has any port.
+fn taken_by_a_plan(before: &Document, was: &Comparison, now: &Comparison) -> Vec<(Id, Circuit)> {
+    let had = |id: &Id| was.cabled.iter().chain(&was.moved).any(|(own, _)| own == id);
+    let has = |id: &Id| now.cabled.iter().chain(&now.moved).any(|(own, _)| own == id);
+    let between = |run: &Circuit| {
+        let (a, b) = both_ends(run);
+        (a.device_id, b.device_id)
+    };
+    let new = now.cabled.iter().filter(|(id, _)| is_open(before, id) && !had(id));
+    new.filter_map(|(_, run)| {
+        let is_its = |old: &Circuit| {
+            between(old) == between(run) && [&old.a, &old.b].iter().any(|at| [&run.a, &run.b].contains(at))
+        };
+        let (id, _) = was.cabled.iter().find(|(id, old)| !has(id) && is_its(old))?;
+        Some((id.clone(), run.clone()))
+    })
+    .collect()
+}
+
+/// Whether a link leaves it open which port it is in, at one end or both.
+fn is_open(document: &Document, link: &Id) -> bool {
+    let link = document.links.get(link.as_str());
+    link.is_some_and(|l| l.source_iface_id.is_none() || l.target_iface_id.is_none())
+}
+
 /// A link waiting for another device keeps its own cable. A planned link must leave a run
 /// that belonged to another link free for that link to follow, even through a panel.
 fn is_for_another(was: &Comparison, link: &Id, run: &Circuit) -> bool {
@@ -322,10 +349,19 @@ fn is_for_another(was: &Comparison, link: &Id, run: &Circuit) -> bool {
     if let Some((_, old)) = was.elsewhere.iter().find(|(id, _)| id == link) {
         return !shares_cable(old);
     }
-    // Two cabled links may trade cables in a swap between the same devices.
-    let paired = was.cabled.iter().chain(&was.moved);
-    !paired.clone().any(|(id, _)| id == link)
-        && paired.chain(&was.elsewhere).any(|(_, old)| shares_cable(old))
+    // Two cabled links may trade cables in a swap between the same devices. From other devices the cable
+    // brings its own link along.
+    let paired = || was.cabled.iter().chain(&was.moved);
+    let between = |run: &Circuit| {
+        let (a, b) = both_ends(run);
+        (a.device_id, b.device_id)
+    };
+    let of = paired().find(|(id, _)| id == link);
+    if of.is_some_and(|(_, old)| shares_cable(old)) {
+        return false;
+    }
+    let others = || paired().chain(&was.elsewhere).filter(|(id, old)| id != link && shares_cable(old));
+    others().any(|(_, old)| of.is_none() || between(old) != between(run))
 }
 
 /// The links whose cable goes to another device now.
@@ -337,19 +373,19 @@ fn follow(
 ) -> usize {
     let now = compare_with_diagram(after);
     let moved = now.moved.iter().filter(|(id, run)| !is_for_another(was, id, run));
-    // A planned link that leaves a port open fits many a cable, also one that has just been moved.
-    let is_open = |id: &Id| {
-        before
-            .links
-            .get(id.as_str())
-            .is_some_and(|l| l.source_iface_id.is_none() || l.target_iface_id.is_none())
+    // A link that leaves a port open fits many a cable, also one that has just moved away from another.
+    let shares = |old: &Circuit, run: &Circuit| old.cables.iter().any(|c| run.cables.contains(c));
+    let is_own = |id: &Id, run: &Circuit| {
+        let mut old = was.cabled.iter().chain(&was.moved).chain(&was.elsewhere);
+        let own = old.clone().any(|(own, old)| own == id && shares(old, run));
+        own || !old.any(|(_, old)| shares(old, run))
     };
-    let cabled = now.cabled.iter().filter(|(id, run)| !is_open(id) || !is_for_another(was, id, run));
+    let cabled = now.cabled.iter().filter(|(id, run)| !is_open(before, id) || is_own(id, run));
     let (has_cable, drawn): (HashSet<&Id>, HashSet<_>) =
         cabled.chain(moved).map(|(id, run)| (id, both_ends(run))).unzip();
     let (wiring, joined) = (Wiring::new(after), joined_panels(after));
     let is_drawn = |at: &PortRef| after.devices.get(at.device_id.as_str()).is_some_and(|d| !is_parked(d));
-    let mut go: Vec<(Id, Vec<Way>)> = Vec::new();
+    let mut go = Vec::new();
     for (id, old) in was.cabled.iter().chain(&was.elsewhere).chain(&was.moved) {
         let (own, next) = (before.links.get(id.as_str()), after.links.get(id.as_str()));
         let Some(link) = next.filter(|_| own == next && !has_cable.contains(id)) else { continue };
@@ -398,8 +434,22 @@ fn follow(
             }
         }
         ways.sort_by_key(|(moved, _)| *moved);
-        go.push((id.clone(), ways.into_iter().map(|(_, way)| way).collect()));
+        go.push((id.clone(), ways));
     }
+    // A cable is no way for another link while its own can go along with it.
+    let own: HashMap<_, _> = go
+        .iter()
+        .flat_map(|(id, ways)| {
+            ways.iter().filter(|(key, _)| key.0.0).map(move |(_, way)| (way.run.clone(), id.clone()))
+        })
+        .collect();
+    let go: Vec<(Id, Vec<Way>)> = go
+        .into_iter()
+        .map(|(id, ways)| {
+            let ways = ways.into_iter().filter(|(key, way)| key.0.0 || !own.contains_key(&way.run));
+            (id, ways.map(|(_, way)| way).collect())
+        })
+        .collect();
     let runs: Vec<Vec<_>> = go.iter().map(|(_, ways)| ways.iter().map(|w| &w.run).collect()).collect();
     let chosen = one_for_each(&runs);
     let along = go.iter().zip(chosen).filter_map(|((id, ways), at)| Some((id, &ways[at?])));
