@@ -153,7 +153,7 @@ fn carry_out(mut preview: Preview, document: &Document) {
 
 #[test]
 fn damaged_files_are_read_or_refused_but_never_crash() {
-    within(120, "reading damaged files", || {
+    within(400, "reading damaged files", || {
         let document = design(vec![switch("sw1", &["Gi1/0/1"]), switch("sw2", &[])], vec![], vec![]);
         let mut dice = Dice(0x2545_f491_4f6c_dd1d);
         for (bytes, name) in samples() {

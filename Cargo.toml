@@ -55,6 +55,13 @@ opt-level = 0
 [profile.ci.package.nexmap-images]
 opt-level = 2
 
+# These look for passwords in megabytes of text in the tests.
+[profile.ci.package.nexmap-model]
+opt-level = 1
+
+[profile.ci.package.nexmap-import]
+opt-level = 1
+
 [profile.ci.package.png]
 opt-level = 2
 
