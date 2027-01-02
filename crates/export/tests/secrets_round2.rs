@@ -745,7 +745,7 @@ fn notes_across_exports() {
         if !where_leaked.is_empty() {
             leaked_device.push((note.lang, note.text, note.secret, where_leaked));
         }
-        if outputs.iter().any(|(k, text)| *k == "safe_copy" && text.contains(note.secret)) {
+        if outputs.iter().any(|(k, text)| *k == "safe_copy" && without_ids(text).contains(note.secret)) {
             leaked_safe_raw.push((note.lang, note.text, note.secret));
         }
         let place = idx % 5;
@@ -829,13 +829,19 @@ fn notes_across_exports() {
     assert!(emptied_device.is_empty() && emptied_placed.is_empty());
 }
 
+/// The ids of a safe copy are new and random, and now and then one has "6391" in it.
+fn without_ids(text: &str) -> String {
+    let is_id = |w: &&str| w.len() == 36 && w.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    text.split('"').filter(|w| !is_id(w)).collect::<Vec<_>>().join("\"")
+}
+
 #[test]
 fn safe_copy_drops_all_secret_notes_and_fixed_ordinary_notes_stay() {
     for note in SECRETS {
         let doc = make_doc_with_note_on(note.text, 0);
         let copy = redact(&doc, RedactOptions::default()).document;
         assert_eq!(copy.devices.at(0).unwrap().notes, None, "{}", note.text);
-        assert!(!to_json(&copy).unwrap().contains(note.secret), "{}", note.text);
+        assert!(!without_ids(&to_json(&copy).unwrap()).contains(note.secret), "{}", note.text);
     }
     for fixed in ["Asset code: A478", "QA pass: ok", "Landcode: 0049", "Landcode: 0031", "Kleurcode: RAL9005"]
     {

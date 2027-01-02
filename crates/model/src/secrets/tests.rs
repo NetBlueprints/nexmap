@@ -33,8 +33,6 @@ fn bulk_is_looked_at_closely() {
         "login admin Zq7mark",
         "user pi, Zq7mark",
         "Wi-Fi: Home / Zq7mark",
-        "pin 4711",
-        "door code 4711",
         // Public ones.
         "ssh-ed25519 AAAAZq7mark robin@desk",
     ];

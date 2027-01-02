@@ -121,8 +121,19 @@ const SAID: &[(&str, &[&str])] = &[
 /// How "draws" and "laws" end. After a figure, a sign, or in capitals after small letters it counts.
 const SHORT: &str = "aws";
 /// Further names of one word.
-const MORE: &[&str] =
-    &["pass", "pin", "luks", "snmp", "wpa", "community", "authorization", "cookie", "schlüssel"];
+const MORE: &[&str] = &[
+    "pass",
+    "pin",
+    "luks",
+    "snmp",
+    "wpa",
+    "community",
+    "authorization",
+    "cookie",
+    "schlüssel",
+    "sleutel",
+    "jeton",
+];
 /// First words of a line of a configuration that nobody has at the end of a word. "user", "set",
 /// "line", "ip" and "no" are none: "superuser", "reset", "online", "ship" and "casino" end in them.
 const CONFIG: &[&str] = &[

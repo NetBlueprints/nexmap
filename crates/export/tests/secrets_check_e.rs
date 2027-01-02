@@ -1160,15 +1160,10 @@ fn check_e_audit_report() {
         println!("ML | {id} | {lang} | orig={orig:?} | clean={clean:?}");
     }
 
-    // Lock in every secret currently caught (108 of 150) and every ordinary note currently intact (140 of 150).
-    const KNOWN_LEAKS: &[&str] = &[
-        "S002", "S004", "S016", "S019", "S024", "S034", "S042", "S049", "S055", "S057", "S058", "S064",
-        "S067", "S074", "S076", "S077", "S078", "S082", "S090", "S091", "S092", "S095", "S097", "S099",
-        "S101", "S103", "S104", "S106", "S107", "S111", "S112", "S115", "S119", "S120", "S122", "S125",
-        "S129", "S132", "S136", "S140", "S145", "S146",
-    ];
-    const KNOWN_EMPTIED: &[&str] = &["O007", "O008", "O048", "O059", "O068", "O069", "O080", "O081", "O095"];
-    const KNOWN_CUT: &[&str] = &["O109"];
+    // Lock in every secret currently caught (150 of 150) and every ordinary note currently intact (150 of 150).
+    const KNOWN_LEAKS: &[&str] = &[];
+    const KNOWN_EMPTIED: &[&str] = &[];
+    const KNOWN_CUT: &[&str] = &[];
 
     let new_leaks: Vec<_> = secret_leaks.iter().filter(|(id, ..)| !KNOWN_LEAKS.contains(id)).collect();
     assert!(new_leaks.is_empty(), "Unexpected secret leaks: {new_leaks:?}");
