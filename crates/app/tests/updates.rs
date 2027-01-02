@@ -25,7 +25,7 @@ use nexmap_app::{
     editor, home, keys, rack,
     report::{Form, Report},
     settings::{self, Updates as Choice},
-    shell::{self, Shell, Side},
+    shell::{self, Shell},
     store::Store,
     updates::{self, Updates},
 };
@@ -393,7 +393,7 @@ mod installing {
     use std::{fs, os::unix::fs::PermissionsExt as _, path::PathBuf};
 
     use gpui_kit::{ScrollDelta, ScrollEvent, point};
-    use nexmap_app::updates::State;
+    use nexmap_app::{shell::Side, updates::State};
 
     use super::*;
 

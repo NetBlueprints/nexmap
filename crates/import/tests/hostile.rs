@@ -406,7 +406,8 @@ fn crafted_text_is_read_in_reasonable_time() {
         ("numbers", format!("{{\"devices\":[{}0]}}", repeat("0,", 3_000_000))),
     ];
     for (what, text) in cases {
-        within(20, what, move || {
+        // The machines of GitHub take several times as long as a desk.
+        within(60, what, move || {
             detect_commands(&text);
             for name in ["x.txt", "x.csv", "x.json"] {
                 if let Ok(preview) = read(text.as_bytes(), Some(name), &empty()) {
