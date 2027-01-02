@@ -20,7 +20,7 @@ Choose something and then **What stops without it?**, or run **What stops if…?
 
 ### What to start first after a power cut
 
-Press **What to start first after a power cut** with nothing chosen. It is also in the command palette, from the sheet and from Rooms too. It asks what stops without the wall sockets, and shows the whole order before the rest of the answer. To have it on paper, export the [plan](export.md#lifelines) as PDF, or the documentation.
+Press **What to start first after a power cut** with nothing chosen. You also find it in **Search and commands**, from the sheet and from Rooms too. It asks what stops without the wall sockets, and shows the whole order before the rest of the answer. To have it on paper, export the [plan](export.md#lifelines) as PDF, or the documentation.
 
 **Put it back**, or <kbd>Esc</kbd>, ends it. Asking changes nothing in the design.
 

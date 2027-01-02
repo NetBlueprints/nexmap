@@ -53,7 +53,7 @@ NexMap knows the VLANs from the [ports of a device](devices.md#ports), or from [
 
 The message or the card also warns you when
 
-- a phone, an access point or a camera gets its power from the port, and the new port gives none. NexMap goes by the port or the switch model. A new PoE switch from the gear library says it already.
+- a phone, an access point or a camera gets its power from the port (PoE, power over the network cable), and the new port gives none. NexMap goes by the port or the switch model. A new PoE switch from the gear library says it already.
 - the new port is slower than the old one.
 
 If the design does not say, you read **Not known: whether it gives power (PoE)**. Look at the switch then.

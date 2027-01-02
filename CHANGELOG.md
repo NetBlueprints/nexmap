@@ -30,7 +30,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
   whether they stop, in the documentation as well.
 - **A priority that does not fit the others is asked about**, such as "1" among High, Medium and Low. Whatever else of a table
   cannot be read is named, in each column, and "Everything in it was read" stands only where it is so.
-- **What to start first after a power cut is one press away**, from Lifelines and the command palette: the whole order, before
+- **What to start first after a power cut is one press away**, from Lifelines and **Search and commands**: the whole order, before
   the rest of the answer. The PDF of the plan has it too, after the list of services.
 - **A phone, an access point or a camera on a port without PoE has no power in Lifelines either**, and it says why. Until now
   it stood there as plugged into the switch. Where nothing says whether the switch gives PoE, it says "if it gives PoE".
@@ -154,7 +154,7 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **The score in Health counts the same**, so there is no 100 beside a device that others stop with. A diagram without links
   has no score, and Health says what Lifelines knows instead.
 - **So the score can be lower than in 0.8.0, though your design is the same.** A device that takes services, power or racks
-  with it counts now, and was not seen before. Health names it. The score of a rack can fall as well, by up to 8 points,
+  with it counts now, and was not seen before. Health names it. The score of a rack can fall as well, by 8 or 9 points,
   for each switch without PoE that has to power phones, access points or cameras.
 - **Where nothing is joined yet, it says that what fails together is not known.**
 - **A switch with one thing on it and nothing else** is no longer among those without a cable on the sheet.
@@ -205,8 +205,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **Exports find more passwords in device notes**, including `TEST_PASS` and numbered PINs. This helps in the
   device CSV, typed list, sheet, HTML documentation and handoff package.
 - **A trunk is no longer said to have no VLANs** when one of its ports names them, as after you paste what a switch prints.
-- **The project you had open is there again after an update**, on the same page. This works from the next update on, as it is
-  the version you update from that has to remember it.
+- **The project you had open is there again after an update**, on the same page unless it has a password. This works
+  from the next update on, as it is the version you update from that has to remember it.
 - **A NexMap window that was left open during an update says that it is the old version**, and that it is best closed. This
   too begins with the next update. Such a window, also one of 0.8.0, never writes over what a newer one has saved unless you
   say so, and then the other design is kept in the history.

@@ -42,7 +42,7 @@ A project from elsewhere may have prices for its gear. **Materials** adds them u
 - Gear without a model has its name from the library, such as **Cable manager (1U)** or **48-port PoE switch, 4 uplinks**. Where you changed its ports, the list says what is known: **Switch, 12 ports, 1U**.
 - **Planned, not drawn yet** marks power cords that your gear needs and nobody has drawn. Once you draw one, it is in the line of the cords that are there, and never in both. They are counted in racks with a power strip or a UPS that feeds a rack. **Plug and length not known** stands where no outlet is free or a feed has no strip.
 - A power strip has a cord of its own, into a UPS or the wall. NexMap cannot know which, so it is counted only once you draw it. The list says how many strips have none, also in the file.
-- **AOC, too long for a DAC** is a cable that became an optical one because of its length. NexMap says so when that happens. A kind that you set for a cable or import stays.
+- **AOC, too long for a DAC** is a cable that became an optical one (AOC) because it is too long for a copper one with fixed plugs (DAC). NexMap says so when that happens. A kind that you set for a cable or import stays.
 - **Cable in the wall** is a run from a patch panel or a rack to a wall outlet, or from a panel to gear outside the racks. It is one line for each kind, with the length of all runs together. A run without a length is said beside it.
 - **Estimate lengths** is above the list while cables in the racks have none. It fills them in from where the gear sits. A line then says **length estimated**, until you type what you measured.
 - The colour of a cable is the one NexMap uses for its kind, unless you chose one. The file and the install packet say so.

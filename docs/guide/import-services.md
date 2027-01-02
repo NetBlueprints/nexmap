@@ -33,7 +33,7 @@ Names of columns are found in English, German, French, Spanish and Dutch, and al
 | **Owner** | owner, looked after by, responsible, contact, team |
 | **Priority** | priority, criticality, importance, tier |
 | **Start again** | start order, boot order, restart order. The lowest number comes first. |
-| **Address** | address, URL, IP, FQDN |
+| **Address** | address, URL, IP, FQDN (the full name of a host, such as `nas.example.com`) |
 | **Ports** | ports, port. `443, 53/udp` and `8000-8010` are read. |
 | **Status** | status, state, powerstate |
 | **Notes** | notes, comments, description |
@@ -53,7 +53,7 @@ A stroke, as in `DC01/DC02`, can mean both or either. Choose **Both are needed**
 Few people write a name twice the same way. A name counts as found if only capitals, spaces and dashes differ. If it is only near, as `DCO1` is to `DC01`, or fits nothing, it stands under **What only you know**, once for the whole table, with its rows:
 
 - Press what NexMap proposes, if that is it.
-- Or open the menu and choose anything else that is there, **A new service**, **A new machine** or **Leave it out**.
+- Or open the menu and choose something else from your design, **A new machine** or **Leave it out**. For a name under **Needs** there is **A new service** too.
 
 You need not answer everything. A name that stays open comes in as it is written. Lifelines lists it under **Names from your table** when nothing is chosen, and one answer there counts wherever the name stands. Until then it says that this is not known yet, and does not guess.
 
@@ -71,7 +71,7 @@ The same goes for people and teams under **Owner**. `Lena Vogt <lena@example.com
 
 ## A list of virtual machines
 
-What your hypervisor exports works the same way: the name of each machine, its host and its address. Import it first. The services in your next table then find the machines they run on.
+What your hypervisor exports, the program that runs the virtual machines, works the same way: the name of each machine, its host and its address. Import it first. The services in your next table then find the machines they run on.
 
 ```csv
 VM,Host,IP address,Powerstate

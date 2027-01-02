@@ -13,7 +13,7 @@ A VLAN splits one physical network into separate ones, such as staff and guests 
 
 The square in front of a VLAN is its colour. Click it to choose another. **Used by** counts the links, ports and subnets that name it. The cross removes the VLAN from the list, and leaves the links and ports as they are.
 
-If you give a VLAN another number and something still uses the old one, a line under it says so: "3 links and 2 ports still use 20". **Take them along** changes them all in one step, subnets and Wi-Fi networks too. **Leave them** keeps them as they are. If another VLAN has the old number as well, NexMap only tells you, because it cannot know which of the two is meant. If another one has the new number already, it names that VLAN first: **Take them along** then makes one of the two.
+If you give a VLAN another number and something still uses the old one, a line under it says so: "3 links and 2 ports still use 20". **Take them along** changes them all in one step, subnets and Wi-Fi networks too. **Leave them** keeps them as they are. If another VLAN has the old number as well, NexMap only tells you, and **All right** closes the line, because it cannot know which of the two is meant. If another one has the new number already, it names that VLAN first: **Take them along** then makes one of the two.
 
 Lists such as "10, 20-22", "20 - 22" or "20 to 22" on a link are changed with it, and say the same VLANs as before. Where a text cannot be read for certain, such as "22-20", NexMap leaves it alone and tells you to change it by hand.
 
@@ -26,6 +26,8 @@ Select a link. Under **VLANs** in the inspector, click a VLAN to switch it on or
 ```
 10, 20, 30-39
 ```
+
+"30 - 39" and "30 to 39" are read too.
 
 | Field | Meaning |
 | --- | --- |

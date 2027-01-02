@@ -137,7 +137,7 @@ A panel of a project from before NexMap 0.8 may not be wired. It stays as it is,
 
 ## Change a cable
 
-Click it. The details have its **Label**, **Kind**, **Length**, **Note** and **Colour**, and say which cable managers it **Runs through**.
+Click it. The details have its **Label**, **Kind**, **Length**, **Note** and **Colour**, and **There already** for [what to order](rack-handoff.md). They say which cable managers it **Runs through**.
 
 | To | Do this |
 | --- | --- |
