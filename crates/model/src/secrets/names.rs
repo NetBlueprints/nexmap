@@ -686,11 +686,15 @@ fn goes_over(word: &str) -> bool {
 }
 
 /// A code to get in again, as it is given out: figures in groups of the same length.
-pub fn is_recovery_code(label: &str, value: &str) -> bool {
+pub fn is_recovery_code(label: impl FnOnce() -> String, value: &str) -> bool {
+    if !value.contains('-') || value.len() > 60 {
+        return false;
+    }
+    let label = label().to_lowercase();
     let groups: Vec<&str> = value.trim_matches(['"', '\'', '`', '.', ',', ';']).split('-').collect();
     ["recovery", "backup code", "wiederherstell", "récupération", "recuperación"]
         .iter()
-        .any(|w| label.to_lowercase().contains(w))
+        .any(|w| label.contains(w))
         && groups.len() > 1
         && groups.iter().all(|g| {
             (3..=6).contains(&g.len()) && g.len() == groups[0].len() && g.bytes().all(|b| b.is_ascii_digit())
@@ -864,7 +868,6 @@ const KEY_QUALIFIERS: &[&str] = &[
     "bitlocker",
     "recovery",
     "unlock",
-    "master",
     "license",
     "licence",
     "webhook",

@@ -1171,9 +1171,9 @@ impl<'a> Reader<'a> {
         let value = inside.trim_start_matches(['>', ' ']).trim_end_matches(SEPARATORS);
         let in_command =
             sign == '=' && i > 0 && !matches!(all[0].text, "export" | "ENV" | "set" | "env" | "-");
-        let label = all[from..i].iter().map(|w| w.core()).chain([head]).collect::<Vec<_>>().join(" ");
+        let label = || all[from..i].iter().map(|w| w.core()).chain([head]).collect::<Vec<_>>().join(" ");
         let check_cue = |val: &str, rest: &[Word]| -> bool {
-            if names::is_recovery_code(&label, val) {
+            if names::is_recovery_code(label, val) {
                 return true;
             }
             match head_cue.filter(|_| name != Name::Setting) {
