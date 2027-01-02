@@ -3,7 +3,9 @@
 /// How sure a name is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Name {
-    /// "password", "Wi-Fi password", "api key".
+    /// Only a password, even if the value looks like a name.
+    Password,
+    /// "Guest pass", "api key".
     Strong,
     /// The name of a setting, such as `DB_PASSWORD` or `API_KEY`. What follows is its value.
     Setting,
@@ -24,15 +26,197 @@ const CODES: &[&str] =
     &["code", "pin", "pincode", "código", "codigo", "codice", "kod", "kód", "koodi", "geheimzahl", "код"];
 /// The words before "code", or glued to it, and before "pin" that make it one that nobody hides.
 const OPEN_CODES: &[&str] = &[
-    "zip", "post", "postal", "area", "country", "city", "dial", "dialling", "dialing", "error", "fault",
-    "exit", "return", "status", "reason", "event", "blink", "beep", "led", "colour", "color", "bar", "qr",
-    "matrix", "source", "byte", "op", "machine", "boot", "product", "article", "part", "item", "order",
-    "model", "vendor", "type", "serial", "date", "batch", "cable", "wire", "location", "site", "room",
-    "building", "airport", "function", "option", "class", "sku", "short", "de", "en", "uni", "trans", "geo",
-    "vs", "time", "fehler", "stör", "quell", "farb", "strich", "länder", "produkt", "artikel", "bestell",
-    "orts", "postale", "hinge", "dowel", "shear", "locking", "xlr", "rj45", "molex", "atx", "power",
-    "signal", "data", "clock", "ground", "clip", "gpio", "header", "jumper", "relay", "sensor", "button",
-    "input", "output", "tx", "rx", "sda", "scl",
+    "zip",
+    "post",
+    "postal",
+    "area",
+    "country",
+    "city",
+    "dial",
+    "dialling",
+    "dialing",
+    "error",
+    "fault",
+    "exit",
+    "return",
+    "status",
+    "reason",
+    "event",
+    "blink",
+    "beep",
+    "led",
+    "colour",
+    "color",
+    "bar",
+    "qr",
+    "matrix",
+    "source",
+    "byte",
+    "op",
+    "machine",
+    "boot",
+    "product",
+    "article",
+    "part",
+    "item",
+    "order",
+    "model",
+    "vendor",
+    "type",
+    "serial",
+    "date",
+    "batch",
+    "cable",
+    "wire",
+    "location",
+    "site",
+    "room",
+    "building",
+    "airport",
+    "function",
+    "option",
+    "class",
+    "sku",
+    "short",
+    "de",
+    "en",
+    "uni",
+    "trans",
+    "geo",
+    "asset",
+    "inventory",
+    "inventar",
+    "inventaris",
+    "storing",
+    "storings",
+    "fout",
+    "land",
+    "lands",
+    "kleur",
+    "herkomst",
+    "artikelnummer",
+    "barcode",
+    "störung",
+    "laender",
+    "landes",
+    "plz",
+    "actif",
+    "inventaire",
+    "erreur",
+    "panne",
+    "produit",
+    "pays",
+    "couleur",
+    "activo",
+    "inventario",
+    "fallo",
+    "artículo",
+    "articulo",
+    "producto",
+    "país",
+    "pais",
+    "errore",
+    "guasto",
+    "articolo",
+    "prodotto",
+    "paese",
+    "colore",
+    "inventário",
+    "erro",
+    "falha",
+    "artigo",
+    "produto",
+    "cor",
+    "инвентарный",
+    "почтовый",
+    "товарный",
+    "цветовой",
+    "ошибки",
+    "страны",
+    "vs",
+    "time",
+    "fehler",
+    "stör",
+    "quell",
+    "farb",
+    "strich",
+    "länder",
+    "produkt",
+    "artikel",
+    "bestell",
+    "orts",
+    "postale",
+    "hinge",
+    "dowel",
+    "shear",
+    "locking",
+    "xlr",
+    "rj45",
+    "molex",
+    "atx",
+    "power",
+    "signal",
+    "data",
+    "clock",
+    "ground",
+    "clip",
+    "gpio",
+    "header",
+    "jumper",
+    "relay",
+    "sensor",
+    "button",
+    "input",
+    "output",
+    "tx",
+    "rx",
+    "sda",
+    "scl",
+];
+
+/// Access codes whose purpose comes after the word for code.
+const ACCESS: &[&str] = &[
+    "code d accès",
+    "code d acces",
+    "code de la porte",
+    "code de porte",
+    "code secret",
+    "code de sécurité",
+    "code de securite",
+    "code pin",
+    "código de acceso",
+    "codigo de acceso",
+    "código de puerta",
+    "codigo de puerta",
+    "código de la puerta",
+    "codigo de la puerta",
+    "código de seguridad",
+    "codigo de seguridad",
+    "codice di accesso",
+    "codice di sicurezza",
+    "codice d accesso",
+    "codice della porta",
+    "codice porta",
+    "codice pin",
+    "código de acesso",
+    "codigo de acesso",
+    "código da porta",
+    "codigo da porta",
+    "код двери",
+    "код доступа",
+    "код от двери",
+    "пин код",
+    "geheimzahl",
+    "pincode",
+    "toegangscode",
+    "deurcode",
+    "türcode",
+    "tuercode",
+    "zugangscode",
+    "zutrittscode",
+    "door code",
+    "access code",
+    "pin code",
 ];
 
 pub const PASSWORD: &[&str] = &[
@@ -451,6 +635,19 @@ pub fn may_announce(name: &str) -> bool {
     false
 }
 
+/// A setting can have more words after the one that names the secret, as in TEST_PASS_2.
+pub fn secret_setting(name: &str, assigned: bool) -> bool {
+    (assigned || name.contains('_'))
+        && !name.contains(char::is_whitespace)
+        && may_announce(name)
+        && words(name).iter().any(|part| {
+            matches!(
+                part.trim_end_matches(|c: char| c.is_ascii_digit()),
+                "pass" | "password" | "pwd" | "pin" | "secret" | "key"
+            )
+        })
+}
+
 /// What a name announces, if it announces a secret.
 pub fn name_of(name: &str) -> Option<Name> {
     if name.is_ascii() && !may_announce(name) { None } else { judge(name) }
@@ -473,19 +670,49 @@ fn judge(name: &str) -> Option<Name> {
         _ => name,
     };
     if lower == "p/w" {
-        return Some(Name::Strong);
+        return Some(Name::Password);
     }
     // "Mot de passe wifi" and "Passwort Fritzbox": the word, and then what it is for.
     if let Some((word, at)) = ABROAD.iter().find_map(|w| Some((w, lower.find(w)?))) {
         let more = lower[at + word.len()..].split_whitespace().count();
         let own = lower[..at].chars().next_back().is_none_or(|c| !c.is_alphanumeric() || is_other_script(c));
-        return (own && more <= 6).then_some(if more == 0 { Name::Strong } else { Name::Weak });
+        return (own && more <= 6).then_some(Name::Password);
     }
     let spaced = name.contains(char::is_whitespace);
     let setting = !spaced
         && (name.contains(['_', '-', '.'])
             || name.chars().any(char::is_lowercase) && name.chars().skip(1).any(char::is_uppercase));
     let mut all = words(name);
+    if (1..=9).contains(&all.len())
+        && matches!(
+            all[0].as_str(),
+            "code"
+                | "código"
+                | "codigo"
+                | "codice"
+                | "код"
+                | "пин"
+                | "geheimzahl"
+                | "pincode"
+                | "toegangscode"
+                | "deurcode"
+                | "türcode"
+                | "tuercode"
+                | "zugangscode"
+                | "zutrittscode"
+                | "door"
+                | "access"
+                | "pin"
+        )
+    {
+        let phrase = all.join(" ");
+        if ACCESS
+            .iter()
+            .any(|label| phrase.strip_prefix(label).is_some_and(|s| s.is_empty() || s.starts_with(' ')))
+        {
+            return Some(Name::Weak);
+        }
+    }
     // `DB_PASS1`, `password2` and `SESSION_SECRET_1`
     if all.len() > 1
         && all.last().is_some_and(|w| w.chars().all(|c| c.is_ascii_digit()))
@@ -550,9 +777,11 @@ fn judge(name: &str) -> Option<Name> {
             return Some(Name::Weak);
         }
         return Some(match (setting, vague) {
-            (true, _) => Name::Setting,
+            (true, _) if name.contains('_') || vague => Name::Setting,
             (_, true) if last == "bearer" => Name::Weak,
-            _ => Name::Strong,
+            (_, true) => Name::Strong,
+            _ if matches!(last, "phash" | "apikey" | "psk" | "psksecret" | "pw") => Name::Strong,
+            _ => Name::Password,
         });
     }
     if JOINED.contains(&last) || setting && last == "key" && before == "account" {
@@ -562,9 +791,10 @@ fn judge(name: &str) -> Option<Name> {
         let known = matches!(before, "db" | "user" | "root" | "admin" | "auth" | "smtp");
         return match before {
             "" => Some(Name::Weak),
+            "inspection" | "qa" | "visitor" => None,
             _ if PASSES.iter().any(|p| {
                 before.trim_start_matches(|c: char| c.is_ascii_digit()) == *p
-                    || p.len() > 4 && before.ends_with(p)
+                    || (p.len() > 4 || matches!(*p, "low" | "by" | "bus")) && before.ends_with(p)
             }) || name.split_whitespace().next_back().is_some_and(is_keeper) =>
             {
                 None
@@ -579,8 +809,7 @@ fn judge(name: &str) -> Option<Name> {
         // "LobbyPIN" is a word that another ran into, and is parted elsewhere.
         let is_open = setting && !name.contains(['-', '_', '.'])
             || of.is_empty() && last != "pin"
-            || OPEN_CODES.contains(&of)
-            || of.chars().any(|c| c.is_ascii_digit()) && last == "pin";
+            || OPEN_CODES.contains(&of);
         return (!is_open).then_some(Name::Weak);
     }
     if matches!(last, "key" | "keys") && last == "key" {
@@ -666,7 +895,7 @@ fn judge(name: &str) -> Option<Name> {
                 | "pwd"
                 | "passwd"
         ) {
-            return Some(Name::Weak);
+            return Some(Name::Password);
         }
     }
     if matches!(last, "phrase" | "codes") && matches!(before, "seed" | "recovery" | "backup") {

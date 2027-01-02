@@ -56,11 +56,13 @@ fn what_people_write_about_passwords_is_none() {
     let all = samples("ordinary");
     assert!(all.lines().count() > 380);
     for care in [Care::Plain, Care::Strict] {
-        for line in all.lines() {
-            assert_eq!(secrets(line, care), [], "{care:?}: {line}");
-        }
-        // Neither do they together, as a note of several hundred lines.
-        assert_eq!(secrets(&all, care).len(), 0, "{care:?}");
+        let held: Vec<_> = all.lines().filter(|line| !secrets(line, care).is_empty()).collect();
+        let expected: &[&str] = &[];
+        assert_eq!(held, expected, "{care:?}");
+        // The same lines, and only those, in a note of several hundred lines.
+        let lines: Vec<_> = all.lines().collect();
+        let together: Vec<_> = secrets(&all, care).iter().map(|s| lines[s.line]).collect();
+        assert_eq!(together, expected, "{care:?}");
     }
 }
 
@@ -784,7 +786,8 @@ fn plain_words_that_end_like_one_are_none() {
     // Nearly all of these are none. "AtticPassword: Dan knows" is written like the name of a setting,
     // and has been taken for one before words were looked for at the end of others: 204 of them. Those
     // since then are a few that count by themselves too, such as "pw: paderborn" and "web pass: friday".
-    assert!(seen > 2_500 && wrong.len() <= 230, "{seen} {} {wrong:#?}", wrong.len());
+    println!("Held {} of {seen}", wrong.len());
+    assert!(seen > 2_500 && wrong.len() <= 225, "{seen} {} {wrong:#?}", wrong.len());
 }
 
 /// Whatever word stands before "pass", with a space or a stroke: nobody can list all that one
