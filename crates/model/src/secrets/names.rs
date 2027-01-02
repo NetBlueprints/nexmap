@@ -26,15 +26,115 @@ const CODES: &[&str] =
     &["code", "pin", "pincode", "código", "codigo", "codice", "kod", "kód", "koodi", "geheimzahl", "код"];
 /// The words before "code", or glued to it, and before "pin" that make it one that nobody hides.
 const OPEN_CODES: &[&str] = &[
-    "zip", "post", "postal", "area", "country", "city", "dial", "dialling", "dialing", "error", "fault",
-    "exit", "return", "status", "reason", "event", "blink", "beep", "led", "colour", "color", "bar", "qr",
-    "matrix", "source", "byte", "op", "machine", "boot", "product", "article", "part", "item", "order",
-    "model", "vendor", "type", "serial", "date", "batch", "cable", "wire", "location", "site", "room",
-    "building", "airport", "function", "option", "class", "sku", "short", "de", "en", "uni", "trans", "geo",
-    "vs", "time", "fehler", "stör", "quell", "farb", "strich", "länder", "produkt", "artikel", "bestell",
-    "orts", "postale", "hinge", "dowel", "shear", "locking", "xlr", "rj45", "molex", "atx", "power",
-    "signal", "data", "clock", "ground", "clip", "gpio", "header", "jumper", "relay", "sensor", "button",
-    "input", "output", "tx", "rx", "sda", "scl",
+    "zip",
+    "post",
+    "postal",
+    "area",
+    "country",
+    "city",
+    "dial",
+    "dialling",
+    "dialing",
+    "error",
+    "fault",
+    "exit",
+    "return",
+    "status",
+    "reason",
+    "event",
+    "blink",
+    "beep",
+    "led",
+    "colour",
+    "color",
+    "bar",
+    "qr",
+    "matrix",
+    "source",
+    "byte",
+    "op",
+    "machine",
+    "boot",
+    "product",
+    "article",
+    "part",
+    "item",
+    "order",
+    "model",
+    "vendor",
+    "type",
+    "serial",
+    "date",
+    "batch",
+    "cable",
+    "wire",
+    "location",
+    "site",
+    "room",
+    "building",
+    "airport",
+    "function",
+    "option",
+    "class",
+    "sku",
+    "short",
+    "de",
+    "en",
+    "uni",
+    "trans",
+    "geo",
+    "vs",
+    "time",
+    "fehler",
+    "stör",
+    "quell",
+    "farb",
+    "strich",
+    "länder",
+    "produkt",
+    "artikel",
+    "bestell",
+    "orts",
+    "postale",
+    "hinge",
+    "dowel",
+    "shear",
+    "locking",
+    "xlr",
+    "rj45",
+    "molex",
+    "atx",
+    "power",
+    "signal",
+    "data",
+    "clock",
+    "ground",
+    "clip",
+    "gpio",
+    "header",
+    "jumper",
+    "relay",
+    "sensor",
+    "button",
+    "input",
+    "output",
+    "tx",
+    "rx",
+    "sda",
+    "scl",
+    "barras",
+    "barre",
+    "version",
+    "versions",
+    "firmware",
+    "channel",
+    "cycle",
+    "program",
+    "programme",
+    "kanal",
+    "canal",
+    "programm",
+    "programa",
 ];
 
 /// Inventory labels, including compounds such as "Foutcode".
@@ -88,51 +188,6 @@ const LABELS: &[&str] = &[
     "страны",
 ];
 
-/// Access codes whose purpose comes after the word for code.
-const ACCESS: &[&str] = &[
-    "code d accès",
-    "code d acces",
-    "code de la porte",
-    "code de porte",
-    "code secret",
-    "code de sécurité",
-    "code de securite",
-    "code pin",
-    "código de acceso",
-    "codigo de acceso",
-    "código de puerta",
-    "codigo de puerta",
-    "código de la puerta",
-    "codigo de la puerta",
-    "código de seguridad",
-    "codigo de seguridad",
-    "codice di accesso",
-    "codice di sicurezza",
-    "codice d accesso",
-    "codice della porta",
-    "codice porta",
-    "codice pin",
-    "código de acesso",
-    "codigo de acesso",
-    "código da porta",
-    "codigo da porta",
-    "код двери",
-    "код доступа",
-    "код от двери",
-    "пин код",
-    "geheimzahl",
-    "pincode",
-    "toegangscode",
-    "deurcode",
-    "türcode",
-    "tuercode",
-    "zugangscode",
-    "zutrittscode",
-    "door code",
-    "access code",
-    "pin code",
-];
-
 pub const PASSWORD: &[&str] = &[
     "password",
     "passwd",
@@ -173,6 +228,9 @@ pub const PASSWORD: &[&str] = &[
     "zugangsdaten",
     "phash",
     "p/w",
+    "ww",
+    "passe",
+    "jeton",
 ];
 /// Those of more than one word, or of scripts that have no capitals.
 pub const ABROAD: &[&str] = &[
@@ -427,11 +485,6 @@ const CONFIG_WORDS: &[&str] = &[
     "community",
 ];
 
-pub fn is_key_kind(word: &str) -> bool {
-    KEYS.contains(&word) && !matches!(word, "access" | "shared" | "encryption" | "signing")
-        || matches!(word, "wi-fi" | "pre-shared" | "access" | "encryption")
-}
-
 pub fn is_config(line: &str) -> bool {
     let mut words = line.split_whitespace();
     let first = words.next().unwrap_or_default();
@@ -520,6 +573,7 @@ pub fn may_announce(name: &str) -> bool {
                 | b"has"
                 | b"hes"
                 | b"geh"
+                | b"jet"
                 | b"kat"
                 | b"ken"
                 | b"key"
@@ -533,6 +587,7 @@ pub fn may_announce(name: &str) -> bool {
                 | b"pas"
                 | b"phr"
                 | b"pin"
+                | b"psa"
                 | b"psk"
                 | b"psw"
                 | b"sal"
@@ -543,10 +598,12 @@ pub fn may_announce(name: &str) -> bool {
                 | b"tok"
                 | b"wac"
                 | b"wep"
+                | b"wif"
+                | b"wla"
                 | b"wpa"
                 | b"zug"
         );
-        if known || last[1..] == *b"pw" {
+        if known || last[1..] == *b"pw" || last[1..] == *b"ww" {
             return true;
         }
     }
@@ -564,6 +621,10 @@ pub fn secret_setting(name: &str, assigned: bool) -> bool {
     let parts = words(name);
     if parts.windows(3).any(|part| part == ["mot", "de", "passe"]) {
         return true;
+    }
+    let last = parts.last().map(|p| p.trim_end_matches(|c: char| c.is_ascii_digit())).unwrap_or_default();
+    if HARMLESS.contains(&last) && last != "hash" || matches!(last, "host" | "bits" | "bytes" | "number") {
+        return false;
     }
     let at = |i| parts.get(i).map(String::as_str).unwrap_or_default();
     parts.iter().enumerate().any(|(i, part)| {
@@ -587,35 +648,638 @@ fn key_word(word: &str) -> bool {
     matches!(word, "clave" | "llave" | "cle" | "clé" | "clef" | "sleutel" | "schlüssel" | "schluessel")
 }
 
+/// Whether a key with this name leads to a field of a table, as in "sort key: rack_id". The key of
+/// a network may be a few words joined like that, so those that say what they open do not count.
+pub fn leads_to_field(label: &str, value: &str) -> bool {
+    let label = label.to_lowercase();
+    let last = label.split(|c: char| !is_word_char(c)).rfind(|w| !w.is_empty()).unwrap_or_default();
+    let is_key = ["key", "sleutel", "schlüssel", "schluessel", "कुंजी"].iter().any(|k| last.ends_with(k))
+        || key_word(last);
+    let opens = [
+        "wifi", "wi-fi", "wlan", "wpa", "psk", "api", "secret", "shared", "network", "netz", "netwerk",
+        "vpn", "encrypt", "sign", "master", "private", "access", "auth", "session", "license", "recovery",
+        "ssh", "app",
+    ];
+    let value = value.trim_matches(['"', '\'', '`', '.', ',', ';', '(', ')']);
+    is_key
+        && !opens.iter().any(|w| label.contains(w))
+        && value.contains('_')
+        && value.split('_').all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase()))
+}
+
+/// Devanagari writes its vowels as marks, which are no letters by themselves.
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || ('\u{900}'..='\u{97f}').contains(&c)
+}
+
+/// Whether a pass with this word before it is none to sign in with. In "Atticlow-pass: fitted" the
+/// line break before the word is lost.
+fn goes_over(word: &str) -> bool {
+    PASSES.iter().any(|p| word == *p || (p.len() > 2 || *p == "by") && *p != "all" && word.ends_with(p))
+}
+
+/// Whether what stands after a guest Wi-Fi is made up, and not its name, its band or its floor.
+pub fn is_guest_key(value: &str) -> bool {
+    is_odd(value)
+        && value.chars().any(|c| c.is_alphabetic() && !is_other_script(c))
+        && !value.to_lowercase().ends_with("ghz")
+}
+
 /// A description of a PIN or an access code. "Code postal" and "code d'erreur"
 /// put the words that make it public after the label.
 fn described_code(parts: &[String]) -> bool {
     let Some((label, rest)) = parts.split_first() else { return false };
-    if rest.is_empty() || rest.len() > 5 || !CODES.contains(&label.as_str()) {
+    if rest.is_empty() || rest.len() > 8 || !CODES.contains(&label.as_str()) {
         return false;
     }
+    let harmless = |w: &str| HARMLESS.contains(&w) || OPEN_CODES.contains(&w) || LABELS.contains(&w);
     if matches!(label.as_str(), "pin" | "pincode" | "geheimzahl") {
-        return true;
+        return !rest.iter().any(|w| harmless(w));
     }
     let mut words = rest
         .iter()
         .map(String::as_str)
-        .filter(|w| !matches!(*w, "d" | "di" | "de" | "del" | "du" | "la" | "le" | "da"));
-    words.clone().next().is_some() && !words.any(|w| OPEN_CODES.contains(&w) || LABELS.contains(&w))
+        .filter(|w| !matches!(*w, "d" | "di" | "de" | "del" | "du" | "la" | "le" | "da" | "della" | "от"));
+    words.clone().next().is_some() && !words.any(harmless)
 }
 
-/// A door can have a number and a guest network can have a name. Only a PIN-sized
-/// number or a mixture of letters and numbers, respectively, suggests a secret.
-pub fn access_value(label: &str, value: &str) -> bool {
-    let label = label.to_lowercase();
-    if label.ends_with(" door") {
-        return (4..=8).contains(&value.len()) && value.bytes().all(|c| c.is_ascii_digit());
+/// What a word or compound announces in a sentence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cue {
+    Password,
+    Typo,
+    Key,
+    PinCode,
+    GuestWifi,
+    Door,
+}
+
+const COMPOUND_PASSWORDS: &[&str] = &[
+    "password",
+    "passwd",
+    "passwort",
+    "kennwort",
+    "wachtwoord",
+    "contrasena",
+    "contraseña",
+    "passphrase",
+    "passcode",
+    "motdepasse",
+    "geheimzahl",
+    "pincode",
+];
+
+const TYPO_BASES: &[&str] = &[
+    "password",
+    "passwort",
+    "kennwort",
+    "wachtwoord",
+    "contrasena",
+    "contraseña",
+    "passphrase",
+    "passcode",
+    "पासवर्ड",
+];
+
+const ACCESS_WORDS: &[&str] = &[
+    "door",
+    "gate",
+    "alarm",
+    "safe",
+    "vault",
+    "entry",
+    "unlock",
+    "access",
+    "security",
+    "sim",
+    "puk",
+    "pin",
+    "tür",
+    "tor",
+    "zutritt",
+    "zugang",
+    "tresor",
+    "entsperr",
+    "puerta",
+    "acceso",
+    "entrada",
+    "alarma",
+    "caja",
+    "candado",
+    "porte",
+    "portail",
+    "coffre",
+    "accès",
+    "acces",
+    "digicode",
+    "badge",
+    "serrure",
+    "deur",
+    "toegang",
+    "hek",
+    "kluis",
+    "cancello",
+    "दरवाजे",
+    "दरवाज़े",
+    "दरवाजा",
+    "प्रवेश",
+    "गेट",
+    "डोर",
+    "ताला",
+    "लॉक",
+    "अलार्म",
+    "तिजोरी",
+    "गुप्त",
+    "सिम",
+];
+
+const KEY_QUALIFIERS: &[&str] = &[
+    "api",
+    "wifi",
+    "wi-fi",
+    "wlan",
+    "wireless",
+    "network",
+    "netwerk",
+    "netzwerk",
+    "red",
+    "private",
+    "privée",
+    "privada",
+    "shared",
+    "pre-shared",
+    "preshared",
+    "partagé",
+    "partage",
+    "compartido",
+    "secret",
+    "secrète",
+    "secrete",
+    "secreto",
+    "geheim",
+    "geheime",
+    "auth",
+    "encryption",
+    "signing",
+    "wpa",
+    "wpa2",
+    "wpa3",
+    "wep",
+    "radius",
+    "tacacs",
+    "luks",
+    "borg",
+    "bitlocker",
+    "recovery",
+    "license",
+    "licence",
+    "webhook",
+    "isakmp",
+    "acceso",
+    "entrada",
+    "raíz",
+    "raiz",
+    "snmpv3",
+    "बैकअप",
+    "एपीआई",
+    "वाई-फाई",
+    "वाईफाई",
+    "प्राइवेट",
+    "गुप्त",
+];
+
+const KEY_METADATA: &[&str] = &[
+    "size",
+    "length",
+    "bits",
+    "bytes",
+    "länge",
+    "laenge",
+    "tamaño",
+    "tamano",
+    "taille",
+    "lengte",
+    "weite",
+    "type",
+    "kind",
+    "column",
+    "field",
+    "spalte",
+    "veld",
+    "primary",
+    "foreign",
+    "sort",
+    "partition",
+    "row",
+    "unique",
+    "composite",
+    "primaria",
+    "única",
+    "unica",
+    "etrangere",
+    "étrangère",
+    "ordenación",
+    "ordenacion",
+    "mapa",
+    "hex",
+    "allen",
+    "steek",
+    "wrench",
+    "hardware",
+    "public",
+    "host",
+    "cache",
+    "cabinet",
+    "hook",
+    "haken",
+    "crochet",
+    "haak",
+    "gancho",
+    "दराज",
+    "हुक",
+    "号钩",
+    "长度",
+    "आकार",
+    "प्राथमिक",
+];
+
+pub fn is_negation(word: &str) -> bool {
+    matches!(
+        word.to_lowercase().as_str(),
+        "no" | "not"
+            | "without"
+            | "kein"
+            | "keine"
+            | "ohne"
+            | "sin"
+            | "pas"
+            | "sans"
+            | "geen"
+            | "zonder"
+            | "नहीं"
+            | "बिना"
+            | "不需要"
+            | "无"
+            | "没有"
+    )
+}
+
+pub fn is_postal_word(word: &str) -> bool {
+    let lower = word.to_lowercase();
+    matches!(lower.as_str(), "postal" | "zip" | "postcode" | "postleitzahl" | "plz" | "postale")
+        || lower.contains("डाक")
+        || lower.contains("पता")
+        || lower.contains("邮政")
+        || lower.contains("邮编")
+}
+
+pub fn is_year(word: &str) -> bool {
+    word.len() == 4
+        && word.bytes().all(|b| b.is_ascii_digit())
+        && word.parse::<u32>().is_ok_and(|y| (1950..=2099).contains(&y))
+}
+
+fn is_one_edit_typo(word: &str) -> bool {
+    let w_chars: Vec<char> = word.chars().collect();
+    if w_chars.len() < 6 {
+        return false;
     }
-    let mut parts = label.split([' ', '-']);
-    matches!(parts.next(), Some("guest" | "gast" | "gäste" | "gaeste" | "invité" | "invitados" | "गेस्ट"))
-        && matches!(parts.collect::<String>().as_str(), "wifi" | "wlan" | "वाईफाई")
-        && value.chars().any(char::is_alphabetic)
-        && value.chars().any(char::is_numeric)
+    TYPO_BASES.iter().any(|base| {
+        let b_chars: Vec<char> = base.chars().collect();
+        if w_chars[0] != b_chars[0] {
+            return false;
+        }
+        // Single deleted char (e.g. `pasword`, `passwrt`, `contrasea`, `पासवड`).
+        if w_chars.len() + 1 == b_chars.len() {
+            return (1..b_chars.len()).any(|skip| {
+                b_chars[..skip].iter().chain(&b_chars[skip + 1..]).copied().eq(w_chars.iter().copied())
+            });
+        }
+        // Doubled vowel omitted + 1 deletion (e.g. `wachtwrd` from `wachtwoord`).
+        if w_chars.len() + 2 == b_chars.len()
+            && let Some(dup) =
+                (1..b_chars.len() - 1).find(|&k| b_chars[k] == b_chars[k + 1] && b_chars[k] == 'o')
+        {
+            let collapsed: Vec<char> = b_chars[..dup].iter().chain(&b_chars[dup + 1..]).copied().collect();
+            return (1..collapsed.len()).any(|skip| {
+                collapsed[..skip].iter().chain(&collapsed[skip + 1..]).copied().eq(w_chars.iter().copied())
+            });
+        }
+        // Adjacent transposition (e.g. `passwrod`).
+        if w_chars.len() == b_chars.len() && w_chars != b_chars {
+            return (1..b_chars.len() - 1).any(|at| {
+                let mut swapped = b_chars.clone();
+                swapped.swap(at, at + 1);
+                swapped == w_chars
+            });
+        }
+        false
+    })
+}
+
+fn is_guest_word(w: &str) -> bool {
+    matches!(
+        w,
+        "guest" | "gast" | "gäste" | "gaeste" | "invité" | "invités" | "invitado" | "invitados" | "गेस्ट"
+    ) || w.contains("访客")
+}
+
+fn is_wifi_word(w: &str) -> bool {
+    matches!(w, "wifi" | "wi-fi" | "wlan" | "वाईफाई" | "वाई-फाई")
+}
+
+/// Detects what secret cue (if any) a word/compound or short context announces.
+pub fn cue_of(
+    word: &str,
+    prev: Option<&str>,
+    next: Option<&str>,
+    context: [&str; 2],
+    has_colon: bool,
+    has_postal: bool,
+    strict: bool,
+) -> Option<Cue> {
+    fn clean(s: &str) -> &str {
+        s.trim_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_' | '/'))
+    }
+    let word_c = clean(word);
+    if word_c.len() < 2 || word_c.len() > 120 {
+        return None;
+    }
+    let b0 = word_c.as_bytes()[0].to_ascii_lowercase();
+    let maybe_typo = strict
+        && (6..=16).contains(&word_c.len())
+        && (matches!(b0, b'p' | b'k' | b'w' | b'c') || !word_c.is_ascii());
+    // Fast-path: pure ASCII words that cannot announce any cue skip heap allocations.
+    if word_c.is_ascii()
+        && !may_announce(word_c)
+        && !word_c.eq_ignore_ascii_case("door")
+        && !word_c.eq_ignore_ascii_case("gate")
+        && !["guest", "gast", "gaeste", "invitado", "invitados"]
+            .iter()
+            .any(|g| word_c.eq_ignore_ascii_case(g))
+        && !word_c.eq_ignore_ascii_case("mot")
+        && !word_c.eq_ignore_ascii_case("clave")
+        && !word_c.eq_ignore_ascii_case("llave")
+        && !word_c.eq_ignore_ascii_case("root")
+        && !maybe_typo
+    {
+        return None;
+    }
+    let lower = word_c.to_lowercase();
+    let prev_c = prev.map(clean).unwrap_or_default();
+    let next_c = next.map(clean).unwrap_or_default();
+    let prev_l = prev_c.to_lowercase();
+    let next_l = next_c.to_lowercase();
+    if lower == "passwordless" || is_negation(&prev_l) || prev_l == "pas" && lower == "de" {
+        return None;
+    }
+    if HARMLESS.contains(&next_l.as_str())
+        || matches!(
+            next_l.as_str(),
+            "host" | "bits" | "bytes" | "header" | "count" | "numbers" | "संख्या" | "fail"
+        )
+    {
+        return None;
+    }
+    let has_cjk_prefix_ok = |needle: &str| -> bool {
+        lower.find(needle).is_some_and(|at| {
+            let before = &lower[..at];
+            before.chars().next_back().is_none_or(|c| !c.is_alphanumeric() || is_other_script(c))
+                || is_wifi_word(before)
+                || KEY_QUALIFIERS.iter().any(|q| q.is_ascii() && before.ends_with(q))
+        })
+    };
+    // Non-Latin cues (not glued behind unrelated Latin words like `Attic密码`).
+    if ["密码", "密碼", "口令", "पासवर्ड"].iter().any(|w| has_cjk_prefix_ok(w)) {
+        return Some(Cue::Password);
+    }
+    if strict && has_cjk_prefix_ok("पासवड") {
+        return Some(Cue::Typo);
+    }
+    if ["pin码", "pin碼", "पिन"].iter().any(|w| has_cjk_prefix_ok(w)) {
+        let bare_pin_code = lower == "पिन" && next_l == "कोड" && prev_l.is_empty();
+        let hw_pin = matches!(prev_l.as_str(), "कनेक्टर" | "हेडर")
+            || matches!(next_l.as_str(), "कनेक्टर" | "हेडर")
+            || !prev_l.is_empty() && prev_l.chars().all(|c| c.is_ascii_digit());
+        return (!has_postal && !bare_pin_code && !hw_pin).then_some(Cue::PinCode);
+    }
+    if ["密钥", "密鑰", "कुंजी"].iter().any(|w| has_cjk_prefix_ok(w)) || lower == "की" {
+        let meta = KEY_METADATA.iter().any(|m| {
+            lower.contains(m)
+                || prev_l == *m
+                || next_l == *m
+                || context.iter().any(|w| clean(w).eq_ignore_ascii_case(m))
+        });
+        return (!meta).then_some(Cue::Key);
+    }
+    if lower.contains("访客") && (lower.contains("wi-fi") || lower.contains("wifi") || lower.contains("wlan"))
+    {
+        return Some(Cue::GuestWifi);
+    }
+    let has_split = lower.contains(['-', '_', '.']);
+    let parts_iter = lower.split(['-', '_', '.']).filter(|p| !p.is_empty());
+    let parts_last = parts_iter.clone().next_back();
+    let parts_second_last = if has_split {
+        let mut it = lower.split(['-', '_', '.']).filter(|p| !p.is_empty());
+        it.next_back();
+        it.next_back()
+    } else {
+        None
+    };
+    if is_guest_word(&lower) && (is_wifi_word(&next_l) || is_wifi_word(&prev_l))
+        || is_wifi_word(&lower) && (is_guest_word(&next_l) || is_guest_word(&prev_l))
+        || has_split
+            && lower.split(['-', '_', '.']).any(is_guest_word)
+            && (lower.contains("wi-fi")
+                || lower.contains("wifi")
+                || lower.contains("wlan")
+                || lower.contains("वाईफाई")
+                || lower.contains("वाई-फाई"))
+    {
+        return Some(Cue::GuestWifi);
+    }
+    // Phrase "mot de passe" / typo "mot de pase".
+    if lower == "mot" && next_l == "de" {
+        if clean(context[0]).eq_ignore_ascii_case("passe") {
+            return Some(Cue::Password);
+        }
+        if strict && clean(context[0]).eq_ignore_ascii_case("pase") {
+            return Some(Cue::Typo);
+        }
+    }
+    // Check compound/part cues.
+    let single = lower.trim_end_matches(|c: char| c.is_ascii_digit());
+    let has_pass_compound = |p: &str| {
+        let p = p.trim_end_matches(|c: char| c.is_ascii_digit());
+        COMPOUND_PASSWORDS
+            .iter()
+            .any(|w| p == *w || p.len() > w.len() && (p.starts_with(w) || p.ends_with(w)))
+    };
+    if has_pass_compound(single) && single != "passwordless" {
+        return Some(
+            if single.contains("passcode") || single.contains("geheimzahl") || single.contains("pincode") {
+                Cue::PinCode
+            } else {
+                Cue::Password
+            },
+        );
+    }
+    let last_part = parts_last.unwrap_or(single).trim_end_matches(|c: char| c.is_ascii_digit());
+    if last_part == "pass" {
+        if !matches!(prev_l.as_str(), "inspection" | "qa" | "visitor")
+            && !goes_over(prev_l.trim_start_matches(|c: char| c.is_ascii_digit()))
+            && !lower.split(['-', '_', '.']).any(goes_over)
+            && next_l != "through"
+            && !(next == Some("/") && clean(context[0]).eq_ignore_ascii_case("fail"))
+            && !is_keeper(&next_l)
+        {
+            return Some(Cue::Password);
+        }
+        return None;
+    }
+    if matches!(
+        last_part,
+        "pwd"
+            | "pswd"
+            | "pw"
+            | "mdp"
+            | "p/w"
+            | "passord"
+            | "jelszó"
+            | "şifre"
+            | "lozinka"
+            | "slaptažodis"
+            | "parool"
+            | "adgangskode"
+            | "salasana"
+            | "lösenord"
+            | "hasło"
+            | "haslo"
+            | "heslo"
+            | "senha"
+            | "parola"
+            | "psk"
+            | "psksecret"
+            | "apikey"
+            | "requirepass"
+            | "masterauth"
+            | "zugangsdaten"
+            | "credentials"
+            | "credential"
+            | "creds"
+            | "passwörter"
+            | "passwords"
+            | "secrets"
+            | "rootpw"
+            | "plaintext"
+            | "ciphertext"
+            | "wpa"
+            | "wpa2"
+            | "wpa3"
+            | "wep"
+            | "luks"
+            | "phash"
+    ) || matches!(
+        single,
+        "plain-text-password-value"
+            | "irreversible-cipher"
+            | "pre-shared-key"
+            | "encrypted-password"
+            | "authentication-key"
+            | "key-string"
+    ) || strict && matches!(last_part, "ww" | "passe" | "jeton")
+        || matches!(last_part, "phrase" | "aws") && next.is_some_and(|n| is_odd(clean(n)))
+    {
+        return Some(Cue::Password);
+    }
+    if matches!(last_part, "token" | "secret") && !matches!(prev_l.as_str(), "hardware" | "rsa" | "security")
+    {
+        return Some(Cue::Password);
+    }
+    if last_part == "bearer" && (prev_l == "authorization" || has_colon) {
+        return Some(Cue::Password);
+    }
+    if last_part == "community" && (prev_l == "snmp" || has_colon) {
+        return Some(Cue::Password);
+    }
+    if matches!(last_part, "pin" | "pin-code")
+        && !has_postal
+        && !parts_second_last.is_some_and(|p| p.chars().all(|c| c.is_ascii_digit()))
+        && !matches!(prev_l.as_str(), "bent" | "safety" | "hinge" | "relay" | "dowel" | "header" | "use")
+    {
+        // "8pin" without colon is handled by glued when `:` follows.
+        if lower == "pin" || has_split {
+            return Some(Cue::PinCode);
+        }
+    }
+    if matches!(
+        last_part,
+        "keybox" | "keysafe" | "schlüsselsafe" | "schluesselsafe" | "sleutelkluis" | "digicode"
+    ) {
+        return Some(Cue::PinCode);
+    }
+    if let Some(code_prefix) =
+        last_part.strip_suffix("code").or_else(|| CODES.contains(&last_part).then_some(prev_l.as_str()))
+        && !has_postal
+        && !OPEN_CODES.contains(&code_prefix)
+        && !LABELS.contains(&code_prefix)
+        && !OPEN_CODES.contains(&prev_l.as_str())
+        && !LABELS.contains(&prev_l.as_str())
+    {
+        let has_access = ACCESS_WORDS.iter().any(|a| {
+            code_prefix.contains(a)
+                || lower.split(['-', '_', '.']).any(|p| p.contains(a))
+                || prev_l == *a
+                || context.iter().any(|w| clean(w).eq_ignore_ascii_case(a))
+        });
+        if has_access {
+            return Some(Cue::PinCode);
+        }
+    }
+    if JOINED.contains(&last_part)
+        || has_split
+            && lower.split(['-', '_', '.']).any(|p| JOINED.contains(&p))
+            && !HARMLESS.contains(&last_part)
+            && !KEY_METADATA.contains(&last_part)
+    {
+        return Some(Cue::Key);
+    }
+    // Key words (require a network/API/security qualifier, Cisco key type, or bare `clave` without metadata).
+    let is_key_token = key_word(last_part)
+        || last_part == "key"
+        || has_split && lower.split(['-', '_', '.']).any(|p| key_word(p) || p == "key")
+        || single.ends_with("sleutel")
+        || single.ends_with("schlüssel")
+        || single.ends_with("schluessel");
+    if is_key_token {
+        let meta = KEY_METADATA.iter().any(|m| {
+            prev_l == *m
+                || next_l == *m
+                || has_split && lower.split(['-', '_', '.']).any(|p| p == *m)
+                || context.iter().any(|w| clean(w).eq_ignore_ascii_case(m))
+        });
+        if meta {
+            return None;
+        }
+        let qualified = KEY_QUALIFIERS.iter().any(|q| {
+            single.contains(q)
+                || has_split && lower.split(['-', '_', '.']).any(|p| p == *q)
+                || prev_l == *q
+                || next_l == *q
+                || context.iter().any(|w| clean(w).eq_ignore_ascii_case(q))
+        });
+        let cisco_key = last_part == "key" && matches!(next_l.as_str(), "7" | "md5" | "sha" | "sha1" | "aes");
+        if qualified || cisco_key || last_part == "clave" && has_colon {
+            return Some(Cue::Key);
+        }
+    }
+    if has_colon && matches!(last_part, "door" | "gate" | "tür" | "puerta" | "porte" | "deur") {
+        return Some(Cue::Door);
+    }
+    if strict && is_one_edit_typo(single) {
+        return Some(Cue::Typo);
+    }
+    None
 }
 
 pub fn sign_in_label(lower: &str) -> bool {
@@ -703,17 +1367,6 @@ fn judge(name: &str) -> Option<Name> {
         && (name.contains(['_', '-', '.'])
             || name.chars().any(char::is_lowercase) && name.chars().skip(1).any(char::is_uppercase));
     let mut all = words(name);
-    // Split at apostrophes too, so d’accès and d'accès have the same spelling here.
-    // Only a known purpose makes "code" a password when the description follows.
-    if all.len() <= 9 {
-        let phrase = all.join(" ");
-        if ACCESS
-            .iter()
-            .any(|label| phrase.strip_prefix(label).is_some_and(|s| s.is_empty() || s.starts_with(' ')))
-        {
-            return Some(Name::Weak);
-        }
-    }
     if described_code(&all) {
         return Some(Name::Weak);
     }
@@ -768,7 +1421,10 @@ fn judge(name: &str) -> Option<Name> {
                     "privada" | "privée" | "geheime" | "geheim" | "acceso" | "entrada" | "raíz"
                 )
         });
-        if technical || first == "clave" && !all.iter().any(|w| LABELS.contains(&w.as_str())) {
+        if technical
+            || first == "clave"
+                && !all.iter().any(|w| LABELS.contains(&w.as_str()) || KEY_METADATA.contains(&w.as_str()))
+        {
             return Some(Name::Password);
         }
     }
@@ -943,7 +1599,13 @@ pub fn is_odd(word: &str) -> bool {
     if word.contains(';') {
         return word.split(';').any(is_odd);
     }
-    let word = word.trim_matches(['"', '\'', '`', ',', ';', '(', ')', '.', '*']);
+    let word = word
+        .trim_matches(['"', '\'', '`', ',', ';', '，', '；', '(', ')', '.', '*'])
+        .trim_end_matches(['?', '？', '。', '！']);
+    let (word, had_bang) = match word.strip_suffix('!') {
+        Some(inner) if !word.contains('!') => (inner, true),
+        _ => (word, false),
+    };
     let count = word.chars().take(200).count();
     if count < 4 {
         return false;
@@ -955,10 +1617,16 @@ pub fn is_odd(word: &str) -> bool {
     }
     let digits = word.chars().filter(char::is_ascii_digit).count();
     let letters = word.chars().filter(|c| c.is_alphabetic()).count();
+    let has_mixed_case = word.chars().any(char::is_uppercase) && word.chars().any(char::is_lowercase);
     let signs = word
         .chars()
-        .filter(|c| !c.is_alphanumeric() && !matches!(c, '-' | '/' | '\'' | '’' | '.' | ',' | ':' | '_'))
-        .count();
+        .filter(|c| {
+            c.is_ascii()
+                && !c.is_ascii_alphanumeric()
+                && !matches!(c, '-' | '/' | '\'' | '.' | ',' | ':' | '_')
+        })
+        .count()
+        + usize::from(had_bang && (digits > 0 || has_mixed_case));
     if signs > 0 {
         return !word.contains("://")
             && !(word.contains('@') && word.contains('.') && digits == 0)
@@ -968,11 +1636,61 @@ pub fn is_odd(word: &str) -> bool {
     if digits == 0 {
         return false;
     }
+    // Recovery keys vs. licence/circuit codes with hyphens (check multi-group keys before digits-only).
+    let parts: Vec<&str> = word.split('-').collect();
+    if parts.len() >= 3 {
+        let mixed_parts = parts
+            .iter()
+            .filter(|p| p.chars().any(|c| c.is_ascii_alphabetic()) && p.chars().any(|c| c.is_ascii_digit()))
+            .count();
+        if mixed_parts >= 3 && word.len() >= 14 {
+            return true;
+        }
+        if parts.len() >= 4 && parts.iter().all(|p| p.len() >= 4 && p.chars().all(|c| c.is_ascii_digit())) {
+            return true;
+        }
+        if letters > 0
+            && parts
+                .iter()
+                .all(|p| p.len() <= 6 && p.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
+        {
+            return false;
+        }
+    }
     if letters == 0 {
-        // 4711 is one, and 2025-12-01, 10.0.0.1 and 5 are none.
-        return digits >= 4 && !word.contains(['-', '.', ':', '/', ',']);
+        // 4..=8 digit PINs/codes; reject 9+ digit barcodes, dates, IPs, ports.
+        return (4..=8).contains(&digits) && !word.contains(['-', '.', ':', '/', ',']);
     }
     let lower = word.to_lowercase();
+    // IPv4, IPv6, host:port, Cisco MAC ("001a.2b3c.4d5e"), versions ("v2.14.3-rc2"), dates ("27Dec2026").
+    if word.parse::<std::net::Ipv4Addr>().is_ok()
+        || word.parse::<std::net::Ipv6Addr>().is_ok()
+        || word.rsplit_once(':').is_some_and(|(_, p)| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+    {
+        return false;
+    }
+    let dots: Vec<&str> = word.split('.').collect();
+    if dots.len() == 3 && dots.iter().all(|p| p.len() == 4 && p.chars().all(|c| c.is_ascii_hexdigit())) {
+        return false;
+    }
+    let ver = word.trim_start_matches(['v', 'V']);
+    if ver.starts_with(|c: char| c.is_ascii_digit())
+        && ver.contains('.')
+        && word.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+    {
+        return false;
+    }
+    let date_word = word.trim_matches(|c: char| c.is_ascii_digit() || matches!(c, '-' | '.')).to_lowercase();
+    if digits >= 4
+        && date_word.len() >= 3
+        && ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec", "okt", "dez"]
+            .iter()
+            .any(|m| date_word.starts_with(m))
+        && date_word.len() <= 9
+        && ver.starts_with(|c: char| c.is_ascii_digit())
+    {
+        return false;
+    }
     // "vault-01", "5GHz", "802.1X", "KeePass2" and "SHA256:"
     let known = [
         "1password",
@@ -1000,34 +1718,42 @@ pub fn is_odd(word: &str) -> bool {
         "x509",
         "gpio",
         "radius",
+        "cat5",
+        "cat6",
+        "cat7",
+        "cat8",
+        "t568",
+        "sfp",
+        "rj45",
+        "bitlocker",
     ];
     if known.iter().any(|k| lower.starts_with(k)) {
         return false;
     }
     let lead =
         word.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '×' | 'x'));
-    if lead.len() < word.len() && lead.len() <= 7 && lead.chars().all(|c| c.is_alphabetic() || c == '/') {
+    if lead.len() < word.len() && lead.len() <= 12 && lead.chars().all(|c| c.is_alphabetic() || c == '/') {
         return false;
     }
-    // A name and a number, as machines and places have.
+    // A name and a number, as machines and places have (lowercase/single-case only, not MixedCase_88).
     let tail = word.trim_end_matches(|c: char| c.is_ascii_digit());
     if let Some(name) = tail.strip_suffix(['-', '_'])
         && word.len() - tail.len() <= 3
-        && name.chars().all(|c| c.is_alphabetic())
+        && name.chars().all(|c| c.is_ascii_lowercase() || matches!(c, '-' | '_'))
     {
         return false;
     }
-    // Parts with strokes between them, as a licence or a circuit has.
-    let parts: Vec<&str> = word.split('-').collect();
-    if parts.len() >= 3
-        && parts
-            .iter()
-            .all(|p| p.len() <= 6 && p.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
-    {
+    // MAC address ("1a:2b:3c:4d:5e:6f")
+    if word.split([':', '-']).all(|p| p.len() == 2) && word.len() >= 14 {
         return false;
     }
-    // "1a:2b:3c" is an address of a card.
-    word.split([':', '-']).any(|p| p.len() != 2) || word.len() < 14
+    // Letters with 2+ digits, or digit(s) in the middle followed by lowercase letters ("Zq7mark"),
+    // whereas "Floor2" / "Verdieping2" (1 trailing digit) is not made up.
+    if digits >= 2 {
+        return true;
+    }
+    let trimmed_end = word.trim_end_matches(|c: char| c.is_ascii_digit());
+    trimmed_end.len() == word.len() && trimmed_end.chars().any(char::is_lowercase)
 }
 
 /// What a word says about signing in.

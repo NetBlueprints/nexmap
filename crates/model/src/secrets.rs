@@ -14,7 +14,7 @@ use std::ops::Range;
 
 pub use design::{Found, Place, clear, secrets_in};
 use glued::Kind;
-use names::{Name, begins_shape, is_harmless_value, is_odd, name_of, says_where};
+use names::{Cue, Name, begins_shape, is_harmless_value, is_odd, name_of, says_where};
 
 /// How closely it is looked at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -507,15 +507,33 @@ impl<'a> Reader<'a> {
                 _ => {}
             }
         }
+        // Precompute per-word sentence flags in O(all.len()): questions (`?`) and postal cues.
+        let mut in_question = vec![false; all.len()];
+        let mut has_postal = vec![false; all.len()];
+        let (mut q, mut postal, mut sent_start) = (false, false, 0);
+        for (idx, w) in all.iter().enumerate() {
+            postal |= names::is_postal_word(w.core());
+            if w.text.ends_with(['?', '？']) {
+                q = true;
+            }
+            if w.text.ends_with(['.', '!', '?', '。', '！', '？', ';', '；']) || idx + 1 == all.len() {
+                for k in sent_start..=idx {
+                    in_question[k] = q;
+                    has_postal[k] = postal;
+                }
+                (q, postal, sent_start) = (false, false, idx + 1);
+            }
+        }
         let end = at + line.len();
         let mut config = names::is_config(line);
-        let indented = line.starts_with([' ', '\t']);
         // The words since anything that parts a line, as "Password for the NAS:" has several.
         let mut since = 0;
         // Nothing before this is looked at twice.
         let mut done = at;
         // Where the last secret began, with what announces it.
         let mut began = at;
+        // Active secret cue in the current sentence.
+        let mut cue: Option<ActiveCue> = None;
         let mut i = 0;
         while i < all.len() {
             let word = all[i];
@@ -535,7 +553,7 @@ impl<'a> Reader<'a> {
                 let to = word.at + long.map_or(rest.len(), |n| from + n);
                 let to = to.max(word.at + from + 1);
                 self.add(n, start..to, begins);
-                (began, done) = (start, to);
+                (began, done, cue) = (start, to, None);
                 while i < all.len() && all[i].at < to {
                     i += 1;
                 }
@@ -559,7 +577,7 @@ impl<'a> Reader<'a> {
                     config |= is_config;
                     Some(hit)
                 }
-                None => self.at_word(&all, since, i, end, (config, indented)),
+                None => self.at_word(&all, since, i, end, config, (cue, has_postal[i])),
             };
             let hit = hit.or_else(|| {
                 let (hit, is_config) = self.glued(&mut all, i, &line[word.at - at..], end, |_| true)?;
@@ -567,6 +585,8 @@ impl<'a> Reader<'a> {
                 config |= is_config;
                 Some(hit)
             });
+            let hit = hit
+                .or_else(|| self.in_sentence(&all, since, i, end, &mut cue, (in_question[i], has_postal[i])));
             match hit {
                 Some(hit) => {
                     let start = hit.from.max(done);
@@ -577,16 +597,34 @@ impl<'a> Reader<'a> {
                     if hit.to >= end {
                         return;
                     }
-                    (began, done) = (hit.from, hit.to);
+                    (began, done, cue) = (hit.from, hit.to, None);
                     while i < all.len() && all[i].at < hit.to {
                         i += 1;
                     }
                     since = i;
                 }
                 None => {
-                    if word.text.ends_with([',', ';', '，', '；', '|', '.', ':', '：', '=', '!', '?'])
-                        || word.text == "#"
-                    {
+                    let ends_sentence = word.text.ends_with(['.', '!', '?', '。', '！', '？', ';', '；']);
+                    if ends_sentence {
+                        cue = None;
+                        since = i + 1;
+                    } else if word.text.ends_with([',', '，', '|', ':', '：', '=']) || word.text == "#" {
+                        // A comma followed by an unrelated `label:` ends any earlier cue.
+                        if word.text.ends_with([',', '，'])
+                            && all.get(i + 1).is_some_and(|next| {
+                                next.text.contains([':', '：'])
+                                    && !next.text.contains("://")
+                                    && !is_cue_word(
+                                        next.core(),
+                                        None,
+                                        None,
+                                        has_postal[i + 1],
+                                        self.is_strict(),
+                                    )
+                            })
+                        {
+                            cue = None;
+                        }
                         since = i + 1;
                     }
                     i += 1;
@@ -617,9 +655,23 @@ impl<'a> Reader<'a> {
             all[i] = own;
             // A command has what it announces a few words on: "username robin password x".
             let config = kind == Kind::Config;
-            let of = (config, kind == Kind::Key);
             let own = &all[i..];
-            let hit = (0..own.len().min(10)).find_map(|n| self.at_word(own, 0, n, end, of))?;
+            let max_n = own.len().min(10);
+            let hit = (0..max_n).find_map(|n| self.at_word(own, 0, n, end, config, (None, false))).or_else(
+                || {
+                    let mut cue = None;
+                    for n in 0..max_n {
+                        if let Some(h) = self.in_sentence(own, 0, n, end, &mut cue, (false, false)) {
+                            return Some(h);
+                        }
+                        if own[n].text.ends_with(['.', '!', '?', '。', '！', '？', ';', '；', ',', '，'])
+                        {
+                            break;
+                        }
+                    }
+                    None
+                },
+            )?;
             Some((hit, config)).filter(|(h, _)| counts(h))
         });
         all[i] = whole;
@@ -643,7 +695,8 @@ impl<'a> Reader<'a> {
         since: usize,
         i: usize,
         end: usize,
-        (config, indented): (bool, bool),
+        config: bool,
+        (cue, has_postal): (Option<ActiveCue>, bool),
     ) -> Option<Hit> {
         let word = all[i];
         // `--db-password x`, `--requirepass=x`, `-a x` after redis-cli.
@@ -711,10 +764,10 @@ impl<'a> Reader<'a> {
                 return Some(Hit::word(word.at, word.end(), format!("{}…", &word.core()[..=user.len()])));
             }
         }
-        if let Some(hit) = self.paired(all, i).or_else(|| self.told(all, i, end)) {
+        if let Some(hit) = self.paired(all, i) {
             return Some(hit);
         }
-        if let Some(hit) = self.named(all, since, i, end) {
+        if let Some(hit) = self.named(all, since, i, end, cue, has_postal) {
             return Some(hit);
         }
         if self.is_strict()
@@ -722,11 +775,140 @@ impl<'a> Reader<'a> {
         {
             return Some(hit);
         }
-        // "password - x" has something between them, and "password x" may be anything.
-        let parted = all
-            .get(i + 1)
-            .is_some_and(|w| matches!(w.text, "-" | "–" | "->" | "→" | "=>" | "=") && all.len() == i + 3);
-        if self.is_strict() || config || parted { self.spoken(all, i, end, config, indented) } else { None }
+        // Switch/router config lines (`enable secret zebrafinch`, `snmp-server community zebrafinch RO`).
+        if config { self.spoken(all, i, end, config) } else { None }
+    }
+
+    /// One general sentence rule: a cue earlier in the same sentence + a value that looks made up
+    /// (or a capitalized plain word directly after a verb like `is`/`ist`/`=`).
+    fn in_sentence(
+        &self,
+        all: &[Word<'a>],
+        since: usize,
+        i: usize,
+        end: usize,
+        cue: &mut Option<ActiveCue>,
+        (in_question, has_postal): (bool, bool),
+    ) -> Option<Hit> {
+        let word = all[i];
+        let core = word.core();
+        let prev = i.checked_sub(1).map(|p| all[p].core());
+        let next = all.get(i + 1).map(|n| n.core());
+        let ctx = [all.get(i + 2).map_or("", |w| w.core()), all.get(i + 3).map_or("", |w| w.core())];
+        let cue_here = names::cue_of(core, prev, next, ctx, false, has_postal, self.is_strict());
+        if let Some(active) = *cue {
+            if names::is_negation(core) {
+                *cue = None;
+                return None;
+            }
+            // Cancel if a harmless noun immediately follows ("Password policy 14characters").
+            if i == active.cue_word + 1
+                && matches!(
+                    core.to_lowercase().as_str(),
+                    "policy"
+                        | "manager"
+                        | "managers"
+                        | "server"
+                        | "vault"
+                        | "store"
+                        | "reset"
+                        | "expiry"
+                        | "rotation"
+                        | "field"
+                        | "prompt"
+                        | "size"
+                        | "length"
+                        | "header"
+                        | "count"
+                        | "host"
+                )
+            {
+                *cue = None;
+                return None;
+            }
+            // Check if a stronger cue upgrades an earlier weaker one (e.g. "guest wifi passphrase").
+            if let Some(newer) = cue_here {
+                let rank = |c: Cue| match c {
+                    Cue::Password | Cue::Key => 3,
+                    Cue::PinCode => 2,
+                    Cue::Typo | Cue::GuestWifi | Cue::Door => 1,
+                };
+                if rank(newer) > rank(active.kind) {
+                    *cue = Some(ActiveCue { kind: newer, cue_word: i, ..active });
+                    return None;
+                }
+            }
+            if matches!(
+                core.to_lowercase().as_str(),
+                "is" | "ist" | "es" | "est" | "è" | "lautet" | "=" | "->" | "→" | "=>" | "–" | "-"
+            ) {
+                if let Some(c) = cue.as_mut() {
+                    c.explicit = matches!(
+                        core.to_lowercase().as_str(),
+                        "is" | "ist" | "es" | "est" | "è" | "lautet" | "="
+                    );
+                }
+                return None;
+            }
+            if matches!(
+                core.to_lowercase().as_str(),
+                "to" | "a"
+                    | "zu"
+                    | "auf"
+                    | "for"
+                    | "of"
+                    | "für"
+                    | "voor"
+                    | "de"
+                    | "del"
+                    | "du"
+                    | "des"
+                    | "di"
+                    | "do"
+                    | "da"
+            ) {
+                return None;
+            }
+            let matches_value = if self.is_strict() {
+                cue_matches_value(&active, word, &all[i + 1..], self.is_strict(), has_postal)
+            } else {
+                // Care::Plain: only explicit Password with a clearly made-up token right next.
+                active.kind == Cue::Password
+                    && (i == active.cue_word + 1 || active.explicit)
+                    && is_odd(core)
+                    && !is_harmless_value(core)
+            };
+            if matches_value {
+                let raw_name = all[active.cue_word].core().trim_end_matches([':', '=', '：']);
+                let begins = format!("{} …", clip(raw_name));
+                let (to, begins) = self.value_end(all, i, end, false, begins);
+                return Some(Hit { from: active.from, to, begins, goes_on: false });
+            }
+            if says_where(core) || names::directions(core) {
+                if let Some(c) = cue.as_mut() {
+                    c.only_made_up = true;
+                    c.explicit = false;
+                }
+            } else if let Some(c) = cue.as_mut() {
+                c.explicit = false;
+            }
+        }
+        if in_question {
+            return None;
+        }
+        if let Some(kind) = cue_here {
+            if !self.is_strict() && kind != Cue::Password {
+                return None;
+            }
+            let start = if i > since && i - since <= 2 && !all[since..i].iter().any(|w| is_odd(w.core())) {
+                // Keep device/room noun with label ("Wi-Fi password", "SIM PIN") unless it's a verb/prose.
+                if prev.is_some_and(names::is_about) { word.at } else { all[since].at }
+            } else {
+                word.at
+            };
+            *cue = Some(ActiveCue { kind, from: start, cue_word: i, explicit: false, only_made_up: false });
+        }
+        None
     }
 
     /// "admin / x", "root: x" and "login mira:x": somebody's name for signing in, and one word
@@ -795,52 +977,6 @@ impl<'a> Reader<'a> {
         Some(Hit { from, to, begins: format!("{}: …", clip(name)), goes_on: false })
     }
 
-    /// "The password for the NAS upstairs is x."
-    fn told(&self, all: &[Word<'a>], i: usize, end: usize) -> Option<Hit> {
-        let is = |w: &Word, what: &[&str]| what.iter().any(|t| w.text.eq_ignore_ascii_case(t));
-        // A name may have several words, as in "le mot de passe du routeur est …".
-        let start =
-            if is(&all[i], &["mot"]) && is(all.get(i + 1)?, &["de"]) && is(all.get(i + 2)?, &["passe"]) {
-                i + 3
-            } else {
-                i + 1
-            };
-        let next = all.get(start)?;
-        let verb = |w: &Word| is(w, &["is", "ist", "=", "est", "es", "è"]);
-        let at = if verb(next) && self.is_strict() && start + 2 == all.len() {
-            let value = all[start + 1].core();
-            if !value.starts_with(char::is_uppercase)
-                || names::is_keeper(value)
-                || !value.chars().all(char::is_alphabetic)
-            {
-                return None;
-            }
-            start + 1
-        } else {
-            if !is(next, &["for", "of", "für", "to", "voor", "de", "del", "di", "do", "da", "du", "des"]) {
-                return None;
-            }
-            let n = all[start + 1..].iter().take(9).position(verb)?;
-            let between = &all[start + 1..start + 1 + n];
-            if between.is_empty() || between.iter().any(|w| w.text.ends_with(['.', ':', ',', ';', '=', '?']))
-            {
-                return None;
-            }
-            start + 2 + n
-        };
-        let label = if start == i + 1 { all[i].core() } else { "mot de passe" };
-        let kind = name_of(label)?;
-        let value = all.get(at)?;
-        if !(is_odd(value.core()) || kind == Name::Password && at == start + 1)
-            || is_harmless_value(value.core())
-        {
-            return None;
-        }
-        let name = all[i..at - 1].iter().map(|w| clipped(w.text)).collect::<Vec<_>>().join(" ");
-        let (to, begins) = self.value_end(all, at, end, false, format!("{}: …", clip(&name)));
-        Some(Hit { from: all[i].at, to, begins, goes_on: false })
-    }
-
     /// Where a value without quotes ends, that begins with the word at `first`. After a comma it
     /// goes on, up to something that is known for what it is: nobody can tell "a1, b2" from a
     /// password with a comma in it. `one` ends with its word, as in a command.
@@ -881,7 +1017,15 @@ impl<'a> Reader<'a> {
     }
 
     /// "name: value", "NAME=value" and "a: b: value", in one word or over several.
-    fn named(&self, all: &[Word<'a>], since: usize, i: usize, end: usize) -> Option<Hit> {
+    fn named(
+        &self,
+        all: &[Word<'a>],
+        since: usize,
+        i: usize,
+        end: usize,
+        cue: Option<ActiveCue>,
+        has_postal: bool,
+    ) -> Option<Hit> {
         let word = all[i];
         let text = word.text;
         let sign = text.char_indices().find(|(_, c)| matches!(c, ':' | '=' | '：'))?;
@@ -908,7 +1052,21 @@ impl<'a> Reader<'a> {
         } else {
             name_of(head).filter(|n| *n != Name::Weak || sign == '=')
         };
-        // Up to nine words before it may belong to the name.
+        // Check cue_of(label) when `name_of` did not match the whole phrase.
+        let (cue_word, cue_prev) = if head.is_empty() && i > since {
+            (all[i - 1].core(), i.checked_sub(2).and_then(|p| (p >= since).then(|| all[p].core())))
+        } else {
+            (head, i.checked_sub(1).and_then(|p| (p >= since).then(|| all[p].core())))
+        };
+        let head_cue = if cue_word.is_empty() {
+            None
+        } else {
+            let ctx = [
+                if since < i { all[since].core() } else { "" },
+                if since + 1 < i { all[since + 1].core() } else { "" },
+            ];
+            names::cue_of(cue_word, cue_prev, None, ctx, true, has_postal, self.is_strict())
+        };
         let phrase_from = since.max(i.saturating_sub(9));
         if name.is_none() && phrase_from <= i {
             let mut phrase = String::new();
@@ -918,22 +1076,33 @@ impl<'a> Reader<'a> {
             }
             phrase.push_str(clipped(text[..at].trim_matches(['"', '\'', '`', '*'])));
             name = name_of(phrase.trim_end());
-            if self.is_strict() && name.is_none() {
-                let value = if text.len() == after { all.get(i + 1)?.core() } else { &text[after..] };
-                if names::access_value(phrase.trim_end(), value) {
-                    name = Some(Name::Weak);
-                }
-            }
             if name.is_some() {
                 // Only the words that say it.
                 from = phrase_from;
                 while from < i {
+                    let keep_mot = all[from].core().eq_ignore_ascii_case("mot")
+                        && all.get(from + 1).is_some_and(|w| w.core().eq_ignore_ascii_case("de"));
+                    if keep_mot {
+                        break;
+                    }
                     let shorter: Vec<&str> =
                         all[from + 1..i].iter().map(|w| clipped(w.text)).chain([clipped(head)]).collect();
                     if name_of(shorter.join(" ").trim_end()) != name {
                         break;
                     }
                     from += 1;
+                }
+            } else if let Some(kind) = head_cue
+                && !all[since.max(i.saturating_sub(NEAR))..i].iter().any(|w| names::is_about(w.core()))
+            {
+                name = Some(match kind {
+                    Cue::Password | Cue::Key => Name::Strong,
+                    Cue::Typo | Cue::PinCode | Cue::GuestWifi | Cue::Door => Name::Weak,
+                });
+                if head.is_empty() && i > since {
+                    from = i - 1;
+                } else if let Some(c) = cue.filter(|c| c.kind == kind) {
+                    from = from.min(c.cue_word);
                 }
             }
         } else {
@@ -992,17 +1161,38 @@ impl<'a> Reader<'a> {
         };
         let inside = &text[after..];
         let rest_words = &all[i + 1..];
+        {
+            let label: Vec<&str> = all[since.max(i.saturating_sub(3))..i].iter().map(|w| w.core()).collect();
+            let value = if inside.is_empty() { rest_words.first().map_or("", |w| w.text) } else { inside };
+            if names::leads_to_field(&format!("{} {head}", label.join(" ")), value) {
+                return None;
+            }
+        }
         // `DB_PASS=x` in a command ends with its word, unless a quote goes on.
         let value = inside.trim_start_matches(['>', ' ']).trim_end_matches(SEPARATORS);
         let in_command =
             sign == '=' && i > 0 && !matches!(all[0].text, "export" | "ENV" | "set" | "env" | "-");
+        let check_cue = |val: &str, rest: &[Word]| -> bool {
+            match head_cue {
+                Some(Cue::GuestWifi) => names::is_guest_key(val),
+                Some(Cue::Door) => {
+                    val.len() >= 4
+                        && val.len() <= 8
+                        && val.bytes().all(|b| b.is_ascii_digit())
+                        && !names::is_year(val)
+                }
+                Some(Cue::Typo) => self.is_strict() && is_odd(val) && val.chars().any(char::is_alphabetic),
+                Some(Cue::PinCode) if has_postal => false,
+                _ => self.is_value(val, rest, (name, head), setting, !rest.is_empty()),
+            }
+        };
         if names::has_words(value)
             || !value.is_empty() && value.chars().any(|c| !matches!(c, '"' | '\'' | '*' | '`'))
         {
             let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''));
             let closed = quote.is_none_or(|q| closes(&value[1..], q).is_some());
             let own = inside.trim_start_matches(['>', ' ']);
-            if !self.is_value(own, rest_words, (name, head), setting, !rest_words.is_empty()) {
+            if !check_cue(own.trim_matches(is_mark), rest_words) && !check_cue(own, rest_words) {
                 return None;
             }
             if value.ends_with('\\') && rest_words.is_empty() {
@@ -1035,7 +1225,7 @@ impl<'a> Reader<'a> {
         let rest = &rest_words[first..];
         let value = rest.first()?.text;
         let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''));
-        if !self.is_value(value, &rest[1..], (name, head), setting, rest.len() > 1) {
+        if !check_cue(value.trim_matches(is_mark), &rest[1..]) && !check_cue(value, &rest[1..]) {
             return None;
         }
         // Where the value ends for sure, the rest of the line stays.
@@ -1127,7 +1317,7 @@ impl<'a> Reader<'a> {
                     || quoted
                     // "Password: safe, envelope 3" says where it is.
                     || (!more || is_ended || parted && bare.chars().count() >= 7)
-                        && bare.chars().next().is_some_and(|c| !c.is_uppercase())
+                        && bare.chars().next().is_some_and(|c| c.is_alphabetic() && !c.is_uppercase())
                     || is_ended && comma
                     || !more
                         && bare.chars().any(char::is_lowercase)
@@ -1150,31 +1340,19 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// "password x", "enable secret 9 $9$x", "snmp-server community x" and the like.
-    fn spoken(&self, all: &[Word<'a>], i: usize, end: usize, config: bool, indented: bool) -> Option<Hit> {
+    /// Switch/router config lines (`enable secret 9 $9$x`, `snmp-server community x`).
+    fn spoken(&self, all: &[Word<'a>], i: usize, end: usize, config: bool) -> Option<Hit> {
         let core = clipped(all[i].core()).trim_end_matches([':', '=', '-']);
         let lower = core.to_lowercase();
         let before = i.checked_sub(1).map(|b| clipped(all[b].core()).to_lowercase()).unwrap_or_default();
-        // "RSA token 300123456" is a thing that somebody has.
-        let is_thing = || {
-            let kind = name_of(&format!("{before} {lower}"));
-            // "Mountain pass 1200 m"
-            kind == Some(Name::Weak) && name_of(&lower) != kind || lower == "pass" && kind.is_none()
-        };
-        let first = lower == "pin" && matches!(before.as_str(), "enter" | "use" | "type")
-            || names::KEYWORDS.contains(&lower.as_str()) && !is_thing()
-            || lower == "key" && (config || indented && i == 0 || names::is_key_kind(&before))
+        let first = names::KEYWORDS.contains(&lower.as_str())
+            || lower == "key"
             || lower == "community" && before.starts_with("snmp")
-            || config
-                && matches!(
-                    lower.as_str(),
-                    "md5" | "sha" | "sha1" | "aes" | "priv" | "auth" | "phash" | "2c"
-                )
+            || matches!(lower.as_str(), "md5" | "sha" | "sha1" | "aes" | "priv" | "auth" | "phash" | "2c")
             || lower.contains(['-', '_']) && name_of(&lower).is_some_and(|n| n != Name::Weak);
         if !first || all[i].text.ends_with([',', ';', '.', ':', '=']) {
             return None;
         }
-        // "Password for the NAS upstairs: x" has its colon later, and is read there.
         for (n, word) in all[i + 1..].iter().take(8).enumerate() {
             let label = names::before_label(word.text);
             let core = label.unwrap_or(word.text).trim_matches(is_mark);
@@ -1188,13 +1366,10 @@ impl<'a> Reader<'a> {
             if is_step {
                 continue;
             }
-            // One that says it better has its own turn.
-            if word.text.ends_with(':') && label.is_none()
-                || config && names::KEYWORDS.contains(&own.as_str())
-            {
+            if word.text.ends_with(':') && label.is_none() || names::KEYWORDS.contains(&own.as_str()) {
                 return None;
             }
-            if (is_odd(core) || names::is_mixed(core) || config && n < 6 && !names::is_config_word(&own))
+            if (is_odd(core) || names::is_mixed(core) || n < 6 && !names::is_config_word(&own))
                 && !is_harmless_value(core)
             {
                 let begins = format!("{} …", clip(all[i].core()));
@@ -1382,6 +1557,53 @@ fn is_fact(rest: &[Word]) -> bool {
         || rest.get(1).is_some_and(|w| {
             of(&format!("{own} {}", w.core())) && (rest.len() == 2 || w.text.ends_with(SEPARATORS))
         })
+}
+
+#[derive(Clone, Copy)]
+struct ActiveCue {
+    kind: Cue,
+    from: usize,
+    cue_word: usize,
+    explicit: bool,
+    only_made_up: bool,
+}
+
+fn is_cue_word(text: &str, prev: Option<&str>, next: Option<&str>, has_postal: bool, strict: bool) -> bool {
+    let head = text.split([':', '=', '：']).next().unwrap_or(text);
+    name_of(head).is_some() || names::cue_of(head, prev, next, ["", ""], true, has_postal, strict).is_some()
+}
+
+fn cue_matches_value(
+    cue: &ActiveCue,
+    word: Word<'_>,
+    rest: &[Word<'_>],
+    strict: bool,
+    has_postal: bool,
+) -> bool {
+    let core = word.core().trim_end_matches(['?', '？', '。', '！']);
+    if core.is_empty() || is_harmless_value(core) || names::is_keeper(core) {
+        return false;
+    }
+    let digits_only = !core.is_empty() && core.bytes().all(|b| b.is_ascii_digit());
+    match cue.kind {
+        Cue::GuestWifi => names::is_guest_key(core),
+        Cue::Door => false,
+        Cue::Typo => is_odd(core) && core.chars().any(char::is_alphabetic),
+        Cue::PinCode => !has_postal && is_odd(core),
+        Cue::Key => !digits_only && is_odd(core),
+        Cue::Password => {
+            if is_odd(core) && !(digits_only && !cue.explicit && names::is_year(core)) {
+                return true;
+            }
+            if strict && cue.explicit && !cue.only_made_up {
+                return rest.is_empty()
+                    && core.starts_with(char::is_uppercase)
+                    && core.chars().all(char::is_alphabetic)
+                    && !says_where(core);
+            }
+            false
+        }
+    }
 }
 
 struct Hit {
