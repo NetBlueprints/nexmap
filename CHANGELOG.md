@@ -45,6 +45,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
   hypervisor works too.
 - **The same table again doubles nothing.** Where it says something else than your design, you see both and decide.
   "Active" in the table is a change too where your design has no status yet.
+  A machine that is not known yet is no longer replaced without asking, and what a port is for stays. What the table
+  says that NexMap can't read is left out and named, and changes nothing.
 - **Gear that waits for power says all it waits for.** Where one planned power strip is not enough, the others are named too.
   "No outlet is left" is said only where none is: gear you plugged in somewhere by hand keeps no second outlet for itself,
   and where a planned strip has room on that feed, it is named. A transfer switch without power says why as well.
@@ -57,6 +59,8 @@ Move cables without surprises, order what is missing, and bring in the list of s
 - **The sheet has its texts apart on A4**, and how many it is not known of stands beside the number. A strip of which only
   that can be said has an entry too.
 - **The sheet and Rooms go by where a device stands on a floor plan**, as the plan does.
+- **A port with a cable into a panel or a wall socket is not called free on the Sheet**, also where nobody has written
+  down what is behind it: it says where the cable goes.
 - **A power strip on the rail of a rack looks like one** in Lifelines, and no longer like a UPS.
 - **Health and the first page of the documentation say what is not known**: services without a machine that Lifelines
   finds, even where a design has only switches or already has a single point of failure, and what is behind wall sockets

@@ -37,7 +37,6 @@ fn outlets() -> Document {
 }
 
 #[test]
-#[ignore = "The Sheet calls the port free although a cable runs to the front of the panel"]
 fn a_cabled_port_is_not_free_when_the_panel_has_no_cable_on_the_back() {
     let mut d = outlets();
     d.rack_cables.remove("w3");
@@ -64,7 +63,6 @@ fn open_panel() -> Document {
 }
 
 #[test]
-#[ignore = "The Sheet says that no cable is written down for a switch with three cables"]
 fn a_switch_cabled_to_a_panel_has_a_cable() {
     let d = open_panel();
     assert_eq!(d.rack_cables.len(), 3);
@@ -73,7 +71,6 @@ fn a_switch_cabled_to_a_panel_has_a_cable() {
 }
 
 #[test]
-#[ignore = "Health counts the planned switch but drops the warning about its open panel ports"]
 fn a_planned_switch_counted_in_health_has_open_ends_too() {
     let mut d = open_panel();
     let health = |d: &Document| {
@@ -128,7 +125,6 @@ fn three_empty_wall_sockets_are_not_three_machines_cut_off() {
 }
 
 #[test]
-#[ignore = "The restart order merges two services by name and says only one is missing"]
 fn two_unplaced_services_of_the_same_name_are_still_two() {
     let mut d = switches(None);
     d.services.insert(Service::new("Files"));

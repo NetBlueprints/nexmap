@@ -291,20 +291,26 @@ impl Page<'_> {
         let mut free: Option<(usize, usize)> = None;
         let at = |port: usize| own.wires.iter().copied().find(|w| f.wires[*w].near(host) == Some(port));
         let name = |p: usize| own.ports[p].name.as_str();
+        let end = |p: usize| own.ports[p].open.as_ref();
         let empty = |(from, to): (usize, usize)| {
             let names =
                 if from == to { name(from).to_owned() } else { format!("{} to {}", name(from), name(to)) };
             (
                 from,
                 format!(
-                    "<li class=\"free\"><span class=\"port mono\">{}</span><span class=\"quiet\">free</span></li>",
-                    e(&names)
+                    "<li class=\"free\"><span class=\"port mono\">{}</span><span class=\"quiet\">{}</span></li>",
+                    e(&names),
+                    end(from).map_or("free".into(), |end| e(&format!("to {end}")))
                 ),
             )
         };
         for port in 0..own.ports.len() {
             match at(port) {
-                None => free = Some(free.map_or((port, port), |(from, _)| (from, port))),
+                None => {
+                    let other = free.take_if(|(from, _)| end(*from) != end(port));
+                    rows.extend(other.map(empty));
+                    free = Some(free.map_or((port, port), |(from, _)| (from, port)));
+                }
                 Some(wire) => {
                     rows.extend(free.take().map(empty));
                     rows.push((port, self.wire_row(host, wire, name(port))));

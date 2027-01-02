@@ -17,6 +17,8 @@ pub enum Kind {
     /// Where the network comes from: the line, or what this hangs on.
     Up,
     Free,
+    /// A cable is in it, and nobody has written down where that leads behind this panel or socket.
+    Open(String),
     /// One piece of gear.
     One(usize),
     /// The same, which passes the network on and is drawn by itself.
@@ -55,8 +57,10 @@ impl Seg {
         let ports = self.ports.len().max(1) as f64;
         match &self.kind {
             Kind::Up => (ports * 46. + 8., ports * 62.),
-            Kind::Free if self.ports.len() > 2 => ((ports * 12. + 10.).clamp(46., 66.), ports * 16. + 16.),
-            Kind::Free => (ports * 40. + 6., ports * 56.),
+            Kind::Free | Kind::Open(_) if self.ports.len() > 2 => {
+                ((ports * 12. + 10.).clamp(46., 66.), ports * 16. + 16.)
+            }
+            Kind::Free | Kind::Open(_) => (ports * 40. + 6., ports * 56.),
             Kind::One(_) => (102., 190.),
             Kind::Child(_) => (122., 220.),
             Kind::Many(all) => {
@@ -133,7 +137,10 @@ impl Lay<'_> {
         for (port, wire) in at.iter().enumerate() {
             let (kind, wires) = match wire {
                 Some(wire) => (kind(f.wires[*wire].far(host).0), vec![*wire]),
-                None => (Kind::Free, Vec::new()),
+                None => match &own.ports[port].open {
+                    Some(end) => (Kind::Open(end.clone()), Vec::new()),
+                    None => (Kind::Free, Vec::new()),
+                },
             };
             match out.last_mut() {
                 Some(last) if same(&last.kind, &kind) => {
@@ -611,6 +618,12 @@ impl Lay<'_> {
                 let same = seg.ports.iter().all(|p| f.gear[host].ports[*p].nets == nets);
                 let net = nets.first().filter(|_| same).map(|n| format!(", {}", f.nets[*n].name));
                 let lines = broken(&format!("free{}", net.unwrap_or_default()), seg.w + 8., 2, SMALL);
+                for (n, line) in lines.iter().enumerate() {
+                    b.text_mid(mid, y + 13. + n as f64 * 11., line, seg.w + 10., SMALL, None);
+                }
+            }
+            Kind::Open(end) => {
+                let lines = broken(&format!("to {end}"), seg.w + 8., 2, SMALL);
                 for (n, line) in lines.iter().enumerate() {
                     b.text_mid(mid, y + 13. + n as f64 * 11., line, seg.w + 10., SMALL, None);
                 }

@@ -951,7 +951,12 @@ impl<'a> Lay<'a> {
             return b;
         }
         let used = b.eyebrow(0., 9., "Not joined to anything here", w);
-        b.text(used + 10., 9., "No cable or link of theirs is written down.", w - used - 10., QUIET, None);
+        let is_open = all.iter().any(|g| self.f.gear[*g].ports.iter().any(|p| p.open.is_some()));
+        let words = match is_open {
+            true => "What is at the other end is not written down.",
+            false => "No cable or link of theirs is written down.",
+        };
+        b.text(used + 10., 9., words, w - used - 10., QUIET, None);
         // Those with much in them are drawn as any other machine.
         let (big, small): (Vec<usize>, Vec<usize>) = all.iter().partition(|g| self.f.gear[**g].is_big());
         let mut y = 16.;
