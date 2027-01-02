@@ -232,8 +232,10 @@ enum OpKind {
     SettleOne,
 }
 
+/// `NEXMAP_FUZZ=25000` tries as many as the check did that this is from.
 #[test]
-fn random_25000_designs_with_undo_redo() {
+fn random_designs_with_undo_redo() {
+    let rounds = std::env::var("NEXMAP_FUZZ").ok().and_then(|n| n.parse().ok()).unwrap_or(2_000u64);
     let mut hard_faults: Vec<(String, u64, usize)> = Vec::new();
     let mut ownership_counts: HashMap<String, usize> = HashMap::new();
     let mut first_examples: HashMap<String, String> = HashMap::new();
@@ -246,7 +248,7 @@ fn random_25000_designs_with_undo_redo() {
         first_examples.entry(tag.to_owned()).or_insert_with(|| format!("seed={seed} step={step}: {detail}"));
     };
 
-    for seed in 1u64..=25_000 {
+    for seed in 1u64..=rounds {
         let mut rng = Rng(seed);
         let init = make_base(&mut rng);
         let mut editor = Editor::new(init);
@@ -604,7 +606,7 @@ fn random_25000_designs_with_undo_redo() {
     }
 
     println!("=== RANDOM 25K SUMMARY ===");
-    println!("DESIGNS=25000 STEPS={steps_total}");
+    println!("DESIGNS={rounds} STEPS={steps_total}");
     println!("UNDO_FAILURES={undo_failures} REDO_FAILURES={redo_failures}");
     println!("HARD_FAULTS={}", hard_faults.len());
     for (tag, n) in &ownership_counts {

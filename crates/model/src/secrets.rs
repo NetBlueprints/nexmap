@@ -874,7 +874,7 @@ impl<'a> Reader<'a> {
                     |w| !names::is_numbered(w) || active.kind == Cue::Password && (beside || active.explicit);
                 cue_matches_value(&active, word, &all[i + 1..], self.is_strict(), has_postal) && counts(core)
                     // "guest psk Xyabcq"
-                    || active.kind == Cue::Password && beside && names::is_mixed(core) && !is_harmless_value(core)
+                    || active.kind == Cue::Password && !all[active.cue_word].text.ends_with([':', '=', '：']) && beside && names::is_mixed(core) && !is_harmless_value(core)
             } else {
                 // Care::Plain: only explicit Password with a clearly made-up token right next.
                 active.kind == Cue::Password
